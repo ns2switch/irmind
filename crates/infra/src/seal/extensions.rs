@@ -399,4 +399,60 @@ mod tests {
         bytes.push(0);
         assert!(verify_empty(&mut bytes.as_slice()).is_err());
     }
+    #[test]
+    fn mcp_admission_proof_matches_independent_signed_vector() {
+        use irmind_app::mcp::{read_mcp_proofs, write_mcp_proofs};
+
+        let vectors: serde_json::Value = serde_json::from_str(include_str!(
+            "../../../../docs/development/v08-implementation-vectors/wire.json"
+        ))
+        .unwrap();
+        let vector =
+            |value: &serde_json::Value| hex::decode(value["hex"].as_str().unwrap()).unwrap();
+        let operation_bytes = vector(&vectors["mcp"]["signed_operation"]);
+        let operation: SignedOperation = serde_json::from_slice(&operation_bytes).unwrap();
+        let key = operation.public_key.clone();
+        let required = BTreeSet::from([operation.hash]);
+        let verifier = super::super::LocalVerifier {
+            trusted: BTreeMap::new(),
+        };
+        let cancel = CancellationToken::new();
+        let mut framed = Vec::new();
+        write_mcp_proofs(
+            &mut framed,
+            &required,
+            std::slice::from_ref(&operation),
+            &verifier,
+            &key,
+            &cancel,
+        )
+        .unwrap();
+        let export = vector(&vectors["case_export"]["reject_unreferenced_mcp_admission"]);
+        assert!(export.ends_with(&framed));
+
+        let read = |bytes: &[u8], hashes: &BTreeSet<[u8; 32]>, analyst: &[u8]| {
+            let mut input = bytes;
+            read_mcp_proofs(&mut input, hashes, &verifier, analyst, &cancel)
+        };
+        let admissions = read(&framed, &required, &key).unwrap();
+        assert_eq!(
+            admissions[&operation.hash].body().tools[0].name,
+            "inspect_row"
+        );
+        assert!(read(&framed, &BTreeSet::new(), &key).is_err());
+        assert!(read(&framed, &required, &[0; 32]).is_err());
+        assert!(read(&framed[..framed.len() - 1], &required, &key).is_err());
+
+        let mut forged = operation;
+        forged.sig[0] ^= 1;
+        let bytes = serde_json::to_vec(&forged).unwrap();
+        let mut bad_signature = framed[..41].to_vec();
+        bad_signature.extend((bytes.len() as u64).to_be_bytes());
+        bad_signature.extend(bytes);
+        assert!(read(&bad_signature, &required, &key).is_err());
+
+        let mut wrong_kind = framed;
+        wrong_kind[8] = 0;
+        assert!(read(&wrong_kind, &required, &key).is_err());
+    }
 }
