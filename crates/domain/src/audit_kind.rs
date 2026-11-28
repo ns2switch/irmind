@@ -252,7 +252,7 @@ mod tests {
 
     #[test]
     fn wire_names_are_stable_and_unknown_names_fail() {
-        const EXPECTED: [&str; 62] = [
+        const EXPECTED: [&str; 64] = [
             "Allowed",
             "ApprovalDenied",
             "ApprovalGranted",
