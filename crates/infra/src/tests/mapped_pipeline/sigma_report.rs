@@ -150,7 +150,7 @@ fn verify_signed_reports(
             .verify_export_details(&path, Some(&key))
             .unwrap()
             .format_version,
-        11
+        12
     );
     let mut tampered = fs::read(&path).unwrap();
     *tampered.last_mut().unwrap() ^= 1;
