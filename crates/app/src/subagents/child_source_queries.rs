@@ -152,7 +152,7 @@ impl<'a> ChildQueryContext<'a> {
             .map_err(|_| reject())?;
         let journal = engine.child_query_journal(call.case_id(), cancel)?;
         let scope = journal
-            .check_child_query_owner(&binding, engine.clock.now()?)
+            .preflight_child_query(&binding, engine.clock.now()?)
             .map_err(|_| reject())?;
         let ports = engine.subagents.as_ref().ok_or_else(reject)?;
         let reference =

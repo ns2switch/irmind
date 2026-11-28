@@ -365,9 +365,42 @@ impl SubagentJournal {
         {
             return Err(SubagentRecordError);
         }
+        self.register_plan_tasks(&plan, &rules)?;
+        self.turn = Some(plan.turn_id.clone());
+        let parent_skill = self
+            .parent_skill
+            .as_ref()
+            .filter(|(turn, _)| turn == &plan.turn_id)
+            .map(|(_, skill)| *skill);
+        self.plans.insert(
+            plan.identity()?,
+            PlanLedger::new(
+                plan,
+                SubagentDigest::from_bytes(entry.hash),
+                entry.seq,
+                parent_skill,
+                self.scope.clone(),
+            ),
+        );
+        Ok(())
+    }
+
+    fn register_plan_tasks(
+        &mut self,
+        plan: &SubagentPlanV2,
+        rules: &irmind_domain::PolicyRules,
+    ) -> Result<(), SubagentRecordError> {
         for task in &plan.tasks {
+            let kind = self
+                .types
+                .get(&task.type_snapshot_sha256)
+                .ok_or(SubagentRecordError)?;
             if !self.sets.contains_key(&task.source_set_sha256)
-                || !self.types.contains_key(&task.type_snapshot_sha256)
+                || (plan
+                    .query_resources
+                    .iter()
+                    .any(|share| share.task_id == task.task_id)
+                    && !kind.definition().permits_tool(&crate::Tool::SourceQuery))
                 || !self.tasks.insert(task.task_id)
                 || !self.nonces.insert(task.nonce.clone())
             {
@@ -385,22 +418,6 @@ impl SubagentJournal {
                 }
             }
         }
-        self.turn = Some(plan.turn_id.clone());
-        let parent_skill = self
-            .parent_skill
-            .as_ref()
-            .filter(|(turn, _)| turn == &plan.turn_id)
-            .map(|(_, skill)| *skill);
-        self.plans.insert(
-            plan.identity()?,
-            PlanLedger::new(
-                plan,
-                SubagentDigest::from_bytes(entry.hash),
-                entry.seq,
-                parent_skill,
-                self.scope.clone(),
-            ),
-        );
         Ok(())
     }
 

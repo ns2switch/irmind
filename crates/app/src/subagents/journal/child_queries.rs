@@ -164,7 +164,20 @@ impl SubagentJournal {
         Ok(())
     }
 
-    pub(in crate::subagents) fn check_child_query_owner(
+    pub(in crate::subagents) fn preflight_child_query(
+        &self,
+        binding: &ChildSourceQueryV1,
+        now: u64,
+    ) -> Result<CaseScope, SubagentRecordError> {
+        let scope = self.check_child_query_owner(binding, now)?;
+        self.verify_query_tool_reservation(
+            binding,
+            self.seq.checked_add(1).ok_or(SubagentRecordError)?,
+        )?;
+        Ok(scope)
+    }
+
+    fn check_child_query_owner(
         &self,
         binding: &ChildSourceQueryV1,
         now: u64,
