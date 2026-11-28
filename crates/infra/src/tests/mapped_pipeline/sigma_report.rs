@@ -524,7 +524,7 @@ fn digest(value: &str) -> [u8; 32] {
 }
 
 #[test]
-fn signed_sigma_run_and_admitted_rules_verify_in_the_actual_sealed_v11_export() {
+fn signed_sigma_run_and_admitted_rules_verify_in_the_actual_sealed_v12_export() {
     let root = tempfile::tempdir().unwrap();
     let catalog = Arc::new(
         MappingCatalog::freeze(

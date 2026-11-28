@@ -99,7 +99,7 @@ fn query_capture_roundtrip(workers: u16) -> (EvidenceHash, Vec<[u8; 32]>) {
     let acquisition = store.entries(&case).unwrap();
     let notices = check_citation_notices(&engine, &case, &hash, &cancel);
     engine.seal(&case).unwrap();
-    check_v11_export(root.path(), store.as_ref(), &case, &notices, &cancel);
+    check_v12_export(root.path(), store.as_ref(), &case, &notices, &cancel);
     (
         hash,
         acquisition.into_iter().map(|entry| entry.hash).collect(),
@@ -296,7 +296,7 @@ fn reserve_and_stage(
     output
 }
 
-fn check_v11_export(
+fn check_v12_export(
     root: &Path,
     store: &LocalStore,
     case: &CaseId,
@@ -317,7 +317,7 @@ fn check_v11_export(
         assert_eq!(verified.analyst_key_fingerprint, fingerprint);
         assert_eq!(verified.source_query_limits, notices);
         let mut changed = fs::read(&export).unwrap();
-        let capture_body_end = changed.len() - 16;
+        let capture_body_end = changed.strip_suffix(&[0; 24]).unwrap().len();
         changed[capture_body_end - 1] ^= 1;
         fs::write(&export, changed).unwrap();
         assert!(crate::verify_export_expected(&export, Some(&fingerprint)).is_err());

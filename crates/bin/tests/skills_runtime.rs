@@ -235,7 +235,7 @@ fn seal_export(
     if std::env::var_os("IRMIND_REFRESH_SKILL_EXPORT_SEEDS").is_some() {
         let seed = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("../../fuzz/seeds/export")
-            .join(format!("valid-v11-skill-{name}.irmind"));
+            .join(format!("valid-v12-skill-{name}.irmind"));
         std::fs::copy(&export, seed).unwrap();
     }
 }
