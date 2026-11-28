@@ -263,3 +263,73 @@ fn real_clock_preflight_and_exact_v12_citation() {
         "AmazonAthena.GetQueryResults"
     );
 }
+
+#[test]
+fn owning_child_acquires_only_after_signed_review_and_exports_v12() {
+    delegated_query(true, 1);
+}
+
+#[test]
+fn cancelling_a_child_after_publishing_its_query_prevents_submission() {
+    delegated_query(false, 1);
+}
+
+#[test]
+fn two_cloud_children_can_wait_without_blocking_each_other_or_spending_a_siblings_share() {
+    delegated_query(true, 2);
+}
+
+fn delegated_query(approve: bool, workers: usize) {
+    let mut page: Value = serde_json::from_slice(include_bytes!(
+        "../../../../fuzz/seeds/query_page_athena/page.json"
+    ))
+    .unwrap();
+    let rows = page["ResultSet"]["Rows"].as_array_mut().unwrap();
+    rows[0]["Data"][2]["VarCharValue"] = json!(case_contract::FIRST);
+    rows[0]["Data"][0]["VarCharValue"] = json!(case_contract::AT);
+    rows[0]["Data"][3]["VarCharValue"] = json!("111122223333");
+    let mut second = rows[0].clone();
+    second["Data"][2]["VarCharValue"] = json!(case_contract::CITED);
+    rows.push(second);
+    let status = json!({"QueryExecution":{"QueryExecutionId":JOB,"WorkGroup":"irmind_lab",
+        "Status":{"State":"SUCCEEDED"},"Statistics":{"DataScannedInBytes":4096}}});
+    let mut replies = (0..workers)
+        .map(|_| MockResponse::json(CUTOFF))
+        .collect::<Vec<_>>();
+    if approve {
+        replies.extend([
+            MockResponse::json(CUTOFF),
+            MockResponse::json(&json!({"QueryExecutionId":JOB}).to_string()),
+            MockResponse::json(&status.to_string()),
+            MockResponse::json(&page.to_string()),
+        ]);
+    }
+    let server =
+        MockServer::start_with_review_timeout(replies, std::time::Duration::from_secs(90)).unwrap();
+    let (mut executor, plan) = fixture(&server);
+    let clock = Arc::new(case_contract::ObservedClock::default());
+    executor.clock = clock.clone();
+    let fixture = case_contract::Fixture {
+        source: executor.source.clone(),
+        limits: executor.limits.clone(),
+        query: plan["query"].clone(),
+        billed_bytes: 10 << 20,
+        citation_field: "eventID",
+    };
+    case_contract::acquire_delegated_and_export(
+        &fixture,
+        executor,
+        AthenaCaptureDecoder,
+        irmind_mod_mapping_cloudtrail::CloudTrailMapping::for_capture().unwrap(),
+        approve,
+        workers,
+    );
+    let calls = server.finish().unwrap();
+    assert_eq!(calls.len(), workers + if approve { 4 } else { 0 });
+    if approve {
+        assert_eq!(
+            calls[workers + 3].headers["x-amz-target"],
+            "AmazonAthena.GetQueryResults"
+        );
+    }
+}

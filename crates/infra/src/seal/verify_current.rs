@@ -532,7 +532,10 @@ impl ChainState {
         match entry.kind {
             AuditEventKind::CaseCreated
             | AuditEventKind::CaseScopeChanged
-            | AuditEventKind::SourceQueryBudgetV1 => {
+            | AuditEventKind::SourceQueryBudgetV1
+            | AuditEventKind::SubagentPlanV2
+            | AuditEventKind::SubagentPlanApprovalV1
+            | AuditEventKind::SubagentReservationV1 => {
                 self.metadata_entries.push(entry.clone());
             }
             AuditEventKind::EvidenceIngested => {

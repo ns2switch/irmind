@@ -118,9 +118,17 @@ pub fn run_http_safety_contract() -> Result<(), String> {
 
 impl MockServer {
     pub fn start(script: Vec<MockResponse>) -> Result<Self, String> {
+        Self::start_with_review_timeout(script, Duration::from_secs(5))
+    }
+
+    /// Exercises an attended pause between protocol calls in integration tests.
+    pub fn start_with_review_timeout(
+        script: Vec<MockResponse>,
+        timeout: Duration,
+    ) -> Result<Self, String> {
         let count = script.len();
         let mut script = script.into_iter();
-        Self::start_with(count, move |_, _| {
+        Self::start_bounded(count, timeout, move |_, _| {
             script.next().ok_or_else(|| "missing mock response".into())
         })
     }
@@ -131,6 +139,14 @@ impl MockServer {
         count: usize,
         reply: impl FnMut(usize, &RecordedRequest) -> Result<MockResponse, String> + Send + 'static,
     ) -> Result<Self, String> {
+        Self::start_bounded(count, Duration::from_secs(5), reply)
+    }
+
+    fn start_bounded(
+        count: usize,
+        timeout: Duration,
+        reply: impl FnMut(usize, &RecordedRequest) -> Result<MockResponse, String> + Send + 'static,
+    ) -> Result<Self, String> {
         let listener = TcpListener::bind("127.0.0.1:0").map_err(|error| error.to_string())?;
         listener
             .set_nonblocking(true)
@@ -139,7 +155,7 @@ impl MockServer {
             .local_addr()
             .map_err(|error| error.to_string())?
             .port();
-        let task = thread::spawn(move || serve(&listener, count, reply));
+        let task = thread::spawn(move || serve(&listener, count, timeout, reply));
         Ok(Self {
             origin: format!("http://127.0.0.1:{port}/"),
             task,
@@ -159,10 +175,11 @@ impl MockServer {
 fn serve(
     listener: &TcpListener,
     count: usize,
+    timeout: Duration,
     mut reply: impl FnMut(usize, &RecordedRequest) -> Result<MockResponse, String>,
 ) -> Result<Vec<RecordedRequest>, String> {
     let mut requests = Vec::new();
-    let deadline = Instant::now() + Duration::from_secs(5);
+    let deadline = Instant::now() + timeout;
     let mut quiet_until = if count == 0 {
         Some(Instant::now() + Duration::from_millis(80))
     } else {

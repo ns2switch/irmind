@@ -14,8 +14,9 @@ tipos incluidos, los nombres firmados de fuentes con hashes abreviados y los
 tokens y llamadas reservados. Los conjuntos grandes muestran su tamaño y las
 primeras dieciséis fuentes.
 
-Si el plan reserva **más del 25 %** de los tokens o llamadas restantes del caso,
-exige **Start** con firma del analista. Elige Start o Cancel con flechas y Enter,
+Si el plan reserva **más del 25 %** del presupuesto restante del caso en tokens,
+llamadas, bytes facturados de escaneo, filas retenidas o bytes retenidos, exige
+**Start** con firma del analista. Elige Start o Cancel con flechas y Enter,
 o escribe el número y pulsa Enter. Esc cancela. Por debajo o exactamente en el
 umbral, empieza después de mostrar la vista previa. En `/settings preferences`,
 activa **Confirm all subagent plans** para exigir Start en todos los planes. La
@@ -67,12 +68,31 @@ resultados parciales explícitos. También los adaptadores remotos que no acredi
 completitud. Un fallo nunca da paso a una lectura más amplia. El agente principal
 recibe un resumen filtrado con las carencias, sin poder quitar la marca parcial.
 
+## Consultar una fuente de nube adoptada
+
+Una tarea de nube puede consultar fuentes adoptadas de Athena, BigQuery o Azure
+Log Analytics si las tiene asignadas y la política del caso y sus skills activas
+lo permiten. La vista previa indica las fuentes y las reservas de escaneo y
+retención. La asignación del caso debe estar habilitada antes de delegar.
+
+Usa `/source-query pending` durante la investigación para ver qué consultas
+delegadas esperan revisión. Abre el plan con `/source-query show <plan-id>` para
+ver los parámetros, límites y la consulta traducida. Firma ese plan con
+`/source-query approve <plan-id>`. La tarea titular comprueba su asignación
+antes de enviarlo mientras sigue activa. Cancela la tarea si la consulta no
+debe ejecutarse. Al recuperar un plan interrumpido se conserva el historial
+firmado y las consultas pendientes permanecen sin enviar.
+
+Las filas capturadas se investigan en local después de firmar la captura y el
+checkpoint de admisión del hijo. Si la captura alcanzó el límite de filas,
+acota el intervalo o los filtros.
+
 ## Verificación y exportación
 
 Cada hijo firma una rama con la clave Agent. El caso registra checkpoints acotados
 y fusiona resultados en orden determinista de tareas. `/verify`, `/seal` y
 `/export` autentican ramas, aprobaciones, reservas y resultados terminales. Export
-V8 incluye las ramas y pruebas de catálogo necesarias para verificar sin conexión.
+V12 incluye las ramas y pruebas de catálogo necesarias para verificar sin conexión.
 Una cancelación normal termina y une el trabajo activo. Un cierre brusco puede
 dejar un plan y sus reservas abiertos. Reabrir autentica el trabajo conservado;
 no cierra el plan automáticamente ni repite efectos remotos. Usa
@@ -80,7 +100,8 @@ no cierra el plan automáticamente ni repite efectos remotos. Usa
 interferir con vistas previas o hijos activos en otras sesiones. No se fuerza.
 Se conservan el trabajo completado y el consumo incierto sin repetir llamadas.
 
-La versión 0.8 usa el marcador de caso 7 y exporta en V11. Conserva el ejecutable creador
+La versión 0.8 usa el marcador de caso 8 y exporta en V12. Los casos creados
+con v0.8.0-alpha.1 usan el marcador 7 y exportan en V11 y requieren ese binario. Conserva el ejecutable creador
 para casos anteriores o reingiere originales verificados en un caso nuevo; abrir
 no migra. Consulta [configuración](configuration.md), el
 [contrato de formato](subagents-format-contract.md) y la

@@ -147,6 +147,11 @@ impl Engine<'_> {
         state: &mut TaskSession,
         cancel: &CancellationToken,
     ) -> Result<bool, AppError> {
+        if let Some(pending) = state.pending_query.take() {
+            return self
+                .poll_child_source_query(started, task, state, pending, cancel)
+                .await;
+        }
         let Some(mut pending) = state.pending.take() else {
             return Ok(true);
         };

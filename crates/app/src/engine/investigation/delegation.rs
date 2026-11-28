@@ -19,6 +19,7 @@ struct ProposedTask {
     remote_scope: Option<String>,
     skill: Option<String>,
     budget: SubagentResources,
+    query_budget: Option<crate::source_queries::SourceQueryResources>,
 }
 
 impl Engine<'_> {
@@ -293,6 +294,7 @@ fn proposed_tasks(calls: &[ModelToolCall]) -> Result<Vec<SubagentTaskProposal>, 
                     .transpose()
                     .map_err(|_| invalid())?,
                 budget: task.budget,
+                query_budget: task.query_budget,
             });
         }
     }

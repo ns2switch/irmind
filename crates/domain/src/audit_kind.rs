@@ -221,6 +221,7 @@ impl AuditEventKind {
         matches!(
             self,
             Self::SourceQueryPlanV1
+                | Self::ChildSourceQueryV1
                 | Self::SourceQueryApprovalV1
                 | Self::SourceQueryReservationV1
                 | Self::SourceQueryExecutionV1

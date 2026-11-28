@@ -13,11 +13,13 @@ mod finding;
 pub(super) mod indicators;
 mod query;
 mod remote;
+pub(super) mod source_query;
 mod worker;
 
 enum ChildAction {
     Query(Box<TaskEvidenceQuery>),
     Remote(crate::AuthorizedCall),
+    SourceQuery(crate::AuthorizedCall),
     Method,
     Finding(Box<crate::Finding>),
 }
@@ -31,6 +33,7 @@ enum ChildReadResponse {
     Method(Box<crate::skills::runtime::PreparedSkillRead>),
 }
 
+#[derive(Clone)]
 struct ReadEffect {
     call: BranchToolCall,
     reservation: SubagentReservationV1,
@@ -74,7 +77,13 @@ impl Engine<'_> {
                 tools.contains(spec.name)
                     && (query::supported(spec.name)
                         || matches!(spec.name, "skill_read" | "case_add_finding")
-                        || remote::supported(spec.name) && task.remote_scope.is_some())
+                        || remote::supported(spec.name) && task.remote_scope.is_some()
+                        || spec.name == Tool::SourceQuery.as_str()
+                            && started
+                                .plan
+                                .query_resources
+                                .iter()
+                                .any(|share| share.task_id == task.task_id))
                     || tools.contains(spec.name)
                         && spec.name == "ti_lookup_external"
                         && task.remote_scope.is_some()
@@ -112,12 +121,19 @@ impl Engine<'_> {
                 return Ok(false);
             }
             let case = CaseId::parse(&started.plan.case_id).map_err(|_| invalid())?;
-            if call.tool == Tool::SourceQuery.as_str() {
+            if call.tool == Tool::SourceQuery.as_str()
+                && !started
+                    .plan
+                    .query_resources
+                    .iter()
+                    .any(|share| share.task_id == task.task_id)
+            {
                 state
                     .coverage
-                    .insert("Source queries are unavailable for subagents in this version.".into());
+                    .insert(crate::source_queries::SourceQueryError::Subagent.to_string());
                 return Ok(false);
             }
+
             if matches!(
                 Tool::parse(&call.tool),
                 Ok(Tool::ThreatIntelExternal | Tool::ObjectRead)
@@ -138,31 +154,62 @@ impl Engine<'_> {
                     .insert("An unavailable or disallowed tool was not executed.".into());
                 return Ok(false);
             };
-            let ReadTicket {
-                effect,
-                view,
-                action,
-            } = ticket;
-            let response = match action {
-                ChildAction::Query(query) => self
-                    .run_child_query(started, view, *query, task.deadline_at, cancel)
-                    .await
-                    .map(ChildReadResponse::Evidence),
-                ChildAction::Remote(call) => {
-                    self.run_child_remote(started, task, &effect, &call, cancel)
-                        .await
-                }
-                ChildAction::Finding(finding) => self
-                    .publish_child_finding(started, task, &effect, *finding, cancel)
-                    .await
-                    .map(ChildReadResponse::Evidence),
-                ChildAction::Method => self
-                    .prepare_child_method(started, task, state, &effect.call, cancel)
-                    .map(ChildReadResponse::Method),
-            };
-            self.finish_child_read(started, task, state, &effect, response)?;
+            if self
+                .execute_child_read_ticket(started, task, state, ticket, cancel)
+                .await?
+            {
+                return Ok(true);
+            }
         }
         Ok(true)
+    }
+
+    // A true result leaves the task waiting on its durable query plan. The
+    // parallel loop can still advance the other task sessions.
+    async fn execute_child_read_ticket(
+        &self,
+        started: &StartedSubagentPlan,
+        task: &SubagentTaskSpec,
+        state: &mut TaskSession,
+        ticket: ReadTicket,
+        cancel: &CancellationToken,
+    ) -> Result<bool, AppError> {
+        let ReadTicket {
+            effect,
+            view,
+            action,
+        } = ticket;
+        let response = match action {
+            ChildAction::Query(query) => self
+                .run_child_query(started, view, *query, task.deadline_at, cancel)
+                .await
+                .map(ChildReadResponse::Evidence),
+            ChildAction::Remote(call) => {
+                self.run_child_remote(started, task, &effect, &call, cancel)
+                    .await
+            }
+            ChildAction::SourceQuery(call) => {
+                match self
+                    .queue_child_source_query(started, state, &effect, call, cancel)
+                    .await
+                {
+                    Ok(pending) => {
+                        state.pending_query = Some(Box::new(pending));
+                        return Ok(true);
+                    }
+                    Err(error) => Err(error),
+                }
+            }
+            ChildAction::Finding(finding) => self
+                .publish_child_finding(started, task, &effect, *finding, cancel)
+                .await
+                .map(ChildReadResponse::Evidence),
+            ChildAction::Method => self
+                .prepare_child_method(started, task, state, &effect.call, cancel)
+                .map(ChildReadResponse::Method),
+        };
+        self.finish_child_read(started, task, state, &effect, response)?;
+        Ok(false)
     }
 
     fn permit_child_read(
@@ -223,6 +270,9 @@ impl Engine<'_> {
         proposal: &crate::ProposedCall,
         authorized: crate::AuthorizedCall,
     ) -> Result<Option<ChildAction>, AppError> {
+        if authorized.tool() == &Tool::SourceQuery {
+            return Ok(Some(ChildAction::SourceQuery(authorized)));
+        }
         if remote::supported(&call.tool) {
             if task.remote_scope.is_none() || !self.permit_child_remote(&authorized)? {
                 return Ok(None);

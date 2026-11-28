@@ -70,6 +70,7 @@ fn seed(root: &Path) {
                 objective: "Inspect synthetic evidence only".into(),
                 sources: vec![],
                 remote_scope: None,
+                query_budget: None,
                 skill: None,
                 budget: irmind_app::subagents::SubagentResources {
                     tokens: 100_000,

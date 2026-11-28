@@ -55,23 +55,7 @@ impl<'env, 'ports> CaseRuntime<'_, 'env, 'ports> {
             return Ok(false);
         }
         if self.active.is_some() {
-            if self
-                .subagents
-                .approval_command(&prompt, self.engine, self.id, &mut self.state)
-            {
-                return Ok(false);
-            }
-            let message = if self
-                .state
-                .demo_guide
-                .as_ref()
-                .is_some_and(|guide| !guide.hidden())
-            {
-                "Investigation running."
-            } else {
-                "Investigation running; use /pause before another command."
-            };
-            self.state.messages.push(message.into());
+            self.active_turn_command(&prompt);
             return Ok(false);
         }
         if let Some(exit) = self.skill_command(&prompt) {
@@ -93,6 +77,29 @@ impl<'env, 'ports> CaseRuntime<'_, 'env, 'ports> {
             self.unhandled_input(prompt);
         }
         Ok(false)
+    }
+
+    fn active_turn_command(&mut self, prompt: &str) {
+        if self.source_query_command(prompt) {
+            return;
+        }
+        if self
+            .subagents
+            .approval_command(prompt, self.engine, self.id, &mut self.state)
+        {
+            return;
+        }
+        let message = if self
+            .state
+            .demo_guide
+            .as_ref()
+            .is_some_and(|guide| !guide.hidden())
+        {
+            "Investigation running."
+        } else {
+            "Investigation running; use /pause before another command."
+        };
+        self.state.messages.push(message.into());
     }
 
     fn unhandled_input(&mut self, prompt: String) {

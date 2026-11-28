@@ -5,7 +5,8 @@ use super::{
 use irmind_domain::{CaseId, CaseScope};
 use std::collections::{BTreeMap, BTreeSet};
 
-#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct SourceQueryResources {
     pub scan_bytes: u64,
     pub retained_rows: u64,
@@ -40,6 +41,7 @@ mod tests {
         broker.holds.insert(
             id.clone(),
             SourceQueryHold {
+                task: None,
                 id: id.clone(),
                 plan: String::new(),
                 attempt: 1,
@@ -77,7 +79,7 @@ mod tests {
 }
 
 impl SourceQueryResources {
-    fn add(self, other: Self) -> Result<Self, SourceQueryError> {
+    pub(crate) fn add(self, other: Self) -> Result<Self, SourceQueryError> {
         Ok(Self {
             scan_bytes: self
                 .scan_bytes
@@ -100,7 +102,16 @@ impl SourceQueryResources {
             && self.retained_bytes <= limit.retained_bytes
     }
 
-    fn checked_sub(self, other: Self) -> Result<Self, SourceQueryError> {
+    fn allocation(self) -> SourceQueryAllocationV1 {
+        SourceQueryAllocationV1 {
+            enabled: true,
+            analytics_allowed: true,
+            scan_bytes: Some(self.scan_bytes),
+            retained_rows: self.retained_rows,
+            retained_bytes: self.retained_bytes,
+        }
+    }
+    pub(crate) fn checked_sub(self, other: Self) -> Result<Self, SourceQueryError> {
         Ok(Self {
             scan_bytes: self
                 .scan_bytes
@@ -120,6 +131,7 @@ impl SourceQueryResources {
 
 #[derive(Clone)]
 pub struct SourceQueryHold {
+    task: Option<String>,
     id: String,
     pub(super) plan: String,
     pub(super) attempt: u64,
@@ -152,6 +164,12 @@ impl SourceQueryHold {
 /// Accounting state rebuilt from case records. Callers must authenticate the
 /// receipts, hold the case lock, and persist reservation/intent before dispatch.
 /// A hold represents capacity accounting and cannot authorize an executor.
+struct DelegatedShare {
+    plan: crate::subagents::SubagentDigest,
+    remaining: SourceQueryResources,
+    started: bool,
+}
+
 pub struct SourceQueryBroker {
     case: CaseId,
     allocation: SourceQueryAllocationV1,
@@ -161,6 +179,7 @@ pub struct SourceQueryBroker {
     held: SourceQueryResources,
     holds: BTreeMap<String, SourceQueryHold>,
     plans: BTreeSet<String>,
+    delegated: BTreeMap<String, DelegatedShare>,
     settled: BTreeSet<String>,
 }
 
@@ -182,6 +201,7 @@ impl SourceQueryBroker {
             held: SourceQueryResources::default(),
             holds: BTreeMap::new(),
             plans: BTreeSet::new(),
+            delegated: BTreeMap::new(),
             settled: BTreeSet::new(),
         })
     }
@@ -213,6 +233,75 @@ impl SourceQueryBroker {
 
     pub const fn held(&self) -> SourceQueryResources {
         self.held
+    }
+
+    pub(crate) fn remaining(&self) -> Result<SourceQueryResources, SourceQueryError> {
+        if !self.allocation.enabled {
+            return Ok(SourceQueryResources::default());
+        }
+        SourceQueryResources {
+            scan_bytes: self.allocation.scan_bytes.unwrap_or(0),
+            retained_rows: self.allocation.retained_rows,
+            retained_bytes: self.allocation.retained_bytes,
+        }
+        .checked_sub(self.used.add(self.held)?)
+    }
+
+    pub(super) fn hold_delegation(
+        &mut self,
+        plan: &crate::subagents::SubagentPlanV2,
+    ) -> Result<(), SourceQueryError> {
+        use crate::subagents::SubagentRecord as _;
+        let digest = plan.identity().map_err(|_| SourceQueryError::Budget)?;
+        let mut total = self.held;
+        for assignment in &plan.query_resources {
+            total = total.add(assignment.resources())?;
+            if self
+                .delegated
+                .contains_key(&crate::hex(assignment.task_id.as_bytes()))
+            {
+                return Err(SourceQueryError::Budget);
+            }
+        }
+        if !self.allocation.enabled || !self.used.add(total)?.fits(self.allocation) {
+            return Err(SourceQueryError::Budget);
+        }
+        for assignment in &plan.query_resources {
+            self.delegated.insert(
+                crate::hex(assignment.task_id.as_bytes()),
+                DelegatedShare {
+                    plan: digest,
+                    remaining: assignment.resources(),
+                    started: false,
+                },
+            );
+        }
+        self.held = total;
+        Ok(())
+    }
+
+    pub(super) fn start_delegation(&mut self, plan: crate::subagents::SubagentDigest) {
+        for share in self
+            .delegated
+            .values_mut()
+            .filter(|share| share.plan == plan)
+        {
+            share.started = true;
+        }
+    }
+
+    pub(super) fn release_delegation(
+        &mut self,
+        plan: crate::subagents::SubagentDigest,
+    ) -> Result<(), SourceQueryError> {
+        let total = self
+            .delegated
+            .values()
+            .filter(|share| share.plan == plan)
+            .try_fold(self.held, |held, share| held.checked_sub(share.remaining))?;
+        self.delegated.retain(|_, share| share.plan != plan);
+        self.held = total;
+        Ok(())
     }
 
     /// Allocate both private files before receiving any capture page. The caller
@@ -310,8 +399,9 @@ impl SourceQueryBroker {
         }
         let accounting = plan.accounting();
         let resources = query_resources(limits);
-        let total_reserved = self.checked_query_capacity(accounting, resources)?;
+        let total_reserved = self.checked_query_capacity(accounting, resources, plan.task_id())?;
         let hold = SourceQueryHold {
+            task: plan.task_id().map(str::to_owned),
             id,
             plan: plan_id.clone(),
             attempt: plan.attempt,
@@ -330,6 +420,13 @@ impl SourceQueryBroker {
             resources,
             slot_released: false,
         };
+        if let Some(task_id) = &hold.task {
+            let share = self
+                .delegated
+                .get_mut(task_id)
+                .ok_or(SourceQueryError::Subagent)?;
+            share.remaining = share.remaining.checked_sub(resources)?;
+        }
         self.holds.insert(hold.id.clone(), hold.clone());
         self.plans.insert(plan_id);
         self.held = total_reserved;
@@ -340,13 +437,14 @@ impl SourceQueryBroker {
         &self,
         source: &super::ResolvedQuerySourceV1,
         limits: &super::SourceQueryLimits,
+        task: Option<&str>,
     ) -> Result<u64, SourceQueryError> {
         let accounting = if limits.scan_bytes.is_some() {
             QueryAccounting::ScanPriced
         } else {
             QueryAccounting::AnalyticsNoQueryCharge
         };
-        self.checked_query_capacity(accounting, query_resources(limits))?;
+        self.checked_query_capacity(accounting, query_resources(limits), task)?;
         if !self.query_slot_available(source, limits.concurrency) {
             return Err(SourceQueryError::Unresolved);
         }
@@ -371,6 +469,7 @@ impl SourceQueryBroker {
         &self,
         accounting: QueryAccounting,
         resources: SourceQueryResources,
+        task: Option<&str>,
     ) -> Result<SourceQueryResources, SourceQueryError> {
         if !self.allocation.enabled {
             return Err(SourceQueryError::Disabled);
@@ -380,7 +479,19 @@ impl SourceQueryBroker {
         {
             return Err(SourceQueryError::Budget);
         }
-        let total_reserved = self.held.add(resources)?;
+        let total_reserved = if let Some(task) = task {
+            let share = self
+                .delegated
+                .get(task)
+                .filter(|share| share.started)
+                .ok_or(SourceQueryError::Subagent)?;
+            if !resources.fits(share.remaining.allocation()) {
+                return Err(SourceQueryError::Budget);
+            }
+            self.held
+        } else {
+            self.held.add(resources)?
+        };
         if !self.used.add(total_reserved)?.fits(self.allocation) {
             return Err(SourceQueryError::Budget);
         }
@@ -411,12 +522,35 @@ impl SourceQueryBroker {
         {
             return Err(SourceQueryError::Budget);
         }
-        let used = self.used.add(SourceQueryResources {
+        let charge = SourceQueryResources {
             scan_bytes,
             retained_rows,
             retained_bytes,
-        })?;
-        self.held = self.held.checked_sub(hold.resources)?;
+        };
+        let used = self.used.add(charge)?;
+        let mut reserved = self.held.checked_sub(hold.resources)?;
+        let task = hold.task.clone();
+        let reservation = hold.resources;
+        if let Some(share) = task.as_ref().and_then(|id| self.delegated.get_mut(id)) {
+            let prior = share.remaining;
+            let capacity = prior.add(reservation)?;
+            let remaining = SourceQueryResources {
+                // Billing can exceed the reserved amount. Charge it in full
+                // and remove any remaining capacity for the overdrawn task.
+                scan_bytes: capacity.scan_bytes.saturating_sub(charge.scan_bytes),
+                retained_rows: capacity
+                    .retained_rows
+                    .checked_sub(charge.retained_rows)
+                    .ok_or(SourceQueryError::Budget)?,
+                retained_bytes: capacity
+                    .retained_bytes
+                    .checked_sub(charge.retained_bytes)
+                    .ok_or(SourceQueryError::Budget)?,
+            };
+            reserved = reserved.checked_sub(prior)?.add(remaining)?;
+            share.remaining = remaining;
+        }
+        self.held = reserved;
         self.used = used;
         self.holds.remove(id);
         self.settled.insert(id.to_owned());
@@ -451,7 +585,7 @@ impl SourceQueryBroker {
     }
 }
 
-fn query_resources(limits: &super::SourceQueryLimits) -> SourceQueryResources {
+pub(crate) fn query_resources(limits: &super::SourceQueryLimits) -> SourceQueryResources {
     SourceQueryResources {
         scan_bytes: limits.scan_bytes.unwrap_or(0),
         retained_rows: limits.rows,

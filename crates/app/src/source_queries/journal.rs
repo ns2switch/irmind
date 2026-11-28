@@ -6,6 +6,7 @@ use super::{
     admission::{adopted_threshold, verify_entry},
     completion::verify_observations,
 };
+use crate::subagents::{ChildSourceQueryV1, SubagentDigest, decode_subagent_record};
 use crate::{
     Actor, AppError, AuditEventKind, CancellationToken, CaseId, CaseScope, SignedEntry,
     SignedOperation, Verifier,
@@ -16,10 +17,14 @@ use irmind_domain::{
 };
 use std::collections::{BTreeMap, BTreeSet};
 
+mod delegation;
+use delegation::Delegations;
+
 struct Planned<'a> {
     signed: &'a SignedEntry,
     operation: &'a SignedOperation,
     principal: AgentId,
+    child: Option<ChildSourceQueryV1>,
 }
 
 struct Pending<'a> {
@@ -79,6 +84,8 @@ impl<'a> SourceQueryJournal<'a> {
             plans: BTreeMap::new(),
             approvals: BTreeMap::new(),
             decided: BTreeSet::new(),
+            delegations: Delegations::default(),
+            expected_binding: None,
             pending: BTreeMap::new(),
             verifier,
         };
@@ -234,6 +241,8 @@ struct Replay<'a, 'v> {
     plans: BTreeMap<String, Planned<'a>>,
     approvals: BTreeMap<String, &'a SignedEntry>,
     decided: BTreeSet<String>,
+    delegations: Delegations,
+    expected_binding: Option<[u8; 32]>,
     pending: BTreeMap<String, Pending<'a>>,
     verifier: &'v dyn Verifier,
 }
@@ -246,7 +255,18 @@ impl<'a> Replay<'a, '_> {
     ) -> Result<(), AppError> {
         let invalid = || AppError::InvalidChain(entry.seq);
         match entry.kind {
-            AuditEventKind::SourceQueryPlanV1 => self.plan(entry)?,
+            AuditEventKind::SubagentPlanV2
+            | AuditEventKind::SubagentPlanApprovalV1
+            | AuditEventKind::SubagentReservationV1 => {
+                self.delegations
+                    .accept(entry, &mut self.journal.broker, self.verifier)?;
+            }
+            AuditEventKind::SourceQueryPlanV1 => self.plan(entry, next)?,
+            AuditEventKind::ChildSourceQueryV1 => {
+                if self.expected_binding.take() != Some(entry.hash) {
+                    return Err(invalid());
+                }
+            }
             AuditEventKind::SourceQueryApprovalV1 => self.approve(entry)?,
             AuditEventKind::SourceQueryReservationV1 => {
                 self.reserve(entry, next.ok_or_else(invalid)?)?;
@@ -279,7 +299,7 @@ impl<'a> Replay<'a, '_> {
         Ok(())
     }
 
-    fn plan(&mut self, entry: &'a SignedEntry) -> Result<(), AppError> {
+    fn plan(&mut self, entry: &'a SignedEntry, next: Option<&SignedEntry>) -> Result<(), AppError> {
         let invalid = || AppError::InvalidChain(entry.seq);
         let Actor::Agent(principal) = &entry.actor else {
             return Err(invalid());
@@ -287,7 +307,28 @@ impl<'a> Replay<'a, '_> {
         let case = self.journal.broker.case();
         verify_entry(entry, case, entry.kind, &entry.actor, self.verifier)?;
         let record = SourceQueryPlanV1::decode(entry.payload.as_bytes())?;
-        record.validate_scope(case, &self.scope, &self.scope)?;
+        let child = if record.task_id().is_some() {
+            let frame = next
+                .filter(|next| next.kind == AuditEventKind::ChildSourceQueryV1)
+                .ok_or_else(invalid)?;
+            verify_entry(frame, case, frame.kind, &entry.actor, self.verifier)?;
+            let binding: ChildSourceQueryV1 =
+                decode_subagent_record(frame).map_err(|_| invalid())?;
+            if frame.prev != entry.hash
+                || entry.seq.checked_add(1) != Some(frame.seq)
+                || binding.case_id != case.as_str()
+                || !binding.matches_query(&record)
+            {
+                return Err(invalid());
+            }
+            let scope = self.delegations.scope(&binding, frame.at)?;
+            record.validate_scope(case, &scope, &self.scope)?;
+            self.expected_binding = Some(frame.hash);
+            Some(binding)
+        } else {
+            record.validate_scope(case, &self.scope, &self.scope)?;
+            None
+        };
         let operation = *self.adopted.get(record.adoption()).ok_or_else(invalid)?;
         adopted_threshold(&record, operation, self.verifier)?;
         self.journal.operations.insert(operation.hash, operation);
@@ -299,6 +340,7 @@ impl<'a> Replay<'a, '_> {
                     signed: entry,
                     operation,
                     principal: principal.clone(),
+                    child,
                 },
             )
             .is_some()
@@ -313,11 +355,16 @@ impl<'a> Replay<'a, '_> {
         let case = self.journal.broker.case();
         verify_entry(entry, case, entry.kind, &Actor::Analyst, self.verifier)?;
         let approval = SourceQueryApprovalV1::decode(entry.payload.as_bytes())?;
+        let planned = self.plans.get(approval.plan()).ok_or_else(invalid)?;
+        let plan = SourceQueryPlanV1::decode(planned.signed.payload.as_bytes())?;
         if approval.case_id() != case.as_str()
-            || !self.plans.contains_key(approval.plan())
+            || !approval.matches(&plan, approval.plan())
             || !self.decided.insert(approval.plan().into())
         {
             return Err(invalid());
+        }
+        if let Some(child) = &planned.child {
+            self.delegations.scope(child, entry.at)?;
         }
         self.approvals.insert(approval.content_id()?, entry);
         Ok(())
@@ -332,6 +379,11 @@ impl<'a> Replay<'a, '_> {
             None if !self.decided.contains(record.plan()) => None,
             None => return Err(invalid()),
         };
+        let child_scope = plan
+            .child
+            .as_ref()
+            .map(|child| self.delegations.scope(child, entry.at))
+            .transpose()?;
         let hold = self.journal.broker.reserve_authenticated(
             SignedSourceQueryAdmission {
                 plan: plan.signed,
@@ -342,7 +394,7 @@ impl<'a> Replay<'a, '_> {
             },
             SourceQueryAuthority {
                 principal: &plan.principal,
-                case_scope: &self.scope,
+                case_scope: child_scope.as_ref().unwrap_or(&self.scope),
                 organization_scope: &self.scope,
                 requires_policy_approval: false,
                 verifier: self.verifier,
@@ -389,6 +441,9 @@ impl<'a> Replay<'a, '_> {
     }
 
     fn finish(self) -> Result<SourceQueryJournal<'a>, AppError> {
+        if self.expected_binding.is_some() {
+            return Err(super::SourceQueryError::Invalid.into());
+        }
         for (id, pending) in self.pending {
             if let Some(result) = pending.result {
                 return Err(AppError::InvalidChain(result.seq));

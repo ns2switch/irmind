@@ -47,10 +47,10 @@ impl ChildQueryShare {
     }
 }
 
-#[derive(Clone, Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ChildSourceQueryV1 {
-    version: u8,
+    pub(super) version: u8,
     pub case_id: String,
     pub plan: SubagentDigest,
     pub task_id: SubagentDigest,
@@ -60,6 +60,151 @@ pub struct ChildSourceQueryV1 {
     pub source_id: String,
     pub source_set: SubagentDigest,
     pub budget_checkpoint: SubagentDigest,
+}
+
+impl ChildSourceQueryV1 {
+    pub(crate) fn matches_query(&self, plan: &crate::source_queries::SourceQueryPlanV1) -> bool {
+        plan.task_id() == Some(crate::hex(self.task_id.as_bytes()).as_str())
+            && plan
+                .content_id()
+                .is_ok_and(|id| id == crate::hex(self.query_plan.as_bytes()))
+            && plan.scope_proof() == crate::hex(self.checkpoint.as_bytes())
+            && plan.source().id() == self.source_id
+    }
+}
+
+/// Only the runner can construct this from a live task and its committed
+/// proposal checkpoint. A signed audit receipt by itself is insufficient.
+pub(crate) struct ChildQueryContext<'a> {
+    started: &'a super::StartedSubagentPlan,
+    checkpoint: &'a super::SubagentCheckpointV1,
+    proposal: SubagentDigest,
+}
+
+impl<'a> ChildQueryContext<'a> {
+    pub(super) const fn new(
+        started: &'a super::StartedSubagentPlan,
+        checkpoint: &'a super::SubagentCheckpointV1,
+        proposal: SubagentDigest,
+    ) -> Self {
+        Self {
+            started,
+            checkpoint,
+            proposal,
+        }
+    }
+
+    pub(crate) fn task(&self) -> String {
+        crate::hex(self.checkpoint.task_id.as_bytes())
+    }
+
+    pub(crate) const fn deadline(&self) -> u64 {
+        self.started.plan.local_plan().deadline_at
+    }
+
+    pub(crate) fn binding(
+        &self,
+        source: &str,
+        query_plan: &str,
+    ) -> Result<ChildSourceQueryV1, SubagentRecordError> {
+        let task = self
+            .started
+            .plan
+            .tasks
+            .iter()
+            .find(|task| task.task_id == self.checkpoint.task_id)
+            .ok_or(SubagentRecordError)?;
+        Ok(ChildSourceQueryV1 {
+            version: 1,
+            case_id: self.started.plan.case_id.clone(),
+            plan: self.started.plan.identity()?,
+            task_id: task.task_id,
+            query_plan: SubagentDigest::parse(query_plan)?,
+            checkpoint: self.checkpoint.identity()?,
+            branch_proposal: self.proposal,
+            source_id: source.to_owned(),
+            source_set: task.source_set_sha256,
+            budget_checkpoint: self.started.plan.budget_checkpoint_sha256,
+        })
+    }
+
+    pub(crate) fn verify(
+        &self,
+        engine: &crate::Engine<'_>,
+        call: &crate::AuthorizedCall,
+        cancel: &crate::CancellationToken,
+    ) -> Result<(CaseScope, String), crate::AppError> {
+        use crate::source_queries::{SourceQueryError, SourceQueryV1};
+        let reject = || SourceQueryError::Subagent;
+        if cancel.is_cancelled() {
+            return Err(crate::AppError::Cancelled);
+        }
+        if self.started.activity.is_none()
+            || self.started.plan.case_id != call.case_id().as_str()
+            || !engine.child_query_task_is_live(call.case_id(), self.checkpoint.task_id)?
+            || call.tool() != &crate::Tool::SourceQuery
+        {
+            return Err(reject().into());
+        }
+        let query = SourceQueryV1::from_proposal(call.proposal_args())?;
+        let binding = self
+            .binding(query.source(), &crate::hex(&[0; 32]))
+            .map_err(|_| reject())?;
+        let journal = engine.child_query_journal(call.case_id(), cancel)?;
+        let scope = journal
+            .check_child_query_owner(&binding, engine.clock.now()?)
+            .map_err(|_| reject())?;
+        let ports = engine.subagents.as_ref().ok_or_else(reject)?;
+        let reference =
+            super::BranchChunkRef::new(self.checkpoint.chunk_sha256, self.checkpoint.chunk_bytes)
+                .map_err(|_| reject())?;
+        let bytes = ports.branches.read(call.case_id(), &reference, cancel)?;
+        let actor = engine.skills.as_ref().ok_or_else(reject)?.agent.actor();
+        let key = engine.verifier.trusted_public_key(&actor)?;
+        let chunk =
+            super::CheckedBranchChunk::decode(bytes.as_bytes(), &key, engine.verifier.as_ref())
+                .map_err(|_| reject())?;
+        let proposal = chunk
+            .entries()
+            .iter()
+            .find(|entry| entry.hash == self.proposal)
+            .ok_or_else(reject)?;
+        let super::SubagentBranchPayload::ToolProposal(body) = &proposal.body.payload else {
+            return Err(reject().into());
+        };
+        if proposal.body.task_id != self.checkpoint.task_id
+            || body.tool != crate::Tool::SourceQuery.as_str()
+            || &body.arguments != call.proposal_args()
+            || body.allocation_sha256 != self.started.allocation.identity().map_err(|_| reject())?
+        {
+            return Err(reject().into());
+        }
+        Ok((scope, crate::hex(binding.checkpoint.as_bytes())))
+    }
+}
+
+impl crate::Engine<'_> {
+    pub(crate) fn child_query_journal(
+        &self,
+        case: &crate::CaseId,
+        cancel: &crate::CancellationToken,
+    ) -> Result<super::SubagentJournal, crate::AppError> {
+        let actor = self
+            .skills
+            .as_ref()
+            .ok_or(crate::source_queries::SourceQueryError::Unavailable)?
+            .agent
+            .actor();
+        let mut journal = super::SubagentJournal::new(case.clone(), actor)
+            .map_err(|_| crate::source_queries::SourceQueryError::Subagent)?;
+        for entry in self.audit_log.entries(case)? {
+            if cancel.is_cancelled() {
+                return Err(crate::AppError::Cancelled);
+            }
+            journal.accept(&entry, self.verifier.as_ref())?;
+        }
+        Ok(journal)
+    }
 }
 
 pub(super) fn canonical_j(value: &impl Serialize) -> Result<Vec<u8>, SubagentRecordError> {

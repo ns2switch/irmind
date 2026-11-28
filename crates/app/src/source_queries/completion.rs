@@ -387,7 +387,7 @@ impl SourceQueryResultV1 {
         Ok(record)
     }
 
-    pub(super) fn reservation(&self) -> &str {
+    pub(crate) fn reservation(&self) -> &str {
         &self.reservation
     }
     pub fn decode(bytes: &[u8]) -> Result<Self, SourceQueryError> {

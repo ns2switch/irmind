@@ -9,6 +9,8 @@ use crate::{
     SignedEntry, SignedOperation,
 };
 
+use crate::subagents::ChildQueryContext;
+
 struct ExecutionProofs {
     call: AuthorizedCall,
     plan: SignedEntry,
@@ -54,7 +56,7 @@ impl Engine<'_> {
         cancel: &CancellationToken,
     ) -> Result<AcquiredSourceQuery, AppError> {
         self.require_attended_analyst("run a source-query plan")?;
-        let proof = self.prepare_execution_proofs(case, plan_id, approval_reason, cancel)?;
+        let proof = self.prepare_execution_proofs(case, plan_id, approval_reason, None, cancel)?;
         self.acquire_signed_source_query_cancelable(
             &proof.call,
             SignedSourceQueryAdmission {
@@ -69,11 +71,126 @@ impl Engine<'_> {
         .await
     }
 
+    /// Review and sign the committed plan. Only the owning live task may submit it.
+    pub fn approve_child_source_query(
+        &self,
+        case: &CaseId,
+        plan_id: &str,
+        reason: &str,
+        cancel: &CancellationToken,
+    ) -> Result<bool, AppError> {
+        self.require_attended_analyst("approve a delegated source query")?;
+        let _lock = self.repo.lock_case(case)?;
+        self.verify_unlocked_cancelable(case, cancel)?;
+        let entries = self.audit_log.entries(case)?;
+        let (frame, plan) = lookup_plan(&entries, plan_id)?;
+        if plan.task_id().is_none() {
+            return Ok(false);
+        }
+        let journal = self.child_query_journal(case, cancel)?;
+        let binding = journal
+            .child_query_binding(plan_id, self.clock.now()?)
+            .map_err(|_| SourceQueryError::Subagent)?;
+        if !self.child_query_task_is_live(case, binding.task_id)? {
+            return Err(SourceQueryError::Subagent.into());
+        }
+        if reservation_exists(&entries, plan_id)? {
+            return Err(SourceQueryError::AlreadySettled.into());
+        }
+        let _global = self.audit_log.lock_global_operations()?;
+        let operations = self.audit_log.global_operations()?;
+        self.verify_global_operation_entries(&operations)?;
+        let adoption = active_source_adoption(plan.source(), &operations)?;
+        let threshold = adopted_threshold(&plan, adoption.operation, self.verifier.as_ref())?;
+        let last = entries.last().ok_or(AppError::InvalidChain(0))?;
+        if frame.seq >= last.seq {
+            return Err(AppError::InvalidChain(frame.seq));
+        }
+        self.confirm_query_plan(
+            case,
+            plan_id,
+            &plan,
+            last,
+            Some(reason),
+            existing_approval(&entries, plan_id)?,
+            threshold,
+        )?;
+        Ok(true)
+    }
+
+    /// Lists identifiers only. The case and its plan are verified before review.
+    pub fn pending_child_source_queries(
+        &self,
+        case: &CaseId,
+        cancel: &CancellationToken,
+    ) -> Result<Vec<String>, AppError> {
+        let _lock = self.repo.lock_case(case)?;
+        self.verify_unlocked_cancelable(case, cancel)?;
+        let entries = self.audit_log.entries(case)?;
+        let journal = self.child_query_journal(case, cancel)?;
+        let now = self.clock.now()?;
+        let mut pending = Vec::new();
+        for frame in entries
+            .iter()
+            .rev()
+            .filter(|entry| entry.kind == AuditEventKind::SourceQueryPlanV1)
+        {
+            let plan = SourceQueryPlanV1::decode(frame.payload.as_bytes())?;
+            let id = plan.content_id()?;
+            let Ok(binding) = journal.child_query_binding(&id, now) else {
+                continue;
+            };
+            if self.child_query_task_is_live(case, binding.task_id)?
+                && existing_approval(&entries, &id)?.is_none()
+                && !reservation_exists(&entries, &id)?
+            {
+                pending.push(id);
+                if pending.len() == 16 {
+                    break;
+                }
+            }
+        }
+        Ok(pending)
+    }
+
+    pub(crate) fn child_source_query_approved(
+        &self,
+        case: &CaseId,
+        plan: &str,
+    ) -> Result<bool, AppError> {
+        Ok(existing_approval(&self.audit_log.entries(case)?, plan)?.is_some())
+    }
+
+    pub(crate) async fn run_child_source_query_plan(
+        &self,
+        call: &AuthorizedCall,
+        plan: &str,
+        child: &ChildQueryContext<'_>,
+        cancel: &CancellationToken,
+    ) -> Result<AcquiredSourceQuery, AppError> {
+        let proof =
+            self.prepare_execution_proofs(call.case_id(), plan, None, Some(child), cancel)?;
+        self.acquire_source_query_with_context(
+            call,
+            SignedSourceQueryAdmission {
+                plan: &proof.plan,
+                approval: proof.approval.as_ref(),
+                reservation: &proof.reservation,
+                intent: &proof.intent,
+                configuration: &proof.operation,
+            },
+            Some(child),
+            cancel,
+        )
+        .await
+    }
+
     fn prepare_execution_proofs(
         &self,
         case: &CaseId,
         plan_id: &str,
         reason: Option<&str>,
+        child: Option<&ChildQueryContext<'_>>,
         cancel: &CancellationToken,
     ) -> Result<ExecutionProofs, AppError> {
         if !super::types::digest(plan_id) {
@@ -85,6 +202,9 @@ impl Engine<'_> {
         let metadata = self.repo.get_case(case)?;
         let mut last = entries.last().ok_or(AppError::InvalidChain(0))?;
         let (plan_frame, plan) = lookup_plan(&entries, plan_id)?;
+        if plan.task_id() != child.map(ChildQueryContext::task).as_deref() {
+            return Err(SourceQueryError::Subagent.into());
+        }
         let operations = self.audit_log.global_operations()?;
         self.verify_global_operation_entries(&operations)?;
         let adoption = active_source_adoption(plan.source(), &operations)?;
@@ -101,6 +221,9 @@ impl Engine<'_> {
             crate::Decision::Deny(reason) => return Err(AppError::Policy(reason.into())),
             crate::Decision::NeedsApproval(_) => return Err(SourceQueryError::Approval.into()),
         };
+        if let Some(context) = child {
+            context.verify(self, &authorized, cancel)?;
+        }
         let at = self.query_now()?;
         let existing = existing_approval(&entries, plan_id)?;
         let approval =
@@ -207,4 +330,16 @@ fn existing_approval(
         }
     }
     Ok(None)
+}
+
+fn reservation_exists(entries: &[SignedEntry], id: &str) -> Result<bool, AppError> {
+    for frame in entries
+        .iter()
+        .filter(|entry| entry.kind == AuditEventKind::SourceQueryReservationV1)
+    {
+        if SourceQueryReservationV1::decode(frame.payload.as_bytes())?.plan() == id {
+            return Ok(true);
+        }
+    }
+    Ok(false)
 }

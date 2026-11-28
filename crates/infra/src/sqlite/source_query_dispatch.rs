@@ -5,7 +5,7 @@ use super::{
 };
 use irmind_app::source_queries::{
     ResolvedQuerySourceV1, SourceQueryDispatch, SourceQueryError, SourceQueryLimits,
-    SourceQueryRecoveryV1, SourceQuerySettlementV1,
+    SourceQueryRecoveryV1, SourceQueryReservationV1, SourceQuerySettlementV1,
 };
 use irmind_domain::{Actor, AuditEventKind, Tool};
 
@@ -43,10 +43,13 @@ pub(super) fn consistent(db: &Connection) -> Result<bool, AppError> {
             SELECT 1 FROM source_query_dispatch d
             LEFT JOIN audit i ON i.case_id=d.case_id AND i.seq=d.intent_seq
                                AND i.hash=d.intent_hash AND i.kind=?1
+            LEFT JOIN audit q ON q.case_id=d.case_id AND q.seq=d.intent_seq-1
+                               AND q.hash=i.prev AND q.kind=?6
             LEFT JOIN audit a ON a.case_id=d.case_id AND a.seq=d.intent_seq+1
                                AND a.prev=d.intent_hash AND a.kind=?2 AND a.payload=?3
             WHERE NOT EXISTS (SELECT 1 FROM case_deletion t WHERE t.case_id=d.case_id AND t.complete=1)
-              AND (i.seq IS NULL OR a.seq IS NULL OR
+              AND (i.seq IS NULL OR
+                   (a.seq IS NULL AND (q.seq IS NULL OR json_type(q.payload,'$.task_id') IS NOT 'text')) OR
                    (d.release_hash IS NOT NULL AND NOT EXISTS(
                       SELECT 1 FROM audit r WHERE r.case_id=d.case_id AND r.hash=d.release_hash
                                        AND r.kind IN (?4,?5))))
@@ -55,6 +58,14 @@ pub(super) fn consistent(db: &Connection) -> Result<bool, AppError> {
             WHERE a.kind=?2 AND a.payload=?3 AND NOT EXISTS (
                 SELECT 1 FROM source_query_dispatch d
                 WHERE d.case_id=a.case_id AND d.intent_seq=a.seq-1 AND d.intent_hash=a.prev)
+        ) AND NOT EXISTS(
+            SELECT 1 FROM audit q
+            LEFT JOIN audit i ON i.case_id=q.case_id AND i.seq=q.seq+1 AND i.prev=q.hash AND i.kind=?1
+            WHERE q.kind=?6 AND json_type(q.payload,'$.task_id')='text'
+              AND NOT EXISTS (SELECT 1 FROM case_deletion t WHERE t.case_id=q.case_id AND t.complete=1)
+              AND NOT EXISTS (
+                SELECT 1 FROM source_query_dispatch d
+                WHERE d.case_id=q.case_id AND d.intent_seq=i.seq AND d.intent_hash=i.hash)
         )",
         params![
             AuditEventKind::SourceQueryExecutionV1.as_str(),
@@ -62,6 +73,7 @@ pub(super) fn consistent(db: &Connection) -> Result<bool, AppError> {
             Tool::SourceQuery.as_str(),
             AuditEventKind::SourceQuerySettlementV1.as_str(),
             AuditEventKind::SourceQueryRecoveryV1.as_str(),
+            AuditEventKind::SourceQueryReservationV1.as_str(),
         ],
         |row| row.get(0),
     )
@@ -78,17 +90,23 @@ impl LocalStore {
                 "source-query quota and audit inventory disagree",
             ));
         }
-        let [reservation, intent, allowed] = dispatch.entries else {
+        let [reservation, intent, tail @ ..] = dispatch.entries else {
             return Err(SourceQueryError::Invalid.into());
         };
         if reservation.kind != AuditEventKind::SourceQueryReservationV1
             || intent.kind != AuditEventKind::SourceQueryExecutionV1
-            || allowed.kind != AuditEventKind::Allowed
-            || allowed.payload != Tool::SourceQuery.as_str()
             || reservation.case_id != intent.case_id
-            || intent.case_id != allowed.case_id
         {
             return Err(SourceQueryError::Invalid.into());
+        }
+        let receipt = SourceQueryReservationV1::decode(reservation.payload.as_bytes())?;
+        match (receipt.is_delegated(), tail) {
+            (true, []) => {}
+            (false, [allowed])
+                if allowed.kind == AuditEventKind::Allowed
+                    && allowed.payload == Tool::SourceQuery.as_str()
+                    && allowed.case_id == intent.case_id => {}
+            _ => return Err(SourceQueryError::Invalid.into()),
         }
         if self
             .seal_dir

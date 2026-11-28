@@ -26,6 +26,9 @@ impl SafePlanPreview {
     pub fn tasks(&self) -> &[SubagentTaskSpec] {
         &self.plan.tasks
     }
+    pub fn query_shares(&self) -> &[super::ChildQueryShare] {
+        &self.plan.query_resources
+    }
     pub const fn reservation(&self) -> SubagentResources {
         self.plan.local_plan().reservation
     }

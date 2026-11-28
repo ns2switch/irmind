@@ -5,6 +5,23 @@ use irmind_app::{
     subagents::{PlanReview, SubagentRecord, SubagentTypeSnapshotV1},
 };
 
+fn query_share_text(
+    preview: &irmind_app::subagents::SafePlanPreview,
+    task_id: irmind_app::subagents::SubagentDigest,
+) -> Option<String> {
+    let share = preview
+        .query_shares()
+        .iter()
+        .find(|share| share.task_id == task_id)?;
+    Some(format!(
+        "   Query sources {} · {} billed scan bytes · {} retained rows · {} retained bytes",
+        share.sources.join(", "),
+        share.scan_bytes,
+        share.retained_rows,
+        share.retained_bytes,
+    ))
+}
+
 pub(super) struct Review {
     pub(super) request: PlanReview,
     input: ReviewInput,
@@ -76,6 +93,7 @@ impl Review {
                     .as_deref()
                     .unwrap_or("local evidence only")
             ));
+            lines.extend(query_share_text(preview, task.task_id));
         }
         lines.push(String::new());
         if preview.confirmation_required() {

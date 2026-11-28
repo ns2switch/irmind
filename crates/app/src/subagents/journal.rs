@@ -9,6 +9,7 @@ use std::collections::{BTreeMap, BTreeSet};
 mod accounting;
 mod admissions;
 mod approvals;
+mod child_queries;
 mod findings;
 mod ledger;
 mod material;
@@ -33,6 +34,7 @@ pub struct SubagentJournal {
     checkpoint_admissions: BTreeMap<SubagentDigest, Vec<admissions::SourceEffect>>,
     request_dispatches: BTreeMap<SubagentDigest, SubagentDigest>,
     checkpoint_audit_hashes: BTreeMap<SubagentDigest, SubagentDigest>,
+    child_queries: child_queries::ChildQueries,
     task_approvals: BTreeMap<SubagentDigest, approvals::TaskApprovalReceipt>,
     latest_checkpoint: Option<(u64, super::SubagentCheckpointV1)>,
     pages: BTreeMap<SubagentDigest, SubagentSourcePageV1>,
@@ -71,6 +73,7 @@ impl SubagentJournal {
             checkpoint_admissions: BTreeMap::new(),
             request_dispatches: BTreeMap::new(),
             checkpoint_audit_hashes: BTreeMap::new(),
+            child_queries: child_queries::ChildQueries::default(),
             task_approvals: BTreeMap::new(),
             latest_checkpoint: None,
             pages: BTreeMap::new(),
@@ -165,6 +168,7 @@ impl SubagentJournal {
             return Err(SubagentRecordError);
         }
         self.accept_metadata(entry)?;
+        self.observe_child_query(entry)?;
         self.observe_accounting(entry)?;
         self.observe_finding(entry)?;
         self.observe_source_effect(entry)?;
@@ -266,7 +270,7 @@ impl SubagentJournal {
                 }
             }
             AuditEventKind::SubagentPlanV2 => self.plan(decode_entry(entry)?, entry)?,
-            AuditEventKind::SubagentPlanV1 | AuditEventKind::ChildSourceQueryV1 => {
+            AuditEventKind::SubagentPlanV1 => {
                 return Err(SubagentRecordError);
             }
             AuditEventKind::SubagentPlanApprovalV1
@@ -322,11 +326,6 @@ impl SubagentJournal {
         plan: SubagentPlanV2,
         entry: &SignedEntry,
     ) -> Result<(), SubagentRecordError> {
-        // Local plans can use V2 while publication of a remote assignment
-        // still requires the atomic child-query admission path.
-        if !plan.query_resources.is_empty() {
-            return Err(SubagentRecordError);
-        }
         let rules = plan.policy.rules()?;
         let budget = self
             .budget

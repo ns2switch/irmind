@@ -91,14 +91,14 @@ impl Engine<'_> {
             );
         };
         loop {
-            if state.pending.is_some() {
+            if state.waiting_for_approval() {
                 if !self
                     .poll_child_approval(started, task, &mut state, cancel)
                     .await?
                 {
                     return self.stop_child_session(&case, started, task, &mut state, cancel);
                 }
-                if state.pending.is_some() {
+                if state.waiting_for_approval() {
                     tokio::select! {biased;()=cancel.cancelled()=>{},()=tokio::time::sleep(std::time::Duration::from_millis(100))=>{}}
                     continue;
                 }

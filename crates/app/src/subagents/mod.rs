@@ -51,6 +51,7 @@ pub use storage::{
     SubagentBranchStore,
 };
 mod types;
+pub(crate) use child_source_queries::ChildQueryContext;
 pub use child_source_queries::{ChildQueryShare, ChildSourceQueryV1, SubagentPlanV2};
 pub use codec::{SubagentDigest, SubagentRecord, SubagentRecordError};
 pub use resources::SubagentResources;
