@@ -1,19 +1,20 @@
 # Child query attribution before publication
 
-**Status.** Proposed amendment for review. The approved record bodies and V12
-vectors are unchanged. This changes when the child binding becomes durable.
+**Status.** Approved in commit `c720db3af538aca91214e1ba0102ace3865c87c5`.
+The amendment fixes when the child binding becomes durable and keeps the
+approved record bodies and V12 vectors.
 
 The root planner currently appends `SourceQueryPlanV1` before the analyst
 reviews its preflight. `run_source_query_plan` can resolve any such plan ID
 in the case. If a child wrote the same plan and appended
 `irmind-child-source-query-v1` only when reserving the dispatch, there would
-be a window in which `/source-query run` could treat that plan as a root
+be a window in which `/source-query approve` could treat that plan as a root
 query. It could debit the root allocation or proceed after the child lease
 expired. Queries with unknown estimates and those above the threshold need
 a genuine analyst decision on the complete preflight, so publishing the
 plan only when dispatching would also require a new approval interface.
 
-## Proposed order
+## Approved order
 
 1. Commit and authenticate the child's branch proposal and checkpoint.
    Validate the active lease, exact query source, intersected scope and
@@ -23,7 +24,7 @@ plan only when dispatching would also require a new approval interface.
    immediately followed by its `irmind-child-source-query-v1` binding in one
    batch. Publication is all-or-nothing. The binding names the plan content
    digest, case, child, proposal and checkpoint using the approved fields.
-3. Classify execution origin from that authenticated pair. `/source-query run`
+3. Classify execution origin from that authenticated pair. `/source-query approve`
    can review and sign the existing `SourceQueryApprovalV1` for the exact
    child plan and preflight when required. It cannot execute the plan using
    the root allocation. Only the broker for the active child lease can request

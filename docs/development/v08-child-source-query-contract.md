@@ -59,9 +59,10 @@ Each digest refers to authenticated prior material. `query_plan` is the
 existing signed query-plan content ID for the typed request with its exact
 compiled translation and preflight. `branch_proposal` points inside the
 cited checkpoint. The referenced source and approved fields must match the
-intersection. Record the binding and the existing durable query reservation
-atomically inside the case transaction before the broker issues a dispatch
-permit. A permit has no use outside that task, current lease and exact
+intersection. Follow the [approved admission order](v08-child-query-admission-order.md).
+Commit the query plan and binding in one batch before requesting approval.
+The case transaction for dispatch commits the reservation, intent and
+installation quota before the broker issues a permit. A permit has no use outside that task, current lease and exact
 reservation. The existing dispatch record and provider-specific uncertainty
 rules still govern network execution. A query resource debit comes from the
 child share; root queries and neighboring children cannot borrow reserved
