@@ -1,9 +1,11 @@
 //! Bounded local MCP protocol and approved signed record codecs.
+mod admissions;
 mod proofs;
 mod protocol;
 mod records;
 mod schema;
 
+pub use admissions::McpAdmissionStore;
 pub use proofs::{read_mcp_proofs, write_mcp_proofs};
 pub use protocol::{McpProtocol, McpResponse, McpToolDescriptor};
 pub use records::{
@@ -31,6 +33,10 @@ pub enum McpError {
     Record,
     #[error("invalid local MCP admission proof in export")]
     Proof,
+    #[error("local MCP admission is unavailable")]
+    Unavailable,
+    #[error("local MCP admission was retired by the analyst")]
+    Retired,
 }
 
 impl From<McpError> for crate::AppError {

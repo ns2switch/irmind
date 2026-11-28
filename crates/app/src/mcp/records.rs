@@ -4,6 +4,7 @@ use serde::{Deserialize, Serialize, de::DeserializeOwned};
 
 const ADMISSION: &str = "irmind-mcp-admission-v1";
 const RETIREMENT: &str = "irmind-mcp-retirement-v1";
+pub(super) const RETIREMENT_PREFIX: &str = "irmind-mcp-retirement-v1:";
 const CALL: &str = "irmind-mcp-call-v1";
 const MAX_BODY: usize = 256 * 1024;
 
