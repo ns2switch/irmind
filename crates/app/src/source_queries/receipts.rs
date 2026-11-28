@@ -232,7 +232,7 @@ impl SourceQueryPlanV1 {
         let result = Self {
             version: 1,
             case_id: input.case.as_str().into(),
-            task_id: None,
+            task_id: input.task_id,
             attempt: input.attempt,
             query: input.query,
             compiled: input.compiled,
@@ -276,6 +276,14 @@ impl SourceQueryPlanV1 {
         query_content_id("irmind-source-query-plan-v1", self)
     }
 
+    pub(crate) fn task_id(&self) -> Option<&str> {
+        self.task_id.as_deref()
+    }
+
+    pub(crate) fn scope_proof(&self) -> &str {
+        &self.scope.proof
+    }
+
     pub(super) fn proposal(&self) -> Result<crate::ProposedCall, SourceQueryError> {
         let query = serde_json::to_value(&self.query).map_err(|_| SourceQueryError::Invalid)?;
         let fields = query.as_object().ok_or(SourceQueryError::Invalid)?;
@@ -293,7 +301,7 @@ impl SourceQueryPlanV1 {
         })
     }
 
-    pub(super) const fn query(&self) -> &SourceQueryV1 {
+    pub(crate) const fn query(&self) -> &SourceQueryV1 {
         &self.query
     }
 
@@ -349,7 +357,7 @@ impl SourceQueryPlanV1 {
         self.query.limit()
     }
 
-    pub(super) const fn limits(&self) -> &SourceQueryLimits {
+    pub(crate) const fn limits(&self) -> &SourceQueryLimits {
         &self.limits
     }
 
@@ -361,7 +369,7 @@ impl SourceQueryPlanV1 {
         super::recovery::analytics_lifetime(&self.source, &self.preflight)
     }
 
-    pub(super) fn source(&self) -> &ResolvedQuerySourceV1 {
+    pub(crate) fn source(&self) -> &ResolvedQuerySourceV1 {
         &self.source
     }
 
@@ -528,7 +536,7 @@ impl SourceQueryApprovalV1 {
         Ok(Self {
             version: 1,
             case_id: plan.case_id.clone(),
-            task_id: None,
+            task_id: plan.task_id.clone(),
             plan: plan.content_id()?,
             decision: Decision::Approve,
             reason: reason.into(),
@@ -553,7 +561,7 @@ impl SourceQueryApprovalV1 {
         query_content_id("irmind-source-query-approval-v1", self)
     }
 
-    pub(super) fn plan(&self) -> &str {
+    pub(crate) fn plan(&self) -> &str {
         &self.plan
     }
 
@@ -561,11 +569,15 @@ impl SourceQueryApprovalV1 {
         &self.case_id
     }
 
-    pub(super) fn permits(&self, plan: &SourceQueryPlanV1, id: &str) -> bool {
+    pub(super) fn matches(&self, plan: &SourceQueryPlanV1, id: &str) -> bool {
         self.plan == id
             && self.case_id == plan.case_id
+            && self.task_id == plan.task_id
             && self.at.as_str() >= plan.at.as_str()
-            && self.decision == Decision::Approve
+    }
+
+    pub(super) fn permits(&self, plan: &SourceQueryPlanV1, id: &str) -> bool {
+        self.matches(plan, id) && self.decision == Decision::Approve
     }
 }
 
@@ -593,7 +605,7 @@ impl SourceQueryReservationV1 {
         Ok(Self {
             version: 1,
             case_id: plan.case_id.clone(),
-            task_id: None,
+            task_id: plan.task_id.clone(),
             plan: plan.content_id()?,
             approval: approval
                 .map(SourceQueryApprovalV1::content_id)
@@ -631,7 +643,11 @@ impl SourceQueryReservationV1 {
         query_content_id("irmind-source-query-reservation-v1", self)
     }
 
-    pub(super) fn plan(&self) -> &str {
+    pub fn is_delegated(&self) -> bool {
+        self.task_id.is_some()
+    }
+
+    pub(crate) fn plan(&self) -> &str {
         &self.plan
     }
 
@@ -646,6 +662,7 @@ impl SourceQueryReservationV1 {
     ) -> Result<(), SourceQueryError> {
         if self.plan != plan.content_id()?
             || self.case_id != plan.case_id
+            || self.task_id != plan.task_id
             || self.at.as_str() < plan.at.as_str()
             || self.approval.as_deref() != approval
             || self.allocation_revision != plan.allocation_revision
@@ -664,8 +681,8 @@ pub(super) fn validate_identity(
     case: &str,
     task: Option<&str>,
 ) -> Result<(), SourceQueryError> {
-    if task.is_some() {
-        return Err(SourceQueryError::Subagent);
+    if task.is_some_and(|id| !digest(id)) {
+        return Err(SourceQueryError::Invalid);
     }
     let case_id = uuid::Uuid::parse_str(case).map_err(|_| SourceQueryError::Invalid)?;
     if version != 1 || case_id.to_string() != case {

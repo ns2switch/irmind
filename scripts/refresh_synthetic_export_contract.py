@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Refresh the synthetic V11 exports from the authenticated current seeds.
+"""Refresh the synthetic V12 exports from the authenticated current seeds.
 
 Development only; requires Python cryptography. Only the published synthetic
 signing keys are accepted. Original signatures and seed digests are checked
@@ -15,7 +15,7 @@ from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat
 
 ROOT = Path(__file__).resolve().parents[1]
-MAGIC = b'IRMIND-EXPORT-V11\0'
+MAGIC = b'IRMIND-EXPORT-V12\0'
 PROFILE = b'irmind-mapping-profile-v1\0'
 KEY = Ed25519PrivateKey.from_private_bytes(bytes([43]) * 32)
 PUBLIC = KEY.public_key().public_bytes(Encoding.Raw, PublicFormat.Raw)
@@ -132,9 +132,9 @@ def refresh(path):
     source = Reader(original)
     assert source.take(len(MAGIC)) == MAGIC
     header = json.loads(source.field())
-    assert header['version'] == 11
+    assert header['version'] == 12
     entries = [json.loads(source.field()) for _ in range(source.number())]
-    assert entries[0]['kind'] == 'CaseCreated' and json.loads(entries[0]['payload'])['version'] == 7
+    assert entries[0]['kind'] == 'CaseCreated' and json.loads(entries[0]['payload'])['version'] == 8
 
     previous = bytes(32)
     for entry in entries:
@@ -176,6 +176,39 @@ def resign(header, entries, remainder):
     return MAGIC + prefix + number(len(entries)) + b''.join(map(frame, entries)) + remainder
 
 
+def current_query_chain(name):
+    directory = ROOT / 'docs/development/source-query-format-vectors'
+    original = (directory / f'{name}.json').read_bytes()
+    sums = (directory / 'SHA256SUMS').read_text()
+    expected = next(
+        line.split()[0] for line in sums.splitlines() if line.split()[-1] == f'{name}.json'
+    )
+    assert sha(original).hex() == expected
+    edge = bytes(32)
+    entries = json.loads(original)
+    assert entries[0]['kind'] == 'CaseCreated'
+    keys = {actor: Ed25519PrivateKey.from_private_bytes(bytes([seed]) * 32)
+            for actor, seed in [('analyst', 77), ('agent:main', 88)]}
+    for entry in entries:
+        public = keys[entry['actor']].public_key()
+        assert bytes(entry['public_key']) == public.public_bytes(Encoding.Raw, PublicFormat.Raw)
+        assert bytes(entry['prev']) == edge
+        edge = sha(canonical(entry))
+        assert edge == bytes(entry['hash'])
+        public.verify(bytes(entry['sig']), edge)
+    created = json.loads(entries[0]['payload'])
+    assert created['version'] == 5
+    created['version'] = 8
+    entries[0]['payload'] = json.dumps(created, ensure_ascii=False, separators=(',', ':'))
+    edge = bytes(32)
+    for entry in entries:
+        entry['prev'] = list(edge)
+        edge = sha(canonical(entry))
+        entry['hash'] = list(edge)
+        entry['sig'] = list(keys[entry['actor']].sign(edge))
+    return (json.dumps(entries, separators=(',', ':'), sort_keys=True) + '\n').encode()
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--write', action='store_true')
@@ -183,13 +216,19 @@ def main():
     test_path = ROOT / 'crates/infra/src/tests/mapped_export/seed.rs'
     test = test_path.read_text()
     for suffix in ('mapped', 'installed'):
-        path = ROOT / f'fuzz/seeds/export/valid-v11-{suffix}.irmind'
+        path = ROOT / f'fuzz/seeds/export/valid-v12-{suffix}.irmind'
         body, old = refresh(path)
         digest = sha(body).hex()
         print(path.name, digest)
         if args.write:
             path.write_bytes(body)
             test = test.replace(old, digest)
+    for name in ('signed-record-chain', 'signed-recovery-chain'):
+        path = ROOT / 'crates/testkit/fixtures/contracts' / f'{name}-case-v8.json'
+        body = current_query_chain(name)
+        print(path.name, sha(body).hex())
+        if args.write:
+            path.write_bytes(body)
     if args.write:
         test_path.write_text(test)
 

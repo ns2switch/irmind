@@ -32,6 +32,17 @@ impl BundledSubagentType {
 }
 
 pub fn bundled_subagent_types() -> Result<Vec<BundledSubagentType>, SubagentRecordError> {
+    let mut values = local_subagent_types()?;
+    let cloud = values.get_mut(1).ok_or(SubagentRecordError)?;
+    cloud.version = "2".into();
+    cloud
+        .tools
+        .push(irmind_domain::Tool::SourceQuery.as_str().into());
+    cloud.tools.sort();
+    Ok(values)
+}
+
+fn local_subagent_types() -> Result<Vec<BundledSubagentType>, SubagentRecordError> {
     let raw = include_bytes!("bundled-v1.json");
     let values: Vec<BundledSubagentType> =
         serde_json::from_slice(raw).map_err(|_| SubagentRecordError)?;
@@ -77,14 +88,25 @@ pub struct SubagentTypeSnapshotV1 {
 }
 impl SubagentTypeSnapshotV1 {
     pub fn new(case: &crate::CaseId, id: &str) -> Result<Self, SubagentRecordError> {
-        let types = bundled_subagent_types()?;
+        let inventory = if id == "cloud" {
+            bundled_subagent_types()?
+        } else {
+            local_subagent_types()?
+        };
+        Self::with_inventory(case, id, &inventory)
+    }
+    fn with_inventory(
+        case: &crate::CaseId,
+        id: &str,
+        types: &[BundledSubagentType],
+    ) -> Result<Self, SubagentRecordError> {
         let r#type = types
             .iter()
             .find(|t| t.id == id)
             .cloned()
             .ok_or(SubagentRecordError)?;
         let mut inventory = b"irmind-subagent-type-inventory-v1\0".to_vec();
-        inventory.extend(serde_json::to_vec(&types).map_err(|_| SubagentRecordError)?);
+        inventory.extend(serde_json::to_vec(types).map_err(|_| SubagentRecordError)?);
         let value = Self {
             format_version: 1,
             case_id: case.as_str().into(),
@@ -106,7 +128,11 @@ impl SubagentRecord for SubagentTypeSnapshotV1 {
     const DOMAIN: &'static [u8] = b"irmind-subagent-type-v1\0";
     fn validate(&self) -> Result<(), SubagentRecordError> {
         codec::uuid(&self.case_id)?;
-        let types = bundled_subagent_types()?;
+        let types = if self.r#type.id == "cloud" {
+            bundled_subagent_types()?
+        } else {
+            local_subagent_types()?
+        };
         let mut inventory = b"irmind-subagent-type-inventory-v1\0".to_vec();
         inventory.extend(serde_json::to_vec(&types).map_err(|_| SubagentRecordError)?);
         if self.format_version != 1

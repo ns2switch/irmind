@@ -5,6 +5,7 @@ use super::{
     SourceQueryReservationV1, SourceQueryResultV1, SourceQuerySettlementV1, SourceQueryUsage,
     SubmitObservationV1, canonical_query_json, verify_query_capture,
 };
+use crate::subagents::ChildQueryContext;
 use crate::{
     AppError, AuditEventKind, AuditOrigin, AuthorizedCall, CancellationToken, CaseId, Engine,
     SignedEntry,
@@ -62,14 +63,25 @@ impl Engine<'_> {
         crate::run_async(self.acquire_signed_source_query_cancelable(authorized, admission, cancel))
     }
 
-    #[allow(
-        clippy::too_many_lines,
-        reason = "Keep the lease transitions and terminal receipt in one lifecycle"
-    )]
     pub async fn acquire_signed_source_query_cancelable(
         &self,
         authorized: &AuthorizedCall,
         admission: SignedSourceQueryAdmission<'_>,
+        cancel: &CancellationToken,
+    ) -> Result<AcquiredSourceQuery, AppError> {
+        self.acquire_source_query_with_context(authorized, admission, None, cancel)
+            .await
+    }
+
+    #[allow(
+        clippy::too_many_lines,
+        reason = "Keep the lease transitions and terminal receipt in one lifecycle"
+    )]
+    pub(super) async fn acquire_source_query_with_context(
+        &self,
+        authorized: &AuthorizedCall,
+        admission: SignedSourceQueryAdmission<'_>,
+        child: Option<&ChildQueryContext<'_>>,
         cancel: &CancellationToken,
     ) -> Result<AcquiredSourceQuery, AppError> {
         let plan = SourceQueryPlanV1::decode(admission.plan.payload.as_bytes())?;
@@ -84,12 +96,19 @@ impl Engine<'_> {
             return Err(SourceQueryError::Unavailable.into());
         }
         let executor = ports.executor_for(plan.source())?;
-        let deadline = Instant::now() + Duration::from_secs(plan.limits().deadline_seconds);
+        let mut seconds = plan.limits().deadline_seconds;
+        if let Some(context) = child {
+            seconds = seconds.min(context.deadline().saturating_sub(self.clock.now()?));
+        }
+        if seconds == 0 {
+            return Err(SourceQueryError::Approval.into());
+        }
+        let deadline = Instant::now() + Duration::from_secs(seconds);
         let reservation =
             SourceQueryReservationV1::decode(admission.reservation.payload.as_bytes())?;
         let reservation = reservation.content_id()?;
         let SubmitObservationV1::Accepted(job) = self
-            .submit_signed_source_query_cancelable(authorized, admission, cancel)
+            .submit_source_query_with_context(authorized, admission, child, cancel)
             .await?
         else {
             return Err(SourceQueryError::Unresolved.into());

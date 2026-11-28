@@ -117,6 +117,20 @@ impl Engine<'_> {
         }
         Ok(count)
     }
+    pub(crate) fn child_query_task_is_live(
+        &self,
+        case: &CaseId,
+        task: SubagentDigest,
+    ) -> Result<bool, AppError> {
+        let tasks = self
+            .subagent_runtime
+            .tasks
+            .lock()
+            .map_err(|_| unavailable())?;
+        Ok(tasks
+            .get(&(case.as_str().to_owned(), task))
+            .is_some_and(|task| !task.token.is_cancelled()))
+    }
     pub(super) fn has_live_subagents(&self, case: &CaseId) -> Result<bool, AppError> {
         let tasks = self
             .subagent_runtime

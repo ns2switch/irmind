@@ -2,7 +2,7 @@
 use super::{
     AnalystPlanChoice, ReservationAction, ReservationPurpose, ReservationTransition,
     SafePlanPreview, SubagentDigest, SubagentJournal, SubagentPlanApprovalV1, SubagentPlanDecision,
-    SubagentPlanV1, SubagentRecord, SubagentReservationV1, SubagentResources, SubagentSourcePageV1,
+    SubagentPlanV2, SubagentRecord, SubagentReservationV1, SubagentResources, SubagentSourcePageV1,
     SubagentSourceSetV1, SubagentTaskSpec, SubagentTypeSnapshotV1,
 };
 use crate::{AppError, AuditOrigin, CancellationToken, CaseId, Engine, SignedEntry};
@@ -18,6 +18,7 @@ pub struct SubagentTaskProposal {
     pub remote_scope: Option<CaseScope>,
     pub skill: Option<SkillName>,
     pub budget: SubagentResources,
+    pub query_budget: Option<crate::source_queries::SourceQueryResources>,
 }
 
 /// A durable preview hold; it conveys no dispatch or approval capability.
@@ -37,7 +38,7 @@ impl PreparedSubagentPlan {
 /// still rechecks the durable allocation, policy and its request reservation.
 pub struct StartedSubagentPlan {
     pub(super) activity: Option<PlanActivity>,
-    pub(super) plan: SubagentPlanV1,
+    pub(super) plan: SubagentPlanV2,
     pub(super) entry_hash: SubagentDigest,
     pub(super) allocation: SubagentReservationV1,
     pub(super) skill_budget:
@@ -68,7 +69,7 @@ impl StartedSubagentPlan {
             .find(|task| task.task_id == id)
             .ok_or_else(invalid)
     }
-    pub const fn plan(&self) -> &SubagentPlanV1 {
+    pub const fn plan(&self) -> &SubagentPlanV2 {
         &self.plan
     }
     pub const fn allocation(&self) -> &SubagentReservationV1 {
@@ -175,7 +176,7 @@ impl<'a> AgentBatch<'a> {
     }
     fn decision(
         &mut self,
-        plan: &SubagentPlanV1,
+        plan: &SubagentPlanV2,
         signer: std::sync::Arc<dyn crate::Signer>,
         decision: SubagentPlanDecision,
     ) -> Result<SubagentDigest, AppError> {
@@ -326,12 +327,13 @@ impl Engine<'_> {
         let mut batch = AgentBatch::new(self, case, self.verifier.as_ref())?;
         let wanted = specs
             .iter()
-            .flat_map(|(_, sources, _)| sources.iter().take(16).copied())
+            .flat_map(|(_, sources, _, _)| sources.iter().take(16).copied())
             .collect();
         let labels = self.preview_source_labels(case, &wanted)?;
         let mut source_summaries = std::collections::BTreeMap::new();
         let mut tasks = Vec::with_capacity(specs.len());
-        for (mut task, sources, kind) in specs {
+        let mut query_shares = Vec::with_capacity(specs.len());
+        for (mut task, sources, kind, share) in specs {
             task.type_snapshot_sha256 = batch.metadata(&kind)?;
             let mut pages = Vec::new();
             for (ordinal, hashes) in sources.chunks(256).enumerate() {
@@ -347,12 +349,13 @@ impl Engine<'_> {
             task.source_set_sha256 = batch.metadata(&set)?;
             source_summaries.insert(task.source_set_sha256, preview_sources(&sources, &labels));
             tasks.push(task);
+            query_shares.push(share);
         }
         let (ordinal, context) = batch
             .journal
             .preparation_context(&turn.to_string(), &self.policy)
             .map_err(|_| invalid())?;
-        let plan = SubagentPlanV1::prepare(
+        let plan = SubagentPlanV2::prepare(
             case,
             &turn.to_string(),
             ordinal,
@@ -362,10 +365,13 @@ impl Engine<'_> {
             deadline,
         )
         .map_err(|_| invalid())?;
+        let plan = assign_query_shares(&plan, query_shares)?;
+        let query_consent = self.preview_child_query_budget(case, &plan, cancel)?;
         let entry_hash = batch.push(&plan)?;
         let hold = plan_transition(&plan, ReservationAction::HoldPreview, None, entry_hash)?;
         batch.push(&hold)?;
-        let confirmation_required = plan.requires_signed_consent().map_err(|_| invalid())?
+        let confirmation_required = query_consent
+            || plan.requires_signed_consent().map_err(|_| invalid())?
             || self.confirm_all_subagent_plans()?;
         batch.publish(cancel)?;
         Ok(PreparedSubagentPlan {
@@ -447,10 +453,29 @@ impl Engine<'_> {
     }
 }
 
+fn assign_query_shares(
+    plan: &SubagentPlanV2,
+    proposals: Vec<Option<super::ChildQueryShare>>,
+) -> Result<SubagentPlanV2, AppError> {
+    let mut shares: Vec<_> = proposals
+        .into_iter()
+        .zip(&plan.tasks)
+        .filter_map(|(share, task)| {
+            share.map(|mut share| {
+                share.task_id = task.task_id;
+                share
+            })
+        })
+        .collect();
+    shares.sort_by_key(|share| share.task_id);
+    SubagentPlanV2::new(plan.local_plan().clone(), shares).map_err(|_| invalid())
+}
+
 type PreparedTask = (
     SubagentTaskSpec,
     Vec<SubagentDigest>,
     SubagentTypeSnapshotV1,
+    Option<super::ChildQueryShare>,
 );
 impl Engine<'_> {
     fn prepare_task_specs(
@@ -475,6 +500,7 @@ impl Engine<'_> {
             if !objective.detections.is_empty() || objective.text.len() > 2048 {
                 return Err(invalid());
             }
+            let share = self.child_query_share(&task, cancel)?;
             let kind = SubagentTypeSnapshotV1::new(case, &task.type_id).map_err(|_| invalid())?;
             let skill_snapshot_sha256 = if let Some(skill) = task.skill {
                 if !kind
@@ -521,6 +547,7 @@ impl Engine<'_> {
                 },
                 sources,
                 kind,
+                share,
             ));
         }
         Ok(result)
@@ -528,7 +555,7 @@ impl Engine<'_> {
 }
 
 pub(super) fn plan_transition(
-    plan: &SubagentPlanV1,
+    plan: &SubagentPlanV2,
     action: ReservationAction,
     parent_operation: Option<SubagentDigest>,
     cause_sha256: SubagentDigest,

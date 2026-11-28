@@ -1,6 +1,6 @@
 //! Streaming validation of authenticated plan metadata. Data is not a task lease.
 use super::{
-    SubagentDigest, SubagentPlanV1, SubagentRecord, SubagentRecordError, SubagentResources,
+    SubagentDigest, SubagentPlanV2, SubagentRecord, SubagentRecordError, SubagentResources,
     SubagentSourcePageV1, SubagentSourceSetV1, SubagentTypeSnapshotV1,
 };
 use crate::{Actor, AppError, AuditEventKind, CaseId, CaseScope, SignedEntry, Verifier};
@@ -9,6 +9,7 @@ use std::collections::{BTreeMap, BTreeSet};
 mod accounting;
 mod admissions;
 mod approvals;
+mod child_queries;
 mod findings;
 mod ledger;
 mod material;
@@ -33,6 +34,7 @@ pub struct SubagentJournal {
     checkpoint_admissions: BTreeMap<SubagentDigest, Vec<admissions::SourceEffect>>,
     request_dispatches: BTreeMap<SubagentDigest, SubagentDigest>,
     checkpoint_audit_hashes: BTreeMap<SubagentDigest, SubagentDigest>,
+    child_queries: child_queries::ChildQueries,
     task_approvals: BTreeMap<SubagentDigest, approvals::TaskApprovalReceipt>,
     latest_checkpoint: Option<(u64, super::SubagentCheckpointV1)>,
     pages: BTreeMap<SubagentDigest, SubagentSourcePageV1>,
@@ -71,6 +73,7 @@ impl SubagentJournal {
             checkpoint_admissions: BTreeMap::new(),
             request_dispatches: BTreeMap::new(),
             checkpoint_audit_hashes: BTreeMap::new(),
+            child_queries: child_queries::ChildQueries::default(),
             task_approvals: BTreeMap::new(),
             latest_checkpoint: None,
             pages: BTreeMap::new(),
@@ -165,6 +168,7 @@ impl SubagentJournal {
             return Err(SubagentRecordError);
         }
         self.accept_metadata(entry)?;
+        self.observe_child_query(entry)?;
         self.observe_accounting(entry)?;
         self.observe_finding(entry)?;
         self.observe_source_effect(entry)?;
@@ -265,7 +269,10 @@ impl SubagentJournal {
                     return Err(SubagentRecordError);
                 }
             }
-            AuditEventKind::SubagentPlanV1 => self.plan(decode_entry(entry)?, entry)?,
+            AuditEventKind::SubagentPlanV2 => self.plan(decode_entry(entry)?, entry)?,
+            AuditEventKind::SubagentPlanV1 => {
+                return Err(SubagentRecordError);
+            }
             AuditEventKind::SubagentPlanApprovalV1
             | AuditEventKind::SubagentReservationV1
             | AuditEventKind::SubagentCheckpointV1
@@ -316,7 +323,7 @@ impl SubagentJournal {
 
     fn plan(
         &mut self,
-        plan: SubagentPlanV1,
+        plan: SubagentPlanV2,
         entry: &SignedEntry,
     ) -> Result<(), SubagentRecordError> {
         let rules = plan.policy.rules()?;
@@ -358,9 +365,42 @@ impl SubagentJournal {
         {
             return Err(SubagentRecordError);
         }
+        self.register_plan_tasks(&plan, &rules)?;
+        self.turn = Some(plan.turn_id.clone());
+        let parent_skill = self
+            .parent_skill
+            .as_ref()
+            .filter(|(turn, _)| turn == &plan.turn_id)
+            .map(|(_, skill)| *skill);
+        self.plans.insert(
+            plan.identity()?,
+            PlanLedger::new(
+                plan,
+                SubagentDigest::from_bytes(entry.hash),
+                entry.seq,
+                parent_skill,
+                self.scope.clone(),
+            ),
+        );
+        Ok(())
+    }
+
+    fn register_plan_tasks(
+        &mut self,
+        plan: &SubagentPlanV2,
+        rules: &irmind_domain::PolicyRules,
+    ) -> Result<(), SubagentRecordError> {
         for task in &plan.tasks {
+            let kind = self
+                .types
+                .get(&task.type_snapshot_sha256)
+                .ok_or(SubagentRecordError)?;
             if !self.sets.contains_key(&task.source_set_sha256)
-                || !self.types.contains_key(&task.type_snapshot_sha256)
+                || (plan
+                    .query_resources
+                    .iter()
+                    .any(|share| share.task_id == task.task_id)
+                    && !kind.definition().permits_tool(&crate::Tool::SourceQuery))
                 || !self.tasks.insert(task.task_id)
                 || !self.nonces.insert(task.nonce.clone())
             {
@@ -378,22 +418,6 @@ impl SubagentJournal {
                 }
             }
         }
-        self.turn = Some(plan.turn_id.clone());
-        let parent_skill = self
-            .parent_skill
-            .as_ref()
-            .filter(|(turn, _)| turn == &plan.turn_id)
-            .map(|(_, skill)| *skill);
-        self.plans.insert(
-            plan.identity()?,
-            PlanLedger::new(
-                plan,
-                SubagentDigest::from_bytes(entry.hash),
-                entry.seq,
-                parent_skill,
-                self.scope.clone(),
-            ),
-        );
         Ok(())
     }
 
@@ -436,6 +460,8 @@ pub fn is_subagent_kind(kind: AuditEventKind) -> bool {
             | AuditEventKind::SubagentSourceSetV1
             | AuditEventKind::SubagentTypeSnapshotV1
             | AuditEventKind::SubagentPlanV1
+            | AuditEventKind::SubagentPlanV2
+            | AuditEventKind::ChildSourceQueryV1
             | AuditEventKind::SubagentPlanApprovalV1
             | AuditEventKind::SubagentReservationV1
             | AuditEventKind::SubagentCheckpointV1

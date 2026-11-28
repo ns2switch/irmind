@@ -10,7 +10,7 @@ const CRASH_ORDER: &str = "IRMIND_TEST_QUERY_DISPATCH_CRASH_ORDER";
 
 fn fixture() -> Vec<SignedEntry> {
     let mut chain: Vec<SignedEntry> = serde_json::from_slice(include_bytes!(
-        "../../../../testkit/fixtures/contracts/signed-record-chain-case-v7.json"
+        "../../../../testkit/fixtures/contracts/signed-record-chain-case-v8.json"
     ))
     .unwrap();
     chain.truncate(6);
@@ -204,4 +204,102 @@ fn distinct_cases_share_a_provider_slot_and_rolling_window() {
     second.at += 1;
     claim(&tx2, &alias, &limits, "synthetic-second", &second).unwrap();
     tx2.rollback().unwrap();
+}
+
+const PAIR_ROOT: &str = "IRMIND_TEST_QUERY_PAIR_ROOT";
+
+fn admission_pair() -> Vec<SignedEntry> {
+    let mut chain = fixture();
+    chain.truncate(3);
+    let plan = &mut chain[2];
+    let mut value: serde_json::Value = serde_json::from_str(&plan.payload).unwrap();
+    value["task_id"] = "a".repeat(64).into();
+    plan.payload =
+        String::from_utf8(irmind_app::source_queries::canonical_query_json(&value).unwrap())
+            .unwrap();
+    let actor = crate::LocalSigner {
+        actor: plan.actor.clone(),
+        key: ed25519_dalek::SigningKey::from_bytes(&[92; 32]),
+    };
+    plan.public_key = actor.public_key();
+    plan.hash = irmind_app::sha256(&plan.canonical());
+    plan.sig = actor.sign(&plan.hash).unwrap();
+    let vectors: serde_json::Value = serde_json::from_slice(include_bytes!(
+        "../../../../../docs/development/v08-implementation-vectors/wire.json"
+    ))
+    .unwrap();
+    let mut binding = SignedEntry {
+        seq: plan.seq + 1,
+        kind: AuditEventKind::ChildSourceQueryV1,
+        payload: vectors["child_queries"]["child_binding_codec_only"]["payload"]
+            .as_str()
+            .unwrap()
+            .into(),
+        prev: plan.hash,
+        ..plan.clone()
+    };
+    binding.hash = irmind_app::sha256(&binding.canonical());
+    binding.sig = actor.sign(&binding.hash).unwrap();
+    chain.push(binding);
+    chain
+}
+
+#[test]
+fn child_pair_crash_worker() {
+    let Some(root) = std::env::var_os(PAIR_ROOT) else {
+        return;
+    };
+    let store = LocalStore::open(Path::new(&root)).unwrap();
+    let mut db = store.conn().unwrap();
+    let tx = db
+        .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
+        .unwrap();
+    let pair = admission_pair();
+    super::super::codec::append_entry_tx(&tx, &pair[2]).unwrap();
+    std::process::exit(84);
+}
+
+#[test]
+fn child_plan_and_binding_are_all_or_nothing_after_process_exit() {
+    let root = tempfile::tempdir().unwrap();
+    let pair = admission_pair();
+    let case = CaseId::parse(&pair[0].case_id).unwrap();
+    let store = LocalStore::open(root.path()).unwrap();
+    let created: serde_json::Value = serde_json::from_str(&pair[0].payload).unwrap();
+    store
+        .transact(
+            &pair[0],
+            CaseMutation::Create(Case {
+                id: case.clone(),
+                title: created["title"].as_str().unwrap().into(),
+                severity: Severity::Medium,
+                scope: created["scope"].as_str().unwrap().into(),
+                sealed: false,
+            }),
+        )
+        .unwrap();
+    store.append(&pair[1]).unwrap();
+    drop(store);
+    let outcome = Command::new(std::env::current_exe().unwrap())
+        .args([
+            "--exact",
+            "sqlite::source_query_dispatch::tests::child_pair_crash_worker",
+        ])
+        .env(PAIR_ROOT, root.path())
+        .output()
+        .unwrap();
+    assert_eq!(outcome.status.code(), Some(84), "{outcome:?}");
+    let recovered = LocalStore::open(root.path()).unwrap();
+    assert_eq!(
+        recovered.last_entry(&case).unwrap().unwrap().seq,
+        pair[1].seq
+    );
+    recovered.append_batch(&pair[2..]).unwrap();
+    drop(recovered);
+    let reopened = LocalStore::open(root.path()).unwrap();
+    let stored = reopened.entries(&case).unwrap();
+    assert_eq!(stored.len(), pair.len());
+    assert_eq!(stored[2].hash, pair[2].hash);
+    assert_eq!(stored[3].hash, pair[3].hash);
+    assert!(reopened.query_dispatch_ready);
 }

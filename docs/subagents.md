@@ -13,8 +13,9 @@ across the relevant sources. Before work starts, IRMind shows the tasks, their
 included types, signed source names with short hashes and reserved tokens and
 tool calls. Large source sets show their count and the first sixteen labels.
 
-A plan reserving **more than 25%** of either the remaining case tokens or tool
-calls requires **Start** with an Analyst signature. Select Start or Cancel with
+A plan reserving **more than 25%** of the remaining case budget in any of
+tokens, calls, billed scan bytes, retained rows or retained bytes requires
+**Start** with an Analyst signature. Select Start or Cancel with
 the arrows and Enter, or type its number and Enter. Esc cancels the plan. A plan
 at or below the threshold starts after its preview is displayed. In
 `/settings preferences`, turn on **Confirm all subagent plans** to require Start
@@ -77,12 +78,30 @@ completeness also remain partial. Tool failure never triggers a broader read.
 The main agent receives the guarded summary and coverage gaps, not authority to
 clear a partial marker.
 
+## Query an adopted cloud source
+
+A cloud task can query an explicit assignment of adopted Athena, BigQuery or
+Azure Log Analytics sources when case policy and its active skills allow it.
+The plan preview shows the assigned sources and the task's separate scan and
+retention shares. The case allocation must be enabled before delegation.
+
+Use `/source-query pending` during the investigation to see delegated queries
+awaiting review. Open a plan with `/source-query show <plan-id>` to inspect its
+parameters, limits and translated query. Use `/source-query approve <plan-id>`
+to sign that plan. The owning task rechecks its assignment and dispatches while
+it is active. Cancel the task if the query should not run. Recovering an
+interrupted plan preserves its signed history without submitting waiting queries.
+
+Captured rows can be investigated locally after the capture and the child's
+admission checkpoint are signed. Narrow the time range or filters if the
+capture reached its row limit.
+
 ## Verification and export
 
 Each child signs a separate branch with the Agent key. The case commits bounded
 checkpoints and merges results in deterministic task order. `/verify`, `/seal`
 and `/export` authenticate the branch material, approvals, reservations and
-terminal results. Export V8 includes the committed branches and catalog proofs
+terminal results. Export V12 includes the committed branches and catalog proofs
 needed for offline verification. Normal cancellation finishes and joins active
 work. An abrupt process exit can leave a plan and reservations open. Reopening
 authenticates retained work; it does not automatically close the plan or replay
@@ -91,7 +110,8 @@ requires exclusive interprocess ownership: live previews and workers in another
 session block it; there is no force option. Completed work and uncertain usage
 remain intact, and no provider request or tool effect is replayed.
 
-Version 0.8 uses case marker 7 and export V11. Keep the creating executable for
+Version 0.8 uses case marker 8 and export V12. Cases made with
+v0.8.0-alpha.1 use marker 7 and export V11 and require that binary. Keep the creating executable for
 older cases or re-ingest verified originals into a new case; opening a case does
 not migrate it. See [configuration](configuration.md), the
 [format contract](development/subagents-format-contract.md) and

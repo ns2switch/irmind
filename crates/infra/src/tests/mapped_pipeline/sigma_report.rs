@@ -150,7 +150,7 @@ fn verify_signed_reports(
             .verify_export_details(&path, Some(&key))
             .unwrap()
             .format_version,
-        11
+        12
     );
     let mut tampered = fs::read(&path).unwrap();
     *tampered.last_mut().unwrap() ^= 1;
@@ -524,7 +524,7 @@ fn digest(value: &str) -> [u8; 32] {
 }
 
 #[test]
-fn signed_sigma_run_and_admitted_rules_verify_in_the_actual_sealed_v11_export() {
+fn signed_sigma_run_and_admitted_rules_verify_in_the_actual_sealed_v12_export() {
     let root = tempfile::tempdir().unwrap();
     let catalog = Arc::new(
         MappingCatalog::freeze(
@@ -592,7 +592,7 @@ fn signed_sigma_run_and_admitted_rules_verify_in_the_actual_sealed_v11_export() 
     let result = LocalExportVerifier
         .verify_export_details(&package, Some(&key))
         .unwrap();
-    assert_eq!(result.format_version, 11);
+    assert_eq!(result.format_version, 12);
     let mut bytes = fs::read(&package).unwrap();
     let rule = bytes
         .windows(SIGMA_RULE.len())

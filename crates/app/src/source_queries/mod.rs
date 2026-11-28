@@ -77,7 +77,7 @@ pub enum SourceQueryError {
     Invalid,
     #[error("source-query limit exceeded")]
     Limit,
-    #[error("source queries are unavailable for subagents in this version")]
+    #[error("delegated source query requires its owning active task and signed assignment")]
     Subagent,
     #[error(
         "source-query allocation is disabled; ask the analyst to configure /budget within the organization ceiling"

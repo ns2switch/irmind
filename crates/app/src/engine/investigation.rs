@@ -146,7 +146,7 @@ impl Engine<'_> {
         model: &dyn LlmPort,
         cancel: &CancellationToken,
     ) -> Result<String, AppError> {
-        self.investigate_cancelable_with_progress(id, alert, model, cancel, &|_| {}, true)
+        Box::pin(self.investigate_cancelable_with_progress(id, alert, model, cancel, &|_| {}, true))
             .await
     }
 

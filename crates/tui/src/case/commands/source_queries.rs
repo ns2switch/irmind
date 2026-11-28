@@ -35,10 +35,14 @@ impl CaseRuntime<'_, '_, '_> {
         if !args.is_empty() && !args.starts_with(' ') {
             return false;
         }
+        if args.trim() == "pending" {
+            self.show_pending_source_queries();
+            return true;
+        }
         let mut parts = args.split_whitespace();
         let (Some(action), Some(plan_id), None) = (parts.next(), parts.next(), parts.next()) else {
             self.state.messages.push(
-                "Use /source-query show <plan-id> or /source-query approve <plan-id>.".into(),
+                "Use /source-query pending, /source-query show <plan-id> or /source-query approve <plan-id>.".into(),
             );
             return true;
         };
@@ -50,6 +54,10 @@ impl CaseRuntime<'_, '_, '_> {
             self.state
                 .messages
                 .push("Enter the full source-query plan ID.".into());
+            return true;
+        }
+        if self.active.is_some() {
+            self.active_source_query_command(action, plan_id);
             return true;
         }
         let engine = self.engine;
@@ -73,9 +81,60 @@ impl CaseRuntime<'_, '_, '_> {
                     .map(|result| result.display_summary())
             }),
             _ => self.state.messages.push(
-                "Use /source-query show <plan-id> or /source-query approve <plan-id>.".into(),
+                "Use /source-query pending, /source-query show <plan-id> or /source-query approve <plan-id>.".into(),
             ),
         }
         true
+    }
+    fn show_pending_source_queries(&mut self) {
+        match self
+            .engine
+            .pending_child_source_queries(self.id, self.shutdown)
+        {
+            Ok(ids) if ids.is_empty() => self
+                .state
+                .messages
+                .push("No delegated source queries await review.".into()),
+            Ok(ids) => {
+                self.state
+                    .messages
+                    .push("Delegated source queries awaiting review:".into());
+                self.state
+                    .messages
+                    .extend(ids.into_iter().map(|id| format!("/source-query show {id}")));
+            }
+            Err(error) => self.state.messages.push(error.to_string()),
+        }
+    }
+
+    fn active_source_query_command(&mut self, action: &str, plan_id: &str) {
+        let result = match action {
+            "show" => self
+                .engine
+                .source_query_plan_text(self.id, plan_id, self.shutdown)
+                .map(|text| {
+                    format!("{text}\nTo sign this plan, enter /source-query approve {plan_id}.")
+                }),
+            "approve" => self
+                .engine
+                .approve_child_source_query(
+                    self.id,
+                    plan_id,
+                    "Analyst confirmed the exact delegated query plan",
+                    self.shutdown,
+                )
+                .map(|signed| {
+                    if signed {
+                        "Approval signed. The owning subagent can now submit the query.".into()
+                    } else {
+                        "This plan belongs to the main agent. Wait for the current turn to finish."
+                            .into()
+                    }
+                }),
+            _ => Ok("Use /source-query pending, show or approve.".into()),
+        };
+        self.state
+            .messages
+            .push(result.unwrap_or_else(|error| error.to_string()));
     }
 }

@@ -12,7 +12,7 @@ pub(super) struct SourceEffect {
 }
 impl SubagentJournal {
     pub(in crate::subagents) fn has_source_admissions(&self) -> bool {
-        !self.checkpoint_admissions.is_empty()
+        !self.checkpoint_admissions.is_empty() || self.has_child_query_bindings()
     }
     pub(super) fn observe_source_effect(
         &mut self,
@@ -30,6 +30,9 @@ impl SubagentJournal {
             return Err(SubagentRecordError);
         }
         let source = SubagentDigest::parse(entry.evidence.as_deref().ok_or(SubagentRecordError)?)?;
+        if attribution.tool == Tool::SourceQuery.as_str() {
+            self.verify_child_capture(source, &attribution)?;
+        }
         let decision = *self
             .request_dispatches
             .get(&attribution.proposal_sha256)
@@ -132,6 +135,7 @@ pub(super) fn remote(name: &str) -> bool {
             | Tool::ThreatIntelInternal
             | Tool::ThreatIntelExternal
             | Tool::ObjectList
-            | Tool::ObjectRead)
+            | Tool::ObjectRead
+            | Tool::SourceQuery)
     )
 }

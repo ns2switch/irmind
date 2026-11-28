@@ -20,6 +20,7 @@ fn proposal(tokens: u64) -> SubagentTaskProposal {
         objective: "Review the synthetic local evidence".into(),
         sources: vec![],
         remote_scope: None,
+        query_budget: None,
         skill: None,
         budget: SubagentResources {
             tokens,

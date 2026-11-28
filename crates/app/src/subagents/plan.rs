@@ -132,7 +132,7 @@ impl SubagentTaskSpec {
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct SubagentPlanV1 {
-    format_version: u8,
+    pub(super) format_version: u8,
     pub plan_id: SubagentDigest,
     pub case_id: String,
     pub turn_id: String,
@@ -237,10 +237,21 @@ impl SubagentPlanV1 {
         self.reservation.requires_signed_consent(self.remaining)
     }
 }
+impl AsRef<SubagentPlanV1> for SubagentPlanV1 {
+    fn as_ref(&self) -> &Self {
+        self
+    }
+}
 impl SubagentRecord for SubagentPlanV1 {
     const KIND: AuditEventKind = AuditEventKind::SubagentPlanV1;
     const DOMAIN: &'static [u8] = b"irmind-subagent-plan-v1\0";
     fn validate(&self) -> Result<(), SubagentRecordError> {
+        self.validate_version(1)
+    }
+}
+
+impl SubagentPlanV1 {
+    pub(super) fn validate_version(&self, version: u8) -> Result<(), SubagentRecordError> {
         let limits = self.policy.limits()?;
         for value in [
             self.case_limits,
@@ -252,7 +263,7 @@ impl SubagentRecord for SubagentPlanV1 {
         ] {
             value.validate()?;
         }
-        if self.format_version != 1
+        if self.format_version != version
             || self.tasks.is_empty()
             || self.tasks.len() > 16
             || self.plan_id != Self::plan_id(&self.case_id, &self.turn_id, self.ordinal)?
@@ -308,12 +319,14 @@ pub struct SubagentPlanApprovalV1 {
 }
 impl SubagentPlanApprovalV1 {
     pub fn new(
-        plan: &SubagentPlanV1,
+        plan: &(impl SubagentRecord + AsRef<SubagentPlanV1>),
         decision: SubagentPlanDecision,
     ) -> Result<Self, SubagentRecordError> {
+        let plan_sha256 = plan.identity()?;
+        let plan = plan.as_ref();
         let value = Self {
             format_version: 1,
-            plan_sha256: plan.identity()?,
+            plan_sha256,
             budget_checkpoint_sha256: plan.budget_checkpoint_sha256,
             remaining_tokens: plan.remaining.tokens,
             remaining_calls: plan.remaining.calls,
@@ -324,9 +337,14 @@ impl SubagentPlanApprovalV1 {
         value.validate()?;
         Ok(value)
     }
-    pub fn matches(&self, plan: &SubagentPlanV1) -> Result<bool, SubagentRecordError> {
+    pub fn matches(
+        &self,
+        plan: &(impl SubagentRecord + AsRef<SubagentPlanV1>),
+    ) -> Result<bool, SubagentRecordError> {
         self.validate()?;
-        Ok(self.plan_sha256 == plan.identity()?
+        let plan_sha256 = plan.identity()?;
+        let plan = plan.as_ref();
+        Ok(self.plan_sha256 == plan_sha256
             && self.budget_checkpoint_sha256 == plan.budget_checkpoint_sha256
             && self.remaining_tokens == plan.remaining.tokens
             && self.remaining_calls == plan.remaining.calls

@@ -329,10 +329,10 @@ impl Engine<'_> {
         cancel: &CancellationToken,
         check_files: bool,
     ) -> Result<(), AppError> {
-        if !entries
-            .iter()
-            .any(|entry| entry.kind.is_source_query_lifecycle())
-        {
+        if !entries.iter().any(|entry| {
+            entry.kind.is_source_query_lifecycle()
+                || entry.kind == crate::AuditEventKind::SubagentPlanV2
+        }) {
             return Ok(());
         }
         let operations = self.audit_log.global_operations()?;

@@ -24,6 +24,7 @@ pub(super) struct TaskSession {
     pub summary: String,
     pub coverage: BTreeSet<String>,
     pub pending: Option<super::tools::approvals::PendingChildTool>,
+    pub pending_query: Option<Box<super::tools::source_query::PendingSourceQuery>>,
     pub queued: std::collections::VecDeque<crate::subagents::BranchToolCall>,
     pub observed: std::collections::BTreeMap<String, super::tools::indicators::ObservedIndicator>,
     pub edited_calls: u8,
@@ -32,6 +33,9 @@ pub(super) struct TaskSession {
     call_ids: BTreeSet<String>,
 }
 impl TaskSession {
+    pub(super) fn waiting_for_approval(&self) -> bool {
+        self.pending.is_some() || self.pending_query.is_some()
+    }
     pub(super) fn transfer_fits(
         &mut self,
         call: &crate::subagents::BranchToolCall,
@@ -125,6 +129,7 @@ impl TaskSession {
             summary: String::new(),
             coverage: BTreeSet::new(),
             pending: None,
+            pending_query: None,
             queued: std::collections::VecDeque::new(),
             observed: std::collections::BTreeMap::new(),
             edited_calls: 0,

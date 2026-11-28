@@ -4,6 +4,13 @@ This file records user-visible changes. IRMind remains a pre-release for evaluat
 
 ## Unreleased
 
+- Case format 8 and export V12. Use the exact `v0.8.0-alpha.1` binary for
+  cases created by that alpha, which uses case 7 and export V11.
+- Cloud subagents can query adopted sources with an explicit assignment and
+  reserved scan and retention shares. The signed query plan is bound to its
+  branch before the analyst reviews it. V12 includes the resulting captures
+  and branch checkpoints for offline verification.
+
 ## 0.8.0-alpha.1 — Case format consolidation
 
 **Format impact:** Case marker 7 and export V11 supersede case marker 6 and

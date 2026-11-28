@@ -21,7 +21,7 @@ pub fn catalog() -> Vec<ToolSpec> {
     tools.push(ToolSpec {
         name: "delegate_task",
         description: "Propose one bounded plan of independent tasks. The engine displays the complete plan and reserves its total budget before any child runs. Tasks cannot delegate or approve calls. Use only when separate evidence investigations help answer the analyst.",
-        parameters: json!({"type":"object","properties":{"tasks":{"type":"string","description":"JSON array (max 16) of {type_id: triage|cloud|endpoint|network|kubernetes|threat-intelligence, objective: string, sources: [source SHA-256], remote_scope: null or a narrower canonical case scope string, skill: null or active method name, budget: {tokens,calls,rounds,cloud_bytes}}. Sources are exact assigned hashes, never all evidence implicitly. No approval or confirmation fields are accepted."}},"required":["tasks"],"additionalProperties":false}),
+        parameters: json!({"type":"object","properties":{"tasks":{"type":"string","description":"JSON array (max 16) of {type_id: triage|cloud|endpoint|network|kubernetes|threat-intelligence, objective: string, sources: [source SHA-256], remote_scope: null or a narrower canonical case scope string, skill: null or active method name, budget: {tokens,calls,rounds,cloud_bytes}, query_budget: optional cloud-only {scan_bytes,retained_rows,retained_bytes}}. A query assignment uses the explicit configured query source IDs in remote_scope. Sources are exact assigned hashes, never all evidence implicitly. No approval or confirmation fields are accepted."}},"required":["tasks"],"additionalProperties":false}),
     });
     tools
 }

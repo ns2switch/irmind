@@ -305,12 +305,12 @@ fn holds_survive_unknown_usage_and_known_overruns_are_charged_once() {
 }
 
 #[test]
-fn child_and_noncanonical_receipts_are_rejected() {
+fn malformed_task_id_and_noncanonical_receipts_are_rejected() {
     let mut value: serde_json::Value = serde_json::from_slice(RESERVATION).unwrap();
     value["task_id"] = "22222222-2222-4222-8222-222222222222".into();
     assert_eq!(
         SourceQueryReservationV1::decode(&canonical_query_json(&value).unwrap()).err(),
-        Some(SourceQueryError::Subagent)
+        Some(SourceQueryError::Invalid)
     );
     let mut changed = PLAN.to_vec();
     changed.push(b'\n');

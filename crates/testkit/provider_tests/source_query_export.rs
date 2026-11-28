@@ -143,7 +143,7 @@ pub(super) fn acquire_and_export<D: SourceQueryPageDecoder + 'static>(
     let verified =
         irmind_app::verify_export_details(&LocalExportVerifier, &export, Some(&expected_key))
             .unwrap();
-    assert_eq!(verified.format_version, 11);
+    assert_eq!(verified.format_version, 12);
     assert_eq!(verified.source_bytes_verified, 1);
     let bytes = fs::read(export).unwrap();
     assert_exported_citation(
@@ -155,6 +155,349 @@ pub(super) fn acquire_and_export<D: SourceQueryPageDecoder + 'static>(
         &cancel,
     );
     bytes
+}
+
+#[allow(dead_code, clippy::too_many_lines)]
+pub(super) fn acquire_delegated_and_export<D: SourceQueryPageDecoder + 'static>(
+    fixture: &Fixture,
+    executor: impl SourceQueryExecutor + 'static,
+    decoder: D,
+    mapping: impl SourceMapper + 'static,
+    approve: bool,
+    workers: usize,
+) {
+    use irmind_app::source_queries::SourceQueryResources;
+    use irmind_app::subagents::{SubagentResources, SubagentTaskProposal};
+
+    let root = tempfile::tempdir().unwrap();
+    let scope = format!(
+        "v2;sources={};accounts={};projects=;hosts=;from=2026-11-01T00:00:00Z;to=2026-12-01T00:00:00Z",
+        fixture.source.id(),
+        fixture.source.owner(),
+    );
+    let factor = 4 * workers as u64;
+    let allocation = SourceQueryAllocationV1 {
+        enabled: true,
+        analytics_allowed: false,
+        scan_bytes: fixture.limits.scan_bytes.map(|bytes| bytes * factor),
+        retained_rows: fixture.limits.rows * factor,
+        retained_bytes: fixture.limits.retained_bytes * factor,
+    };
+    let (engine, store, expected_key) = build_engine(
+        root.path(),
+        fixture,
+        executor,
+        Arc::new(decoder),
+        mapping,
+        allocation,
+        &scope,
+    );
+    let cancel = CancellationToken::new();
+    let case = engine
+        .create_case("Synthetic delegated provider capture", &scope)
+        .unwrap();
+    let mut rule: Value = serde_json::from_slice(&adoption(fixture, false, false)).unwrap();
+    rule["policy"]["scan_approval_threshold"] = json!(0);
+    engine
+        .adopt_source_query_configuration(&canonical_query_json(&rule).unwrap())
+        .unwrap();
+    engine
+        .change_source_query_budget(&case.id, allocation, "Synthetic allocation", &cancel)
+        .unwrap();
+    let prepared = engine
+        .prepare_subagent_plan(
+            &case.id,
+            "00000000-0000-0000-0000-000000000009".parse().unwrap(),
+            (0..workers)
+                .map(|_| SubagentTaskProposal {
+                    type_id: "cloud".into(),
+                    objective: "Review synthetic cloud records".into(),
+                    sources: vec![],
+                    remote_scope: Some(CaseScope::parse(&scope).unwrap()),
+                    skill: None,
+                    budget: SubagentResources {
+                        calls: 2,
+                        tokens: 25_000,
+                        rounds: 3,
+                        cloud_bytes: 0,
+                    },
+                    query_budget: Some(SourceQueryResources {
+                        scan_bytes: fixture.limits.scan_bytes.unwrap(),
+                        retained_rows: fixture.limits.rows,
+                        retained_bytes: fixture.limits.retained_bytes,
+                    }),
+                })
+                .collect(),
+            SubagentResources::default(),
+            &cancel,
+        )
+        .unwrap();
+    assert!(!prepared.preview().confirmation_required());
+    let started = engine
+        .admit_subagent_plan(
+            &prepared,
+            &prepared.preview().automatic_start().unwrap(),
+            &cancel,
+        )
+        .unwrap()
+        .unwrap();
+    let task = started.plan().tasks[0].task_id;
+    let model = QueryModel(&fixture.query);
+    std::thread::scope(|threads| {
+        let worker = threads.spawn(|| engine.run_subagent_plan(&started, &model, workers, &cancel));
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(45);
+        let plan_id = loop {
+            let frames = store.entries(&case.id).unwrap();
+            if frames
+                .iter()
+                .filter(|entry| entry.kind == AuditEventKind::ChildSourceQueryV1)
+                .count()
+                == workers
+            {
+                let plans = engine
+                    .pending_child_source_queries(&case.id, &cancel)
+                    .unwrap();
+                assert_eq!(plans.len(), workers);
+                break plans.last().unwrap().clone();
+            }
+            assert!(
+                !worker.is_finished(),
+                "delegated query ended before Analyst review"
+            );
+            let expired = std::time::Instant::now() >= deadline;
+            if expired {
+                cancel.cancel();
+            }
+            assert!(!expired, "delegated query never became reviewable");
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        };
+        let entries = store.entries(&case.id).unwrap();
+        let plan_at = entries
+            .iter()
+            .position(|entry| entry.kind == AuditEventKind::SourceQueryPlanV1)
+            .unwrap();
+        assert_eq!(
+            entries[plan_at + 1].kind,
+            AuditEventKind::ChildSourceQueryV1
+        );
+        assert_eq!(entries[plan_at + 1].prev, entries[plan_at].hash);
+        assert!(
+            !entries
+                .iter()
+                .any(|entry| entry.kind == AuditEventKind::SourceQueryReservationV1)
+        );
+        assert!(
+            engine
+                .run_source_query_plan_blocking(
+                    &case.id,
+                    &plan_id,
+                    "Root cannot execute child",
+                    &cancel
+                )
+                .is_err()
+        );
+        if !approve {
+            assert!(engine.cancel_live_subagent_task(&case.id, task).unwrap());
+            assert!(
+                engine
+                    .approve_child_source_query(
+                        &case.id,
+                        &plan_id,
+                        "Do not resume an expired task",
+                        &cancel
+                    )
+                    .is_err()
+            );
+            return worker.join().unwrap().unwrap();
+        }
+        check_child_binding_replay(&store, &entries, plan_at, &cancel);
+        for task in &started.plan().tasks[1..] {
+            assert!(
+                engine
+                    .cancel_live_subagent_task(&case.id, task.task_id)
+                    .unwrap()
+            );
+        }
+        assert!(!store.entries(&case.id).unwrap().iter().any(|entry| {
+            matches!(
+                entry.kind,
+                AuditEventKind::SourceQueryApprovalV1 | AuditEventKind::SourceQueryReservationV1
+            )
+        }));
+        assert!(
+            engine
+                .approve_child_source_query(
+                    &case.id,
+                    &plan_id,
+                    "Analyst observed bound plan",
+                    &cancel
+                )
+                .unwrap()
+        );
+        assert!(
+            engine
+                .run_source_query_plan_blocking(
+                    &case.id,
+                    &plan_id,
+                    "Root cannot execute approved child",
+                    &cancel
+                )
+                .is_err()
+        );
+        worker.join().unwrap().unwrap()
+    });
+    engine.finish_subagent_plan(&started).unwrap();
+    let used = engine.source_query_budget(&case.id, &cancel).unwrap();
+    if !approve {
+        assert_eq!(used.used, SourceQueryResources::default());
+        assert_eq!(used.held, SourceQueryResources::default());
+        let stored = store.entries(&case.id).unwrap();
+        assert!(!stored.iter().any(|entry| matches!(
+            entry.kind,
+            AuditEventKind::SourceQueryApprovalV1 | AuditEventKind::SourceQueryReservationV1
+        )));
+        engine.verify(&case.id).unwrap();
+        return;
+    }
+    assert_eq!(
+        used.used.scan_bytes,
+        fixture.billed_bytes,
+        "{:?}",
+        store
+            .entries(&case.id)
+            .unwrap()
+            .into_iter()
+            .map(|entry| entry.kind)
+            .collect::<Vec<_>>()
+    );
+
+    assert_eq!(used.used.retained_rows, 2);
+    assert_eq!(used.held, SourceQueryResources::default());
+    let entries = store.entries(&case.id).unwrap();
+    assert_eq!(
+        entries
+            .iter()
+            .filter(|entry| entry.kind == AuditEventKind::Allowed)
+            .count(),
+        workers
+    );
+    assert!(
+        entries
+            .iter()
+            .any(|entry| entry.kind == AuditEventKind::ToolResult
+                && entry.evidence.is_some()
+                && entry.payload.contains("source_query"))
+    );
+    engine.verify(&case.id).unwrap();
+    engine.seal(&case.id).unwrap();
+    let export = root.path().join("child-capture.irmind");
+    irmind_app::export_case(&engine, store.as_ref(), &case.id, &export, &cancel).unwrap();
+    let verified =
+        irmind_app::verify_export_details(&LocalExportVerifier, &export, Some(&expected_key))
+            .unwrap();
+    assert_eq!(verified.format_version, 12);
+    assert_eq!(verified.source_bytes_verified, 1);
+    LocalStore::open(root.path()).unwrap();
+}
+fn check_child_binding_replay(
+    store: &LocalStore,
+    entries: &[SignedEntry],
+    plan_at: usize,
+    cancel: &CancellationToken,
+) {
+    use irmind_app::subagents::{
+        ChildSourceQueryV1, SubagentDigest, SubagentRecord as _, decode_subagent_record,
+    };
+
+    let verifiable = |entries: &[SignedEntry]| {
+        let analyst = FixtureSigner(Actor::Analyst, SigningKey::from_bytes(&[61; 32]));
+        let agent = FixtureSigner(
+            Actor::Agent(AgentId::parse("main").unwrap()),
+            SigningKey::from_bytes(&[62; 32]),
+        );
+        let verifier = LocalVerifier::from_signer(&analyst)
+            .with_trusted_key(&agent.actor(), &agent.public_key())
+            .unwrap();
+        let operations = store.global_operations().unwrap();
+        irmind_app::source_queries::SourceQueryJournal::replay(
+            entries,
+            &operations,
+            &verifier,
+            cancel,
+        )
+        .map(|_| ())
+    };
+    assert!(verifiable(&entries[..=plan_at]).is_err());
+    assert!(verifiable(entries).is_ok());
+    let mut swapped = entries[..plan_at + 2].to_vec();
+    let frame = &mut swapped[plan_at + 1];
+    let mut changed: ChildSourceQueryV1 = decode_subagent_record(frame).unwrap();
+    changed.checkpoint = SubagentDigest::from_bytes([17; 32]);
+    frame.payload = changed.audit_payload().unwrap();
+    frame.hash = irmind_app::sha256(&frame.canonical());
+    frame.sig = SigningKey::from_bytes(&[62; 32])
+        .sign(&frame.hash)
+        .to_bytes()
+        .into();
+    assert!(verifiable(&swapped).is_err());
+}
+struct QueryModel<'a>(&'a Value);
+#[irmind_app::async_trait]
+impl irmind_app::LlmPort for QueryModel<'_> {
+    fn output_profile(&self) -> irmind_app::ModelOutputProfile {
+        irmind_app::ModelOutputProfile::known(2048, false).unwrap()
+    }
+    async fn complete(
+        &self,
+        request: irmind_app::CompletionRequest,
+        _: &CancellationToken,
+    ) -> Result<irmind_app::ModelStream, AppError> {
+        let calls = if request
+            .messages
+            .iter()
+            .any(|message| message.tool_call_id.as_deref() == Some("source-query"))
+        {
+            Vec::new()
+        } else {
+            let args = self
+                .0
+                .as_object()
+                .unwrap()
+                .iter()
+                .map(|(name, value)| {
+                    (
+                        name.clone(),
+                        value
+                            .as_str()
+                            .map_or_else(|| value.to_string(), str::to_owned),
+                    )
+                })
+                .collect();
+            vec![
+                irmind_app::ModelToolCall::from_proposal(
+                    "source-query",
+                    ProposedCall {
+                        tool: Tool::SourceQuery,
+                        args,
+                    },
+                )
+                .unwrap(),
+            ]
+        };
+        Ok(irmind_app::single_completion_stream(
+            irmind_app::ModelResponse {
+                text: "Synthetic query review".into(),
+                calls,
+                raw: "synthetic".into(),
+                truncated: false,
+            },
+            Some(irmind_app::ModelUsage {
+                cache: None,
+                input_tokens: 20,
+                output_tokens: 15,
+            }),
+        ))
+    }
 }
 
 fn adoption(fixture: &Fixture, analytics: bool, bigquery: bool) -> Vec<u8> {
@@ -267,7 +610,7 @@ fn assert_exported_citation(
     citation_field: &'static str,
     cancel: &CancellationToken,
 ) {
-    let mut export = Cursor::new(bytes.strip_prefix(b"IRMIND-EXPORT-V11\0").unwrap());
+    let mut export = Cursor::new(bytes.strip_prefix(b"IRMIND-EXPORT-V12\0").unwrap());
     frame(&mut export);
     let count = length(&mut export);
     let mut entries =
@@ -300,11 +643,10 @@ fn assert_exported_citation(
     assert_eq!(finding.evidence_hash, hash);
     assert_eq!(source, receipt.capture_path());
     assert_eq!(index, 1);
-    // This fixture exports one capture smaller than one export chunk. The package
-    // verifier already authenticated section framing; select the capture chunk before the empty extension sections.
+    // This fixture has one capture chunk and empty Sigma, report and runtime
+    // proof sections. The package verifier authenticated the section framing.
     assert!((1..=512 * 1024).contains(&size));
-    let (package, extension_counts) = bytes.split_at(bytes.len() - 16);
-    assert_eq!(extension_counts, [0; 16]);
+    let package = bytes.strip_suffix(&[0; 24]).unwrap();
     let start = package.len() - usize::try_from(size).unwrap();
     assert_eq!(bytes[start - 8..start], size.to_be_bytes());
     let capture = &package[start..];
@@ -413,7 +755,12 @@ fn build_engine<D: SourceQueryPageDecoder + 'static>(
         CryptoPorts::new(analyst, Arc::new(verifier)),
         Arc::new(MandatoryGuard::new().unwrap()),
     )
-    .with_source_queries(queries);
+    .with_source_queries(queries)
+    .with_subagents(irmind_app::subagents::SubagentPorts {
+        branches: Arc::new(irmind_infra::ParquetStore::open(root).unwrap()),
+        queries: store.task_evidence_queries(store.source_evidence_reader()),
+        analyst: Arc::new(irmind_app::subagents::AnalystPlanMailbox::default()),
+    });
     let engine = Engine::new(ports, ExecutionMode::Attended, Arc::new(SystemClock))
         .unwrap()
         .with_policy(

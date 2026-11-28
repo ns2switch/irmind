@@ -4,6 +4,7 @@ use super::{
     SourceQueryReservationV1, SubmitObservationV1, admission::require_active_adoption,
     canonical_query_json,
 };
+use crate::subagents::ChildQueryContext;
 use crate::{
     Actor, AppError, AuditEventKind, AuthorizedCall, CancellationToken, CaseId, CaseScope, Engine,
     SignedEntry, Tool,
@@ -35,17 +36,19 @@ impl Engine<'_> {
             admission,
             requires_policy_approval,
             false,
+            None,
             cancel,
         )
     }
 
-    #[allow(clippy::too_many_lines)]
+    #[allow(clippy::too_many_lines, clippy::too_many_arguments)]
     fn persist_source_query_reservation_unlocked(
         &self,
         case: &CaseId,
         admission: SignedSourceQueryAdmission<'_>,
         requires_policy_approval: bool,
         dispatch: bool,
+        child: Option<(&ChildQueryContext<'_>, &AuthorizedCall)>,
         cancel: &CancellationToken,
     ) -> Result<(), AppError> {
         self.verify_unlocked_cancelable(case, cancel)?;
@@ -54,7 +57,11 @@ impl Engine<'_> {
             return Err(AppError::Sealed);
         }
         self.policy_for_case_unlocked(case)?
-            .permits(&Tool::SourceQuery, self.completed_calls_unlocked(case)?)
+            .permits(
+                &Tool::SourceQuery,
+                self.completed_calls_unlocked(case)?
+                    .saturating_sub(usize::from(child.is_some())),
+            )
             .map_err(|reason| AppError::Policy(reason.into()))?;
         let case_scope = CaseScope::parse(&metadata.scope).map_err(|_| SourceQueryError::Scope)?;
         let organization_scope = self.policy.scope.as_ref().ok_or(SourceQueryError::Scope)?;
@@ -73,6 +80,26 @@ impl Engine<'_> {
         let plan = SourceQueryPlanV1::decode(admission.plan.payload.as_bytes())?;
         require_active_adoption(&plan, &operations)?;
         let mut entries = self.audit_log.entries(case)?;
+        let child_scope = match child {
+            Some((context, call)) if dispatch => {
+                let (scope, _) = context.verify(self, call, cancel)?;
+                let id = plan.content_id()?;
+                let journal = self.child_query_journal(case, cancel)?;
+                let bound = journal
+                    .child_query_binding(&id, self.clock.now()?)
+                    .map_err(|_| SourceQueryError::Subagent)?;
+                let expected = context
+                    .binding(plan.source().id(), &id)
+                    .map_err(|_| SourceQueryError::Subagent)?;
+                if bound != &expected {
+                    return Err(SourceQueryError::Subagent.into());
+                }
+                Some(scope)
+            }
+            None if plan.task_id().is_none() => None,
+            _ => return Err(SourceQueryError::Subagent.into()),
+        };
+
         if dispatch {
             self.check_live_query_allocation(&entries)?;
         }
@@ -98,7 +125,7 @@ impl Engine<'_> {
             admission,
             SourceQueryAuthority {
                 principal: &principal,
-                case_scope: &case_scope,
+                case_scope: child_scope.as_ref().unwrap_or(&case_scope),
                 organization_scope,
                 requires_policy_approval,
                 verifier: self.verifier.as_ref(),
@@ -112,7 +139,7 @@ impl Engine<'_> {
         }
         let before = entries.len();
         entries.extend([admission.reservation.clone(), admission.intent.clone()]);
-        if dispatch {
+        if dispatch && child.is_none() {
             entries.push(self.signed_entry_after(
                 case,
                 entries.last(),
@@ -159,9 +186,23 @@ impl Engine<'_> {
         admission: SignedSourceQueryAdmission<'_>,
         cancel: &CancellationToken,
     ) -> Result<SubmitObservationV1, AppError> {
+        self.submit_source_query_with_context(authorized, admission, None, cancel)
+            .await
+    }
+
+    pub(super) async fn submit_source_query_with_context(
+        &self,
+        authorized: &AuthorizedCall,
+        admission: SignedSourceQueryAdmission<'_>,
+        child: Option<&ChildQueryContext<'_>>,
+        cancel: &CancellationToken,
+    ) -> Result<SubmitObservationV1, AppError> {
         self.require_attended_analyst("submit source query")?;
         let case = authorized.case_id();
         let plan = SourceQueryPlanV1::decode(admission.plan.payload.as_bytes())?;
+        if plan.task_id() != child.map(ChildQueryContext::task).as_deref() {
+            return Err(SourceQueryError::Subagent.into());
+        }
         plan.check_authorized_call(authorized)?;
         let reservation =
             SourceQueryReservationV1::decode(admission.reservation.payload.as_bytes())?;
@@ -176,10 +217,7 @@ impl Engine<'_> {
         {
             return Err(SourceQueryError::Scope.into());
         }
-        {
-            let _lock = self.repo.lock_case(case)?;
-            self.admit_signed_submission(authorized, admission, cancel)?;
-        }
+        self.commit_signed_query_submission(authorized, admission, child, cancel)?;
         let lease = AdmittedSourceQuery {
             case_id: case.clone(),
             plan: plan.content_id()?,
@@ -193,7 +231,11 @@ impl Engine<'_> {
             phase: SourceQueryLeasePhase::Submit,
             execution: None,
         };
-        let duration = std::time::Duration::from_secs(plan.limits().deadline_seconds);
+        let mut seconds = plan.limits().deadline_seconds;
+        if let Some(context) = child {
+            seconds = seconds.min(context.deadline().saturating_sub(self.clock.now()?));
+        }
+        let duration = std::time::Duration::from_secs(seconds);
         let observation = tokio::select! {
             biased;
             () = cancel.cancelled() => SubmitObservationV1::Unknown,
@@ -204,6 +246,64 @@ impl Engine<'_> {
                 _ => SubmitObservationV1::Unknown,
             }
         };
+        self.record_query_submission(case, &intent, &observation)?;
+        Ok(observation)
+    }
+
+    fn commit_signed_query_submission(
+        &self,
+        authorized: &AuthorizedCall,
+        admission: SignedSourceQueryAdmission<'_>,
+        child: Option<&ChildQueryContext<'_>>,
+        cancel: &CancellationToken,
+    ) -> Result<(), AppError> {
+        let case = authorized.case_id();
+        let reservation =
+            SourceQueryReservationV1::decode(admission.reservation.payload.as_bytes())?;
+        let intent = SourceQueryExecutionV1::decode(admission.intent.payload.as_bytes())?;
+
+        let _lock = self.repo.lock_case(case)?;
+        // Parallel branches may append after the proof was prepared. The
+        // committed plan, approval and receipt contents stay fixed; only
+        // the two audit envelopes are signed against the current head.
+        let previous = self
+            .audit_log
+            .last_entry(case)?
+            .ok_or(AppError::InvalidChain(0))?;
+        if child.is_some() && previous.hash != admission.reservation.prev {
+            let frame = self.sign_query_frame(
+                case,
+                Some(&previous),
+                AuditEventKind::SourceQueryReservationV1,
+                &reservation,
+            )?;
+            let intent_frame = self.sign_query_frame(
+                case,
+                Some(&frame),
+                AuditEventKind::SourceQueryExecutionV1,
+                &intent,
+            )?;
+            self.admit_signed_submission(
+                authorized,
+                SignedSourceQueryAdmission {
+                    reservation: &frame,
+                    intent: &intent_frame,
+                    ..admission
+                },
+                child,
+                cancel,
+            )
+        } else {
+            self.admit_signed_submission(authorized, admission, child, cancel)
+        }
+    }
+
+    fn record_query_submission(
+        &self,
+        case: &CaseId,
+        intent: &SourceQueryExecutionV1,
+        observation: &SubmitObservationV1,
+    ) -> Result<(), AppError> {
         let active = self
             .skills
             .as_ref()
@@ -215,10 +315,8 @@ impl Engine<'_> {
         let elapsed =
             irmind_domain::IndexedTime::from_epoch_decimal(&agent.clock.now()?.to_string(), false)
                 .map_err(|_| SourceQueryError::Invalid)?;
-        let observed = intent.submit_observation(
-            &observation,
-            super::QueryTime::parse(&elapsed.to_rfc3339())?,
-        )?;
+        let observed = intent
+            .submit_observation(observation, super::QueryTime::parse(&elapsed.to_rfc3339())?)?;
         let payload = String::from_utf8(canonical_query_json(&observed)?)
             .map_err(|_| SourceQueryError::Invalid)?;
         let _lock = self.repo.lock_case(case)?;
@@ -235,14 +333,14 @@ impl Engine<'_> {
             None,
         )?;
         // Cancellation must not erase an ambiguous outcome after durable intent.
-        self.persist_source_query_observation_unlocked(case, &frame, &CancellationToken::new())?;
-        Ok(observation)
+        self.persist_source_query_observation_unlocked(case, &frame, &CancellationToken::new())
     }
 
     fn admit_signed_submission(
         &self,
         authorized: &AuthorizedCall,
         admission: SignedSourceQueryAdmission<'_>,
+        child: Option<&ChildQueryContext<'_>>,
         cancel: &CancellationToken,
     ) -> Result<(), AppError> {
         let case = authorized.case_id();
@@ -273,6 +371,7 @@ impl Engine<'_> {
             admission,
             requires_policy_approval,
             true,
+            child.map(|context| (context, authorized)),
             cancel,
         )
     }

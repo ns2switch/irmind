@@ -47,7 +47,7 @@ impl Engine<'_> {
                     .states
                     .iter()
                     .flatten()
-                    .any(|state| state.pending.is_some())
+                    .any(TaskSession::waiting_for_approval)
                 {
                     tokio::select! {biased;()=cancel.cancelled()=>{},()=tokio::time::sleep(std::time::Duration::from_millis(100))=>{}}
                     continue;
@@ -105,7 +105,7 @@ impl Engine<'_> {
             let Some(state) = &mut runs.states[index] else {
                 continue;
             };
-            if state.pending.is_none() {
+            if !state.waiting_for_approval() {
                 continue;
             }
             let task = &started.plan.tasks[index];
@@ -188,7 +188,7 @@ impl Engine<'_> {
             let Some(state) = &mut runs.states[index] else {
                 continue;
             };
-            if state.pending.is_some() {
+            if state.waiting_for_approval() {
                 continue;
             }
             let task = &started.plan.tasks[index];

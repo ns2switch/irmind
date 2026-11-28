@@ -102,6 +102,9 @@ impl<'a> TaskMaterial<'a> {
         compiler: &dyn SkillCompiler,
     ) -> Result<(), SubagentRecordError> {
         self.cursor.accept(chunk, checkpoint)?;
+        self.journal
+            .verify_child_query_proposals(chunk, checkpoint)?;
+
         let sequence = *self
             .journal
             .checkpoint_sequences

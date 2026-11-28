@@ -112,7 +112,7 @@ You can ingest, inspect, and verify local evidence without a model. On later sta
 
 ## Modules
 
-Version 0.8 uses one source-decoder → identified mapping → V3 writer pipeline in the CLI, TUI and demo. It reads only CaseCreated version 7 and export V11. [Earlier cases require their creating version or a new ingestion](docs/cases.md#cases-and-exports-from-an-earlier-version).
+Version 0.8 uses one source-decoder → identified mapping → V3 writer pipeline in the CLI, TUI and demo. It uses CaseCreated version 8 and export V12. Cases made with v0.8.0-alpha.1 use case 7 and export V11 and need the alpha binary. [Earlier cases require their creating version or a new ingestion](docs/cases.md#cases-and-exports-from-an-earlier-version).
 
 The normal build includes every current product module and both keystores. No remote connector or LLM is enabled until selected and configured. A smaller build uses `--no-default-features --features keystore-file` (at least one signer and secrets backend is required). All modules are experimental.
 
