@@ -11,6 +11,11 @@ pub use windows::filesystem;
 mod linux;
 #[cfg(target_os = "linux")]
 pub use linux::enter;
+#[cfg(all(
+    target_os = "linux",
+    any(target_arch = "x86_64", target_arch = "aarch64")
+))]
+pub use linux::mcp::enter as enter_mcp;
 
 #[cfg(feature = "launcher")]
 mod launch;

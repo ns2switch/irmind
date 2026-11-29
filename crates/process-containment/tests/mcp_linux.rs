@@ -1,0 +1,211 @@
+#![cfg(all(
+    target_os = "linux",
+    any(target_arch = "x86_64", target_arch = "aarch64")
+))]
+#![forbid(unsafe_code)]
+#![allow(clippy::unwrap_used, clippy::panic)]
+
+use irmind_process_containment::enter_mcp;
+use rustix::{
+    fs::{MemfdFlags, SealFlags, fcntl_add_seals, memfd_create},
+    process::{Pid, PidfdFlags, getpid, pidfd_open},
+};
+use std::{
+    env,
+    fs::{self, File},
+    io::{self, BufRead as _, BufReader, Read as _, Seek as _, Write as _},
+    os::unix::net::{UnixListener, UnixStream},
+    path::Path,
+    process::{Child, Command, Stdio},
+    sync::mpsc,
+    time::{Duration, Instant},
+};
+
+const FIXTURE: &str = "synthetic MCP script contents";
+const WITNESS: &str = "native MCP witness";
+const WAIT: Duration = Duration::from_secs(5);
+
+fn command(role: &str, directory: &Path) -> Command {
+    let mut child = Command::new(env::current_exe().unwrap());
+    child
+        .args(["--exact", role, "--nocapture"])
+        .current_dir(directory)
+        .env_clear()
+        .env("IRMIND_MCP_TEST_ROLE", role)
+        .env("IRMIND_MCP_TEST_PARENT", getpid().as_raw_pid().to_string())
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    child
+}
+
+struct KillOnDrop(Child);
+
+impl Drop for KillOnDrop {
+    fn drop(&mut self) {
+        let _ = self.0.kill();
+        let _ = self.0.wait();
+    }
+}
+
+fn wait_witness(process: &mut Child) -> String {
+    let stdout = process.stdout.take().unwrap();
+    let (send, receive) = mpsc::sync_channel(1);
+    std::thread::spawn(move || {
+        for line in BufReader::new(stdout).lines().map_while(Result::ok) {
+            if let Some(payload) = line.split_once(WITNESS).map(|(_, payload)| payload) {
+                let _ = send.send(payload.to_owned());
+                return;
+            }
+        }
+    });
+    match receive.recv_timeout(WAIT) {
+        Ok(witness) => witness,
+        Err(error) => {
+            let _ = process.kill();
+            let exit = process.wait().unwrap();
+            let mut diagnostic = String::new();
+            if let Some(stderr) = process.stderr.take() {
+                stderr.take(4096).read_to_string(&mut diagnostic).unwrap();
+            }
+            panic!("MCP witness {error}, exit {exit}: {diagnostic}");
+        }
+    }
+}
+
+fn ready() -> (tempfile::TempDir, UnixListener) {
+    let directory = tempfile::tempdir().unwrap();
+    fs::write(directory.path().join("input"), FIXTURE).unwrap();
+    fs::write(directory.path().join("unrelated"), b"not a program input").unwrap();
+    fs::write(
+        directory.path().join("irmind-containment-canary"),
+        b"landlock",
+    )
+    .unwrap();
+    let external = UnixListener::bind(directory.path().join("external")).unwrap();
+    (directory, external)
+}
+
+#[test]
+fn sealed_input_is_the_only_program_file_and_cancel_reaps_the_child() {
+    let (work, _external) = ready();
+    let mut worker = KillOnDrop(command("mcp_test_worker", work.path()).spawn().unwrap());
+    assert_eq!(wait_witness(&mut worker.0), "");
+    assert!(worker.0.try_wait().unwrap().is_none());
+    worker.0.kill().unwrap();
+    assert!(!worker.0.wait().unwrap().success());
+    assert_eq!(
+        fs::read_to_string(work.path().join("input")).unwrap(),
+        "changed input"
+    );
+    assert!(!work.path().join("unrelated-output").exists());
+}
+
+#[test]
+fn sudden_launcher_exit_kills_the_contained_child() {
+    let (work, _external) = ready();
+    let mut launcher = KillOnDrop(command("mcp_test_launcher", work.path()).spawn().unwrap());
+    let witness = wait_witness(&mut launcher.0);
+    let pid = Pid::from_raw(witness.trim().parse().unwrap()).unwrap();
+    let worker = pidfd_open(pid, PidfdFlags::empty()).unwrap();
+    assert!(launcher.0.try_wait().unwrap().is_none());
+    launcher.0.kill().unwrap();
+    assert!(!launcher.0.wait().unwrap().success());
+
+    // Retain the pidfd while examining termination so a reused PID cannot
+    // make another process look like either the original worker or its exit.
+    let deadline = Instant::now() + WAIT;
+    while !worker_exited(&worker) {
+        assert!(Instant::now() < deadline, "worker survived launcher exit");
+        std::thread::sleep(Duration::from_millis(10));
+    }
+}
+
+fn worker_exited(worker: &impl std::os::fd::AsFd) -> bool {
+    // A pidfd exposes Linux process exit through poll. The existing rustix
+    // process feature does not include poll, so inspect its fdinfo PID.
+    use std::os::fd::AsRawFd as _;
+    let fd = worker.as_fd().as_raw_fd();
+    let stat = fs::read_to_string(format!("/proc/self/fdinfo/{fd}")).unwrap();
+    let pid: i32 = stat
+        .lines()
+        .find_map(|line| line.strip_prefix("Pid:"))
+        .unwrap()
+        .trim()
+        .parse()
+        .unwrap();
+    if pid < 0 {
+        return true;
+    }
+    // A zombie has exited even when the CI host's init has yet to reap it.
+    fs::read_to_string(format!("/proc/{pid}/stat")).map_or_else(
+        |error| error.kind() == io::ErrorKind::NotFound,
+        |record| {
+            record
+                .rsplit_once(") ")
+                .is_some_and(|(_, state)| state.starts_with('Z'))
+        },
+    )
+}
+
+#[test]
+fn mcp_test_launcher() {
+    if env::var("IRMIND_MCP_TEST_ROLE").as_deref() != Ok("mcp_test_launcher") {
+        return;
+    }
+    let mut worker = KillOnDrop(command("mcp_test_worker", Path::new(".")).spawn().unwrap());
+    assert_eq!(wait_witness(&mut worker.0), "");
+    println!("{WITNESS} {}", worker.0.id());
+    io::stdout().flush().unwrap();
+    assert!(worker.0.wait().unwrap().success());
+}
+
+#[test]
+fn mcp_test_worker() {
+    if env::var("IRMIND_MCP_TEST_ROLE").as_deref() != Ok("mcp_test_worker") {
+        return;
+    }
+    let expected_parent =
+        Pid::from_raw(env::var("IRMIND_MCP_TEST_PARENT").unwrap().parse().unwrap()).unwrap();
+    let mut input = File::open("input").unwrap();
+    let unrelated = File::open("unrelated").unwrap();
+    let mut snapshot = File::from(
+        memfd_create(
+            c"mcp-synthetic",
+            MemfdFlags::CLOEXEC | MemfdFlags::ALLOW_SEALING,
+        )
+        .unwrap(),
+    );
+    io::copy(&mut input, &mut snapshot).unwrap();
+    drop(input);
+    fcntl_add_seals(
+        &snapshot,
+        SealFlags::WRITE | SealFlags::SHRINK | SealFlags::GROW | SealFlags::SEAL,
+    )
+    .unwrap();
+    snapshot.rewind().unwrap();
+    fs::write("input", "changed input").unwrap();
+    assert!(enter_mcp(&unrelated, expected_parent).is_err());
+    enter_mcp(&snapshot, expected_parent).unwrap();
+
+    // First program instructions execute after verified native enforcement.
+    let mut program = String::new();
+    snapshot.read_to_string(&mut program).unwrap();
+    assert_eq!(program, FIXTURE);
+    assert_denied(fs::read("unrelated"));
+    assert_denied((&unrelated).read(&mut [0; 32]));
+    assert_denied(fs::write("unrelated-output", b"forbidden"));
+    assert_denied(std::net::TcpListener::bind(("127.0.0.1", 0)));
+    assert_denied(std::net::UdpSocket::bind(("::1", 0)));
+    assert_denied(UnixStream::pair());
+    assert_denied(UnixStream::connect("external"));
+    assert_denied(Command::new("/proc/self/exe").spawn());
+    assert_denied(std::thread::Builder::new().spawn(|| ()));
+    println!("{WITNESS}");
+    io::stdout().flush().unwrap();
+    assert_eq!(io::stdin().read(&mut [0; 1]).unwrap(), 0);
+}
+
+fn assert_denied<T>(result: io::Result<T>) {
+    assert!(result.is_err_and(|error| error.kind() == io::ErrorKind::PermissionDenied));
+}

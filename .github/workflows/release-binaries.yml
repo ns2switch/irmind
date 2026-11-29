@@ -115,6 +115,9 @@ jobs:
       - name: Verify native ARM64 containment and inherited-file decoding
         if: matrix.destination == 'linux-aarch64'
         run: python .github/scripts/check_evtx_linux.py dist/irmind-evtx native-only
+      - name: Verify the native MCP restriction profile with synthetic processes
+        if: startsWith(matrix.destination, 'linux-')
+        run: cargo test --locked -p irmind-process-containment --profile ci --test mcp_linux
       - name: Measure the released Windows helper with 300 small distinct EVTX sources
         if: runner.os == 'Windows' && inputs.signing_rehearsal
         env:
