@@ -60,3 +60,6 @@ pub fn run_test_future<F: std::future::Future>(future: F) -> Result<F::Output, S
 
 mod query_capture_contract;
 pub use query_capture_contract::assert_capture_mapping_equivalent;
+
+mod v074_signer_vectors;
+pub use v074_signer_vectors::v074_signer_vectors;

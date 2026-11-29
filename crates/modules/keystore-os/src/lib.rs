@@ -6,6 +6,7 @@ use irmind_app::{
 };
 use irmind_domain::Actor;
 use irmind_keystore_transfer::{KeyImportSession, wrap_signing_seed};
+use rand::RngCore as _;
 use secrecy::SecretString;
 use std::{
     collections::BTreeMap,
@@ -119,7 +120,11 @@ impl SignerBackend for OsKeystore {
             Err(keyring::Error::NoEntry) => {}
             Err(_) => return Err(unavailable()),
         }
-        let key = SigningKey::generate(&mut rand::rngs::OsRng);
+        let mut seed = Zeroizing::new([0u8; 32]);
+        rand::rngs::OsRng
+            .try_fill_bytes(&mut *seed)
+            .map_err(|_| unavailable())?;
+        let key = SigningKey::from_bytes(&seed);
         let encoded = Zeroizing::new(hex::encode(key.to_bytes()));
         entry.set_password(&encoded).map_err(|_| unavailable())?;
         let loaded = self.load_key(&actor)?;
@@ -259,6 +264,31 @@ mod tests {
     use irmind_domain::Actor;
     use irmind_mod_keystore_file::FileKeystore;
     use secrecy::SecretString;
+
+    #[test]
+    fn reads_v074_analyst_and_agent_entries_without_migration() {
+        keyring::set_default_credential_builder(keyring::mock::default_credential_builder());
+        let os = OsKeystore::probe().unwrap();
+        for (actor, seed, public, signature) in irmind_testkit::v074_signer_vectors() {
+            let actor = Actor::parse_storage(actor).unwrap();
+            let entry = os.entry("irmind", &super::account(&actor)).unwrap();
+            let stored = hex::encode(seed);
+            entry.set_password(&stored).unwrap();
+            let signer = os.load(actor).unwrap();
+            let key: [u8; 32] = signer.public_key().try_into().unwrap();
+            let actual: [u8; 64] = signer.sign(b"synthetic case").unwrap().try_into().unwrap();
+            assert_eq!(hex::encode(key), public);
+            assert_eq!(hex::encode(actual), signature);
+            ed25519_dalek::VerifyingKey::from_bytes(&key)
+                .unwrap()
+                .verify_strict(
+                    b"synthetic case",
+                    &ed25519_dalek::Signature::from_bytes(&actual),
+                )
+                .unwrap();
+            assert_eq!(entry.get_password().unwrap(), stored);
+        }
+    }
 
     #[test]
     fn os_backend_passes_shared_contracts_with_mock_keyring() {

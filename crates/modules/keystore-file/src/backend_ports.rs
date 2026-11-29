@@ -50,7 +50,11 @@ impl SignerBackend for FileKeystore {
                     irmind_app::AdapterPolicyError::SigningKeyAlreadyExists,
                 )));
             }
-            let key = SigningKey::generate(&mut rand::rngs::OsRng);
+            let mut seed = Zeroizing::new([0u8; 32]);
+            rand::rngs::OsRng
+                .try_fill_bytes(&mut *seed)
+                .map_err(|_| failure())?;
+            let key = SigningKey::from_bytes(&seed);
             state
                 .records
                 .insert(name.clone(), Zeroizing::new(key.to_bytes().to_vec()));

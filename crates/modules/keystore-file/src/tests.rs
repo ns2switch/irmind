@@ -157,3 +157,36 @@ fn signing_identity_moves_in_encrypted_one_use_packet() {
     assert!(target.import_wrapped(Actor::Analyst, &packet).is_err());
     assert!(target.migration_recipient(&Actor::Analyst).is_err());
 }
+
+#[test]
+fn opens_a_v074_vault_without_changing_signatures_or_storage() {
+    let home = tempfile::tempdir().unwrap();
+    let path = home.path().join("keystore.enc");
+    let bytes = include_bytes!("../tests/fixtures/synthetic-v074.enc");
+    let mut options = fs::OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt as _;
+        options.mode(0o600);
+    }
+    {
+        use std::io::Write as _;
+        options.open(&path).unwrap().write_all(bytes).unwrap();
+    }
+    let vault = FileKeystore::open(home.path(), &phrase(), false).unwrap();
+    for (actor, _, public, signature) in irmind_testkit::v074_signer_vectors() {
+        let actor = Actor::parse_storage(actor).unwrap();
+        let signer = vault.load(actor).unwrap();
+        let key: [u8; 32] = signer.public_key().try_into().unwrap();
+        let actual: [u8; 64] = signer.sign(b"synthetic case").unwrap().try_into().unwrap();
+        assert_eq!(irmind_app::hex(&key), public);
+        assert_eq!(irmind_app::hex(&actual), signature);
+        VerifyingKey::from_bytes(&key)
+            .unwrap()
+            .verify_strict(b"synthetic case", &Signature::from_bytes(&actual))
+            .unwrap();
+    }
+    drop(vault);
+    assert_eq!(fs::read(path).unwrap(), bytes);
+}
