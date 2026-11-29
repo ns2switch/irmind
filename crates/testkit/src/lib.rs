@@ -61,5 +61,7 @@ pub fn run_test_future<F: std::future::Future>(future: F) -> Result<F::Output, S
 mod query_capture_contract;
 pub use query_capture_contract::assert_capture_mapping_equivalent;
 
-mod v074_signer_vectors;
-pub use v074_signer_vectors::v074_signer_vectors;
+/// Test-only Ed25519 vectors generated independently from synthetic v0.7.4 seeds.
+pub const fn v074_signer_vectors() -> [(&'static str, [u8; 32], &'static str, &'static str); 2] {
+    include!("v074_signer_vectors.rs")
+}

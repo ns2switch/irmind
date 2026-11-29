@@ -1,7 +1,5 @@
 #![forbid(unsafe_code)]
 #![allow(clippy::unwrap_used, clippy::too_many_lines)]
-#[path = "../../../crates/testkit/src/v074_signer_vectors.rs"]
-mod signer_vectors;
 mod support;
 use ed25519_dalek::{Signer as _, SigningKey};
 use irmind_app::modules::{ModuleConfig, ModuleRegistry, ParserChoice};
@@ -90,7 +88,9 @@ fn mapping_modules() -> Vec<Arc<dyn irmind_app::SourceMapper>> {
 
 #[test]
 fn standalone_workspace_reproduces_the_ed25519_signer_vectors() {
-    for (_, seed, public, signature) in signer_vectors::v074_signer_vectors() {
+    for (_, seed, public, signature) in
+        include!("../../../crates/testkit/src/v074_signer_vectors.rs")
+    {
         let signer = SyntheticSigner(SigningKey::from_bytes(&seed));
         let message = b"synthetic case";
         let key = signer.public_key();
