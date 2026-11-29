@@ -97,6 +97,10 @@ def select_scope(event: str, ref: str, changed: list[str], labels: set[str],
         "full-ci" in labels or (action == "labeled" and label == "full-ci")
     )
     docs_only = pull_request and not full_ci and bool(changed) and all(map(docs_path, changed))
+    mcp_native = pull_request and not ignored and any(
+        path.startswith(("crates/process-containment/", "crates/app/src/mcp/"))
+        for path in changed
+    )
     tag = event == "push" and ref.startswith("refs/tags/v")
     nightly = event == "schedule" and (recent_commit or weekly or release_changed)
     return {
@@ -108,6 +112,7 @@ def select_scope(event: str, ref: str, changed: list[str], labels: set[str],
             )
         ),
         "full_ci": full_ci,
+        "mcp_native": mcp_native,
         "cross_verify": tag or nightly or release_dry_run,
         "release_build": tag or release_dry_run or (nightly and (weekly or release_changed)),
     }

@@ -60,6 +60,7 @@ jobs:
       pr_fuzz_targets: ${{ steps.fuzz.outputs.pr_targets }}
       platforms: ${{ steps.scope.outputs.platforms }}
       full_ci: ${{ steps.scope.outputs.full_ci }}
+      mcp_native: ${{ steps.scope.outputs.mcp_native }}
       cross_verify: ${{ steps.scope.outputs.cross_verify }}
       release_build: ${{ steps.scope.outputs.release_build }}
     steps:
@@ -337,6 +338,18 @@ jobs:
             -p irmind-mod-parser-zeek -p irmind-mod-parser-suricata -p irmind-mod-parser-linux \
             -p irmind-mod-parser-syslog -p irmind-mod-parser-declarative \
             -p irmind-mod-parser-kubernetes -p irmind-mod-parser-falco
+  mcp_linux_arm64:
+    needs: dco
+    if: needs.dco.outputs.mcp_native == 'true'
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with: {persist-credentials: false}
+      - uses: dtolnay/rust-toolchain@766a42937d994bd78bb4591385445c188ccb3f09 # 1.97.1
+      - name: Verify native MCP isolation and launcher lifecycle on arm64
+        run: cargo test --locked -p irmind-process-containment --profile ci --test mcp_linux
+
   evtx_linux_compatibility:
     needs: [dco, linux, release_binaries]
     if: ${{ !cancelled() && needs.linux.result == 'success' && needs.dco.outputs.platforms == 'true' && inputs.profile_linux != true && (needs.dco.outputs.release_build != 'true' || needs.release_binaries.result == 'success') }}
@@ -547,7 +560,7 @@ jobs:
   ci-matrix-gate:
     name: ${{ (github.event_name != 'pull_request' || (github.event.action != 'labeled' && github.event.action != 'unlabeled') || github.event.label.name == 'full-ci') && 'ci-matrix-gate' || 'ci-matrix-gate (ignored label)' }}
     if: ${{ always() && github.event_name == 'pull_request' && ((github.event.action != 'labeled' && github.event.action != 'unlabeled') || github.event.label.name == 'full-ci') }}
-    needs: [dco, linux, json_formats, windows, macos, evtx_linux_compatibility]
+    needs: [dco, linux, json_formats, windows, macos, evtx_linux_compatibility, mcp_linux_arm64]
     runs-on: ubuntu-26.04
     timeout-minutes: 5
     permissions:
@@ -563,6 +576,8 @@ jobs:
           FULL_CI: ${{ needs.dco.outputs.full_ci }}
           SCOPE_RESULT: ${{ needs.dco.result }}
           LINUX_RESULT: ${{ needs.linux.result }}
+          MCP_NATIVE_REQUIRED: ${{ needs.dco.outputs.mcp_native }}
+          MCP_ARM64_RESULT: ${{ needs.mcp_linux_arm64.result }}
         run: python3 -B .github/scripts/check_review_matrix.py
 
   native_macos:

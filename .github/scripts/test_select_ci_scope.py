@@ -41,7 +41,7 @@ class ScopeTests(unittest.TestCase):
     def test_ordinary_rust_and_tui_prs_run_linux(self):
         for path in ("crates/app/src/lib.rs", "crates/tui/src/case/render/cards.rs"):
             self.assertEqual(self.pr([path]), dict(
-                run_ci=True, docs_only=False, platforms=False, full_ci=False, cross_verify=False, release_build=False,
+                run_ci=True, docs_only=False, platforms=False, full_ci=False, mcp_native=False, cross_verify=False, release_build=False,
             ))
 
     def test_irrelevant_label_never_runs_even_on_native_or_full_ci_pr(self):
@@ -99,7 +99,7 @@ class ScopeTests(unittest.TestCase):
     def test_docs_only_runs_required_documentation_check(self):
         doc_only = self.pr(["README.es.md", "CHANGELOG.md", "docs/demo/screen.png"])
         self.assertEqual(doc_only, dict(
-            run_ci=True, docs_only=True, platforms=False, full_ci=False, cross_verify=False, release_build=False,
+            run_ci=True, docs_only=True, platforms=False, full_ci=False, mcp_native=False, cross_verify=False, release_build=False,
         ))
         self.assertFalse(self.pr([])["docs_only"])
 
@@ -112,6 +112,12 @@ class ScopeTests(unittest.TestCase):
         ):
             self.assertFalse(docs_path(path), path)
             self.assertFalse(self.pr(["README.md", path])["docs_only"], path)
+
+    def test_native_mcp_tests_follow_containment_and_mcp_changes(self):
+        for path in ("crates/process-containment/src/linux/mcp.rs", "crates/app/src/mcp/runtime.rs"):
+            self.assertTrue(self.pr([path])["mcp_native"])
+            self.assertFalse(self.pr([path], action="labeled", label="documentation")["mcp_native"])
+        self.assertFalse(self.pr(["docs/development/v08-mcp-contract.md"], ["full-ci"])["mcp_native"])
 
     def test_main_push_is_linux_only(self):
         scope = select_scope("push", "refs/heads/main", [], set(), True)
@@ -173,14 +179,14 @@ class ScopeTests(unittest.TestCase):
     def test_tag_builds_and_verifies(self):
         scope = select_scope("push", "refs/tags/v0.1.0", [], set(), False)
         self.assertEqual(scope, dict(
-            run_ci=True, docs_only=False, platforms=True, full_ci=False, cross_verify=True, release_build=True,
+            run_ci=True, docs_only=False, platforms=True, full_ci=False, mcp_native=False, cross_verify=True, release_build=True,
         ))
 
     def test_manual_release_dry_run_builds_and_verifies_without_a_tag(self):
         scope = select_scope("workflow_dispatch", "refs/heads/release-test", [], set(), False,
                              release_dry_run=True)
         self.assertEqual(scope, dict(
-            run_ci=True, docs_only=False, platforms=True, full_ci=False, cross_verify=True, release_build=True,
+            run_ci=True, docs_only=False, platforms=True, full_ci=False, mcp_native=False, cross_verify=True, release_build=True,
         ))
         self.assertFalse(select_scope("workflow_dispatch", "refs/heads/release-test",
                                       [], set(), False)["release_build"])
