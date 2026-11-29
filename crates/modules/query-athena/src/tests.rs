@@ -316,7 +316,7 @@ fn delegated_query(approve: bool, workers: usize) {
         billed_bytes: 10 << 20,
         citation_field: "eventID",
     };
-    case_contract::acquire_delegated_and_export(
+    let export = case_contract::acquire_delegated_and_export(
         &fixture,
         executor,
         AthenaCaptureDecoder,
@@ -324,6 +324,7 @@ fn delegated_query(approve: bool, workers: usize) {
         approve,
         workers,
     );
+    assert_eq!(export.is_some(), approve);
     let calls = server.finish().unwrap();
     assert_eq!(calls.len(), workers + if approve { 4 } else { 0 });
     if approve {
