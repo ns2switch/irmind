@@ -4,6 +4,18 @@ This file records user-visible changes. IRMind remains a pre-release for evaluat
 
 ## Unreleased
 
+## 0.7.5 — Dalek security update
+
+**Format impact:** Case marker 6 and export V10 remain in use. No keystore
+migration is needed.
+
+- Update curve25519-dalek to 5.1.0 for RUSTSEC-2026-0620, with ed25519-dalek
+  and x25519-dalek 3.0.0.
+- Preserve strict signature verification, existing signing keys and the
+  signing and transfer encodings.
+- Publish this stable tag as a normal release and select stable releases by
+  default in both installers.
+
 ## 0.7.4 — Folder ingestion and local evidence status
 
 **Format impact:** Case marker 6 and export V10 stay in use. Older binaries may
