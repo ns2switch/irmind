@@ -1,0 +1,25 @@
+name: Synthetic CPython containment probe
+on:
+  push:
+    branches: [bench/v08-mcp-cpython]
+permissions:
+  contents: read
+jobs:
+  qualify:
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [ubuntu-24.04, ubuntu-24.04-arm]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with: {persist-credentials: false}
+      - uses: dtolnay/rust-toolchain@766a42937d994bd78bb4591385445c188ccb3f09 # 1.97.1
+      - name: Exercise the verified Linux boundary and launcher lifetime
+        run: cargo test --locked -p irmind-process-containment --test mcp_linux
+      - name: Run a synthetic CPython server from verified descriptors
+        run: |
+          cargo build --locked --release -p irmind-process-containment --example mcp-policy
+          /usr/bin/python3 -I -S -B tools/check_mcp_cpython_profile.py \
+            target/release/examples/libmcp_policy.so
