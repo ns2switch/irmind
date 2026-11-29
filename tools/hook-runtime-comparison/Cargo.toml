@@ -1,0 +1,22 @@
+[package]
+name = "hook-runtime-comparison"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+[workspace]
+
+[lib]
+crate-type = ["rlib", "cdylib"]
+
+[dependencies]
+wasmi = { version = "=2.0.4", default-features = false, features = ["std", "validate", "stable", "deterministic"] }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+irmind-process-containment = { path = "../../crates/process-containment", default-features = false }
+rustix = { version = "=1.1.6", default-features = false, features = ["std", "fs", "process"] }
+
+[profile.release]
+strip = true
+lto = "thin"
+codegen-units = 1
