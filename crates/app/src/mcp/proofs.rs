@@ -62,7 +62,7 @@ pub fn read_mcp_proofs(
     check_count(required.len())?;
     check_cancel(cancel)?;
     if u64::from_be_bytes(read_fixed(input)?) != required.len() as u64 {
-        return Err(McpError::Proof.into());
+        return Err(AppError::InvalidChain(0));
     }
     let mut admissions = BTreeMap::new();
     let mut section_bytes = 8;
