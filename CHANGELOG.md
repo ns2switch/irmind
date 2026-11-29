@@ -7,7 +7,9 @@ This file records user-visible changes. IRMind remains a pre-release for evaluat
 ## 0.7.5 — Dalek security update
 
 **Format impact:** Case marker 6 and export V10 remain in use. No keystore
-migration is needed.
+migration is needed. Cargo unifies the Dalek update's `subtle/const-generics`
+feature with a shared mapping dependency, changing the 19 native mapping
+identities. Keep v0.7.4 to fully reconstruct artifacts from its cases.
 
 - Update curve25519-dalek to 5.1.0 for RUSTSEC-2026-0620, with ed25519-dalek
   and x25519-dalek 3.0.0.
