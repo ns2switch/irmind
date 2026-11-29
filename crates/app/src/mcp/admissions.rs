@@ -12,6 +12,15 @@ pub trait McpAdmissionStore: Send + Sync {
 impl McpAdmissionStore for Engine<'_> {
     fn active_admission(&self, hash: [u8; 32]) -> Result<AuthenticatedMcpAdmission, AppError> {
         let _lock = self.audit_log.lock_global_operations()?;
+        self.active_mcp_admission_unlocked(hash)
+    }
+}
+
+impl Engine<'_> {
+    pub(super) fn active_mcp_admission_unlocked(
+        &self,
+        hash: [u8; 32],
+    ) -> Result<AuthenticatedMcpAdmission, AppError> {
         let operations = self.audit_log.global_operations()?;
         self.verify_global_operation_entries(&operations)?;
         let analyst = self.verifier.trusted_public_key(&Actor::Analyst)?;

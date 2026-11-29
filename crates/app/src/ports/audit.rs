@@ -34,6 +34,8 @@ pub enum AppError {
     Policy(String),
     #[error("policy denied: {0}")]
     SourceQuery(#[from] crate::source_queries::SourceQueryError),
+    #[error(transparent)]
+    Mcp(#[from] crate::mcp::McpError),
     #[error(
         "Cloud transfer limit reached: {used} reserved bytes, {requested} requested, limit {limit}. Use /budget; the organization ceiling still applies."
     )]

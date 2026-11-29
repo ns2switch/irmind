@@ -27,6 +27,9 @@ impl Engine<'_> {
         approved: bool,
         cancel: &CancellationToken,
     ) -> Result<(String, String), AppError> {
+        if call.tool() == &Tool::McpCall {
+            return self.execute_mcp(id, call, cancel).await;
+        }
         if call.tool() == &Tool::SourceQuery {
             let prepared = self.plan_source_query(call, cancel).await?;
             if prepared.needs_analyst_approval {

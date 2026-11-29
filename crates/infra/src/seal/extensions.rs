@@ -1,7 +1,10 @@
 //! The export ends with Sigma, report and runtime admission proof sections.
 use super::{AppError, CancellationToken, storage, storage_reason};
 use irmind_app::v10_proofs::{V10ProofFamily, write_v10_object_section};
-use std::io::{Read, Seek, Write};
+#[cfg(test)]
+use std::io::Write;
+use std::io::{Read, Seek};
+#[cfg(test)]
 const EMPTY_RUNTIME_PROOFS: [u8; 8] = 0u64.to_be_bytes();
 
 #[cfg(test)]
@@ -13,8 +16,8 @@ use irmind_app::v10_proofs::{
     sigma_execution, sigma_pack_operation,
 };
 use irmind_app::{
-    SignedEntry, SignedOperation, SkillReceiptVerifier, report_object_keys, report_publication,
-    verify_report_history,
+    AuditLog as _, SignedEntry, SignedOperation, SkillReceiptVerifier, report_object_keys,
+    report_publication, verify_report_history,
 };
 use irmind_domain::{AuditEventKind, ParquetArtifact};
 use std::{
@@ -30,7 +33,20 @@ pub(super) fn write(
 ) -> Result<(), AppError> {
     let family = V10ProofFamily::Report;
     let mut objects = BTreeMap::new();
+    let mut mcp = irmind_app::mcp::McpJournal::default();
+    let mut sources = BTreeSet::new();
     store.for_each_audit_entry(case, |entry| {
+        if cancel.is_cancelled() {
+            return Err(AppError::Cancelled);
+        }
+        if entry.kind == AuditEventKind::SourceManifestV2 {
+            let manifest = irmind_domain::SourceManifestV2::decode(&entry.payload)
+                .map_err(|_| AppError::InvalidChain(entry.seq))?;
+            sources.insert(manifest.source.sha256);
+        }
+        mcp.accept(&entry, |source| {
+            irmind_domain::EvidenceHash::parse(source).is_ok_and(|hash| sources.contains(&hash))
+        })?;
         if entry.kind == AuditEventKind::ReportPublishedV1 {
             let receipt = report_publication(&entry)?;
             let mut descriptors = Vec::new();
@@ -62,7 +78,23 @@ pub(super) fn write(
         |descriptor| store.open_v10_case_object(case, family, descriptor, cancel),
         cancel,
     )?;
-    output.write_all(&EMPTY_RUNTIME_PROOFS).map_err(storage)
+    let key = store.check_stored_case_format(case)?;
+    let verifier = super::LocalVerifier {
+        trusted: BTreeMap::new(),
+    };
+    let operations = if mcp.admissions().is_empty() {
+        Vec::new()
+    } else {
+        store.global_operations()?
+    };
+    irmind_app::mcp::write_mcp_proofs(
+        output,
+        mcp.admissions(),
+        &operations,
+        &verifier,
+        &key,
+        cancel,
+    )
 }
 
 pub(super) struct ReportVerification<'a> {
@@ -72,6 +104,9 @@ pub(super) struct ReportVerification<'a> {
     pub evidence: &'a BTreeSet<String>,
     pub skills: &'a SkillReceiptVerifier,
     pub offsets: &'a BTreeMap<String, u64>,
+    pub mcp: &'a irmind_app::mcp::McpJournal,
+    pub verifier: &'a dyn irmind_app::Verifier,
+    pub analyst: &'a [u8],
 }
 
 pub(super) fn verify(
@@ -81,7 +116,14 @@ pub(super) fn verify(
 ) -> Result<(), AppError> {
     let sigma = V10ObjectSection::scan(input, V10ProofFamily::Sigma, cancel)?;
     let section = V10ObjectSection::scan(input, V10ProofFamily::Report, cancel)?;
-    read_runtime_proof_count(input)?;
+    let admissions = irmind_app::mcp::read_mcp_proofs(
+        input,
+        context.mcp.admissions(),
+        context.verifier,
+        context.analyst,
+        cancel,
+    )?;
+    context.mcp.verify_admissions(&admissions)?;
     if input.read(&mut [0]).map_err(storage)? != 0 {
         return Err(storage_reason("export has trailing bytes"));
     }
@@ -136,6 +178,7 @@ pub(super) fn verify(
     section.check_union(&referenced)
 }
 
+#[cfg(test)]
 fn read_runtime_proof_count(input: &mut impl Read) -> Result<(), AppError> {
     let mut count = [0; 8];
     input.read_exact(&mut count).map_err(storage)?;

@@ -260,6 +260,7 @@ impl Engine<'_> {
             }
             prev = self.verify_chain_entry(id, index, prev, entry)?;
         }
+        crate::mcp::McpJournal::verify_local(&entries, self, cancel)?;
         crate::ingest_outcome::FileOutcomeReview::read(&entries)?;
         crate::v10_proofs::verify_sigma_case_admission_pairs(&entries)?;
         if entries

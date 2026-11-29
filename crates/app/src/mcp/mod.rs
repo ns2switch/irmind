@@ -1,15 +1,22 @@
 //! Bounded local MCP protocol and approved signed record codecs.
 mod admissions;
+mod journal;
 mod proofs;
 mod protocol;
 mod records;
+mod runtime;
 mod schema;
 
 pub use admissions::McpAdmissionStore;
+pub use journal::McpJournal;
 pub use proofs::{read_mcp_proofs, write_mcp_proofs};
 pub use protocol::{McpProtocol, McpResponse, McpToolDescriptor};
 pub use records::{
     AuthenticatedMcpAdmission, McpAdmission, McpAdmittedTool, McpCall, McpOutcome, McpRetirement,
+};
+pub use runtime::{
+    AdmittedLocalProgram, ConstrainedLocalRunner, LocalSession, McpRuntime,
+    case_row_projection_digest,
 };
 pub use schema::{McpArguments, McpInputSchema};
 
@@ -35,13 +42,25 @@ pub enum McpError {
     Proof,
     #[error("local MCP admission is unavailable")]
     Unavailable,
+    #[error("local MCP row falls outside the approved case scope")]
+    Scope,
+    #[error("local MCP case admission proof limit reached")]
+    Capacity,
     #[error("local MCP admission was retired by the analyst")]
     Retired,
 }
 
-impl From<McpError> for crate::AppError {
-    fn from(error: McpError) -> Self {
-        Self::Policy(error.to_string())
+impl McpError {
+    pub(crate) const fn is_admission_denial(self) -> bool {
+        matches!(
+            self,
+            Self::Admission
+                | Self::Scope
+                | Self::Schema
+                | Self::Unavailable
+                | Self::Retired
+                | Self::Capacity
+        )
     }
 }
 

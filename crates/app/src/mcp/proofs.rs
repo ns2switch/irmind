@@ -7,7 +7,7 @@ use std::{
 };
 
 const MCP_KIND: u8 = 1;
-const MAX_PROOFS: usize = 512;
+pub(super) const MAX_PROOFS: usize = 512;
 const MAX_PROOF_BYTES: usize = 256 * 1024;
 const MAX_SECTION_BYTES: u64 = 32 * 1024 * 1024;
 const FRAME_HEADER_BYTES: u64 = 1 + 32 + 8;

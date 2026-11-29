@@ -100,6 +100,9 @@ fn verify_open_export_with_catalog(
             evidence: &chain.copied_evidence,
             skills: &chain.skills,
             offsets: &offsets,
+            mcp: &chain.mcp,
+            verifier: &chain.verifier,
+            analyst: &header.seal.public_key,
         },
         &cancel,
     )?;
@@ -331,6 +334,7 @@ struct ChainState {
     artifact_paths: BTreeSet<String>,
     artifact_sources: BTreeSet<String>,
     source_count: usize,
+    mcp: irmind_app::mcp::McpJournal,
 }
 
 impl ChainState {
@@ -360,6 +364,7 @@ impl ChainState {
             artifact_paths: BTreeSet::new(),
             artifact_sources: BTreeSet::new(),
             source_count: 0,
+            mcp: irmind_app::mcp::McpJournal::default(),
         }
     }
 
@@ -408,6 +413,8 @@ impl ChainState {
         super::mapping_proofs::collect(&entry, &mut self.mapping_installations)?;
         self.skills.accept(&entry, &crate::TomlSkillCompiler)?;
         self.accept_ingest_outcome(&entry)?;
+        self.mcp
+            .accept(&entry, |source| self.source_hashes.contains(source))?;
         self.accept_metadata(&entry)?;
         if entry.kind == AuditEventKind::SigmaRunV2 {
             self.proof_checkpoints.insert(
