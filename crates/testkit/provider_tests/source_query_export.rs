@@ -115,10 +115,47 @@ pub(super) fn acquire_and_export<D: SourceQueryPageDecoder + 'static>(
             .unwrap()
     );
     let result = run_query(&engine, &store, &case.id, fixture, &cancel, preflight_clock);
+    seal_and_export(
+        &ExportFixture {
+            engine: &engine,
+            store: &store,
+            case: &case.id,
+            root: root.path(),
+            expected_key: &expected_key,
+            decoder: decoder.as_ref(),
+            citation_field: fixture.citation_field,
+            cancel: &cancel,
+        },
+        &result,
+    )
+}
+
+struct ExportFixture<'a> {
+    engine: &'a Engine<'a>,
+    store: &'a LocalStore,
+    case: &'a irmind_domain::CaseId,
+    root: &'a Path,
+    expected_key: &'a str,
+    decoder: &'a dyn SourceQueryPageDecoder,
+    citation_field: &'static str,
+    cancel: &'a CancellationToken,
+}
+
+fn seal_and_export(fixture: &ExportFixture<'_>, result: &SourceQueryResultV1) -> Vec<u8> {
+    let ExportFixture {
+        engine,
+        store,
+        case,
+        root,
+        expected_key,
+        decoder,
+        citation_field,
+        cancel,
+    } = *fixture;
     let (hash, _) = result.capture_identity();
     let finding_id = engine
         .add_entity(
-            &case.id,
+            case,
             FindingKind::Timeline,
             "Second captured event",
             hash,
@@ -129,35 +166,28 @@ pub(super) fn acquire_and_export<D: SourceQueryPageDecoder + 'static>(
             },
         )
         .unwrap();
-    engine.confirm_finding(&case.id, &finding_id).unwrap();
-    engine.seal(&case.id).unwrap();
+    engine.confirm_finding(case, &finding_id).unwrap();
+    engine.seal(case).unwrap();
     assert!(
         engine
-            .report(&case.id)
+            .report(case)
             .unwrap()
             .contains(&format!("[evidence: {hash}#1]"))
     );
-    assert!(store.raw_record(&case.id, hash, 1).unwrap().contains(CITED));
-    let export = root.path().join("provider.irmind");
-    irmind_app::export_case(&engine, store.as_ref(), &case.id, &export, &cancel).unwrap();
+    assert!(store.raw_record(case, hash, 1).unwrap().contains(CITED));
+    let export = root.join("provider.irmind");
+    irmind_app::export_case(engine, store, case, &export, cancel).unwrap();
     let verified =
-        irmind_app::verify_export_details(&LocalExportVerifier, &export, Some(&expected_key))
+        irmind_app::verify_export_details(&LocalExportVerifier, &export, Some(expected_key))
             .unwrap();
     assert_eq!(verified.format_version, 12);
     assert_eq!(verified.source_bytes_verified, 1);
     let bytes = fs::read(export).unwrap();
-    assert_exported_citation(
-        &bytes,
-        &finding_id,
-        &result,
-        decoder.as_ref(),
-        fixture.citation_field,
-        &cancel,
-    );
+    assert_exported_citation(&bytes, &finding_id, result, decoder, citation_field, cancel);
     bytes
 }
 
-#[allow(dead_code, clippy::too_many_lines)]
+#[allow(clippy::too_many_lines)]
 pub(super) fn acquire_delegated_and_export<D: SourceQueryPageDecoder + 'static>(
     fixture: &Fixture,
     executor: impl SourceQueryExecutor + 'static,
@@ -165,29 +195,34 @@ pub(super) fn acquire_delegated_and_export<D: SourceQueryPageDecoder + 'static>(
     mapping: impl SourceMapper + 'static,
     approve: bool,
     workers: usize,
-) {
+) -> Option<Vec<u8>> {
     use irmind_app::source_queries::SourceQueryResources;
     use irmind_app::subagents::{SubagentResources, SubagentTaskProposal};
 
     let root = tempfile::tempdir().unwrap();
+    let source = &fixture.source;
+    let analytics = source.module() == "query-azure-log-analytics";
+    let bigquery = source.module() == "query-bigquery";
+    let account = if bigquery { "" } else { source.owner() };
+    let project = if bigquery { source.owner() } else { "" };
     let scope = format!(
-        "v2;sources={};accounts={};projects=;hosts=;from=2026-11-01T00:00:00Z;to=2026-12-01T00:00:00Z",
-        fixture.source.id(),
-        fixture.source.owner(),
+        "v2;sources={};accounts={account};projects={project};hosts=;from=2026-11-01T00:00:00Z;to=2026-12-01T00:00:00Z",
+        source.id()
     );
     let factor = 4 * workers as u64;
     let allocation = SourceQueryAllocationV1 {
         enabled: true,
-        analytics_allowed: false,
+        analytics_allowed: analytics,
         scan_bytes: fixture.limits.scan_bytes.map(|bytes| bytes * factor),
         retained_rows: fixture.limits.rows * factor,
         retained_bytes: fixture.limits.retained_bytes * factor,
     };
+    let decoder = Arc::new(decoder);
     let (engine, store, expected_key) = build_engine(
         root.path(),
         fixture,
         executor,
-        Arc::new(decoder),
+        decoder.clone(),
         mapping,
         allocation,
         &scope,
@@ -196,8 +231,10 @@ pub(super) fn acquire_delegated_and_export<D: SourceQueryPageDecoder + 'static>(
     let case = engine
         .create_case("Synthetic delegated provider capture", &scope)
         .unwrap();
-    let mut rule: Value = serde_json::from_slice(&adoption(fixture, false, false)).unwrap();
-    rule["policy"]["scan_approval_threshold"] = json!(0);
+    let mut rule: Value = serde_json::from_slice(&adoption(fixture, analytics, bigquery)).unwrap();
+    if !analytics {
+        rule["policy"]["scan_approval_threshold"] = json!(0);
+    }
     engine
         .adopt_source_query_configuration(&canonical_query_json(&rule).unwrap())
         .unwrap();
@@ -222,7 +259,7 @@ pub(super) fn acquire_delegated_and_export<D: SourceQueryPageDecoder + 'static>(
                         cloud_bytes: 0,
                     },
                     query_budget: Some(SourceQueryResources {
-                        scan_bytes: fixture.limits.scan_bytes.unwrap(),
+                        scan_bytes: fixture.limits.scan_bytes.unwrap_or(0),
                         retained_rows: fixture.limits.rows,
                         retained_bytes: fixture.limits.retained_bytes,
                     }),
@@ -243,34 +280,118 @@ pub(super) fn acquire_delegated_and_export<D: SourceQueryPageDecoder + 'static>(
         .unwrap();
     let task = started.plan().tasks[0].task_id;
     let model = QueryModel(&fixture.query);
-    std::thread::scope(|threads| {
-        let worker = threads.spawn(|| engine.run_subagent_plan(&started, &model, workers, &cancel));
-        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(45);
-        let plan_id = loop {
-            let frames = store.entries(&case.id).unwrap();
-            if frames
+    let run_with_review = || {
+        std::thread::scope(|threads| {
+            let worker =
+                threads.spawn(|| engine.run_subagent_plan(&started, &model, workers, &cancel));
+            let deadline = std::time::Instant::now() + std::time::Duration::from_secs(45);
+            let plan_id = loop {
+                let frames = store.entries(&case.id).unwrap();
+                if frames
+                    .iter()
+                    .filter(|entry| entry.kind == AuditEventKind::ChildSourceQueryV1)
+                    .count()
+                    == workers
+                {
+                    let plans = engine
+                        .pending_child_source_queries(&case.id, &cancel)
+                        .unwrap();
+                    assert_eq!(plans.len(), workers);
+                    break plans.last().unwrap().clone();
+                }
+                assert!(
+                    !worker.is_finished(),
+                    "delegated query ended before Analyst review"
+                );
+                let expired = std::time::Instant::now() >= deadline;
+                if expired {
+                    cancel.cancel();
+                }
+                assert!(!expired, "delegated query never became reviewable");
+                std::thread::sleep(std::time::Duration::from_millis(20));
+            };
+            let entries = store.entries(&case.id).unwrap();
+            let plan_at = entries
                 .iter()
-                .filter(|entry| entry.kind == AuditEventKind::ChildSourceQueryV1)
-                .count()
-                == workers
-            {
-                let plans = engine
-                    .pending_child_source_queries(&case.id, &cancel)
-                    .unwrap();
-                assert_eq!(plans.len(), workers);
-                break plans.last().unwrap().clone();
-            }
-            assert!(
-                !worker.is_finished(),
-                "delegated query ended before Analyst review"
+                .position(|entry| entry.kind == AuditEventKind::SourceQueryPlanV1)
+                .unwrap();
+            assert_eq!(
+                entries[plan_at + 1].kind,
+                AuditEventKind::ChildSourceQueryV1
             );
-            let expired = std::time::Instant::now() >= deadline;
-            if expired {
-                cancel.cancel();
+            assert_eq!(entries[plan_at + 1].prev, entries[plan_at].hash);
+            assert!(
+                !entries
+                    .iter()
+                    .any(|entry| entry.kind == AuditEventKind::SourceQueryReservationV1)
+            );
+            assert!(
+                engine
+                    .run_source_query_plan_blocking(
+                        &case.id,
+                        &plan_id,
+                        "Root cannot execute child",
+                        &cancel
+                    )
+                    .is_err()
+            );
+            if !approve {
+                assert!(engine.cancel_live_subagent_task(&case.id, task).unwrap());
+                assert!(
+                    engine
+                        .approve_child_source_query(
+                            &case.id,
+                            &plan_id,
+                            "Do not resume an expired task",
+                            &cancel
+                        )
+                        .is_err()
+                );
+                return worker.join().unwrap().unwrap();
             }
-            assert!(!expired, "delegated query never became reviewable");
-            std::thread::sleep(std::time::Duration::from_millis(20));
-        };
+            check_child_binding_replay(&store, &entries, plan_at, &cancel);
+            for task in &started.plan().tasks[1..] {
+                assert!(
+                    engine
+                        .cancel_live_subagent_task(&case.id, task.task_id)
+                        .unwrap()
+                );
+            }
+            assert!(!store.entries(&case.id).unwrap().iter().any(|entry| {
+                matches!(
+                    entry.kind,
+                    AuditEventKind::SourceQueryApprovalV1
+                        | AuditEventKind::SourceQueryReservationV1
+                )
+            }));
+            assert!(
+                engine
+                    .approve_child_source_query(
+                        &case.id,
+                        &plan_id,
+                        "Analyst observed bound plan",
+                        &cancel
+                    )
+                    .unwrap()
+            );
+            assert!(
+                engine
+                    .run_source_query_plan_blocking(
+                        &case.id,
+                        &plan_id,
+                        "Root cannot execute approved child",
+                        &cancel
+                    )
+                    .is_err()
+            );
+            worker.join().unwrap().unwrap()
+        })
+    };
+    if analytics {
+        assert!(approve);
+        engine
+            .run_subagent_plan(&started, &model, workers, &cancel)
+            .unwrap();
         let entries = store.entries(&case.id).unwrap();
         let plan_at = entries
             .iter()
@@ -284,68 +405,12 @@ pub(super) fn acquire_delegated_and_export<D: SourceQueryPageDecoder + 'static>(
         assert!(
             !entries
                 .iter()
-                .any(|entry| entry.kind == AuditEventKind::SourceQueryReservationV1)
+                .any(|entry| entry.kind == AuditEventKind::SourceQueryApprovalV1)
         );
-        assert!(
-            engine
-                .run_source_query_plan_blocking(
-                    &case.id,
-                    &plan_id,
-                    "Root cannot execute child",
-                    &cancel
-                )
-                .is_err()
-        );
-        if !approve {
-            assert!(engine.cancel_live_subagent_task(&case.id, task).unwrap());
-            assert!(
-                engine
-                    .approve_child_source_query(
-                        &case.id,
-                        &plan_id,
-                        "Do not resume an expired task",
-                        &cancel
-                    )
-                    .is_err()
-            );
-            return worker.join().unwrap().unwrap();
-        }
         check_child_binding_replay(&store, &entries, plan_at, &cancel);
-        for task in &started.plan().tasks[1..] {
-            assert!(
-                engine
-                    .cancel_live_subagent_task(&case.id, task.task_id)
-                    .unwrap()
-            );
-        }
-        assert!(!store.entries(&case.id).unwrap().iter().any(|entry| {
-            matches!(
-                entry.kind,
-                AuditEventKind::SourceQueryApprovalV1 | AuditEventKind::SourceQueryReservationV1
-            )
-        }));
-        assert!(
-            engine
-                .approve_child_source_query(
-                    &case.id,
-                    &plan_id,
-                    "Analyst observed bound plan",
-                    &cancel
-                )
-                .unwrap()
-        );
-        assert!(
-            engine
-                .run_source_query_plan_blocking(
-                    &case.id,
-                    &plan_id,
-                    "Root cannot execute approved child",
-                    &cancel
-                )
-                .is_err()
-        );
-        worker.join().unwrap().unwrap()
-    });
+    } else {
+        run_with_review();
+    }
     engine.finish_subagent_plan(&started).unwrap();
     let used = engine.source_query_budget(&case.id, &cancel).unwrap();
     if !approve {
@@ -357,7 +422,7 @@ pub(super) fn acquire_delegated_and_export<D: SourceQueryPageDecoder + 'static>(
             AuditEventKind::SourceQueryApprovalV1 | AuditEventKind::SourceQueryReservationV1
         )));
         engine.verify(&case.id).unwrap();
-        return;
+        return None;
     }
     assert_eq!(
         used.used.scan_bytes,
@@ -389,16 +454,28 @@ pub(super) fn acquire_delegated_and_export<D: SourceQueryPageDecoder + 'static>(
                 && entry.payload.contains("source_query"))
     );
     engine.verify(&case.id).unwrap();
-    engine.seal(&case.id).unwrap();
-    let export = root.path().join("child-capture.irmind");
-    irmind_app::export_case(&engine, store.as_ref(), &case.id, &export, &cancel).unwrap();
-    let verified =
-        irmind_app::verify_export_details(&LocalExportVerifier, &export, Some(&expected_key))
-            .unwrap();
-    assert_eq!(verified.format_version, 12);
-    assert_eq!(verified.source_bytes_verified, 1);
+    let result = entries
+        .iter()
+        .find(|entry| entry.kind == AuditEventKind::SourceQueryResultV1)
+        .unwrap();
+    let result = SourceQueryResultV1::decode(result.payload.as_bytes()).unwrap();
+    let bytes = seal_and_export(
+        &ExportFixture {
+            engine: &engine,
+            store: &store,
+            case: &case.id,
+            root: root.path(),
+            expected_key: &expected_key,
+            decoder: decoder.as_ref(),
+            citation_field: fixture.citation_field,
+            cancel: &cancel,
+        },
+        &result,
+    );
     LocalStore::open(root.path()).unwrap();
+    Some(bytes)
 }
+
 fn check_child_binding_replay(
     store: &LocalStore,
     entries: &[SignedEntry],

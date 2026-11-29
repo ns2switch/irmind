@@ -10,6 +10,15 @@ const PAGE: &[u8] = include_bytes!("../../../../../fuzz/seeds/query_page_bigquer
 
 #[test]
 fn real_clock_preflight_and_exact_v12_citation_with_oauth_without_exported_credentials() {
+    oauth_capture(false);
+}
+
+#[test]
+fn delegated_oauth_query_exports_exact_citation_without_credentials() {
+    oauth_capture(true);
+}
+
+fn oauth_capture(delegated: bool) {
     let (source, limits, mut query) = compiled_fixture();
     query["filters"] = json!([]);
     let fixture = case_contract::Fixture {
@@ -30,13 +39,26 @@ fn real_clock_preflight_and_exact_v12_citation_with_oauth_without_exported_crede
     let mut executor = connect(&fixture.source, &fixture.limits, &server, &oauth);
     let clock = Arc::new(case_contract::ObservedClock::default());
     executor.clock = clock.clone();
-    let bytes = case_contract::acquire_and_export(
-        &fixture,
-        executor,
-        BigQueryCaptureDecoder,
-        irmind_mod_mapping_gcp_audit::CloudAuditMapping::for_capture().unwrap(),
-        clock.as_ref(),
-    );
+    let mapping = irmind_mod_mapping_gcp_audit::CloudAuditMapping::for_capture().unwrap();
+    let bytes = if delegated {
+        case_contract::acquire_delegated_and_export(
+            &fixture,
+            executor,
+            BigQueryCaptureDecoder,
+            mapping,
+            true,
+            1,
+        )
+        .unwrap()
+    } else {
+        case_contract::acquire_and_export(
+            &fixture,
+            executor,
+            BigQueryCaptureDecoder,
+            mapping,
+            clock.as_ref(),
+        )
+    };
     let requests = oauth.finish().unwrap();
     let body = std::str::from_utf8(&requests[0].body).unwrap();
     let assertion = body.split("assertion=").nth(1).unwrap();
@@ -89,10 +111,14 @@ fn connect(
 
 fn query_server() -> MockServer {
     let mut submission = Value::Null;
-    MockServer::start_with(4, move |step, request| {
+    MockServer::start_bounded(4, std::time::Duration::from_secs(90), move |step, request| {
         assert_eq!(request.headers.get("authorization").map(String::as_str), Some("Bearer synthetic-bigquery-export-bearer"));
         let response = match step {
-            0 => json!({"configuration":{"dryRun":true},"statistics":{"query":{"totalBytesProcessed":"128"}}}),
+            0 => {
+                let body: Value = serde_json::from_slice(&request.body).unwrap();
+                assert_eq!(body["configuration"]["dryRun"], true);
+                json!({"configuration":{"dryRun":true},"statistics":{"query":{"totalBytesProcessed":"128"}}})
+            }
             1 => {
                 submission = serde_json::from_slice(&request.body).unwrap();
                 assert_eq!(submission["configuration"]["query"]["maximumBytesBilled"], "67108864");

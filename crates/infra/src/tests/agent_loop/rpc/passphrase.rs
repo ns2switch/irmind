@@ -152,7 +152,7 @@ fn engine_rpc_v2_requires_reauthentication_then_commits_once() {
                 break;
             }
         }
-        drop(client);
+        let _responses = client.close_requests();
         server.join().expect("RPC thread").expect("RPC result");
     });
     engine.verify(&id).expect("signed decision");
@@ -216,7 +216,7 @@ fn engine_rpc_v2_discards_a_late_authentication_after_cancellation() {
         );
         resume.send(()).expect("resume test verifier");
         assert_eq!(wait_state(&mut client, &id, &view), "cancelled");
-        drop(client);
+        let _responses = client.close_requests();
         server.join().expect("RPC thread").expect("RPC result");
     });
     engine.verify(&id).expect("case verification");
@@ -284,7 +284,7 @@ fn engine_rpc_v2_rechecks_the_deadline_and_competing_decisions_under_lock() {
             };
             resume.send(()).expect("release verifier");
             assert_eq!(wait_state(&mut client, &id, &view), expected);
-            drop(client);
+            let _responses = client.close_requests();
             server.join().expect("RPC thread").expect("RPC result");
         });
         engine.verify(&id).expect("case verification");

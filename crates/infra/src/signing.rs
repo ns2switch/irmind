@@ -114,3 +114,40 @@ impl AnalystApprovalVerifier for LocalAnalystVerifier {
             .is_ok()
     }
 }
+
+#[test]
+fn strict_verification_rejects_malleable_and_weak_signatures() {
+    let key = SigningKey::from_bytes(&[0x61; 32]);
+    let public = key.verifying_key().to_bytes();
+    let message = b"synthetic case";
+    let signature = key.sign(message).to_bytes();
+    assert!(verify_signature(&public, message, &signature).is_ok());
+
+    // An alternate scalar S + L is the same group element but is noncanonical.
+    let order: [u8; 32] = [
+        0xed, 0xd3, 0xf5, 0x5c, 0x1a, 0x63, 0x12, 0x58, 0xd6, 0x9c, 0xf7, 0xa2, 0xde, 0xf9, 0xde,
+        0x14, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0x10,
+    ];
+    let mut malleable = signature;
+    let mut carry = 0;
+    for (byte, order_byte) in malleable[32..].iter_mut().zip(order) {
+        let sum = u16::from(*byte) + u16::from(order_byte) + carry;
+        *byte = sum.to_le_bytes()[0];
+        carry = sum >> 8;
+    }
+    assert!(verify_signature(&public, message, &malleable).is_err());
+
+    let mut identity = [0; 32];
+    identity[0] = 1;
+    let mut noncanonical_identity = [0xff; 32];
+    noncanonical_identity[0] = 0xee;
+    noncanonical_identity[31] = 0x7f;
+    let mut forged = [0; 64];
+    forged[0] = 1;
+    for weak in [identity, noncanonical_identity] {
+        assert!(verify_signature(&weak, message, &forged).is_err());
+        let mut weak_r = signature;
+        weak_r[..32].copy_from_slice(&weak);
+        assert!(verify_signature(&public, message, &weak_r).is_err());
+    }
+}
