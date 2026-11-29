@@ -5,15 +5,13 @@
 #![forbid(unsafe_code)]
 #![allow(clippy::unwrap_used, clippy::panic)]
 
-use irmind_process_containment::enter_mcp;
-use rustix::{
-    fs::{MemfdFlags, SealFlags, fcntl_add_seals, memfd_create},
-    process::{Pid, PidfdFlags, getpid, pidfd_open},
-};
+use irmind_process_containment::{enter_mcp, seal_mcp_input};
+use rustix::process::{Pid, PidfdFlags, getpid, pidfd_open};
 use std::{
     env,
     fs::{self, File},
-    io::{self, BufRead as _, BufReader, Read as _, Seek as _, Write as _},
+    io::{self, BufRead as _, BufReader, Read as _, Write as _},
+    num::NonZeroU64,
     os::unix::net::{UnixListener, UnixStream},
     path::Path,
     process::{Child, Command, Stdio},
@@ -84,6 +82,30 @@ fn ready() -> (tempfile::TempDir, UnixListener) {
     .unwrap();
     let external = UnixListener::bind(directory.path().join("external")).unwrap();
     (directory, external)
+}
+
+#[test]
+fn sealed_snapshot_rejects_links_and_excess_bytes() {
+    let work = tempfile::tempdir().unwrap();
+    let source = work.path().join("source");
+    let limits = NonZeroU64::new(3).unwrap();
+    fs::write(&source, b"1234").unwrap();
+    assert_eq!(
+        seal_mcp_input(&source, limits).unwrap_err().kind(),
+        io::ErrorKind::InvalidData
+    );
+    fs::write(&source, b"abc").unwrap();
+    let alias = work.path().join("alias");
+    std::os::unix::fs::symlink(&source, &alias).unwrap();
+    assert!(seal_mcp_input(&alias, limits).is_err());
+
+    let mut snapshot = seal_mcp_input(&source, limits).unwrap();
+    fs::rename(&source, work.path().join("replaced")).unwrap();
+    fs::write(&source, b"bad").unwrap();
+    assert_denied(snapshot.write_all(b"x"));
+    let mut content = Vec::new();
+    snapshot.read_to_end(&mut content).unwrap();
+    assert_eq!(content, b"abc");
 }
 
 #[test]
@@ -167,23 +189,12 @@ fn mcp_test_worker() {
     }
     let expected_parent =
         Pid::from_raw(env::var("IRMIND_MCP_TEST_PARENT").unwrap().parse().unwrap()).unwrap();
-    let mut input = File::open("input").unwrap();
     let unrelated = File::open("unrelated").unwrap();
-    let mut snapshot = File::from(
-        memfd_create(
-            c"mcp-synthetic",
-            MemfdFlags::CLOEXEC | MemfdFlags::ALLOW_SEALING,
-        )
-        .unwrap(),
-    );
-    io::copy(&mut input, &mut snapshot).unwrap();
-    drop(input);
-    fcntl_add_seals(
-        &snapshot,
-        SealFlags::WRITE | SealFlags::SHRINK | SealFlags::GROW | SealFlags::SEAL,
+    let mut snapshot = seal_mcp_input(
+        &env::current_dir().unwrap().join("input"),
+        NonZeroU64::new(1024).unwrap(),
     )
     .unwrap();
-    snapshot.rewind().unwrap();
     fs::write("input", "changed input").unwrap();
     assert!(enter_mcp(&unrelated, expected_parent).is_err());
     enter_mcp(&snapshot, expected_parent).unwrap();

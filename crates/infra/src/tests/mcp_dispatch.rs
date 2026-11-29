@@ -152,9 +152,9 @@ fn proposal(admission: [u8; 32], source: &str) -> ProposedCall {
     }
 }
 
-fn admit(store: &LocalStore, analyst: &dyn Signer) -> SignedOperation {
+fn admission() -> McpAdmission {
     let descriptor: McpToolDescriptor = serde_json::from_value(descriptor()).unwrap();
-    let admission = McpAdmission {
+    McpAdmission {
         version: 1,
         id: "00000000-0000-4000-8000-000000000081".into(),
         program: "1".repeat(64),
@@ -167,22 +167,7 @@ fn admit(store: &LocalStore, analyst: &dyn Signer) -> SignedOperation {
             projection: hex(&case_row_projection_digest()),
             risk: 0,
         }],
-    };
-    let mut operation = SignedOperation {
-        case_id: GLOBAL_OPERATION_SCOPE.into(),
-        seq: 1,
-        at: 1_800_000_000,
-        actor: Actor::Analyst,
-        operation: admission.payload().unwrap(),
-        prev: [0; 32],
-        hash: [0; 32],
-        sig: vec![],
-        public_key: analyst.public_key(),
-    };
-    operation.hash = sha256(&operation.canonical());
-    operation.sig = analyst.sign(&operation.hash).unwrap();
-    store.append_global_operation(&operation).unwrap();
-    operation
+    }
 }
 
 #[test]
@@ -218,7 +203,6 @@ fn dispatch(behavior: ServerReply) {
     let verifier = LocalVerifier::from_signer(analyst.as_ref())
         .with_trusted_key(&agent.actor(), &agent.public_key())
         .unwrap();
-    let signed = admit(store.as_ref(), analyst.as_ref());
     let engine = Engine::new(
         EnginePorts::new(
             store.clone(),
@@ -253,7 +237,7 @@ fn dispatch(behavior: ServerReply) {
     );
     let cancel = CancellationToken::new();
     let refused = engine
-        .request_tool_as_analyst(&case.id, proposal(signed.hash, &input), &cancel)
+        .request_tool_as_analyst(&case.id, proposal([0; 32], &input), &cancel)
         .unwrap();
     assert!(refused.contains("runtime unavailable"));
     let opened = Arc::new(Mutex::new(Vec::new()));
@@ -272,6 +256,15 @@ fn dispatch(behavior: ServerReply) {
         )
         .unwrap();
     if behavior == ServerReply::Text {
+        let mut changed = admission();
+        changed.tools[0].descriptor = "f".repeat(64);
+        assert!(engine.admit_mcp(&changed, &cancel).is_err());
+        assert!(store.global_operations().unwrap().is_empty());
+        assert!(calls.lock().unwrap().is_empty());
+        opened.lock().unwrap().clear();
+    }
+    let signed = engine.admit_mcp(&admission(), &cancel).unwrap();
+    if behavior == ServerReply::Text {
         let model = FollowingModel {
             source: input.clone(),
             other_case_source: foreign,
@@ -289,7 +282,7 @@ fn dispatch(behavior: ServerReply) {
                 .is_err()
         );
     }
-    assert_eq!(*opened.lock().unwrap(), [signed.hash]);
+    assert_eq!(*opened.lock().unwrap(), [signed.hash, signed.hash]);
     assert_eq!(
         *calls.lock().unwrap(),
         [json!({"name":TOOL,"arguments":{"source":input,"row":0}})]
@@ -328,6 +321,14 @@ fn dispatch(behavior: ServerReply) {
         );
     }
     let cancel = CancellationToken::new();
+    engine
+        .retire_mcp(signed.hash, "synthetic retirement".into())
+        .unwrap();
+    assert!(
+        engine
+            .retire_mcp(signed.hash, "already retired".into())
+            .is_err()
+    );
     engine.verify(&case.id).unwrap();
     engine.seal(&case.id).unwrap();
     let archive = root.path().join("mcp.irmind");

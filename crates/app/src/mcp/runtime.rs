@@ -344,25 +344,7 @@ async fn prepare_session(
     prepared: &PreparedCall,
     cancel: &CancellationToken,
 ) -> Result<(Box<dyn LocalSession>, McpProtocol, Vec<u8>), AppError> {
-    let mut session = runtime
-        .runner
-        .launch(
-            AdmittedLocalProgram {
-                admission: &prepared.approved,
-            },
-            cancel,
-        )
-        .await?;
-    let (mut protocol, initialize) = McpProtocol::begin()?;
-    session.send(&initialize, cancel).await?;
-    let (initialized, list) =
-        protocol.initialized(&session.receive(MAX_FRAME_BYTES, cancel).await?)?;
-    session.send(&initialized, cancel).await?;
-    session.send(&list, cancel).await?;
-    let tools = protocol.tools(
-        &session.receive(MAX_FRAME_BYTES, cancel).await?,
-        Some(&prepared.approved),
-    )?;
+    let (session, mut protocol, tools) = open_session(runtime, &prepared.approved, cancel).await?;
     let descriptor = tools
         .iter()
         .find(|tool| tool.name == prepared.request.name)
@@ -375,6 +357,57 @@ async fn prepare_session(
     let args = McpInputSchema::decode(&descriptor.input_schema)?.arguments(args)?;
     let request = protocol.call(&prepared.request.name, &args)?;
     Ok((session, protocol, request))
+}
+
+impl McpRuntime {
+    pub(super) async fn validate_admission(
+        &self,
+        approved: &AuthenticatedMcpAdmission,
+        cancel: &CancellationToken,
+    ) -> Result<(), AppError> {
+        bounded(
+            tokio::time::Instant::now() + DEADLINE,
+            cancel,
+            open_session(self, approved, cancel),
+        )
+        .await
+        .map(|_| ())
+        .map_err(Outcome::app_error)
+    }
+}
+
+async fn open_session(
+    runtime: &McpRuntime,
+    approved: &AuthenticatedMcpAdmission,
+    cancel: &CancellationToken,
+) -> Result<
+    (
+        Box<dyn LocalSession>,
+        McpProtocol,
+        Vec<super::McpToolDescriptor>,
+    ),
+    AppError,
+> {
+    let mut session = runtime
+        .runner
+        .launch(
+            AdmittedLocalProgram {
+                admission: approved,
+            },
+            cancel,
+        )
+        .await?;
+    let (mut protocol, initialize) = McpProtocol::begin()?;
+    session.send(&initialize, cancel).await?;
+    let (initialized, list) =
+        protocol.initialized(&session.receive(MAX_FRAME_BYTES, cancel).await?)?;
+    session.send(&initialized, cancel).await?;
+    session.send(&list, cancel).await?;
+    let tools = protocol.tools(
+        &session.receive(MAX_FRAME_BYTES, cancel).await?,
+        Some(approved),
+    )?;
+    Ok((session, protocol, tools))
 }
 
 enum Outcome {

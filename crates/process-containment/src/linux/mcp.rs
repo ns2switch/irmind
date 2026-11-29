@@ -2,7 +2,10 @@ use landlock::{
     ABI, Access, AccessFs, CompatLevel, Compatible, Ruleset, RulesetAttr, RulesetStatus,
 };
 use rustix::{
-    fs::{OFlags, SealFlags, fcntl_get_seals, fcntl_getfl},
+    fs::{
+        CWD, MemfdFlags, Mode, OFlags, ResolveFlags, SealFlags, fcntl_add_seals, fcntl_get_seals,
+        fcntl_getfl, memfd_create, openat2,
+    },
     process::{
         DumpableBehavior, Pid, Resource, Rlimit, Signal, getppid, set_dumpable_behavior,
         set_parent_process_death_signal, setrlimit,
@@ -15,8 +18,10 @@ use seccompiler::{
 use std::{
     collections::BTreeMap,
     fs::File,
-    io,
+    io::{self, Read as _, Seek as _},
+    num::NonZeroU64,
     os::fd::{AsFd as _, AsRawFd as _},
+    path::Path,
 };
 
 const REQUIRED_SEALS: SealFlags = SealFlags::WRITE
@@ -40,6 +45,40 @@ fn supported_release(release: &str) -> bool {
         ),
         (Some(5), Some(15..)) | (Some(6..), Some(_))
     )
+}
+
+/// Copy an exact regular file into a bounded, immutable descriptor. The
+/// caller authenticates the returned bytes and uses this same descriptor for
+/// launch. Never reopen the supplied path after hashing.
+pub fn seal_input(path: &Path, limit: NonZeroU64) -> io::Result<File> {
+    if !path.is_absolute() {
+        return Err(io::ErrorKind::InvalidInput.into());
+    }
+    let source = File::from(openat2(
+        CWD,
+        path,
+        OFlags::RDONLY | OFlags::NONBLOCK | OFlags::CLOEXEC,
+        Mode::empty(),
+        ResolveFlags::NO_SYMLINKS | ResolveFlags::NO_MAGICLINKS,
+    )?);
+    let metadata = source.metadata()?;
+    if !metadata.is_file() || metadata.len() > limit.get() {
+        return Err(io::ErrorKind::InvalidData.into());
+    }
+    let mut snapshot = File::from(memfd_create(
+        c"irmind-mcp-input",
+        MemfdFlags::CLOEXEC | MemfdFlags::ALLOW_SEALING,
+    )?);
+    let probe_limit = limit
+        .get()
+        .checked_add(1)
+        .ok_or(io::ErrorKind::InvalidInput)?;
+    if io::copy(&mut source.take(probe_limit), &mut snapshot)? > limit.get() {
+        return Err(io::ErrorKind::InvalidData.into());
+    }
+    fcntl_add_seals(&snapshot, REQUIRED_SEALS)?;
+    snapshot.rewind()?;
+    Ok(snapshot)
 }
 
 /// Enter the MCP runtime boundary in the trusted, single-threaded launcher.
