@@ -1,11 +1,13 @@
 #![forbid(unsafe_code)]
 #![allow(clippy::unwrap_used, clippy::too_many_lines)]
+#[path = "../../../crates/testkit/src/v074_signer_vectors.rs"]
+mod signer_vectors;
 mod support;
 use ed25519_dalek::{Signer as _, SigningKey};
 use irmind_app::modules::{ModuleConfig, ModuleRegistry, ParserChoice};
 use irmind_app::{
     AuditLog, CancellationToken, CryptoPorts, Engine, EnginePorts, LargeCaseUseCases,
-    ParserSelection, Signer, sha256,
+    ParserSelection, Signer, Verifier as _, sha256,
 };
 use irmind_app::{SourceDecoder as _, source_mapping::SourceDecoderSelection};
 use irmind_domain::{Actor, ExecutionMode};
@@ -84,6 +86,21 @@ fn mapping_modules() -> Vec<Arc<dyn irmind_app::SourceMapper>> {
     mappings.push(Arc::new(PowerShellMapping::new().unwrap()));
     mappings.push(Arc::new(SysmonMapping::new().unwrap()));
     mappings
+}
+
+#[test]
+fn standalone_workspace_reproduces_the_ed25519_signer_vectors() {
+    for (_, seed, public, signature) in signer_vectors::vectors() {
+        let signer = SyntheticSigner(SigningKey::from_bytes(&seed));
+        let message = b"synthetic case";
+        let key = signer.public_key();
+        let actual = signer.sign(message).unwrap();
+        assert_eq!(irmind_app::hex(&key), public);
+        assert_eq!(irmind_app::hex(&actual), signature);
+        irmind_infra::LocalVerifier::from_signer(&signer)
+            .verify(&key, message, &actual)
+            .unwrap();
+    }
 }
 
 #[test]

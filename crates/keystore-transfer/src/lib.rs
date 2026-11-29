@@ -33,6 +33,12 @@ fn context(actor: &Actor, recipient: &[u8; 32], sender: &[u8; 32]) -> Result<Vec
     Ok(bytes)
 }
 
+fn random_static_secret() -> StaticSecret {
+    let mut bytes = Zeroizing::new([0u8; 32]);
+    rand::rngs::OsRng.fill_bytes(&mut *bytes);
+    StaticSecret::from(*bytes)
+}
+
 pub struct KeyImportSession {
     secret: StaticSecret,
 }
@@ -46,7 +52,7 @@ impl Default for KeyImportSession {
 impl KeyImportSession {
     pub fn new() -> Self {
         Self {
-            secret: StaticSecret::random_from_rng(rand::rngs::OsRng),
+            secret: random_static_secret(),
         }
     }
 
@@ -92,7 +98,7 @@ pub fn wrap_signing_seed(
     seed: &[u8; 32],
     recipient: &[u8; 32],
 ) -> Result<Vec<u8>, AppError> {
-    let sender_secret = StaticSecret::random_from_rng(rand::rngs::OsRng);
+    let sender_secret = random_static_secret();
     let sender = PublicKey::from(&sender_secret).to_bytes();
     let shared = Zeroizing::new(
         sender_secret
