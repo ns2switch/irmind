@@ -20,6 +20,6 @@ jobs:
         run: cargo test --locked -p irmind-process-containment --test mcp_linux
       - name: Run a synthetic CPython server from verified descriptors
         run: |
-          cargo build --locked --release -p irmind-process-containment --example mcp-policy
+          cargo build --locked --release -p irmind-process-containment --example mcp-policy --example mcp-launch-probe
           /usr/bin/python3 -I -S -B tools/check_mcp_cpython_profile.py \
-            target/release/examples/libmcp_policy.so
+            target/release/examples/libmcp_policy.so target/release/examples/mcp-launch-probe
