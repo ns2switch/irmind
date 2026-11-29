@@ -18,7 +18,7 @@ tokio = { version = "1", default-features = false, features = ["macros"] }
 irmind-infra = { path = "../../infra", version = "0.1.0" }
 irmind-security = { path = "../../security", version = "0.1.0" }
 irmind-mod-mapping-ecs = { path = "../mapping-ecs", version = "0.1.0" }
-ed25519-dalek = "2"
+ed25519-dalek = "=3.0.0"
 tempfile = "3"
 irmind-testkit = { path = "../../testkit", version = "0.1.0" }
 
