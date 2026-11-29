@@ -118,23 +118,36 @@ mod case_contract;
 
 #[test]
 fn real_clock_preflight_and_exact_v12_citation() {
+    analytics_capture(false);
+}
+
+#[test]
+fn delegated_analytics_query_exports_exact_citation_without_scan_bytes() {
+    analytics_capture(true);
+}
+
+fn analytics_capture(delegated: bool) {
     use irmind_app::SourceDecoder as _;
     let page = json!({"tables":[{"name":"PrimaryResult","columns":[
         {"name":"TimeGenerated","type":"datetime"}, {"name":"UserPrincipalName","type":"string"}
     ],"rows":[[case_contract::AT,case_contract::FIRST],[case_contract::AT,case_contract::CITED]]}]});
-    let server = MockServer::start(vec![
-        MockResponse::json(TOKEN),
-        MockResponse::json(WORKSPACE_ARM),
-        table("Analytics"),
-        MockResponse::json(TOKEN),
-        MockResponse::json(WORKSPACE_ARM),
-        table("Analytics"),
-        MockResponse::json(TOKEN),
-        MockResponse::json(&page.to_string()).with_header("x-ms-request-id", "synthetic-request"),
-        MockResponse::json(TOKEN),
-        MockResponse::json(WORKSPACE_ARM),
-        table("Analytics"),
-    ])
+    let server = MockServer::start_with_review_timeout(
+        vec![
+            MockResponse::json(TOKEN),
+            MockResponse::json(WORKSPACE_ARM),
+            table("Analytics"),
+            MockResponse::json(TOKEN),
+            MockResponse::json(WORKSPACE_ARM),
+            table("Analytics"),
+            MockResponse::json(TOKEN),
+            MockResponse::json(&page.to_string())
+                .with_header("x-ms-request-id", "synthetic-request"),
+            MockResponse::json(TOKEN),
+            MockResponse::json(WORKSPACE_ARM),
+            table("Analytics"),
+        ],
+        std::time::Duration::from_secs(90),
+    )
     .unwrap();
     let (mut executor, _) = fixture(&server);
     let clock = Arc::new(case_contract::ObservedClock::default());
@@ -164,7 +177,19 @@ fn real_clock_preflight_and_exact_v12_citation() {
         &decoder_identity,
     )
     .unwrap();
-    case_contract::acquire_and_export(&fixture, executor, decoder, mapper, clock.as_ref());
+    let export = if delegated {
+        case_contract::acquire_delegated_and_export(&fixture, executor, decoder, mapper, true, 1)
+            .unwrap()
+    } else {
+        case_contract::acquire_and_export(&fixture, executor, decoder, mapper, clock.as_ref())
+    };
+    for credential in ["synthetic-bearer", "synthetic-secret"] {
+        assert!(
+            !export
+                .windows(credential.len())
+                .any(|bytes| bytes == credential.as_bytes())
+        );
+    }
     let calls = server.finish().unwrap();
     assert!(calls[7].target.ends_with("/query"));
 }

@@ -74,6 +74,13 @@ impl Client {
             assert!(frame.get("seq").is_some(), "out-of-order reply");
         }
     }
+    fn close_requests(self) -> Receiver<Vec<u8>> {
+        // The test transport models EOF on stdin independently of stdout.
+        // Keep the output receiver alive through the server's last events.
+        drop(self.send);
+        self.responses
+    }
+
     fn open(&mut self, id: &CaseId) {
         self.open_with(id, MAGIC, 1);
     }

@@ -142,7 +142,7 @@ impl MockServer {
         Self::start_bounded(count, Duration::from_secs(5), reply)
     }
 
-    fn start_bounded(
+    pub fn start_bounded(
         count: usize,
         timeout: Duration,
         reply: impl FnMut(usize, &RecordedRequest) -> Result<MockResponse, String> + Send + 'static,
