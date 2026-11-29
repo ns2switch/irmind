@@ -1,11 +1,13 @@
 use landlock::{
-    ABI, Access, AccessFs, CompatLevel, Compatible, Ruleset, RulesetAttr, RulesetStatus,
+    ABI, Access, AccessFs, CompatLevel, Compatible, PathBeneath, PathFd, Ruleset, RulesetAttr,
+    RulesetCreatedAttr, RulesetStatus,
 };
 use rustix::{
     fs::{
         CWD, MemfdFlags, Mode, OFlags, ResolveFlags, SealFlags, fcntl_add_seals, fcntl_get_seals,
         fcntl_getfl, memfd_create, openat2,
     },
+    io::{FdFlags, fcntl_setfd},
     process::{
         DumpableBehavior, Pid, Resource, Rlimit, Signal, getppid, set_dumpable_behavior,
         set_parent_process_death_signal, setrlimit,
@@ -16,12 +18,16 @@ use seccompiler::{
     SeccompAction, SeccompCmpArgLen, SeccompCmpOp, SeccompCondition, SeccompFilter, SeccompRule,
 };
 use std::{
-    collections::BTreeMap,
-    fs::File,
+    collections::{BTreeMap, BTreeSet},
+    fs::{self, File},
     io::{self, Read as _, Seek as _},
     num::NonZeroU64,
-    os::fd::{AsFd as _, AsRawFd as _},
+    os::{
+        fd::{AsFd as _, AsRawFd as _},
+        unix::process::CommandExt as _,
+    },
     path::Path,
+    process::Command,
 };
 
 const REQUIRED_SEALS: SealFlags = SealFlags::WRITE
@@ -81,11 +87,170 @@ pub fn seal_input(path: &Path, limit: NonZeroU64) -> io::Result<File> {
     Ok(snapshot)
 }
 
+/// Authenticated image and startup descriptors for the single glibc
+/// `CPython` profile. Path-based resolution must finish before building this
+/// set, including authentication of the exact build's policy bridge symbol.
+pub struct CpythonRuntime<'a> {
+    pub loader: &'a File,
+    pub interpreter: &'a File,
+    pub policy_bridge: &'a File,
+    pub ctypes: &'a File,
+    pub stdlib: &'a File,
+    pub libraries: &'a [File],
+    pub policy_entry: &'a str,
+}
+
+impl CpythonRuntime<'_> {
+    /// Replace the trusted, single-threaded launcher with the exact reviewed
+    /// interpreter. Startup reads only sealed images and kernel mapping
+    /// metadata. The bootstrap installs the full syscall allowlist before
+    /// reading the sealed server code.
+    pub fn exec(&self, program: &File, parent: Pid) -> io::Result<std::convert::Infallible> {
+        let entry = self.policy_entry;
+        if self.libraries.is_empty()
+            || self.libraries.len() > 16
+            || entry.len() > 128
+            || !entry.starts_with("_R")
+            || !entry.ends_with("IRMIND_MCP_POLICY_ENTRY_V1")
+            || !entry
+                .bytes()
+                .all(|byte| byte.is_ascii_alphanumeric() || byte == b'_')
+        {
+            return Err(denied());
+        }
+        let mut tasks = fs::read_dir("/proc/self/task")?;
+        if tasks.next().transpose()?.is_none() || tasks.next().transpose()?.is_some() {
+            return Err(denied());
+        }
+        drop(tasks);
+
+        let runtime = [
+            self.loader,
+            self.interpreter,
+            self.policy_bridge,
+            self.ctypes,
+            self.stdlib,
+            program,
+        ];
+        let mut fds = BTreeSet::new();
+        for file in runtime.into_iter().chain(self.libraries) {
+            if !sealed(file) || !fds.insert(file.as_raw_fd()) {
+                return Err(denied());
+            }
+        }
+        verify_pipes()?;
+        set_limits(parent)?;
+
+        let path = |file: &File| format!("/proc/self/fd/{}", file.as_raw_fd());
+        let libraries = self
+            .libraries
+            .iter()
+            .map(path)
+            .collect::<Vec<_>>()
+            .join(":");
+        let stdlib = path(self.stdlib);
+        let mut command = Command::new(path(self.loader));
+        command
+            .args([
+                "--inhibit-cache",
+                "--library-path",
+                &stdlib,
+                "--preload",
+                &libraries,
+            ])
+            .arg(path(self.interpreter))
+            .args([
+                "-s",
+                "-S",
+                "-B",
+                "-P",
+                "-c",
+                include_str!("mcp_bootstrap.py"),
+            ])
+            .arg(self.policy_bridge.as_raw_fd().to_string())
+            .arg(program.as_raw_fd().to_string())
+            .arg(parent.as_raw_pid().to_string())
+            .arg(self.ctypes.as_raw_fd().to_string())
+            .arg(entry)
+            .args(
+                [self.loader, self.interpreter]
+                    .into_iter()
+                    .chain(self.libraries)
+                    .map(|file| file.as_raw_fd().to_string()),
+            )
+            .env_clear()
+            .env("PYTHONHOME", &stdlib)
+            .env("PYTHONPATH", &stdlib);
+
+        restrict_startup()?;
+        for file in runtime.into_iter().chain(self.libraries) {
+            fcntl_setfd(file, FdFlags::empty()).map_err(|_| denied())?;
+        }
+        Err(command.exec())
+    }
+}
+
 /// Enter the MCP runtime boundary in the trusted, single-threaded launcher.
 /// The program must be a sealed snapshot authenticated by its caller. Only
 /// protocol stdio and reads of that snapshot are usable after this returns.
 /// The caller must check success before starting the interpreter.
 pub fn enter(input: &File, launcher: Pid) -> io::Result<()> {
+    verify_pipes()?;
+    let fd = input.as_raw_fd();
+    if !sealed(input) {
+        return Err(denied());
+    }
+    set_limits(launcher)?;
+
+    let status = Ruleset::default()
+        .set_compatibility(CompatLevel::HardRequirement)
+        .handle_access(AccessFs::from_all(ABI::V1))
+        .map_err(|_| denied())?
+        .create()
+        .map_err(|_| denied())?
+        .restrict_self()
+        .map_err(|_| denied())?;
+    enforce(&status)?;
+    crate::verification::verify_files().map_err(|_| denied())?;
+    seccompiler::apply_filter(&filter(u64::try_from(fd).map_err(|_| denied())?)?)
+        .map_err(|_| denied())?;
+    crate::verify_entry().map_err(|_| denied())
+}
+
+fn restrict_startup() -> io::Result<()> {
+    // Linux does not apply path rules to anonymous memfds. Restrict
+    // filesystem startup completely except for our mapping witness.
+    // A failed ELF lookup cannot fall back to a shared library on disk.
+    let status = Ruleset::default()
+        .set_compatibility(CompatLevel::HardRequirement)
+        .handle_access(AccessFs::from_all(ABI::V1))
+        .map_err(|_| denied())?
+        .create()
+        .map_err(|_| denied())?
+        .add_rule(PathBeneath::new(
+            PathFd::new("/proc/self/maps").map_err(|_| denied())?,
+            AccessFs::ReadFile,
+        ))
+        .map_err(|_| denied())?
+        .restrict_self()
+        .map_err(|_| denied())?;
+    enforce(&status)
+}
+
+fn enforce(status: &landlock::RestrictionStatus) -> io::Result<()> {
+    if status.ruleset != RulesetStatus::FullyEnforced || !status.no_new_privs {
+        return Err(denied());
+    }
+    Ok(())
+}
+
+fn sealed(file: &File) -> bool {
+    file.as_raw_fd() >= 3
+        && file.metadata().is_ok_and(|metadata| metadata.is_file())
+        && fcntl_get_seals(file).is_ok_and(|seals| seals.contains(REQUIRED_SEALS))
+}
+
+fn verify_pipes() -> io::Result<()> {
     let (stdin, stdout, stderr) = (io::stdin(), io::stdout(), io::stderr());
     for (descriptor, handle, write) in [
         (0, stdin.as_fd(), false),
@@ -96,13 +261,10 @@ pub fn enter(input: &File, launcher: Pid) -> io::Result<()> {
             return Err(denied());
         }
     }
-    let fd = input.as_raw_fd();
-    if fd < 3
-        || !input.metadata()?.is_file()
-        || !fcntl_get_seals(input).is_ok_and(|seals| seals.contains(REQUIRED_SEALS))
-    {
-        return Err(denied());
-    }
+    Ok(())
+}
+
+fn set_limits(launcher: Pid) -> io::Result<()> {
     if !uname().release().to_str().is_ok_and(supported_release) {
         return Err(denied());
     }
@@ -124,21 +286,7 @@ pub fn enter(input: &File, launcher: Pid) -> io::Result<()> {
         .map_err(|_| denied())?;
     }
 
-    let status = Ruleset::default()
-        .set_compatibility(CompatLevel::HardRequirement)
-        .handle_access(AccessFs::from_all(ABI::V1))
-        .map_err(|_| denied())?
-        .create()
-        .map_err(|_| denied())?
-        .restrict_self()
-        .map_err(|_| denied())?;
-    if status.ruleset != RulesetStatus::FullyEnforced || !status.no_new_privs {
-        return Err(denied());
-    }
-    crate::verification::verify_files().map_err(|_| denied())?;
-    seccompiler::apply_filter(&filter(u64::try_from(fd).map_err(|_| denied())?)?)
-        .map_err(|_| denied())?;
-    crate::verify_entry().map_err(|_| denied())
+    Ok(())
 }
 
 fn protocol_pipe(descriptor: u8, handle: std::os::fd::BorrowedFd<'_>, write: bool) -> bool {

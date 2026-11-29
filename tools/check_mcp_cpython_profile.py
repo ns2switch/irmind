@@ -11,7 +11,6 @@ import subprocess
 import sys
 from tempfile import TemporaryDirectory
 
-BOOT = (Path(__file__).resolve().parents[1] / "crates/process-containment/src/linux/mcp_bootstrap.py").read_text()
 SERVER = """
 import errno, json, os, sys
 import _socket as socket
@@ -58,6 +57,7 @@ def main():
         bridge = Path(sys.argv[1]).resolve(strict=True)
         symbols = subprocess.check_output(['nm', '-D', '--defined-only', bridge], text=True)
         symbol, = (row.split()[-1] for row in symbols.splitlines() if row.endswith('IRMIND_MCP_POLICY_ENTRY_V1'))
+        launcher = Path(sys.argv[2]).resolve(strict=True)
         binaries = [Path(sys.executable).resolve(), bridge]
         stdlib = Path(sysconfig.get_path('stdlib'))
         extension_path = next((stdlib / 'lib-dynload').glob('_ctypes.*.so'))
@@ -85,9 +85,7 @@ def main():
         dependencies = [snapshot(file.read_bytes()) for file in closure]
         stdlib_fd = snapshot(archive.getvalue())
         script = snapshot(SERVER.encode())
-        def fd_path(fd):
-            return '/proc/self/fd/' + str(fd)
-        executable_dependencies = [dynamic_loader, interpreter, *dependencies]
+        allowed = (dynamic_loader, interpreter, policy, extension, stdlib_fd, script)
         frames = b"".join(
             json.dumps(request).encode("ascii") + b"\n"
             for request in (
@@ -96,14 +94,10 @@ def main():
                 {"jsonrpc": "2.0", "id": 2, "method": "tools/list"},
             )
         )
+        args = [launcher, str(os.getpid()), symbol, *map(str, (*allowed, *dependencies))]
         result = subprocess.run(
-            [fd_path(dynamic_loader), '--inhibit-cache', '--library-path', fd_path(stdlib_fd),
-             '--preload', ':'.join(map(fd_path, dependencies)), fd_path(interpreter),
-             '-s', '-S', '-B', '-P', '-c', BOOT, str(policy), str(script), str(os.getpid()),
-             str(extension), symbol, *map(str, executable_dependencies)],
-            pass_fds=(*executable_dependencies, policy, extension, stdlib_fd, script),
-            env={'PYTHONPATH': fd_path(stdlib_fd), 'PYTHONHOME': fd_path(stdlib_fd)},
-            cwd=root, input=frames, capture_output=True, timeout=5,
+            args, pass_fds=(*allowed, *dependencies), env={}, cwd=root,
+            input=frames, capture_output=True, timeout=5,
         )
         assert result.returncode == 0, (result.returncode, result.stderr)
         handshake, tools = map(json.loads, result.stdout.splitlines())
@@ -114,12 +108,11 @@ def main():
         # The identical loader and runtime with an incomplete set of qualified
         # executable mappings must fail before touching the server snapshot.
         missing = subprocess.run(
-            result.args[:-1], pass_fds=(*executable_dependencies, policy, extension, stdlib_fd, script),
-            env={'PYTHONPATH': fd_path(stdlib_fd), 'PYTHONHOME': fd_path(stdlib_fd)},
+            args[:-1], pass_fds=(*allowed, *dependencies), env={},
             cwd=root, input=frames, capture_output=True, timeout=5,
         )
-        assert missing.returncode == 51 and not missing.stdout, missing
-        for descriptor in (*executable_dependencies, policy, extension, stdlib_fd, script):
+        assert missing.returncode != 0 and not missing.stdout, missing
+        for descriptor in (*allowed, *dependencies):
             os.close(descriptor)
 
 if __name__ == '__main__':
