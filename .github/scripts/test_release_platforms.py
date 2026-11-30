@@ -41,6 +41,7 @@ class MacOSReleaseTests(unittest.TestCase):
         producer, tail = binaries.split('  create_sigma_report_case:\n', 1)[1].split(
             '  verify_sigma_report_case:\n', 1)
         consumer, gate = tail.split('  require_sigma_report_case:\n', 1)
+        gate = gate.split('  verify_linux_mcp:', 1)[0]
         self.assertIn('needs: verify_release_reproducibility', producer)
         self.assertIn('--test release_sigma_report -- --ignored', producer)
         self.assertIn('needs: [verify_release_reproducibility, create_sigma_report_case]', consumer)
@@ -50,6 +51,21 @@ class MacOSReleaseTests(unittest.TestCase):
         for job in (producer, consumer, gate):
             self.assertNotRegex(job, r'(?m)^ +(?:if|continue-on-error|environment|secrets):')
             self.assertNotRegex(job, r'\b(?:secrets|inputs|vars)\.')
+
+    def test_linux_mcp_uses_both_release_binaries_with_no_bypass(self):
+        workflow = WORKFLOW.read_text()
+        release = workflow.split('  release:\n', 1)[1].split('  post_release:', 1)[0]
+        self.assertIn("needs.release_binaries.outputs.linux_mcp_verified == 'true'", release)
+        binaries = BINARIES.read_text()
+        self.assertIn('jobs.require_linux_mcp.outputs.verified', binaries)
+        native, gate = binaries.split('  verify_linux_mcp:\n', 1)[1].split(
+            '  require_linux_mcp:\n', 1)
+        self.assertIn('needs: verify_release_reproducibility', native)
+        self.assertIn('runner: ubuntu-24.04, artifact: irmind-linux', native)
+        self.assertIn('runner: ubuntu-24.04-arm, artifact: irmind-linux-arm64', native)
+        self.assertIn('--test release_mcp -- --ignored', native)
+        self.assertIn('needs: verify_linux_mcp', gate)
+        self.assertNotRegex(native + gate, r'(?m)^ +(?:if|continue-on-error|environment|secrets):')
 
     def test_release_workflows_pin_their_runner_images(self):
         for workflow in (WORKFLOW, RELEASE, BINARIES):

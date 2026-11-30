@@ -663,6 +663,8 @@ impl WorkspaceIo for RootWorkspaceIo {
     }
 }
 
+#[cfg(target_os = "linux")]
+mod local_mcp;
 mod skills;
 mod startup;
 
@@ -719,6 +721,10 @@ fn format_sigma_run(summary: irmind_app::v10_proofs::SigmaExecutionSummary) -> S
     text
 }
 fn main() -> Result<()> {
+    #[cfg(target_os = "linux")]
+    if local_mcp::run_worker_if_requested()? {
+        return Ok(());
+    }
     let cancel = CancellationToken::new();
     let signal_cancel = cancel.clone();
     std::thread::spawn(move || {

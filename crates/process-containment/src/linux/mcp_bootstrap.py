@@ -65,6 +65,7 @@ def main():
         os.write(2, b"IRMind MCP runtime authentication or containment failed\n")
         os._exit(51)
 
+    os.write(2, b"IRMIND-MCP-CONTAINED-v1\n")
     maximum = 1024 * 1024
     program = bytearray()
     while len(program) <= maximum:

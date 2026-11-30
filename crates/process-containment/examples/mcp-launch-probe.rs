@@ -4,7 +4,6 @@
 #[cfg(target_os = "linux")]
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     use irmind_process_containment::CpythonRuntime;
-    use rustix::process::Pid;
     use std::{env, fs::File};
 
     let args: Vec<_> = env::args().skip(1).collect();
@@ -22,7 +21,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     else {
         return Err("expected synthetic launch descriptors".into());
     };
-    let parent = Pid::from_raw(parent.parse()?).ok_or("invalid launcher")?;
+    let parent = parent.parse()?;
     let open = |fd: &String| {
         let fd = fd.parse::<u32>().map_err(std::io::Error::other)?;
         File::open(format!("/proc/self/fd/{fd}"))

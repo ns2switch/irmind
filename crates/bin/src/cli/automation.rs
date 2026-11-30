@@ -10,6 +10,8 @@ impl AutomationContext<'_, '_> {
                 Err(anyhow!("demo must start before opening persistent storage"))
             }
             cmd @ Command::Case { .. } => self.handle_case(cmd),
+            #[cfg(target_os = "linux")]
+            Command::Mcp { command } => self.handle_mcp(command),
             Command::SourceQuery { command } => self.handle_source_query(command),
             cmd @ Command::Ingest { .. } => self.handle_ingest(cmd),
             cmd @ Command::Ask { .. } => self.handle_ask(cmd),
@@ -43,6 +45,48 @@ impl AutomationContext<'_, '_> {
                 self.handle_export_and_tui(cmd)
             }
         }
+    }
+
+    #[cfg(target_os = "linux")]
+    fn handle_mcp(self, command: super::McpCommand) -> Result<bool> {
+        use super::McpCommand;
+        use crate::local_mcp;
+        use irmind_app::ProposedCall;
+        use irmind_domain::Tool;
+        match command {
+            McpCommand::Profile { .. } => {
+                return Err(anyhow!("MCP profiles are captured before opening a case"));
+            }
+            McpCommand::Admit { path } => local_mcp::admit(self.engine, &path, self.cancel)?,
+            McpCommand::Retire { admission, reason } => {
+                local_mcp::retire(self.engine, &admission, reason)?;
+            }
+            McpCommand::Call {
+                case_id,
+                admission,
+                tool,
+                source,
+                row,
+            } => {
+                let call = ProposedCall {
+                    tool: Tool::McpCall,
+                    args: std::collections::BTreeMap::from([
+                        ("admission".into(), admission),
+                        ("name".into(), tool),
+                        ("source".into(), source),
+                        ("row".into(), row.to_string()),
+                    ]),
+                };
+                let text =
+                    self.engine
+                        .request_tool_as_analyst(&parse_id(&case_id)?, call, self.cancel)?;
+                println!(
+                    "{}",
+                    crate::cli::terminal_safe_path(std::path::Path::new(&text))
+                );
+            }
+        }
+        Ok(false)
     }
 
     fn handle_serve(self, case_id: &str, protocol_version: u8) -> Result<bool> {

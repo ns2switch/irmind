@@ -70,7 +70,8 @@ def build_env(destination):
         "CARGO_PROFILE_RELEASE_STRIP": "symbols",
     }
     for name in ("CARGO_BUILD_TARGET", "CARGO_ENCODED_RUSTFLAGS", "RUSTFLAGS",
-                 "CARGO_PROFILE_RELEASE_LTO", "CARGO_PROFILE_RELEASE_CODEGEN_UNITS"):
+                 "CARGO_PROFILE_RELEASE_LTO", "CARGO_PROFILE_RELEASE_CODEGEN_UNITS",
+                 "IRMIND_MCP_POLICY_BRIDGE", "IRMIND_MCP_POLICY_ENTRY"):
         env.pop(name, None)
     if target:
         env["CARGO_BUILD_TARGET"] = target
@@ -85,6 +86,26 @@ def cargo_build(source, target_dir, env, platform_component, name, flags):
     subprocess.run(["cargo", "build", "--release", "--locked", *flags],
                    cwd=source, env=env | {"CARGO_TARGET_DIR": str(target_dir)}, check=True)
     return target_dir / platform_component / "release" / name
+
+
+@contextmanager
+def mcp_release_inputs(checkout, commit, env):
+    """Compile the embedded Linux bridge in identical roots on both builds."""
+    with staged_tree(checkout, commit, "irmind-mcp-release-v1") as source:
+        target_dir = source.parent / "target"
+        bridge = cargo_build(
+            source, target_dir, env, "", "examples/libmcp_policy.so",
+            ["-p", "irmind-process-containment", "--example", "mcp-policy"],
+        )
+        symbols = subprocess.check_output(["nm", "-D", "--defined-only", bridge], text=True)
+        entries = [row.split()[-1] for row in symbols.splitlines()
+                   if row.endswith("IRMIND_MCP_POLICY_ENTRY_V1")]
+        if len(entries) != 1:
+            raise SystemExit("The MCP policy bridge must expose one reviewed entry")
+        yield env | {
+            "IRMIND_MCP_POLICY_BRIDGE": str(bridge),
+            "IRMIND_MCP_POLICY_ENTRY": entries[0],
+        }
 
 
 def observed_main(checkout, commit, source, target_dir, env, destination, name):
@@ -178,7 +199,11 @@ def build_binaries(checkout, commit, destination, output, check_features, compar
             "CARGO_PROFILE_RELEASE_LTO": "thin",
             "CARGO_PROFILE_RELEASE_CODEGEN_UNITS": "1",
         }
-        binary = build_main(checkout, checkout / "target", release_env)
+        if system == "linux" and not observe_only:
+            with mcp_release_inputs(checkout, commit, release_env) as embedded_env:
+                binary = build_main(checkout, checkout / "target", embedded_env)
+        else:
+            binary = build_main(checkout, checkout / "target", release_env)
         if not observe_only:
             shutil.copy2(binary, output / main_name)
         if compare_windows:
