@@ -65,7 +65,7 @@ fn narrow_terminal_keeps_prompt_and_new_content_indicator() {
 fn presentation_panel_is_large_below_the_thread_and_small_terminals_are_explicit() {
     let mut terminal = Terminal::new(TestBackend::new(120, 40)).unwrap();
     let lines = [
-        Line::from(concat!("IRMind v", env!("CARGO_PKG_VERSION"))),
+        Line::from("IRMind v0.0.0-example"),
         Line::from("Evidence ready: 1 synthetic file · parser-json · 90% confidence"),
     ];
     let guide = crate::case::demo_guide::DemoGuide::new()
