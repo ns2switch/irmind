@@ -1,3 +1,5 @@
+Traducción de docs/mcp.md en el commit e7a0a6258d1b3be709bbb09525556f63447beeb3; si hay diferencias, prevalece la versión en inglés.
+
 # Herramientas MCP locales
 
 [English](../mcp.md)

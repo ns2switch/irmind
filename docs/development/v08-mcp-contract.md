@@ -1,5 +1,7 @@
 # Local MCP tool admission and protocol contract
 
+[Linux setup and operation](../mcp.md)
+
 **Status.** Record and wire bodies approved. The first version is read-only,
 case-scoped and disabled by default. Keep it unavailable on any target that
 has yet to prove denial of network, unrelated files, child processes and
