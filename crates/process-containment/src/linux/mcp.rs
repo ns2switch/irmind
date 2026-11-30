@@ -20,11 +20,11 @@ use seccompiler::{
 use std::{
     collections::{BTreeMap, BTreeSet},
     fs::{self, File},
-    io::{self, Read as _, Seek as _},
+    io::{self, Read, Seek as _},
     num::NonZeroU64,
     os::{
         fd::{AsFd as _, AsRawFd as _},
-        unix::process::CommandExt as _,
+        unix::{fs::MetadataExt as _, process::CommandExt as _},
     },
     path::Path,
     process::Command,
@@ -57,6 +57,22 @@ fn supported_release(release: &str) -> bool {
 /// caller authenticates the returned bytes and uses this same descriptor for
 /// launch. Never reopen the supplied path after hashing.
 pub fn seal_input(path: &Path, limit: NonZeroU64) -> io::Result<File> {
+    seal_file(path, limit, false)
+}
+
+/// Seal the exact opened file of an operating-system-managed runtime.
+pub fn seal_system_input(path: &Path, limit: NonZeroU64) -> io::Result<File> {
+    seal_file(path, limit, true)
+}
+
+/// Seal an embedded launcher asset without materializing it on disk.
+pub fn seal_bytes(bytes: &[u8]) -> io::Result<File> {
+    let limit = NonZeroU64::new(u64::try_from(bytes.len()).map_err(io::Error::other)?)
+        .ok_or(io::ErrorKind::InvalidInput)?;
+    seal_reader(bytes, limit)
+}
+
+fn seal_file(path: &Path, limit: NonZeroU64, system_owned: bool) -> io::Result<File> {
     if !path.is_absolute() {
         return Err(io::ErrorKind::InvalidInput.into());
     }
@@ -68,9 +84,16 @@ pub fn seal_input(path: &Path, limit: NonZeroU64) -> io::Result<File> {
         ResolveFlags::NO_SYMLINKS | ResolveFlags::NO_MAGICLINKS,
     )?);
     let metadata = source.metadata()?;
-    if !metadata.is_file() || metadata.len() > limit.get() {
+    if !metadata.is_file()
+        || metadata.len() > limit.get()
+        || (system_owned && (metadata.uid() != 0 || metadata.mode() & 0o022 != 0))
+    {
         return Err(io::ErrorKind::InvalidData.into());
     }
+    seal_reader(source, limit)
+}
+
+fn seal_reader(source: impl Read, limit: NonZeroU64) -> io::Result<File> {
     let mut snapshot = File::from(memfd_create(
         c"irmind-mcp-input",
         MemfdFlags::CLOEXEC | MemfdFlags::ALLOW_SEALING,
@@ -105,7 +128,8 @@ impl CpythonRuntime<'_> {
     /// interpreter. Startup reads only sealed images and kernel mapping
     /// metadata. The bootstrap installs the full syscall allowlist before
     /// reading the sealed server code.
-    pub fn exec(&self, program: &File, parent: Pid) -> io::Result<std::convert::Infallible> {
+    pub fn exec(&self, program: &File, parent: i32) -> io::Result<std::convert::Infallible> {
+        let parent = Pid::from_raw(parent).ok_or_else(denied)?;
         let entry = self.policy_entry;
         if self.libraries.is_empty()
             || self.libraries.len() > 16
@@ -186,6 +210,7 @@ impl CpythonRuntime<'_> {
         for file in runtime.into_iter().chain(self.libraries) {
             fcntl_setfd(file, FdFlags::empty()).map_err(|_| denied())?;
         }
+        seccompiler::apply_filter(&startup_filter()?).map_err(|_| denied())?;
         Err(command.exec())
     }
 }
@@ -326,7 +351,7 @@ fn non_executable_mapping(anonymous: bool) -> io::Result<SeccompRule> {
     SeccompRule::new(conditions).map_err(|_| denied())
 }
 
-fn filter(input: u64) -> io::Result<seccompiler::BpfProgram> {
+fn common_syscalls() -> BTreeMap<i64, Vec<SeccompRule>> {
     let mut rules = BTreeMap::new();
     for syscall in [
         libc::SYS_close,
@@ -348,6 +373,56 @@ fn filter(input: u64) -> io::Result<seccompiler::BpfProgram> {
     ] {
         rules.insert(syscall, Vec::new());
     }
+    rules
+}
+
+fn startup_filter() -> io::Result<seccompiler::BpfProgram> {
+    let mut rules = common_syscalls();
+    for syscall in [
+        libc::SYS_read,
+        libc::SYS_readv,
+        libc::SYS_pread64,
+        libc::SYS_lseek,
+        libc::SYS_write,
+        libc::SYS_writev,
+        libc::SYS_execve,
+        libc::SYS_openat,
+        libc::SYS_newfstatat,
+        libc::SYS_fstat,
+        libc::SYS_statx,
+        libc::SYS_readlinkat,
+        libc::SYS_getcwd,
+        libc::SYS_getdents64,
+        libc::SYS_uname,
+        libc::SYS_getppid,
+        libc::SYS_getuid,
+        libc::SYS_geteuid,
+        libc::SYS_getgid,
+        libc::SYS_getegid,
+        libc::SYS_set_tid_address,
+        libc::SYS_set_robust_list,
+        libc::SYS_rseq,
+        libc::SYS_prlimit64,
+        libc::SYS_fcntl,
+        libc::SYS_ioctl,
+        libc::SYS_prctl,
+        libc::SYS_landlock_create_ruleset,
+        libc::SYS_landlock_restrict_self,
+        libc::SYS_seccomp,
+        libc::SYS_mprotect,
+        libc::SYS_mmap,
+    ] {
+        rules.insert(syscall, Vec::new());
+    }
+    #[cfg(target_arch = "x86_64")]
+    for syscall in [libc::SYS_arch_prctl, libc::SYS_access, libc::SYS_readlink] {
+        rules.insert(syscall, Vec::new());
+    }
+    compile_filter(rules)
+}
+
+fn filter(input: u64) -> io::Result<seccompiler::BpfProgram> {
+    let mut rules = common_syscalls();
     for syscall in [libc::SYS_read, libc::SYS_readv] {
         rules.insert(
             syscall,
@@ -362,6 +437,10 @@ fn filter(input: u64) -> io::Result<seccompiler::BpfProgram> {
     }
     rules.insert(libc::SYS_mmap, vec![non_executable_mapping(true)?]);
     rules.insert(libc::SYS_mprotect, vec![non_executable_mapping(false)?]);
+    compile_filter(rules)
+}
+
+fn compile_filter(rules: BTreeMap<i64, Vec<SeccompRule>>) -> io::Result<seccompiler::BpfProgram> {
     SeccompFilter::new(
         rules,
         SeccompAction::Errno(libc::EPERM as u32),
