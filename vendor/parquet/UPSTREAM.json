@@ -2,7 +2,10 @@
   "changed_files": [
     "Cargo.toml",
     "src/bin/parquet-fromcsv-help.txt",
-    "src/record/api.rs"
+    "src/file/metadata/thrift/mod.rs",
+    "src/parquet_thrift.rs",
+    "src/record/api.rs",
+    "src/schema/types.rs"
   ],
   "crate": "parquet",
   "registry_package_sha256": "ff322f54b1a0f9288e614ed1f2d329b380af5476420db19f46ffb865e1163d73",
@@ -126,7 +129,7 @@
     "src/file/metadata/push_decoder.rs": "2989888905d872b0353029759e55b5800672bb8618b2c771f5d4585445ae1b85",
     "src/file/metadata/reader.rs": "86d8ee33cb2744a6cd54e64200532a0012205da617668029f87db7cca8f853b7",
     "src/file/metadata/thrift/encryption.rs": "7683f56fee986071721bf0cf76da55c8bcb1c1dfb91e37648e94146b1cf9c2d0",
-    "src/file/metadata/thrift/mod.rs": "bc1b818cc8174c4c5cf15ba0f7005d045b55622ac40b773db719ca6f5e09d4a0",
+    "src/file/metadata/thrift/mod.rs": "ea6230abebf95487d4861f1bc2cdabe5ba73f858a10984ed23079619a5f81044",
     "src/file/metadata/writer.rs": "1031e71336d642d4711d1ef47bba417f238b975d1647df3eab51338055c07c72",
     "src/file/mod.rs": "8ebca6e7555f4437bfdd45c97075fea6d9f4a18c32119bae6e84f155d506f5ac",
     "src/file/page_index/column_index.rs": "836c61811abb3610a5b362aa397f162d15a7326ac05f28d8afa78f4115a169d0",
@@ -144,7 +147,7 @@
     "src/geospatial/statistics.rs": "824a36f14b7a07fb180208f10f2470fdeae498ad187c1a05fbdafe5538064585",
     "src/lib.rs": "a0aed6abdef5dad36e2c1d39047ee23f3b78b1aa99e78fb5b95680655b892c00",
     "src/parquet_macros.rs": "a3df3e4bb35f839285ba885dddceef24652bd9af8ccf29d7eec216e0f8a374fd",
-    "src/parquet_thrift.rs": "efdde5da47d94685096ae9c197bc657d15269cdd53f53ea212aff2cd4122075c",
+    "src/parquet_thrift.rs": "d7fe1eba758e3c837f51467d0aa39e3301cf9f117ee98cd1e1fe9132ccace737",
     "src/record/api.rs": "c9eb3204848f647c74749709cad037c9c3eb56fae8ce4564baf2107048198d74",
     "src/record/mod.rs": "b4f026402e005579250d97cb6238999e1ac22b87e2c075a3eaf311f169b35cdc",
     "src/record/reader.rs": "86fd5cadd58f9b74bf1b669b17a7abf7454fd58c16d3c2cc2be1f845a8c4bfda",
@@ -154,7 +157,7 @@
     "src/schema/mod.rs": "a365a4b256a32ad1779e23f04252803c9da2f6579b77dc38d38c43fe7ec99fd4",
     "src/schema/parser.rs": "fcce3efcc9db42a6f619235158dae4151e7377082ecdee3244a13631470ed0a3",
     "src/schema/printer.rs": "245cfeffb454d273ece46f545535bd46541954db40eddf0a0f1d8aa5c0961847",
-    "src/schema/types.rs": "2ad50a0f758b46245448762ffe6be8af6f682b5ae30ff4ff4a6c1f2567d6291b",
+    "src/schema/types.rs": "34052ae02d7ac37245160c4a9dc32e5f0ac2df428f26689ef3c34b201db3d029",
     "src/schema/visitor.rs": "452ff71b92d6fd42737c4da8004d0f98a6ecd805b4bf44633a19f0d3a7d31812",
     "src/util/bit_pack.rs": "ee166cc8e9c93c16ee1e54f4c5ef60f387948d5fea248b61c1bf45c953a5d5af",
     "src/util/bit_util.rs": "ef93cc39a384353f70a311efc916f86d94c35df5daed24b6e2507409b938ca56",

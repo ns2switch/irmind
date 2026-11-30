@@ -812,7 +812,7 @@ pub(crate) fn parquet_metadata_from_bytes(
                 let list_ident = prot.read_list_begin()?;
                 // check for list of struct
                 validate_list_type(ElementType::Struct, &list_ident)?;
-                let mut rg_vec = Vec::with_capacity(list_ident.size as usize);
+                let mut rg_vec = Vec::with_capacity((list_ident.size as usize).min(1024));
 
                 // Read row groups and handle ordinal assignment
                 let mut assigner = OrdinalAssigner::new();
