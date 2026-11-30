@@ -70,7 +70,10 @@ fn deletion_inventory_is_visible_at_eighty_columns_and_escapes_titles() {
         assert!(screen.contains("External originals stay"));
         assert!(!screen.contains('\x1b'));
         assert!(!screen.contains('\u{202e}'));
+        let version = concat!("IRMind v", env!("CARGO_PKG_VERSION"));
+        assert!(screen.starts_with(&format!("{version} · Delete unsealed case")));
         if width == 80 {
+            let screen = screen.replacen(version, "IRMind <version>", 1);
             insta::assert_snapshot!("case_deletion_80", screen);
         }
     }
