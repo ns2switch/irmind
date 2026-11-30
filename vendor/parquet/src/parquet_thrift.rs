@@ -297,6 +297,11 @@ pub(crate) trait ThriftCompactInputProtocol<'a> {
     /// Skip the next `n` bytes of input.
     fn skip_bytes(&mut self, n: usize) -> ThriftProtocolResult<()>;
 
+    /// The number of bytes remaining, when the input has a known length.
+    fn remaining_bytes(&self) -> Option<usize> {
+        None
+    }
+
     /// Read a ULEB128 encoded unsigned varint from the input.
     fn read_vlq(&mut self) -> ThriftProtocolResult<u64> {
         // try the happy path first
@@ -348,6 +353,15 @@ pub(crate) trait ThriftCompactInputProtocol<'a> {
             // re-validate.
             i32::try_from(self.read_vlq()?)?
         };
+
+        // Every compact list element occupies at least one byte. Reject
+        // impossible counts before any decoder uses them to reserve memory.
+        if self
+            .remaining_bytes()
+            .is_some_and(|remaining| element_count as usize > remaining)
+        {
+            return Err(ThriftProtocolError::Eof);
+        }
 
         Ok(ListIdentifier {
             element_type,
@@ -565,6 +579,10 @@ impl<'a> ThriftSliceInputProtocol<'a> {
 }
 
 impl<'b, 'a: 'b> ThriftCompactInputProtocol<'b> for ThriftSliceInputProtocol<'a> {
+    fn remaining_bytes(&self) -> Option<usize> {
+        Some(self.buf.len())
+    }
+
     #[inline]
     fn read_byte(&mut self) -> ThriftProtocolResult<u8> {
         let ret = *self.buf.first().ok_or(ThriftProtocolError::Eof)?;
@@ -721,7 +739,7 @@ where
 {
     let list_ident = prot.read_list_begin()?;
     validate_list_type(T::ELEMENT_TYPE, &list_ident)?;
-    let mut res = Vec::with_capacity(list_ident.size as usize);
+    let mut res = Vec::with_capacity((list_ident.size as usize).min(1024));
     for _ in 0..list_ident.size {
         let val = T::read_thrift(prot)?;
         res.push(val);
@@ -1186,7 +1204,7 @@ pub(crate) mod tests {
     #[test]
     fn test_read_list_wrong_type() {
         // list header: 4 elements of `Boolean`
-        let data = [0x42, 0x01];
+        let data = [0x42, 0x01, 0x02, 0x01, 0x02];
         let mut prot = ThriftSliceInputProtocol::new(&data);
         // try to read as list<i32>
         let result = read_thrift_vec::<i32, ThriftSliceInputProtocol>(&mut prot);
@@ -1197,5 +1215,12 @@ pub(crate) mod tests {
                 .to_string()
                 .contains("Expected list element type of I32 but got Bool")
         );
+    }
+
+    #[test]
+    fn truncated_list_fails_before_reserving_elements() {
+        // A list declaring three bytes has only two bytes left in its input.
+        let mut input = ThriftSliceInputProtocol::new(&[0x33, 1, 2]);
+        assert!(matches!(input.read_list_begin(), Err(ThriftProtocolError::Eof)));
     }
 }
