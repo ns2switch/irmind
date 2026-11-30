@@ -11,6 +11,14 @@ pub use windows::filesystem;
 mod linux;
 #[cfg(target_os = "linux")]
 pub use linux::enter;
+#[cfg(all(
+    target_os = "linux",
+    any(target_arch = "x86_64", target_arch = "aarch64")
+))]
+pub use linux::mcp::{
+    CpythonRuntime, enter as enter_mcp, seal_bytes as seal_mcp_bytes, seal_input as seal_mcp_input,
+    seal_system_input as seal_mcp_system_input,
+};
 
 #[cfg(feature = "launcher")]
 mod launch;

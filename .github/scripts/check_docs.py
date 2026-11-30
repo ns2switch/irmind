@@ -53,7 +53,7 @@ TRANSLATIONS = {
     ROOT / "docs/es/manual-validation.md": ROOT / "docs/development/manual-validation.md",
     **{
         ROOT / "docs/es" / name: ROOT / "docs" / name
-        for name in ("getting-started.md", "configuration.md", "modules.md", "security-model.md", "platforms.md", "parsers.md", "mappings.md", "skills.md")
+        for name in ("getting-started.md", "configuration.md", "modules.md", "security-model.md", "platforms.md", "parsers.md", "mappings.md", "skills.md", "mcp.md")
     },
 }
 
@@ -235,10 +235,9 @@ def binary_cli(binary: Path) -> tuple[set[str], set[str], set[str]]:
         help_outputs.append(help_text(binary, command))
     for command in sorted(case_commands - {"help"}):
         help_outputs.append(help_text(binary, "case", command))
-    if "source-query" in root_commands:
-        query_help = help_text(binary, "source-query")
-        for command in sorted(command_names(query_help) - {"help"}):
-            help_outputs.append(help_text(binary, "source-query", command))
+    for parent in sorted(root_commands & {"mcp", "source-query"}):
+        for command in sorted(command_names(help_text(binary, parent)) - {"help"}):
+            help_outputs.append(help_text(binary, parent, command))
     available_flags = set().union(*(set(FLAG.findall(output)) for output in help_outputs))
     return root_commands, case_commands, available_flags
 

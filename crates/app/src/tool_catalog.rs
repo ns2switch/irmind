@@ -26,6 +26,14 @@ pub fn catalog() -> Vec<ToolSpec> {
     tools
 }
 
+pub(crate) fn mcp_call() -> ToolSpec {
+    ToolSpec {
+        name: "mcp_call",
+        description: "Call an analyst-admitted local, read-only tool with an exact row reference from the active case.",
+        parameters: json!({"type":"object","properties":{"admission":{"type":"string"},"name":{"type":"string"},"source":{"type":"string"},"row":{"type":"integer","minimum":0,"maximum":99999}},"required":["admission","name","source","row"],"additionalProperties":false}),
+    }
+}
+
 fn local_catalog() -> Vec<ToolSpec> {
     let mut tools = vec![
         ToolSpec {

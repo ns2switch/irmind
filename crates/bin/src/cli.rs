@@ -40,6 +40,10 @@ pub(super) struct Cli {
     pub(super) enable_storage_gcs: bool,
     #[arg(long)]
     pub(super) enable_storage_azure: bool,
+    /// Enable explicitly admitted local MCP servers for this Linux session.
+    #[cfg(target_os = "linux")]
+    #[arg(long)]
+    pub(super) enable_local_mcp: bool,
     #[command(subcommand)]
     pub(super) command: Option<Command>,
 }
@@ -57,6 +61,11 @@ pub(super) enum Command {
     Case {
         #[command(subcommand)]
         command: CaseCommand,
+    },
+    #[cfg(target_os = "linux")]
+    Mcp {
+        #[command(subcommand)]
+        command: McpCommand,
     },
     SourceQuery {
         #[command(subcommand)]
@@ -218,6 +227,30 @@ pub(super) enum Command {
     },
     Tui {
         case_id: String,
+    },
+}
+
+#[cfg(target_os = "linux")]
+#[derive(Subcommand, Clone)]
+pub(super) enum McpCommand {
+    /// Capture the exact installed `CPython` runtime as a profile.
+    Profile {
+        #[arg(long, value_parser = clap::value_parser!(u8).range(11..=12))]
+        minor: u8,
+        #[arg(long, required = true)]
+        library: Vec<String>,
+    },
+    /// Sign and validate an exact reviewed admission from the local terminal.
+    Admit { path: PathBuf },
+    /// Retire a signed admission with local terminal confirmation.
+    Retire { admission: String, reason: String },
+    /// Invoke one read-only MCP tool against a row in the case.
+    Call {
+        case_id: String,
+        admission: String,
+        tool: String,
+        source: String,
+        row: u64,
     },
 }
 

@@ -255,3 +255,6 @@ required-features = ["keystore-file", "parser-json", "mapping-cloudtrail"]
 
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"
+
+[target.'cfg(target_os = "linux")'.dependencies]
+irmind-process-containment = { path = "../process-containment", version = "0.1.0", default-features = false }

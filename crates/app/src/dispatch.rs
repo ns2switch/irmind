@@ -203,29 +203,50 @@ impl Engine<'_> {
                     "approval pending: {challenge_id}; request was not executed"
                 )))
             }
-            Decision::Allow(call) => {
-                if let Some(reason) = self.unavailable_reason(&call) {
-                    self.audit_local(
-                        id,
-                        crate::AuditOrigin::Policy,
-                        AuditEventKind::Denied,
-                        reason,
-                        None,
-                    )
-                    .await?;
-                    return Ok(ToolFeedback::policy_notice(format!("denied: {reason}")));
-                }
-                let (screened, hash) = self.execute_authorized(id, &call, false, cancel).await?;
-                let source_query_limit = self
-                    .query_limit_for_tool_result(id, call.tool(), hash, cancel)
-                    .await?;
-                Ok(ToolFeedback {
-                    text: screened,
-                    policy_notice: false,
-                    source_query_limit,
-                })
-            }
+            Decision::Allow(call) => self.execute_allowed_proposal(id, &call, cancel).await,
         }
+    }
+
+    async fn execute_allowed_proposal(
+        &self,
+        id: &CaseId,
+        call: &AuthorizedCall,
+        cancel: &CancellationToken,
+    ) -> Result<ToolFeedback, AppError> {
+        if let Some(reason) = self.unavailable_reason(call) {
+            self.audit_local(
+                id,
+                crate::AuditOrigin::Policy,
+                AuditEventKind::Denied,
+                reason,
+                None,
+            )
+            .await?;
+            return Ok(ToolFeedback::policy_notice(format!("denied: {reason}")));
+        }
+        let (screened, hash) = match self.execute_authorized(id, call, false, cancel).await {
+            Err(AppError::Mcp(error)) if error.is_admission_denial() => {
+                let reason = error.to_string();
+                self.audit_local(
+                    id,
+                    crate::AuditOrigin::Policy,
+                    AuditEventKind::Denied,
+                    &reason,
+                    None,
+                )
+                .await?;
+                return Ok(ToolFeedback::policy_notice(format!("denied: {reason}")));
+            }
+            other => other?,
+        };
+        let source_query_limit = self
+            .query_limit_for_tool_result(id, call.tool(), hash, cancel)
+            .await?;
+        Ok(ToolFeedback {
+            text: screened,
+            policy_notice: false,
+            source_query_limit,
+        })
     }
 
     async fn query_limit_for_tool_result(
@@ -288,6 +309,15 @@ impl Engine<'_> {
                 ));
             }
             let policy = local.policy_for_case_unlocked(id)?;
+            if proposal.tool == Tool::McpCall && local.mcp_runtime.is_some() {
+                local.audit(
+                    id,
+                    crate::AuditOrigin::Policy,
+                    AuditEventKind::PolicyActivated,
+                    &local.policy_fingerprint,
+                    None,
+                )?;
+            }
             local.audit(
                 id,
                 origin,
@@ -336,6 +366,9 @@ impl Engine<'_> {
     }
 
     pub(crate) fn unavailable_reason(&self, call: &AuthorizedCall) -> Option<&'static str> {
+        if call.tool() == &Tool::McpCall && self.mcp_runtime.is_none() {
+            return Some("local MCP runtime unavailable");
+        }
         if call.tool() == &Tool::DelegateTask {
             return Some("delegation is available only inside an attended model turn");
         }

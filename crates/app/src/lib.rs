@@ -72,6 +72,7 @@ pub use ingest_options::{IngestOptions, command_cluster_context, command_time_co
 mod keystore;
 mod large_case;
 pub mod mapped_ingest;
+pub mod mcp;
 pub use mapped_ingest::{
     MappedIngestRequest, MappedSourceAcquisition, PreparedMappedGroup, PreparedMappedIngest,
     RejectedSource, SourceFailureReason,

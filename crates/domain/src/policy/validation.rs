@@ -24,6 +24,7 @@ pub(super) fn valid_tool_arguments(proposal: &ProposedCall) -> bool {
         | Tool::ThreatIntelExternal => valid_edr_and_external_intel(proposal),
         Tool::ObjectList | Tool::ObjectRead => valid_object_request(proposal),
         Tool::SourceQuery => valid_source_query(proposal),
+        Tool::McpCall => valid_mcp_call(&proposal.args),
         Tool::DelegateTask => {
             valid_args(&proposal.args, &["tasks"])
                 && proposal
@@ -43,6 +44,32 @@ pub(super) fn valid_tool_arguments(proposal: &ProposedCall) -> bool {
                     .is_none_or(|p| crate::SkillResourcePath::parse(p).is_ok())
         }
     }
+}
+
+fn valid_mcp_call(args: &BTreeMap<String, String>) -> bool {
+    let fields = ["admission", "name", "source", "row"];
+    let digest = |value: &String| {
+        value.len() == 64
+            && value
+                .bytes()
+                .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
+    };
+    args.len() == fields.len()
+        && valid_args(args, &fields)
+        && args.get("admission").is_some_and(digest)
+        && args.get("source").is_some_and(digest)
+        && args.get("name").is_some_and(|name| {
+            !name.is_empty()
+                && name.len() <= 64
+                && name
+                    .bytes()
+                    .all(|byte| byte.is_ascii_alphanumeric() || b"_-.".contains(&byte))
+        })
+        && args.get("row").is_some_and(|value| {
+            value
+                .parse::<u64>()
+                .is_ok_and(|row| row <= 99_999 && row.to_string() == *value)
+        })
 }
 
 fn valid_source_query(proposal: &ProposedCall) -> bool {

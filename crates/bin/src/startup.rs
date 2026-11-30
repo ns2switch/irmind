@@ -57,6 +57,14 @@ struct PreparedStartup {
 
 pub(super) fn run_once(cancel: &CancellationToken) -> Result<bool> {
     let cli = Cli::parse();
+    #[cfg(target_os = "linux")]
+    if let Some(Command::Mcp {
+        command: cli::McpCommand::Profile { minor, library },
+    }) = &cli.command
+    {
+        super::local_mcp::capture_profile(*minor, library)?;
+        return Ok(false);
+    }
     if let Some(Command::Serve { case_id, .. }) = &cli.command {
         admit_stdio_case(case_id, cli.passphrase_fd)?;
         return run_configured(cli, false, cancel)
@@ -345,6 +353,8 @@ impl PreparedStartup {
                 .clone()
                 .with_trusted_key(&agent.actor(), &agent.public_key())?,
         );
+        #[cfg(target_os = "linux")]
+        let runtime_agent = agent.clone();
         let services = super::skills::services(&self.home, agent)?.with_catalog(
             self.store.catalog_services().with_source(
                 Arc::new(super::catalog_source::GitHubCatalogSource),
@@ -385,6 +395,17 @@ impl PreparedStartup {
                 .with_large_case_pipeline(self.store.clone(), Arc::new(JsonParser))
                 .with_parser_catalog(catalog),
         )?;
+        #[cfg(target_os = "linux")]
+        let engine = if self.cli.enable_local_mcp {
+            if self.organization.is_none() {
+                return Err(anyhow!(
+                    "An explicit organization policy is required for local MCP"
+                ));
+            }
+            engine.with_mcp_runtime(super::local_mcp::runtime(&self.home, runtime_agent)?)?
+        } else {
+            engine
+        };
         apply_session_policy(
             engine,
             self.organization.as_ref(),

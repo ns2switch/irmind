@@ -9,6 +9,8 @@ from select_ci_scope import command, missing_review_jobs, run_data
 def main() -> None:
     if (os.environ["SCOPE_RESULT"], os.environ["LINUX_RESULT"]) != ("success", "success"):
         raise SystemExit("Scope selection and Linux must succeed.")
+    if os.environ["MCP_NATIVE_REQUIRED"] == "true" and os.environ["MCP_ARM64_RESULT"] != "success":
+        raise SystemExit("The native arm64 MCP probe must succeed.")
     payload = json.loads(Path(os.environ["GITHUB_EVENT_PATH"]).read_text())
     repo = os.environ["GITHUB_REPOSITORY"]
     number = int(payload["number"])

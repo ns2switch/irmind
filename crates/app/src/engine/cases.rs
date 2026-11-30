@@ -81,6 +81,7 @@ impl<'a> Engine<'a> {
             source_evidence_reader: ports.source_evidence_reader,
             subagents: ports.subagents,
             source_queries: ports.source_queries,
+            mcp_runtime: None,
             subagent_runtime: Arc::default(),
             audit_log: ports.audit_log,
             signer: ports.signer,

@@ -133,6 +133,7 @@ pub struct Engine<'a> {
     pub(crate) skills: Option<Arc<crate::SkillServices>>,
     pub(crate) subagents: Option<Arc<crate::subagents::SubagentPorts>>,
     pub(crate) source_queries: Option<Arc<crate::source_queries::SourceQueryPorts>>,
+    pub(crate) mcp_runtime: Option<Arc<crate::mcp::McpRuntime>>,
     pub(crate) subagent_runtime: Arc<crate::subagents::runtime::SubagentRuntime>,
 }
 
@@ -241,6 +242,7 @@ impl<'a> Engine<'a> {
             skills: self.skills.clone(),
             subagents: self.subagents.clone(),
             source_queries: self.source_queries.clone(),
+            mcp_runtime: self.mcp_runtime.clone(),
             subagent_runtime: self.subagent_runtime.clone(),
         }
     }
@@ -429,6 +431,9 @@ impl Engine<'_> {
                 _ => true,
             })
             .collect();
+        if self.mcp_runtime.is_some() {
+            tools.push(tool_catalog::mcp_call());
+        }
         if let Some(spec) = tools
             .iter_mut()
             .find(|spec| spec.name == "edr_process_tree")

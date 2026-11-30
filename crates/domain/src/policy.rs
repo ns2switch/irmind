@@ -142,6 +142,7 @@ pub enum Tool {
     ObjectList,
     ObjectRead,
     SourceQuery,
+    McpCall,
     SkillRead,
     DelegateTask,
 }
@@ -179,6 +180,7 @@ impl Tool {
             "object_list" => Ok(Self::ObjectList),
             "object_read" => Ok(Self::ObjectRead),
             "source_query" => Ok(Self::SourceQuery),
+            "mcp_call" => Ok(Self::McpCall),
             "skill_read" => Ok(Self::SkillRead),
             "delegate_task" => Ok(Self::DelegateTask),
             _ => Err(DomainError::UnknownTool),
@@ -209,6 +211,7 @@ impl Tool {
             Self::ObjectList => "object_list",
             Self::ObjectRead => "object_read",
             Self::SourceQuery => "source_query",
+            Self::McpCall => "mcp_call",
             Self::SkillRead => "skill_read",
             Self::DelegateTask => "delegate_task",
         }

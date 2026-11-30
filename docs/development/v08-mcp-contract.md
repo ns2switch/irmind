@@ -1,5 +1,7 @@
 # Local MCP tool admission and protocol contract
 
+[Linux setup and operation](../mcp.md)
+
 **Status.** Record and wire bodies approved. The first version is read-only,
 case-scoped and disabled by default. Keep it unavailable on any target that
 has yet to prove denial of network, unrelated files, child processes and
@@ -56,6 +58,34 @@ provide only bounded text or a bounded registered structured result. It is
 untrusted and must pass ContentGuard. Reject binary content, resource links
 and reverse requests. Exclude Streamable HTTP, endpoint configuration and
 credentials from this implementation.
+
+## Native Linux isolation
+
+The MCP restriction profile is separate from the EVTX decoder. It requires
+Linux 5.15 or later, Landlock ABI 1 with full enforcement and
+`no_new_privs`, and an installed seccomp allowlist. The trusted launcher
+must be single-threaded and start with three anonymous protocol pipes. It
+sets a parent-death signal and checks the expected launcher PID after
+registration. The seccomp rules restrict file-descriptor access to those
+pipes and a sealed read-only program snapshot. They deny socket creation,
+unrelated files, further execution, child and thread creation, and external
+IPC. Missing support or a failed witness prevents the launch.
+
+The synthetic process tests exercise the first program read after the
+profile is installed, an unrelated file already opened by the process, an
+external Unix socket, cancellation and abrupt launcher death. The Linux
+release matrix runs the probe on x86_64 and arm64. An interpreter becomes
+eligible only after the launcher can bind its identity and all runtime
+inputs to the opened files used in that session and demonstrate
+enforcement before running server code. The synthetic probe does not
+authorize a distribution interpreter.
+
+Keep MCP unavailable in v0.8 on
+[macOS](https://github.com/ns2switch/irmind/issues/458) and
+[Windows](https://github.com/ns2switch/irmind/issues/459).
+[Landlock](https://docs.kernel.org/userspace-api/landlock.html) ·
+[Seccomp](https://docs.kernel.org/userspace-api/seccomp_filter.html) ·
+[Parent-death signal](https://man7.org/linux/man-pages/man2/PR_SET_PDEATHSIG.2const.html).
 
 ## Policy and signed effects
 

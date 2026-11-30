@@ -1,3 +1,6 @@
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
+pub(crate) mod mcp;
+
 use landlock::{
     ABI, Access, AccessFs, CompatLevel, Compatible, Ruleset, RulesetAttr, RulesetStatus,
 };

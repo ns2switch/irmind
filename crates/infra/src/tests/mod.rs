@@ -105,6 +105,8 @@ mod hunteval_eval;
 mod incremental_custody;
 mod injection_and_taint;
 mod large_case_custody;
+mod mcp_admission;
+mod mcp_dispatch;
 mod object_storage;
 mod parquet_benchmark;
 mod remote_dispatch_edr_ti;
