@@ -4,12 +4,21 @@ This file records user-visible changes. IRMind remains a pre-release for evaluat
 
 ## Unreleased
 
+## 0.8.0-beta.1 — Local engine API, delegated queries and Linux MCP
+
 - Case format 8 and export V12. Use the exact `v0.8.0-alpha.1` binary for
   cases created by that alpha, which uses case 7 and export V11.
+- The local engine API serves an analyst-admitted case over stdio. Protocol
+  V2 can approve an exact request after reauthentication with the encrypted
+  file keystore. With the system keystore, confirm in `/approvals` in the TUI.
 - Cloud subagents can query adopted sources with an explicit assignment and
   reserved scan and retention shares. The signed query plan is bound to its
   branch before the analyst reviews it. V12 includes the resulting captures
   and branch checkpoints for offline verification.
+
+- Linux x86_64 and arm64 can opt in to [local MCP](docs/mcp.md) with a
+  verified system CPython profile and signed, read-only tool admissions.
+  V12 includes those proofs for offline verification.
 
 ## 0.8.0-alpha.1 — Case format consolidation
 
