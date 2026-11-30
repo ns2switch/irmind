@@ -12,3 +12,7 @@ after reversing only the calendar import rename; CI checks this invariant.
 IRMind uses UTC and explicit fixed offsets, without host-local-time or IANA
 timezone features. The unconfigured Arrow timezone feature fails explicitly.
 Existing physical/canonical golden tests run without regenerating expected bytes.
+
+Compact metadata reads check that list and schema child counts fit the remaining
+input before reserving memory. List and row-group storage grows as elements are
+decoded. The patch changes only decoding of metadata and leaves writers intact.

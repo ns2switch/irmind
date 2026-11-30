@@ -255,6 +255,11 @@ def main() -> None:
         action=action, label=label, draft=draft, weekly=weekly,
         release_changed=release_changed,
     )
+    if event == "schedule":
+        if not scope["run_ci"]:
+            print("No relevant commits since the last daily window. Skipping the nightly matrix.")
+        elif not scope["release_build"]:
+            print("No changed release inputs or weekly run. Skipping only the distribution build.")
     binary = None
     if scope["docs_only"]:
         try:

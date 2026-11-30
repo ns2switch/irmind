@@ -125,6 +125,8 @@ def main():
         changed = git_paths("log", "--name-only", "--no-renames", "--format=",
                             "--since-as-filter=24 hours ago")
         output["daily_targets"] = " ".join(daily_targets(ROOT, registered, changed))
+        if not output["daily_targets"]:
+            print("No registered fuzz target changed in the last 24 hours. Skipping the daily campaign.")
     else:
         output["core_targets"] = " ".join(
             key for key in registered if key.startswith("fuzz:") and key.split(":")[1] not in IDENTITY

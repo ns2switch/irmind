@@ -1400,7 +1400,11 @@ fn schema_from_array_helper<'a>(
         Some(n) => {
             let repetition = element.repetition_type;
 
-            let mut fields = Vec::with_capacity(usize::try_from(n)?);
+            let child_count = usize::try_from(n)?;
+            if child_count > elements.len() {
+                return Err(general_err!("Schema child count exceeds remaining elements"));
+            }
+            let mut fields = Vec::with_capacity(child_count);
             let mut next_index = index + 1;
             for _ in 0..n {
                 let child_result = schema_from_array_helper(elements, num_elements, next_index)?;
