@@ -1,4 +1,4 @@
-name: Synthetic CPython containment probe
+name: Linux MCP distribution configuration check
 on:
   push:
     branches: [bench/v08-mcp-cpython]
@@ -23,3 +23,14 @@ jobs:
           cargo build --locked --release -p irmind-process-containment --example mcp-policy --example mcp-launch-probe
           /usr/bin/python3 -I -S -B tools/check_mcp_cpython_profile.py \
             target/release/examples/libmcp_policy.so target/release/examples/mcp-launch-probe
+
+      - uses: taiki-e/install-action@cfdb7ed4ccc7c7dce37759eae89dc5674b469b39 # v2
+        if: runner.arch == 'X64'
+        with: {tool: 'mold@2.42.1', checksum: true, fallback: none}
+      - name: Exercise the native build and verify the signed V12 export
+        shell: bash
+        run: |
+          destination=linux-aarch64
+          if [[ "$RUNNER_ARCH" == X64 ]]; then destination=linux-x86_64; fi
+          python3 -B .github/scripts/build_release_binaries.py "$destination" dist
+          IRMIND_RELEASE_BINARY="$PWD/dist/irmind" cargo test --locked -p irmind --no-default-features --features keystore-file --profile ci --test release_mcp -- --ignored
