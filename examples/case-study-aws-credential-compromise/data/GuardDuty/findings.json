@@ -1,0 +1,54 @@
+{
+  "Findings": [
+    {
+      "AccountId": "111122223333",
+      "Arn": "arn:aws:guardduty:us-east-1:111122223333:detector/587e80875d8f504aa0d4dccf41e47f98/finding/451832c271b2541ab36a71139029c3b3",
+      "CreatedAt": "2026-11-28T07:45:00Z",
+      "UpdatedAt": "2026-11-28T07:45:00Z",
+      "Description": "Synthetic lab alert for unusually many GetObject calls by lab-ops-sync.",
+      "Id": "451832c271b2541ab36a71139029c3b3",
+      "Partition": "aws",
+      "Region": "us-east-1",
+      "Resource": {
+        "ResourceType": "S3Bucket",
+        "AccessKeyDetails": {
+          "AccessKeyId": "AKIAEXAMPLELABKEY002",
+          "UserName": "lab-ops-sync",
+          "PrincipalId": "AIDAEXAMPLED3CA72A53",
+          "UserType": "IAMUser"
+        },
+        "S3BucketDetails": [
+          {
+            "Name": "velunara-fictional-customer-exports",
+            "Arn": "arn:aws:s3:::velunara-fictional-customer-exports",
+            "Type": "Destination"
+          }
+        ]
+      },
+      "SchemaVersion": "2.0",
+      "Service": {
+        "ServiceName": "guardduty",
+        "DetectorId": "587e80875d8f504aa0d4dccf41e47f98",
+        "EventFirstSeen": "2026-11-27T15:12:00Z",
+        "EventLastSeen": "2026-11-27T15:31:57Z",
+        "Count": 64,
+        "Archived": false,
+        "ResourceRole": "TARGET",
+        "Action": {
+          "ActionType": "AWS_API_CALL",
+          "AwsApiCallAction": {
+            "Api": "GetObject",
+            "ServiceName": "s3.amazonaws.com",
+            "CallerType": "Remote IP",
+            "RemoteIpDetails": {
+              "IpAddressV4": "203.0.113.42"
+            }
+          }
+        }
+      },
+      "Severity": 8.0,
+      "Title": "Synthetic unusual S3 reads by lab-ops-sync",
+      "Type": "Exfiltration:S3/AnomalousBehavior"
+    }
+  ]
+}

@@ -1,0 +1,18 @@
+# SPDX-License-Identifier: MIT OR Apache-2.0
+title: Velunara lab discovery from the new source IP
+id: 2efdfe74-5f1d-4338-aea9-bf28dd8fc001
+status: experimental
+description: Looks for discovery calls from the source identified in this fictional exercise.
+author: IRMind contributors
+logsource:
+    product: aws
+    service: cloudtrail
+detection:
+    selection:
+        sourceIPAddress: 203.0.113.42
+        eventName:
+            - GetCallerIdentity
+            - ListBuckets
+            - ListUsers
+    condition: selection
+level: medium

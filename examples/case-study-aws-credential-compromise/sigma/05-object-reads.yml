@@ -1,0 +1,18 @@
+# SPDX-License-Identifier: MIT OR Apache-2.0
+title: Velunara lab S3 reads by lab-ops-sync
+id: 2efdfe74-5f1d-4338-aea9-bf28dd8fc005
+status: experimental
+description: Matches individual successful reads. Counting matches and judging data exposure are separate steps.
+author: IRMind contributors
+logsource:
+    product: aws
+    service: cloudtrail
+detection:
+    selection:
+        eventSource: s3.amazonaws.com
+        eventName: GetObject
+        userIdentity.userName: lab-ops-sync
+        sourceIPAddress: 203.0.113.42
+        Outcome: success
+    condition: selection
+level: high
