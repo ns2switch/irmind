@@ -14,15 +14,18 @@ impl Engine<'_> {
         let started = std::time::Instant::now();
         crate::diagnostics::tool_started(call.tool());
         let result = async {
-            let hooks = self.before_tool_hooks(id, call, cancel).await?;
-            let result = self
+            let mut hooks = self.before_tool_hooks(id, call, cancel).await?;
+            let mut result = self
                 .execute_authorized_inner(id, call, approved, cancel)
                 .await;
             if let Err(error) = self
-                .after_tool_hooks(id, call, &hooks, result.is_ok(), cancel)
+                .after_tool_hooks(id, call, &mut hooks, result.is_ok(), cancel)
                 .await
             {
                 tracing::warn!(%error, "local after-hook receipt could not be recorded");
+            }
+            if let Ok((text, _)) = &mut result {
+                hooks.append_notices(text);
             }
             result
         }

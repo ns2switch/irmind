@@ -8,6 +8,36 @@ use std::collections::BTreeMap;
 pub(crate) struct ToolHooks {
     admissions: BTreeMap<[u8; 32], HookAdmission>,
     action: String,
+    notices: Vec<String>,
+}
+
+impl ToolHooks {
+    pub(crate) fn append_notices(&self, result: &mut String) {
+        for notice in &self.notices {
+            result.push_str("\n[Local hook] ");
+            result.push_str(notice);
+        }
+    }
+
+    fn notice(notices: &mut Vec<String>, phase: u8, report: (u8, Option<String>)) {
+        const MAX_NOTICES: usize = 8;
+        if notices.len() >= MAX_NOTICES {
+            return;
+        }
+        let (outcome, text) = report;
+        match (outcome, text) {
+            (1, Some(text)) if !text.is_empty() => {
+                notices.push(crate::ports::model::output::utf8_prefix(&text, 256).into());
+            }
+            (3..=6, _) => {
+                let phase_name = if phase == 0 { "Before" } else { "After" };
+                notices.push(format!(
+                    "{phase_name} hook did not complete (outcome {outcome})"
+                ));
+            }
+            _ => {}
+        }
+    }
 }
 
 impl Engine<'_> {
@@ -23,6 +53,7 @@ impl Engine<'_> {
             return Ok(ToolHooks {
                 admissions,
                 action: String::new(),
+                notices: Vec::new(),
             });
         }
 
@@ -37,12 +68,17 @@ impl Engine<'_> {
             crate::canonical_j::typed_body(&action, 256 << 10).map_err(|_| HookError::Record)?,
         );
         let action = hex(&sha256(&preimage));
-        for (hash, admission) in &admissions {
+        let mut hooks = ToolHooks {
+            admissions,
+            action,
+            notices: Vec::new(),
+        };
+        for (hash, admission) in &hooks.admissions {
             if admission.mode > 1 {
                 continue;
             }
             let invocation = uuid::Uuid::new_v4().to_string();
-            let request = HookRequest::before(&invocation, tool, &action);
+            let request = HookRequest::before(&invocation, tool, &hooks.action);
             let decision = self
                 .invoke_hook(
                     id,
@@ -50,7 +86,7 @@ impl Engine<'_> {
                     admission,
                     &request,
                     &invocation,
-                    &action,
+                    &hooks.action,
                     0,
                     cancel,
                 )
@@ -58,6 +94,7 @@ impl Engine<'_> {
             if admission.mode == 0 && !matches!(decision.0, 0 | 1) {
                 return Err(HookError::Blocked.into());
             }
+            ToolHooks::notice(&mut hooks.notices, 0, decision);
         }
         // A changed before-hook set cannot silently authorize this action.
         let current = self.hooks_for_tool(tool).await?;
@@ -67,17 +104,17 @@ impl Engine<'_> {
                 .map(|(hash, _)| *hash)
                 .collect::<Vec<_>>()
         };
-        if before(&admissions) != before(&current) {
+        if before(&hooks.admissions) != before(&current) {
             return Err(HookError::Blocked.into());
         }
-        Ok(ToolHooks { admissions, action })
+        Ok(hooks)
     }
 
     pub(crate) async fn after_tool_hooks(
         &self,
         id: &CaseId,
         call: &AuthorizedCall,
-        hooks: &ToolHooks,
+        hooks: &mut ToolHooks,
         completed: bool,
         cancel: &CancellationToken,
     ) -> Result<(), AppError> {
@@ -88,17 +125,19 @@ impl Engine<'_> {
             let invocation = uuid::Uuid::new_v4().to_string();
             let request =
                 HookRequest::after(&invocation, call.tool().as_str(), &hooks.action, completed);
-            self.invoke_hook(
-                id,
-                *hash,
-                admission,
-                &request,
-                &invocation,
-                &hooks.action,
-                1,
-                cancel,
-            )
-            .await?;
+            let report = self
+                .invoke_hook(
+                    id,
+                    *hash,
+                    admission,
+                    &request,
+                    &invocation,
+                    &hooks.action,
+                    1,
+                    cancel,
+                )
+                .await?;
+            ToolHooks::notice(&mut hooks.notices, 1, report);
         }
         Ok(())
     }
