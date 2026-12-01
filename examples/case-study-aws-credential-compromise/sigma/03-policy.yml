@@ -1,0 +1,16 @@
+# SPDX-License-Identifier: MIT OR Apache-2.0
+title: Velunara lab administrator policy attachment
+id: 2efdfe74-5f1d-4338-aea9-bf28dd8fc003
+status: experimental
+description: Finds attachment of the fictional administrator-equivalent policy.
+author: IRMind contributors
+logsource:
+    product: aws
+    service: cloudtrail
+detection:
+    selection:
+        eventSource: iam.amazonaws.com
+        eventName: AttachUserPolicy
+        requestParameters.policyArn: arn:aws:iam::111122223333:policy/VelunaraLabAdministrator
+    condition: selection
+level: high

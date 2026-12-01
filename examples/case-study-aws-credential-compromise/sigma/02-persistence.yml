@@ -1,0 +1,19 @@
+# SPDX-License-Identifier: MIT OR Apache-2.0
+title: Velunara lab IAM user and access key creation
+id: 2efdfe74-5f1d-4338-aea9-bf28dd8fc002
+status: experimental
+description: Finds user and key creation by the lab CI identity from the new source.
+author: IRMind contributors
+logsource:
+    product: aws
+    service: cloudtrail
+detection:
+    selection:
+        eventSource: iam.amazonaws.com
+        userIdentity.userName: ci-build
+        sourceIPAddress: 203.0.113.42
+        eventName:
+            - CreateUser
+            - CreateAccessKey
+    condition: selection
+level: high
