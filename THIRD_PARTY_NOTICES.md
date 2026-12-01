@@ -377,3 +377,20 @@ LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT (INCLUDING
 NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF THIS
 SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 ```
+
+## Local WebAssembly hook interpreter
+
+The Linux hook interpreter uses Wasmi 2.0.4, wasmi_collections 2.0.4,
+wasmi_core 2.0.4 and wasmi_ir 2.0.4. The upstream source provides the
+[MIT](https://github.com/wasmi-labs/wasmi/blob/54af418101da4183aef27a1c6b5b12d8a92338be/LICENSE-MIT)
+and [Apache 2.0](https://github.com/wasmi-labs/wasmi/blob/54af418101da4183aef27a1c6b5b12d8a92338be/LICENSE-APACHE)
+license texts.
+
+It also uses wasmparser 0.228.0. The upstream source provides the
+[MIT](https://github.com/bytecodealliance/wasm-tools/blob/e66235859a6ec0502bf6f9dcc358953eda4cafcc/LICENSE-MIT),
+[Apache 2.0](https://github.com/bytecodealliance/wasm-tools/blob/e66235859a6ec0502bf6f9dcc358953eda4cafcc/LICENSE-APACHE)
+and [Apache 2.0 with LLVM exception](https://github.com/bytecodealliance/wasm-tools/blob/e66235859a6ec0502bf6f9dcc358953eda4cafcc/LICENSE-Apache-2.0_WITH_LLVM-exception)
+license texts.
+
+spin 0.9.9 is distributed under the MIT license. Copyright (c) 2014 Mathijs
+van de Nes.

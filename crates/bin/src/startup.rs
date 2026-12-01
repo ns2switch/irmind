@@ -355,6 +355,11 @@ impl PreparedStartup {
         );
         #[cfg(target_os = "linux")]
         let runtime_agent = agent.clone();
+        #[cfg(all(
+            target_os = "linux",
+            any(target_arch = "x86_64", target_arch = "aarch64")
+        ))]
+        let hook_agent = agent.clone();
         let services = super::skills::services(&self.home, agent)?.with_catalog(
             self.store.catalog_services().with_source(
                 Arc::new(super::catalog_source::GitHubCatalogSource),
@@ -406,6 +411,13 @@ impl PreparedStartup {
         } else {
             engine
         };
+
+        #[cfg(all(
+            target_os = "linux",
+            any(target_arch = "x86_64", target_arch = "aarch64")
+        ))]
+        let engine =
+            engine.with_hook_runtime(super::local_hook_worker::runtime(&self.home, hook_agent)?)?;
         apply_session_policy(
             engine,
             self.organization.as_ref(),

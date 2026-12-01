@@ -36,6 +36,8 @@ pub enum AppError {
     SourceQuery(#[from] crate::source_queries::SourceQueryError),
     #[error(transparent)]
     Mcp(#[from] crate::mcp::McpError),
+    #[error(transparent)]
+    Hook(#[from] crate::hooks::HookError),
     #[error(
         "Cloud transfer limit reached: {used} reserved bytes, {requested} requested, limit {limit}. Use /budget; the organization ceiling still applies."
     )]

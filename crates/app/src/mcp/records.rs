@@ -248,29 +248,15 @@ fn verify_operation(
 }
 
 fn body(value: &impl Serialize) -> Result<Vec<u8>, McpError> {
-    let mut value = serde_json::to_value(value).map_err(|_| McpError::Record)?;
-    let bytes = canonical_j::encode(&mut value).map_err(|_| McpError::Record)?;
-    if bytes.len() > MAX_BODY {
-        return Err(McpError::Record);
-    }
-    Ok(bytes)
+    canonical_j::typed_body(value, MAX_BODY).map_err(|_| McpError::Record)
 }
 
 fn encode(domain: &str, value: &impl Serialize) -> Result<String, McpError> {
-    Ok(format!("{domain}:{}", hex::encode(body(value)?)))
+    canonical_j::payload(domain, value, MAX_BODY).map_err(|_| McpError::Record)
 }
 
 fn decode<T: DeserializeOwned + Serialize>(domain: &str, payload: &str) -> Result<T, McpError> {
-    let (label, value) = payload.split_once(':').ok_or(McpError::Record)?;
-    if label != domain || value.len() > MAX_BODY * 2 {
-        return Err(McpError::Record);
-    }
-    let decoded = hex::decode(value).map_err(|_| McpError::Record)?;
-    let item = serde_json::from_slice(&decoded).map_err(|_| McpError::Record)?;
-    if hex::encode(body(&item)?) != value {
-        return Err(McpError::Record);
-    }
-    Ok(item)
+    canonical_j::read_payload(domain, payload, MAX_BODY).map_err(|_| McpError::Record)
 }
 
 fn uuid(text: &str) -> bool {

@@ -13,9 +13,20 @@ impl Engine<'_> {
     ) -> Result<(String, String), AppError> {
         let started = std::time::Instant::now();
         crate::diagnostics::tool_started(call.tool());
-        let result = self
-            .execute_authorized_inner(id, call, approved, cancel)
-            .await;
+        let result = async {
+            let hooks = self.before_tool_hooks(id, call, cancel).await?;
+            let result = self
+                .execute_authorized_inner(id, call, approved, cancel)
+                .await;
+            if let Err(error) = self
+                .after_tool_hooks(id, call, &hooks, result.is_ok(), cancel)
+                .await
+            {
+                tracing::warn!(%error, "local after-hook receipt could not be recorded");
+            }
+            result
+        }
+        .await;
         crate::diagnostics::tool_finished(call.tool(), result.is_ok(), started.elapsed());
         result
     }

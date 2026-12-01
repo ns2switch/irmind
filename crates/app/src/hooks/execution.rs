@@ -1,0 +1,255 @@
+use super::{HookAdmission, HookError, HookFailure, HookInvocation, HookRequest, HookResponse};
+use crate::{
+    AppError, AuditEventKind, AuditOrigin, AuthorizedCall, CancellationToken, CaseId, Engine, hex,
+    sha256,
+};
+use std::collections::BTreeMap;
+
+pub(crate) struct ToolHooks {
+    admissions: BTreeMap<[u8; 32], HookAdmission>,
+    action: String,
+}
+
+impl Engine<'_> {
+    pub(crate) async fn before_tool_hooks(
+        &self,
+        id: &CaseId,
+        call: &AuthorizedCall,
+        cancel: &CancellationToken,
+    ) -> Result<ToolHooks, AppError> {
+        let tool = call.tool().as_str();
+        let admissions = self.hooks_for_tool(tool).await?;
+        if admissions.is_empty() {
+            return Ok(ToolHooks {
+                admissions,
+                action: String::new(),
+            });
+        }
+
+        let action = serde_json::json!({
+            "case_id": id.as_str(),
+            "tool": tool,
+            "arguments": call.proposal_args(),
+            "decision_sequence": call.decision_seq(),
+        });
+        let mut preimage = b"irmind-hook-action-v1\0".to_vec();
+        preimage.extend(
+            crate::canonical_j::typed_body(&action, 256 << 10).map_err(|_| HookError::Record)?,
+        );
+        let action = hex(&sha256(&preimage));
+        for (hash, admission) in &admissions {
+            if admission.mode > 1 {
+                continue;
+            }
+            let invocation = uuid::Uuid::new_v4().to_string();
+            let request = HookRequest::before(&invocation, tool, &action);
+            let decision = self
+                .invoke_hook(
+                    id,
+                    *hash,
+                    admission,
+                    &request,
+                    &invocation,
+                    &action,
+                    0,
+                    cancel,
+                )
+                .await?;
+            if admission.mode == 0 && !matches!(decision.0, 0 | 1) {
+                return Err(HookError::Blocked.into());
+            }
+        }
+        // A changed before-hook set cannot silently authorize this action.
+        let current = self.hooks_for_tool(tool).await?;
+        let before = |map: &BTreeMap<_, HookAdmission>| {
+            map.iter()
+                .filter(|(_, hook)| hook.mode <= 1)
+                .map(|(hash, _)| *hash)
+                .collect::<Vec<_>>()
+        };
+        if before(&admissions) != before(&current) {
+            return Err(HookError::Blocked.into());
+        }
+        Ok(ToolHooks { admissions, action })
+    }
+
+    pub(crate) async fn after_tool_hooks(
+        &self,
+        id: &CaseId,
+        call: &AuthorizedCall,
+        hooks: &ToolHooks,
+        completed: bool,
+        cancel: &CancellationToken,
+    ) -> Result<(), AppError> {
+        for (hash, admission) in &hooks.admissions {
+            if admission.mode != 2 {
+                continue;
+            }
+            let invocation = uuid::Uuid::new_v4().to_string();
+            let request =
+                HookRequest::after(&invocation, call.tool().as_str(), &hooks.action, completed);
+            self.invoke_hook(
+                id,
+                *hash,
+                admission,
+                &request,
+                &invocation,
+                &hooks.action,
+                1,
+                cancel,
+            )
+            .await?;
+        }
+        Ok(())
+    }
+
+    async fn hooks_for_tool(
+        &self,
+        tool: &'static str,
+    ) -> Result<BTreeMap<[u8; 32], HookAdmission>, AppError> {
+        self.blocking_local(move |local| {
+            let mut active = local.active_hooks()?;
+            active.retain(|_, hook| hook.tools.iter().any(|name| name == tool));
+            Ok(active)
+        })
+        .await
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    async fn invoke_hook(
+        &self,
+        id: &CaseId,
+        hash: [u8; 32],
+        admission: &HookAdmission,
+        request: &HookRequest<'_>,
+        invocation: &str,
+        action: &str,
+        phase: u8,
+        cancel: &CancellationToken,
+    ) -> Result<(u8, Option<String>), AppError> {
+        let Some(runtime) = &self.hook_runtime else {
+            return Ok((4, None));
+        };
+        let request_bytes = request.canonical(admission)?;
+        let case = self.repo.get_case(id)?;
+        if case.sealed {
+            return Err(AppError::Sealed);
+        }
+        // The authorized tool path already owns the case lock.
+        if self.case_scope_exceeds_policy(&case)? {
+            return Err(HookError::Blocked.into());
+        }
+
+        let result = if admission.policy != self.hook_policy_digest()
+            || !self.active_hooks()?.contains_key(&hash)
+        {
+            Err(HookFailure::Unavailable)
+        } else if let Ok(_slot) = runtime.slots.try_acquire() {
+            runtime
+                .launcher
+                .run(admission, &request_bytes, cancel)
+                .await
+        } else {
+            Err(HookFailure::Unavailable)
+        };
+        let (outcome, result, text) = match result {
+            Ok(raw) => match HookResponse::guarded(&raw, request, admission, self.guard.as_ref()) {
+                Ok(response) => (
+                    response.decision(),
+                    Some(hex(&sha256(
+                        &response.canonical(admission.max_output_bytes as usize)?,
+                    ))),
+                    Some(response.text().to_owned()),
+                ),
+                Err(_) => (5, None, None),
+            },
+            Err(HookFailure::TimedOut) => (3, None, None),
+            Err(HookFailure::Unavailable) => (4, None, None),
+            Err(HookFailure::InvalidResponse) => (5, None, None),
+            Err(HookFailure::Cancelled) => (6, None, None),
+        };
+        let receipt = HookInvocation {
+            version: 1,
+            case_id: id.as_str().into(),
+            invocation: invocation.into(),
+            admission: hex(&hash),
+            phase,
+            tool_action: action.into(),
+            outcome,
+            input: hex(&sha256(&request_bytes)),
+            result,
+        };
+        let mut agent = self.local_handle();
+        agent.signer = runtime.agent.clone();
+        agent.audit(
+            id,
+            AuditOrigin::Agent,
+            AuditEventKind::HookInvocationV1,
+            &receipt.payload()?,
+            None,
+        )?;
+        Ok((outcome, text))
+    }
+
+    pub fn refresh_hook_status(
+        &self,
+        id: &CaseId,
+        cancel: &CancellationToken,
+    ) -> Result<Option<String>, AppError> {
+        let Some(runtime) = &self.hook_runtime else {
+            return Ok(None);
+        };
+        let Some((hash, admission)) = self
+            .active_hooks()?
+            .into_iter()
+            .find(|(_, hook)| hook.mode == 3)
+        else {
+            return Ok(None);
+        };
+
+        let _lock = self.repo.lock_case(id)?;
+        if cancel.is_cancelled() || self.repo.get_case(id)?.sealed {
+            return Ok(None);
+        }
+        self.verify_unlocked_cancelable(id, cancel)?;
+        let entries = self.audit_log.entries(id)?;
+        let mut count = 0;
+        let mut last = None;
+        for entry in &entries {
+            if entry.kind == AuditEventKind::HookInvocationV1
+                && HookInvocation::from_payload(&entry.payload)?.phase == 2
+            {
+                count += 1;
+                last = Some(entry.at);
+            }
+        }
+        let now = self.clock.now()?;
+        if count >= 256 || last.is_some_and(|at| now.saturating_sub(at) < 2) {
+            let cache = runtime.status.lock().map_err(|_| HookError::Unavailable)?;
+            return Ok(cache
+                .as_ref()
+                .filter(|(case, _)| case == id)
+                .map(|(_, text)| text.clone()));
+        }
+        let budget = crate::budget_status(&entries, &self.policy)?;
+        let invocation = uuid::Uuid::new_v4().to_string();
+        let request = HookRequest::status(
+            &invocation,
+            budget.usage.tool_calls,
+            budget.usage.model_tokens,
+        );
+        let (_, text) = crate::run_async(self.invoke_hook(
+            id,
+            hash,
+            &admission,
+            &request,
+            &invocation,
+            super::records::ZERO_HASH,
+            2,
+            cancel,
+        ))?;
+        let mut cache = runtime.status.lock().map_err(|_| HookError::Unavailable)?;
+        *cache = text.as_ref().map(|text| (id.clone(), text.clone()));
+        Ok(text)
+    }
+}

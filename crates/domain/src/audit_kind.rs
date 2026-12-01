@@ -68,10 +68,11 @@ pub enum AuditEventKind {
     ReportPublishedV1,
     IngestFileOutcomeV1,
     McpCallV1,
+    HookInvocationV1,
 }
 
 impl AuditEventKind {
-    pub const ALL: [Self; 65] = [
+    pub const ALL: [Self; 66] = [
         Self::Allowed,
         Self::ApprovalDenied,
         Self::ApprovalGranted,
@@ -137,6 +138,7 @@ impl AuditEventKind {
         Self::ReportPublishedV1,
         Self::IngestFileOutcomeV1,
         Self::McpCallV1,
+        Self::HookInvocationV1,
     ];
 
     pub const fn as_str(self) -> &'static str {
@@ -206,6 +208,7 @@ impl AuditEventKind {
             Self::ReportPublishedV1 => "report-published-v1",
             Self::IngestFileOutcomeV1 => "ingest-file-outcome-v1",
             Self::McpCallV1 => "irmind-mcp-call-v1",
+            Self::HookInvocationV1 => "irmind-hook-invocation-v1",
         }
     }
 

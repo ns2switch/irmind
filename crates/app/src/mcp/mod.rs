@@ -9,7 +9,7 @@ mod schema;
 
 pub use admissions::McpAdmissionStore;
 pub use journal::McpJournal;
-pub use proofs::{read_mcp_proofs, write_mcp_proofs};
+pub use proofs::{RuntimeAdmissionProofs, read_runtime_proofs, write_runtime_proofs};
 pub use protocol::{McpProtocol, McpResponse, McpToolDescriptor};
 pub use records::{
     AuthenticatedMcpAdmission, McpAdmission, McpAdmittedTool, McpCall, McpOutcome, McpRetirement,

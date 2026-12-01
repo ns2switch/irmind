@@ -6,6 +6,16 @@ pub(super) enum Confirmation {
     Export(String, String),
     ObjectRead(String, String),
     RecoverSubagents(String),
+    HookAdmission {
+        command: String,
+        admission: Box<irmind_app::hooks::HookAdmission>,
+        detail: String,
+    },
+    HookRetirement {
+        command: String,
+        hash: [u8; 32],
+        detail: String,
+    },
     SigmaPackageChange {
         command: String,
         preview: Box<crate::SigmaPackagePreview>,
@@ -39,6 +49,8 @@ impl Confirmation {
             | Self::Export(_, detail)
             | Self::ObjectRead(_, detail)
             | Self::RecoverSubagents(detail)
+            | Self::HookAdmission { detail, .. }
+            | Self::HookRetirement { detail, .. }
             | Self::SigmaImport { detail, .. }
             | Self::SigmaRemove { detail, .. }
             | Self::SigmaRunInstalled { detail, .. } => detail,

@@ -82,6 +82,7 @@ impl<'a> Engine<'a> {
             subagents: ports.subagents,
             source_queries: ports.source_queries,
             mcp_runtime: None,
+            hook_runtime: None,
             subagent_runtime: Arc::default(),
             audit_log: ports.audit_log,
             signer: ports.signer,

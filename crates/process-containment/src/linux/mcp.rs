@@ -227,6 +227,24 @@ pub fn enter(input: &File, launcher: Pid) -> io::Result<()> {
     }
     set_limits(launcher)?;
 
+    restrict_program()?;
+    seccompiler::apply_filter(&filter(Some(u64::try_from(fd).map_err(|_| denied())?))?)
+        .map_err(|_| denied())?;
+    crate::verify_entry().map_err(|_| denied())
+}
+
+/// Enter the sealed local runtime sandbox with protocol pipes as its only I/O.
+/// The wrapper must call this before receiving or validating WebAssembly.
+pub fn enter_hook(launcher: i32) -> io::Result<()> {
+    let launcher = Pid::from_raw(launcher).ok_or_else(denied)?;
+    verify_pipes()?;
+    set_limits(launcher)?;
+    restrict_program()?;
+    seccompiler::apply_filter(&filter(None)?).map_err(|_| denied())?;
+    crate::verify_entry().map_err(|_| denied())
+}
+
+fn restrict_program() -> io::Result<()> {
     let status = Ruleset::default()
         .set_compatibility(CompatLevel::HardRequirement)
         .handle_access(AccessFs::from_all(ABI::V1))
@@ -236,10 +254,7 @@ pub fn enter(input: &File, launcher: Pid) -> io::Result<()> {
         .restrict_self()
         .map_err(|_| denied())?;
     enforce(&status)?;
-    crate::verification::verify_files().map_err(|_| denied())?;
-    seccompiler::apply_filter(&filter(u64::try_from(fd).map_err(|_| denied())?)?)
-        .map_err(|_| denied())?;
-    crate::verify_entry().map_err(|_| denied())
+    crate::verification::verify_files().map_err(|_| denied())
 }
 
 fn restrict_startup() -> io::Result<()> {
@@ -421,16 +436,17 @@ fn startup_filter() -> io::Result<seccompiler::BpfProgram> {
     compile_filter(rules)
 }
 
-fn filter(input: u64) -> io::Result<seccompiler::BpfProgram> {
+fn filter(input: Option<u64>) -> io::Result<seccompiler::BpfProgram> {
     let mut rules = common_syscalls();
-    for syscall in [libc::SYS_read, libc::SYS_readv] {
-        rules.insert(
-            syscall,
-            vec![super::equals(0, 0)?, super::equals(0, input)?],
-        );
+    let mut read = vec![super::equals(0, 0)?];
+    if let Some(fd) = input {
+        read.push(super::equals(0, fd)?);
+        for syscall in [libc::SYS_pread64, libc::SYS_lseek] {
+            rules.insert(syscall, vec![super::equals(0, fd)?]);
+        }
     }
-    for syscall in [libc::SYS_pread64, libc::SYS_lseek] {
-        rules.insert(syscall, vec![super::equals(0, input)?]);
+    for syscall in [libc::SYS_read, libc::SYS_readv] {
+        rules.insert(syscall, read.clone());
     }
     for syscall in [libc::SYS_write, libc::SYS_writev] {
         rules.insert(syscall, vec![super::equals(0, 1)?, super::equals(0, 2)?]);
