@@ -1,0 +1,17 @@
+{
+  "fictional": true,
+  "company": "Velunara Quays Analytics (fictional lab)",
+  "account": "111122223333",
+  "windowUtc": ["2026-11-26T08:00:00Z", "2026-11-28T08:00:00Z"],
+  "intake": {
+    "timeUtc": "2026-11-26T08:03:00Z",
+    "repository": "https://git.example.com/velunara-lab/ci-workflows",
+    "iamUser": "ci-build",
+    "accessKeyId": "AKIAEXAMPLECIKEY0001",
+    "summary": "The exercise starts with an imaginary disclosure of the CI credential in a repository. The collection contains no repository audit logs and no secret key."
+  },
+  "policyAssumption": {
+    "arn": "arn:aws:iam::111122223333:policy/VelunaraLabAdministrator",
+    "summary": "In the exercise the customer-managed policy grants administrator permissions. CloudTrail records the attachment and its ARN; this scenario file supplies the assumed meaning of the policy name."
+  }
+}

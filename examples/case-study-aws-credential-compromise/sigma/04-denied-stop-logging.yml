@@ -1,0 +1,16 @@
+# SPDX-License-Identifier: MIT OR Apache-2.0
+title: Velunara lab denied CloudTrail StopLogging request
+id: 2efdfe74-5f1d-4338-aea9-bf28dd8fc004
+status: experimental
+description: Detects the denied request. Read the original error message to establish the stated reason.
+author: IRMind contributors
+logsource:
+    product: aws
+    service: cloudtrail
+detection:
+    selection:
+        eventSource: cloudtrail.amazonaws.com
+        eventName: StopLogging
+        errorCode: AccessDenied
+    condition: selection
+level: high
