@@ -113,8 +113,9 @@ class ScopeTests(unittest.TestCase):
             self.assertFalse(docs_path(path), path)
             self.assertFalse(self.pr(["README.md", path])["docs_only"], path)
 
-    def test_native_mcp_tests_follow_containment_and_mcp_changes(self):
-        for path in ("crates/process-containment/src/linux/mcp.rs", "crates/app/src/mcp/runtime.rs"):
+    def test_native_tests_follow_containment_and_runtime_changes(self):
+        for path in ("crates/process-containment/src/linux/mcp.rs", "crates/app/src/mcp/runtime.rs",
+                     "crates/app/src/hooks/runtime.rs", "crates/bin/src/local_hook_worker/launch.rs"):
             self.assertTrue(self.pr([path])["mcp_native"])
             self.assertFalse(self.pr([path], action="labeled", label="documentation")["mcp_native"])
         self.assertFalse(self.pr(["docs/development/v08-mcp-contract.md"], ["full-ci"])["mcp_native"])

@@ -52,7 +52,7 @@ class MacOSReleaseTests(unittest.TestCase):
             self.assertNotRegex(job, r'(?m)^ +(?:if|continue-on-error|environment|secrets):')
             self.assertNotRegex(job, r'\b(?:secrets|inputs|vars)\.')
 
-    def test_linux_mcp_uses_both_release_binaries_with_no_bypass(self):
+    def test_linux_runtime_workers_use_both_release_binaries_with_no_bypass(self):
         workflow = WORKFLOW.read_text()
         release = workflow.split('  release:\n', 1)[1].split('  post_release:', 1)[0]
         self.assertIn("needs.release_binaries.outputs.linux_mcp_verified == 'true'", release)
@@ -64,6 +64,7 @@ class MacOSReleaseTests(unittest.TestCase):
         self.assertIn('runner: ubuntu-24.04, artifact: irmind-linux', native)
         self.assertIn('runner: ubuntu-24.04-arm, artifact: irmind-linux-arm64', native)
         self.assertIn('--test release_mcp -- --ignored', native)
+        self.assertIn('smoke_release_hook_worker.py "$IRMIND_RELEASE_BINARY"', native)
         self.assertIn('needs: verify_linux_mcp', gate)
         self.assertNotRegex(native + gate, r'(?m)^ +(?:if|continue-on-error|environment|secrets):')
 

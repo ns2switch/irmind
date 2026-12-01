@@ -11,7 +11,7 @@ on:
         description: The packaged Linux export passed macOS and Windows verification
         value: ${{ jobs.require_sigma_report_case.outputs.verified }}
       linux_mcp_verified:
-        description: Installed system CPython profiles passed signed V12 checks on both Linux targets
+        description: CPython V12 custody and Wasm worker containment passed with both Linux distribution binaries
         value: ${{ jobs.require_linux_mcp.outputs.verified }}
 
 permissions:
@@ -242,13 +242,14 @@ jobs:
       - uses: dtolnay/rust-toolchain@766a42937d994bd78bb4591385445c188ccb3f09 # 1.97.1
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with: {name: '${{ matrix.artifact }}', path: release-binary}
-      - name: Exercise the release launcher and its signed V12 proofs
+      - name: Exercise the distribution workers and signed V12 proofs
         env:
           IRMIND_RELEASE_BINARY: ${{ github.workspace }}/release-binary/irmind
           CARGO_INCREMENTAL: 0
         run: |
           (cd release-binary && sha256sum --check SHA256SUMS)
           chmod +x "$IRMIND_RELEASE_BINARY"
+          python3 -B .github/scripts/smoke_release_hook_worker.py "$IRMIND_RELEASE_BINARY"
           cargo test -p irmind --no-default-features --features keystore-file --profile ci --locked --test release_mcp -- --ignored
 
   require_linux_mcp:

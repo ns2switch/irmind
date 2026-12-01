@@ -98,7 +98,8 @@ def select_scope(event: str, ref: str, changed: list[str], labels: set[str],
     )
     docs_only = pull_request and not full_ci and bool(changed) and all(map(docs_path, changed))
     mcp_native = pull_request and not ignored and any(
-        path.startswith(("crates/process-containment/", "crates/app/src/mcp/"))
+        path.startswith(("crates/process-containment/", "crates/app/src/mcp/",
+                         "crates/app/src/hooks/", "crates/bin/src/local_hook_worker"))
         for path in changed
     )
     tag = event == "push" and ref.startswith("refs/tags/v")
