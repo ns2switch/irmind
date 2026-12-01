@@ -41,11 +41,14 @@ pub trait HookAdmissionStore: Send + Sync {
     }
 }
 
+pub const MAX_STATUS_EVALUATIONS_PER_CASE: usize = 256;
+
 pub struct HookRuntime {
     pub(crate) launcher: Arc<dyn ConstrainedLocalRunner>,
     pub(crate) agent: Arc<dyn Signer>,
     pub(crate) slots: tokio::sync::Semaphore,
     pub(crate) status: std::sync::Mutex<Option<(crate::CaseId, String)>>,
+    pub(crate) status_limit: usize,
 }
 
 impl HookRuntime {
@@ -61,7 +64,16 @@ impl HookRuntime {
             agent,
             slots: tokio::sync::Semaphore::new(4),
             status: std::sync::Mutex::new(None),
+            status_limit: MAX_STATUS_EVALUATIONS_PER_CASE,
         })
+    }
+
+    pub fn with_status_limit(mut self, ceiling: usize) -> Result<Self, HookError> {
+        if ceiling > MAX_STATUS_EVALUATIONS_PER_CASE {
+            return Err(HookError::Record);
+        }
+        self.status_limit = ceiling;
+        Ok(self)
     }
 }
 

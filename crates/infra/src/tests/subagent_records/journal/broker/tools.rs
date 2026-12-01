@@ -250,3 +250,115 @@ fn repeated_provider_call_identifier_preserves_a_partial_verifiable_task_without
             .any(|text| text.contains("identifier"))
     );
 }
+
+struct RequiredHook(u8);
+
+#[async_trait]
+impl irmind_app::hooks::ConstrainedLocalRunner for RequiredHook {
+    fn verify_profile(
+        &self,
+        _: &irmind_app::hooks::HookAdmission,
+    ) -> Result<(), irmind_app::hooks::HookFailure> {
+        Ok(())
+    }
+
+    async fn run(
+        &self,
+        _: &irmind_app::hooks::HookAdmission,
+        request: &[u8],
+        _: &CancellationToken,
+    ) -> Result<Vec<u8>, irmind_app::hooks::HookFailure> {
+        let request: serde_json::Value = serde_json::from_slice(request).unwrap();
+        assert_eq!(request["tool"], "graph_summary");
+        assert_eq!(request["fields"], serde_json::json!({}));
+        Ok(serde_json::to_vec(&serde_json::json!({
+            "decision": self.0,
+            "invocation": request["invocation"],
+            "text": "",
+            "version": 1,
+        }))
+        .unwrap())
+    }
+}
+
+#[test]
+fn delegated_required_hook_signs_before_dispatch_or_vetoes_without_using_a_call() {
+    use irmind_app::hooks::{HookAdmission, HookInvocation, HookRuntime};
+
+    for decision in [0, 2] {
+        let history = History::new();
+        let root = tempfile::tempdir().unwrap();
+        let queries = Arc::new(Queries(AtomicUsize::new(0)));
+        let (store, engine) =
+            stored_history_engine_with_queries(root.path(), &history, &[], queries.clone());
+        let agent = Arc::new(LocalSigner {
+            key: history.agent.key.clone(),
+            actor: history.agent.actor(),
+        });
+        let engine = engine
+            .with_hook_runtime(HookRuntime::new(Arc::new(RequiredHook(decision)), agent).unwrap())
+            .unwrap();
+        let admission = engine
+            .admit_hook(&HookAdmission {
+                version: 1,
+                id: "00000000-0000-4000-8000-000000000085".into(),
+                program: "1".repeat(64),
+                runtime: "2".repeat(64),
+                configuration: HookAdmission::configuration_digest(0).unwrap(),
+                policy: engine.hook_policy_digest(),
+                mode: 0,
+                tools: vec!["graph_summary".into()],
+                max_input_bytes: 4096,
+                max_output_bytes: 4096,
+                timeout_ms: 1000,
+            })
+            .unwrap();
+        let started = start(&engine, &history);
+        let result = engine
+            .run_subagent_task(
+                &started,
+                started.plan().tasks[0].task_id,
+                &ToolModel {
+                    requests: std::sync::Mutex::new(vec![]),
+                    repeat: false,
+                    tool: Tool::GraphSummary,
+                },
+                &CancellationToken::new(),
+            )
+            .unwrap();
+        assert_eq!(result.usage.calls, u64::from(decision == 0));
+        assert_eq!(queries.0.load(Ordering::SeqCst), usize::from(decision == 0));
+        let entries = store.entries(&history.case).unwrap();
+        let signed = entries
+            .iter()
+            .find(|entry| entry.kind == AuditEventKind::HookInvocationV1)
+            .unwrap();
+        assert_eq!(signed.actor, history.agent.actor());
+        let receipt = HookInvocation::from_payload(&signed.payload).unwrap();
+        assert_eq!(receipt.outcome, decision);
+        assert_eq!(receipt.admission, hex(&admission.hash));
+        let dispatch = entries.iter().find(|entry| {
+            entry.kind == AuditEventKind::Allowed && entry.payload.contains("graph_summary")
+        });
+        if decision == 0 {
+            let dispatch = dispatch.unwrap();
+            assert!(signed.seq < dispatch.seq);
+            let attribution: irmind_app::subagents::TaskDispatchAttribution =
+                serde_json::from_str(&dispatch.payload).unwrap();
+            assert_eq!(
+                receipt.tool_action,
+                hex(attribution.proposal_sha256.as_bytes())
+            );
+        } else {
+            assert!(dispatch.is_none());
+            assert!(
+                result
+                    .coverage
+                    .iter()
+                    .any(|message| message.contains("hook blocked"))
+            );
+        }
+        engine.finish_subagent_plan(&started).unwrap();
+        verify_and_export(store.as_ref(), &engine, &history, root.path());
+    }
+}

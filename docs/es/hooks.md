@@ -68,6 +68,10 @@ solo los recuentos de llamadas y tokens del modelo. El analista firma la
 retirada con `/hooks retire <SHA-256 de admisión>`. Consulta ese hash con
 `/hooks list`.
 
+La organización puede reducir el techo predeterminado de 256 evaluaciones
+por caso con `max_status_hook_evaluations_per_case` en `policy.toml`.
+El valor `0` desactiva la evaluación del hook de estado.
+
 ## Interfaz del módulo
 
 Exporta la memoria lineal como `memory` y la función de entrada
@@ -90,3 +94,11 @@ y cualquiera de WASI. El auxiliar comprueba también que el proceso no puede
 leer archivos ajenos ni abrir conexiones, antes de validar el módulo. Cada
 invocación está sujeta al límite de combustible, de memoria y de tablas del
 módulo y al plazo del proceso.
+
+La prueba de distribución usa módulos sintéticos para intentar ambos imports
+prohibidos contra el binario instalado en Linux. Desde la raíz del repositorio,
+ejecútala con una compilación que incluya hooks.
+
+```sh
+python3 -B .github/scripts/smoke_release_hook_worker.py "$(command -v irmind)"
+```

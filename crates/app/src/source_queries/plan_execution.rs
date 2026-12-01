@@ -197,6 +197,10 @@ impl Engine<'_> {
         result
     }
 
+    #[allow(
+        clippy::too_many_lines,
+        reason = "Keep plan approval, hook receipt and reservation in signed order"
+    )]
     async fn prepare_execution_proofs(
         &self,
         case: &CaseId,
@@ -209,7 +213,7 @@ impl Engine<'_> {
             return Err(SourceQueryError::Invalid.into());
         }
         let case_owned = case.clone();
-        let _lock = self
+        let lock = self
             .blocking_local(move |host| host.repo.lock_case(&case_owned))
             .await?;
         self.verify_unlocked_cancelable(case, cancel)?;
@@ -239,13 +243,21 @@ impl Engine<'_> {
         if let Some(context) = child {
             context.verify(self, &authorized, cancel)?;
         }
-        let at = self.query_now()?;
         let existing = existing_approval(&entries, plan_id)?;
         let approval =
             self.confirm_query_plan(case, plan_id, &plan, last, reason, existing, threshold)?;
+        drop(lock);
         let hooks = self
-            .before_tool_hooks(case, &authorized, Some(plan_frame.hash), cancel)
+            .before_case_tool_hooks(
+                case,
+                authorized.tool().as_str(),
+                plan_frame.hash,
+                None,
+                cancel,
+            )
             .await?;
+        let _lock = self.repo.lock_case(case)?;
+        let at = self.query_now()?;
         let last = self
             .audit_log
             .last_entry(case)?

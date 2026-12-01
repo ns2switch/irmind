@@ -62,7 +62,10 @@ With `/hooks admit <manifest.json>`, read the preview and sign the exact
 admission. Mode 1 gives advice before a call and mode 2 observes its settled
 outcome. For the status template, use mode 3, its configuration hash and
 an empty `tools` array. The status projection contains only tool-call
-and model-token counts. Retirement is an Analyst-signed operation from
+and model-token counts. The organization can reduce the default ceiling of
+256 evaluations per case using `max_status_hook_evaluations_per_case` in
+`policy.toml`. A value of `0` disables status-hook evaluation.
+Retirement is an Analyst-signed operation from
 `/hooks retire <admission SHA-256>`. Retrieve that hash with `/hooks list`.
 
 ## Guest interface
@@ -86,3 +89,11 @@ fails validation. The native worker independently checks that the process
 cannot read unrelated files or open connections before it validates the
 module. Fuel, guest memory, tables and the outer wall-clock limit apply to
 every invocation.
+
+The repository's distribution check uses synthetic modules to exercise both
+forbidden imports against the installed Linux worker. From the repository
+root, run it against a build that includes hooks.
+
+```sh
+python3 -B .github/scripts/smoke_release_hook_worker.py "$(command -v irmind)"
+```

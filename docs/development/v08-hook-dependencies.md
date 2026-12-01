@@ -20,6 +20,8 @@ parser, WASI, runtime compiler or a JIT.
 | wasmi_ir | 2.0.4 | 1.86 | MIT OR Apache-2.0 |
 | wasmparser | 0.228.0 | 1.76 | MIT OR Apache-2.0 OR Apache-2.0 WITH LLVM-exception |
 | spin | 0.9.9 | 1.38 | MIT |
+| bitflags (already present) | 2.13.2 | 1.56 | MIT OR Apache-2.0 |
+| libm (already present) | 0.2.16 | 1.63 | MIT |
 
 The values are from the crate manifests for the versions resolved in
 `Cargo.lock`. The local `cargo deny --locked check` passed the advisory,

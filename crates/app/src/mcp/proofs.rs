@@ -1,6 +1,9 @@
 //! V12 local runtime proofs, ordered by kind and signed operation hash.
 use super::{AuthenticatedMcpAdmission, McpAdmission, McpError};
-use crate::{AppError, CancellationToken, SignedOperation, Verifier, hooks::HookAdmission};
+use crate::{
+    AppError, CancellationToken, Engine, SignedEntry, SignedOperation, Verifier,
+    hooks::{HookAdmission, HookJournal},
+};
 use std::{
     collections::{BTreeMap, BTreeSet},
     io::{Read, Write},
@@ -119,6 +122,55 @@ fn authenticate_hook(
     HookAdmission::authenticate(operation, verifier, analyst).map_err(|_| AppError::InvalidChain(0))
 }
 
+#[derive(Clone, Copy)]
+pub(crate) enum PendingRuntimeProof {
+    Hook([u8; 32]),
+    Mcp([u8; 32]),
+}
+
+impl Engine<'_> {
+    /// Check the exact mixed V12 section before adding a receipt or dispatch
+    /// that would otherwise make an authenticated case impossible to export.
+    pub(crate) fn require_runtime_proof_capacity(
+        &self,
+        entries: &[SignedEntry],
+        pending: PendingRuntimeProof,
+        cancel: &CancellationToken,
+    ) -> Result<(), AppError> {
+        let mut hooks = HookJournal::default();
+        for entry in entries {
+            check_cancel(cancel)?;
+            hooks.accept(entry)?;
+        }
+        let mut hook_proofs = hooks.admissions().clone();
+        let mut mcp_proofs = super::McpJournal::from_entries(entries, cancel)?
+            .admissions()
+            .clone();
+        match pending {
+            PendingRuntimeProof::Hook(hash) => hook_proofs.insert(hash),
+            PendingRuntimeProof::Mcp(hash) => mcp_proofs.insert(hash),
+        };
+        let expected =
+            validate_requirements(&hook_proofs, &mcp_proofs).map_err(|_| McpError::Capacity)?;
+        let mut found = BTreeSet::new();
+        let mut length = 8;
+        for operation in self.audit_log.global_operations()? {
+            check_cancel(cancel)?;
+            if hook_proofs.contains(&operation.hash) || mcp_proofs.contains(&operation.hash) {
+                if !found.insert(operation.hash) {
+                    return Err(McpError::Proof.into());
+                }
+                let size = serde_json::to_vec(&operation).map_err(io_error)?.len() as u64;
+                account(&mut length, size).map_err(|_| McpError::Capacity)?;
+            }
+        }
+        if found.len() != expected {
+            return Err(McpError::Proof.into());
+        }
+        Ok(())
+    }
+}
+
 fn validate_requirements(
     hooks: &BTreeSet<[u8; 32]>,
     mcp: &BTreeSet<[u8; 32]>,
@@ -174,4 +226,27 @@ fn read_fixed<const N: usize>(input: &mut impl Read) -> Result<[u8; N], AppError
 
 fn io_error(_: impl std::fmt::Display) -> AppError {
     McpError::Proof.into()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn v12_runtime_proofs_share_one_limit_across_hook_and_mcp_admissions() {
+        let digest = |index: u16| {
+            let mut value = [0; 32];
+            value[..2].copy_from_slice(&index.to_be_bytes());
+            value
+        };
+        let hooks = (0..256).map(digest).collect();
+        let mut mcp = (256..512).map(digest).collect::<BTreeSet<_>>();
+        assert_eq!(validate_requirements(&hooks, &mcp), Ok(MAX_PROOFS));
+        assert!(mcp.insert(digest(512)));
+        assert_eq!(validate_requirements(&hooks, &mcp), Err(McpError::Proof));
+        assert!(mcp.remove(&digest(512)));
+        assert!(mcp.remove(&digest(511)));
+        assert!(mcp.insert(digest(0)));
+        assert_eq!(validate_requirements(&hooks, &mcp), Err(McpError::Proof));
+    }
 }

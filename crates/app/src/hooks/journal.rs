@@ -18,6 +18,7 @@ impl HookJournal {
         let invalid = || AppError::InvalidChain(entry.seq);
         let receipt = HookInvocation::from_payload(&entry.payload).map_err(|_| invalid())?;
         if !matches!(entry.actor, Actor::Agent(_))
+            || entry.origin != crate::AuditOrigin::Agent.as_str()
             || receipt.case_id != entry.case_id
             || entry.evidence.is_some()
         {
@@ -32,7 +33,7 @@ impl HookJournal {
         }
         if receipt.phase == 2 {
             self.status_invocations += 1;
-            if self.status_invocations > 256
+            if self.status_invocations > super::MAX_STATUS_EVALUATIONS_PER_CASE
                 || self
                     .last_status_at
                     .is_some_and(|at| entry.at.saturating_sub(at) < 2)

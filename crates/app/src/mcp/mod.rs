@@ -9,6 +9,7 @@ mod schema;
 
 pub use admissions::McpAdmissionStore;
 pub use journal::McpJournal;
+pub(crate) use proofs::PendingRuntimeProof;
 pub use proofs::{RuntimeAdmissionProofs, read_runtime_proofs, write_runtime_proofs};
 pub use protocol::{McpProtocol, McpResponse, McpToolDescriptor};
 pub use records::{

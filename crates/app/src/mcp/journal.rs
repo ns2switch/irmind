@@ -213,7 +213,7 @@ impl McpJournal {
             .map(|proposal| proposal.tip)
     }
 
-    pub(super) fn accepts_admission(&self, admission: [u8; 32]) -> bool {
+    fn accepts_admission(&self, admission: [u8; 32]) -> bool {
         self.admissions.len() < super::proofs::MAX_PROOFS || self.admissions.contains(&admission)
     }
 

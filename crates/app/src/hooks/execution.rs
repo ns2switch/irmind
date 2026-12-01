@@ -5,14 +5,20 @@ use crate::{
 };
 use std::collections::BTreeMap;
 
+pub(crate) type ToolHookAdmissions = BTreeMap<[u8; 32], HookAdmission>;
+
 pub(crate) struct ToolHooks {
-    admissions: BTreeMap<[u8; 32], HookAdmission>,
+    admissions: ToolHookAdmissions,
     action: String,
     notices: Vec<String>,
 }
 
 impl ToolHooks {
-    fn append_notices(&self, result: &mut String) {
+    pub(crate) fn is_empty(&self) -> bool {
+        self.admissions.is_empty()
+    }
+
+    pub(crate) fn append_notices(&self, result: &mut String) {
         for notice in &self.notices {
             result.push_str("\n[Local hook] ");
             result.push_str(notice);
@@ -50,6 +56,56 @@ impl Engine<'_> {
     ) -> Result<ToolHooks, AppError> {
         let tool = call.tool().as_str();
         let admissions = self.hooks_for_tool(tool).await?;
+        self.before_bound_tool_hooks(
+            id,
+            tool,
+            admissions,
+            || match binding {
+                Some(known) => Ok(hex(&known)),
+                None => tool_action(id, call),
+            },
+            cancel,
+        )
+        .await
+    }
+
+    pub(crate) async fn before_case_tool_hooks(
+        &self,
+        id: &CaseId,
+        tool: &'static str,
+        binding: [u8; 32],
+        admissions: Option<ToolHookAdmissions>,
+        cancel: &CancellationToken,
+    ) -> Result<ToolHooks, AppError> {
+        let id = id.clone();
+        let cancel = cancel.clone();
+        self.blocking_local(move |local| {
+            // Other delegated tasks may take a case lock synchronously. Finish
+            // this bounded execution on a worker even if their executor waits.
+            let _lock = local.repo.lock_case(&id)?;
+            let admissions = match admissions {
+                Some(snapshot) => snapshot,
+                None => local.active_tool_hooks(tool)?,
+            };
+            crate::run_async(local.before_bound_tool_hooks(
+                &id,
+                tool,
+                admissions,
+                || Ok(hex(&binding)),
+                &cancel,
+            ))
+        })
+        .await
+    }
+
+    pub(crate) async fn before_bound_tool_hooks(
+        &self,
+        id: &CaseId,
+        tool: &'static str,
+        admissions: ToolHookAdmissions,
+        action: impl FnOnce() -> Result<String, AppError> + Send,
+        cancel: &CancellationToken,
+    ) -> Result<ToolHooks, AppError> {
         if admissions.is_empty() {
             return Ok(ToolHooks {
                 admissions,
@@ -58,13 +114,9 @@ impl Engine<'_> {
             });
         }
 
-        let action = match binding {
-            Some(known) => hex(&known),
-            None => tool_action(id, call)?,
-        };
         let mut hooks = ToolHooks {
             admissions,
-            action,
+            action: action()?,
             notices: Vec::new(),
         };
         for (hash, admission) in &hooks.admissions {
@@ -113,7 +165,7 @@ impl Engine<'_> {
         cancel: &CancellationToken,
     ) -> Result<(String, String), AppError> {
         if let Err(error) = self
-            .after_tool_hooks(id, call, &mut hooks, result.is_ok(), cancel)
+            .after_tool_hooks(id, call.tool().as_str(), &mut hooks, result.is_ok(), cancel)
             .await
         {
             tracing::warn!(%error, "local after-hook receipt could not be recorded");
@@ -124,10 +176,10 @@ impl Engine<'_> {
         result
     }
 
-    async fn after_tool_hooks(
+    pub(crate) async fn after_tool_hooks(
         &self,
         id: &CaseId,
-        call: &AuthorizedCall,
+        tool: &'static str,
         hooks: &mut ToolHooks,
         completed: bool,
         cancel: &CancellationToken,
@@ -137,8 +189,7 @@ impl Engine<'_> {
                 continue;
             }
             let invocation = uuid::Uuid::new_v4().to_string();
-            let request =
-                HookRequest::after(&invocation, call.tool().as_str(), &hooks.action, completed);
+            let request = HookRequest::after(&invocation, tool, &hooks.action, completed);
             let report = self
                 .invoke_hook(
                     id,
@@ -156,16 +207,18 @@ impl Engine<'_> {
         Ok(())
     }
 
-    async fn hooks_for_tool(
+    pub(crate) async fn hooks_for_tool(
         &self,
         tool: &'static str,
-    ) -> Result<BTreeMap<[u8; 32], HookAdmission>, AppError> {
-        self.blocking_local(move |local| {
-            let mut active = local.active_hooks()?;
-            active.retain(|_, hook| hook.tools.iter().any(|name| name == tool));
-            Ok(active)
-        })
-        .await
+    ) -> Result<ToolHookAdmissions, AppError> {
+        self.blocking_local(move |local| local.active_tool_hooks(tool))
+            .await
+    }
+
+    pub(crate) fn active_tool_hooks(&self, tool: &str) -> Result<ToolHookAdmissions, AppError> {
+        let mut active = self.active_hooks()?;
+        active.retain(|_, hook| hook.tools.iter().any(|name| name == tool));
+        Ok(active)
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -193,6 +246,19 @@ impl Engine<'_> {
             return Err(HookError::Blocked.into());
         }
 
+        // The case lock also makes the prospective proof limit and receipt atomic
+        // with respect to a different tool or status-hook invocation.
+        let entries = self.audit_log.entries(id)?;
+        match self.require_runtime_proof_capacity(
+            &entries,
+            crate::mcp::PendingRuntimeProof::Hook(hash),
+            cancel,
+        ) {
+            Ok(()) => {}
+            Err(AppError::Mcp(crate::mcp::McpError::Capacity)) => return Ok((4, None)),
+            Err(AppError::Cancelled) => return Ok((6, None)),
+            Err(error) => return Err(error),
+        }
         let result = if admission.policy != self.hook_policy_digest()
             || !self.active_hooks()?.contains_key(&hash)
         {
@@ -256,22 +322,24 @@ impl Engine<'_> {
             return;
         }
         let case = id.clone();
-        let lock = self
-            .blocking_local(move |local| local.repo.lock_case(&case))
-            .await;
-        match lock {
-            Ok(_held) => {
-                if let Err(error) = self
-                    .after_tool_hooks(id, call, &mut hooks, result.is_ok(), cancel)
-                    .await
-                {
+        let tool = call.tool().as_str();
+        let completed = result.is_ok();
+        let cancel = cancel.clone();
+        let guarded = self
+            .blocking_local(move |local| {
+                let _lock = local.repo.lock_case(&case)?;
+                if let Err(error) = crate::run_async(
+                    local.after_tool_hooks(&case, tool, &mut hooks, completed, &cancel),
+                ) {
                     tracing::warn!(%error, "local after-hook receipt could not be recorded");
                 }
-            }
-            Err(error) => tracing::warn!(%error, "local after-hook case lock failed"),
-        }
-        if let Ok(acquired) = result {
-            hooks.append_notices(&mut acquired.hook_notices);
+                Ok(hooks)
+            })
+            .await;
+        match (guarded, result) {
+            (Ok(hooks), Ok(acquired)) => hooks.append_notices(&mut acquired.hook_notices),
+            (Err(error), _) => tracing::warn!(%error, "local after-hook case lock failed"),
+            _ => {}
         }
     }
 
@@ -349,7 +417,7 @@ impl Engine<'_> {
             }
         }
         let now = self.clock.now()?;
-        if count >= 256 || last.is_some_and(|at| now.saturating_sub(at) < 2) {
+        if count >= runtime.status_limit || last.is_some_and(|at| now.saturating_sub(at) < 2) {
             let cache = runtime.status.lock().map_err(|_| HookError::Unavailable)?;
             return Ok(cache
                 .as_ref()

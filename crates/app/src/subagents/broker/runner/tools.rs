@@ -1,4 +1,5 @@
 use super::{AgentBatch, StartedSubagentPlan, TaskSession, invalid};
+use crate::hooks::{HookError, ToolHookAdmissions, ToolHooks};
 use crate::subagents::{
     BranchToolCall, BranchToolProposal, ReservationAction, ReservationPurpose,
     ReservationTransition, SubagentBranchPayload, SubagentDigest, SubagentRecord,
@@ -45,6 +46,7 @@ struct ReadTicket {
     effect: ReadEffect,
     view: crate::subagents::VerifiedTaskQueryView,
     action: ChildAction,
+    hooks: Option<ToolHooks>,
 }
 impl Engine<'_> {
     pub(super) fn child_read_catalog(
@@ -146,8 +148,9 @@ impl Engine<'_> {
                     return Ok(false);
                 }
             }
-            let Some(ticket) =
-                self.reserve_child_read(&case, started, task, state, &call, cancel)?
+            let Some(ticket) = self
+                .reserve_child_read(&case, started, task, state, &call, cancel)
+                .await?
             else {
                 state
                     .coverage
@@ -178,6 +181,7 @@ impl Engine<'_> {
             effect,
             view,
             action,
+            hooks,
         } = ticket;
         let response = match action {
             ChildAction::Query(query) => self
@@ -208,7 +212,14 @@ impl Engine<'_> {
                 .prepare_child_method(started, task, state, &effect.call, cancel)
                 .map(ChildReadResponse::Method),
         };
+        let completed = response.is_ok() && self.clock.now()? <= task.deadline_at;
         self.finish_child_read(started, task, state, &effect, response)?;
+        if let Some(hooks) = hooks {
+            let case = CaseId::parse(&started.plan.case_id).map_err(|_| invalid())?;
+            let tool = Tool::parse(&effect.call.tool).map_err(|_| invalid())?;
+            self.finish_child_hooks(&case, tool.as_str(), state, hooks, completed, cancel)
+                .await;
+        }
         Ok(false)
     }
 
@@ -286,17 +297,14 @@ impl Engine<'_> {
         }
     }
 
-    fn reserve_child_read(
+    fn authorize_child_action(
         &self,
-        case: &CaseId,
+        batch: &AgentBatch<'_>,
         started: &StartedSubagentPlan,
         task: &SubagentTaskSpec,
-        state: &mut TaskSession,
+        state: &TaskSession,
         call: &BranchToolCall,
-        cancel: &CancellationToken,
-    ) -> Result<Option<ReadTicket>, AppError> {
-        let _lock = self.repo.lock_case(case)?;
-        let mut batch = AgentBatch::new(self, case, self.verifier.as_ref())?;
+    ) -> Result<Option<(crate::subagents::VerifiedTaskQueryView, ChildAction)>, AppError> {
         let view = batch
             .journal
             .task_view(started, task.task_id, &self.policy)
@@ -313,7 +321,30 @@ impl Engine<'_> {
             return Ok(None);
         };
         let Some(action) =
-            self.checked_child_action(case, task, call, &view, &proposal, authorized)?
+            self.checked_child_action(view.case(), task, call, &view, &proposal, authorized)?
+        else {
+            return Ok(None);
+        };
+        Ok(Some((view, action)))
+    }
+
+    #[allow(
+        clippy::too_many_lines,
+        reason = "Keep the signed proposal, veto and reservation in execution order"
+    )]
+    async fn reserve_child_read(
+        &self,
+        case: &CaseId,
+        started: &StartedSubagentPlan,
+        task: &SubagentTaskSpec,
+        state: &mut TaskSession,
+        call: &BranchToolCall,
+        cancel: &CancellationToken,
+    ) -> Result<Option<ReadTicket>, AppError> {
+        let mut lock = self.repo.lock_case(case)?;
+        let mut batch = AgentBatch::new(self, case, self.verifier.as_ref())?;
+        let Some((mut view, mut action)) =
+            self.authorize_child_action(&batch, started, task, state, call)?
         else {
             return Ok(None);
         };
@@ -332,11 +363,82 @@ impl Engine<'_> {
             &mut batch,
             cancel,
         )?;
+        // Source-query hooks are bound to the exact durable provider plan later.
+        let tool = Tool::parse(&call.tool).map_err(|_| invalid())?.as_str();
+        let admissions = if matches!(action, ChildAction::SourceQuery(_)) {
+            ToolHookAdmissions::new()
+        } else {
+            self.active_tool_hooks(tool)?
+        };
+        let hooks = if admissions.is_empty() {
+            None
+        } else {
+            // Publish the exact proposal before a hook can produce a receipt, and
+            // start the dispatch batch from the resulting authenticated ledger tip.
+            batch.publish(cancel)?;
+            state.seq = entry.body.seq;
+            state.previous = entry.hash;
+            state.checkpoint = Some(checkpoint.clone());
+            drop(lock);
+            let Some(hooks) = self
+                .before_child_hooks(case, tool, admissions, state, entry.hash, cancel)
+                .await?
+            else {
+                return Ok(None);
+            };
+            lock = self.repo.lock_case(case)?;
+            if cancel.is_cancelled() || self.clock.now()? >= task.deadline_at {
+                return Ok(None);
+            }
+            batch = AgentBatch::new(self, case, self.verifier.as_ref())?;
+            let Some(checked) = self.authorize_child_action(&batch, started, task, state, call)?
+            else {
+                return Ok(None);
+            };
+            (view, action) = checked;
+            Some(hooks)
+        };
         state.call += 1;
+        let (reservation, cloud) =
+            Self::reserve_child_call(&mut batch, started, task, call, &checkpoint, state.call)?;
+        let effect = ReadEffect {
+            cloud,
+            call: call.clone(),
+            reservation,
+            proposal: entry.hash,
+            decision: SubagentDigest::from_bytes([0; 32]),
+        };
+        let decision = batch.push_payload(
+            crate::AuditEventKind::Allowed,
+            &effect.attribution(task)?,
+            false,
+        )?;
+        batch.publish(cancel)?;
+        drop(lock);
+        state.seq = entry.body.seq;
+        state.previous = entry.hash;
+        state.checkpoint = Some(checkpoint);
+        effect.remember_reservations(state);
+        Ok(Some(ReadTicket {
+            effect: ReadEffect { decision, ..effect },
+            view,
+            action,
+            hooks,
+        }))
+    }
+
+    fn reserve_child_call(
+        batch: &mut AgentBatch<'_>,
+        started: &StartedSubagentPlan,
+        task: &SubagentTaskSpec,
+        call: &BranchToolCall,
+        checkpoint: &crate::subagents::SubagentCheckpointV1,
+        call_index: u64,
+    ) -> Result<(SubagentReservationV1, Option<SubagentReservationV1>), AppError> {
         let reservation = SubagentReservationV1::prepare(
             &started.plan,
             Some(task.task_id),
-            state.call,
+            call_index,
             ReservationAction::ReserveRequest,
             ReservationPurpose::Tool,
             ReservationTransition {
@@ -351,30 +453,69 @@ impl Engine<'_> {
         )
         .map_err(|_| invalid())?;
         batch.push(&reservation)?;
-        let cloud =
-            Self::reserve_child_bytes(&mut batch, started, task, call, state.call, &checkpoint)?;
-        let effect = ReadEffect {
-            cloud,
-            call: call.clone(),
-            reservation,
-            proposal: entry.hash,
-            decision: SubagentDigest::from_bytes([0; 32]),
+        let cloud = Self::reserve_child_bytes(batch, started, task, call, call_index, checkpoint)?;
+        Ok((reservation, cloud))
+    }
+
+    async fn before_child_hooks(
+        &self,
+        case: &CaseId,
+        tool: &'static str,
+        admissions: ToolHookAdmissions,
+        state: &mut TaskSession,
+        proposal: SubagentDigest,
+        cancel: &CancellationToken,
+    ) -> Result<Option<ToolHooks>, AppError> {
+        match self
+            .before_case_tool_hooks(case, tool, *proposal.as_bytes(), Some(admissions), cancel)
+            .await
+        {
+            Ok(hooks) => Ok(Some(hooks)),
+            Err(AppError::Hook(HookError::Blocked)) => {
+                state.coverage.insert(HookError::Blocked.to_string());
+                Ok(None)
+            }
+            Err(error) => Err(error),
+        }
+    }
+
+    async fn finish_child_hooks(
+        &self,
+        case: &CaseId,
+        tool: &'static str,
+        state: &mut TaskSession,
+        mut hooks: ToolHooks,
+        completed: bool,
+        cancel: &CancellationToken,
+    ) {
+        if hooks.is_empty() {
+            return;
+        }
+        let case = case.clone();
+        let cancel = cancel.clone();
+        let result = self
+            .blocking_local(move |local| {
+                let _lock = local.repo.lock_case(&case)?;
+                if let Err(error) = crate::run_async(
+                    local.after_tool_hooks(&case, tool, &mut hooks, completed, &cancel),
+                ) {
+                    tracing::warn!(%error, "delegated after-hook receipt could not be recorded");
+                }
+                let mut notices = String::new();
+                hooks.append_notices(&mut notices);
+                Ok(notices)
+            })
+            .await;
+        let notices = match result {
+            Ok(notices) => notices,
+            Err(error) => {
+                tracing::warn!(%error, "delegated after-hook case lock failed");
+                return;
+            }
         };
-        let decision = batch.push_payload(
-            crate::AuditEventKind::Allowed,
-            &effect.attribution(task)?,
-            false,
-        )?;
-        batch.publish(cancel)?;
-        state.seq = entry.body.seq;
-        state.previous = entry.hash;
-        state.checkpoint = Some(checkpoint);
-        effect.remember_reservations(state);
-        Ok(Some(ReadTicket {
-            effect: ReadEffect { decision, ..effect },
-            view,
-            action,
-        }))
+        state
+            .coverage
+            .extend(notices.trim().lines().map(str::to_owned));
     }
 }
 

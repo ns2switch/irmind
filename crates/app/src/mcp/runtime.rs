@@ -1,3 +1,4 @@
+use super::PendingRuntimeProof::Mcp;
 use super::{
     AuthenticatedMcpAdmission, MAX_FRAME_BYTES, McpCall, McpError, McpInputSchema, McpOutcome,
     McpProtocol, McpResponse, records::digest, tool_name,
@@ -171,8 +172,9 @@ impl Engine<'_> {
                     &payload,
                     None,
                 )?;
+                let entries = host.audit_log.entries(&id_owned)?;
+                host.require_runtime_proof_capacity(&entries, Mcp(admission), &cancel_local)?;
                 if dispatch.prev != proposal.hash {
-                    let entries = host.audit_log.entries(&id_owned)?;
                     let history = super::McpJournal::from_entries(&entries, &cancel_local)?;
                     if history.proposal_tip(proposal.hash) != Some(dispatch.prev) {
                         return Err(AppError::InvalidChain(dispatch.seq));
@@ -224,10 +226,7 @@ impl Engine<'_> {
         }
         let request = RowCall::from_args(call.proposal_args()).ok_or(McpError::Schema)?;
         let entries = self.audit_log.entries(id)?;
-        let history = super::McpJournal::from_entries(&entries, cancel)?;
-        if !history.accepts_admission(request.admission) {
-            return Err(McpError::Capacity.into());
-        }
+        self.require_runtime_proof_capacity(&entries, Mcp(request.admission), cancel)?;
         let manifest = crate::large_case::read_manifest_index(&entries)?;
         if !manifest
             .sources
