@@ -145,7 +145,9 @@ impl Engine<'_> {
         hex(&crate::sha256(self.policy_fingerprint.as_bytes()))
     }
 
-    fn active_hooks_unlocked(&self) -> Result<BTreeMap<[u8; 32], HookAdmission>, AppError> {
+    pub(crate) fn active_hooks_unlocked(
+        &self,
+    ) -> Result<BTreeMap<[u8; 32], HookAdmission>, AppError> {
         let operations = self.audit_log.global_operations()?;
         self.verify_global_operation_entries(&operations)?;
         let mut active = BTreeMap::new();

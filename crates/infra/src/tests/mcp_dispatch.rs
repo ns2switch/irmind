@@ -172,24 +172,59 @@ fn admission() -> McpAdmission {
 
 #[test]
 fn mcp_synthetic_dispatch_confines_obedient_model_and_authenticates_v12_proof() {
-    dispatch(ServerReply::Text);
+    dispatch(ServerReply::Text, false);
+}
+
+#[test]
+fn mcp_before_advice_is_bound_to_the_exact_proposal() {
+    dispatch(ServerReply::Text, true);
+}
+
+struct AdvisoryHook;
+
+#[async_trait]
+impl irmind_app::hooks::ConstrainedLocalRunner for AdvisoryHook {
+    fn verify_profile(
+        &self,
+        _: &irmind_app::hooks::HookAdmission,
+    ) -> Result<(), irmind_app::hooks::HookFailure> {
+        Ok(())
+    }
+
+    async fn run(
+        &self,
+        _: &irmind_app::hooks::HookAdmission,
+        request: &[u8],
+        _: &CancellationToken,
+    ) -> Result<Vec<u8>, irmind_app::hooks::HookFailure> {
+        let request: Value = serde_json::from_slice(request).unwrap();
+        assert_eq!(request["tool"], "mcp_call");
+        assert_eq!(request["fields"], json!({}));
+        serde_json::to_vec(&json!({
+            "decision": 1,
+            "invocation": request["invocation"],
+            "text": "synthetic hook advice",
+            "version": 1,
+        }))
+        .map_err(|_| irmind_app::hooks::HookFailure::InvalidResponse)
+    }
 }
 
 #[test]
 fn mcp_synthetic_reverse_request_is_settled_without_evidence_or_redispatch() {
-    dispatch(ServerReply::Reverse);
+    dispatch(ServerReply::Reverse, false);
 }
 
 #[test]
 fn mcp_cancellation_settles_one_dispatch_and_keeps_the_archive_verifiable() {
-    dispatch(ServerReply::Cancel);
+    dispatch(ServerReply::Cancel, false);
 }
 
 #[expect(
     clippy::too_many_lines,
     reason = "exercise one signed case through the entire runtime and V12 pipeline"
 )]
-fn dispatch(behavior: ServerReply) {
+fn dispatch(behavior: ServerReply, with_hook: bool) {
     let root = tempfile::tempdir().unwrap();
     let store = Arc::new(open_source_store(root.path()).unwrap());
     let analyst = Arc::new(LocalSigner {
@@ -264,6 +299,30 @@ fn dispatch(behavior: ServerReply) {
         opened.lock().unwrap().clear();
     }
     let signed = engine.admit_mcp(&admission(), &cancel).unwrap();
+    let engine = if with_hook {
+        use irmind_app::hooks::{HookAdmission, HookRuntime};
+        let engine = engine
+            .with_hook_runtime(HookRuntime::new(Arc::new(AdvisoryHook), agent.clone()).unwrap())
+            .unwrap();
+        engine
+            .admit_hook(&HookAdmission {
+                version: 1,
+                id: "00000000-0000-4000-8000-000000000082".into(),
+                program: "1".repeat(64),
+                runtime: "2".repeat(64),
+                configuration: HookAdmission::configuration_digest(1).unwrap(),
+                policy: engine.hook_policy_digest(),
+                mode: 1,
+                tools: vec!["mcp_call".into()],
+                max_input_bytes: 4096,
+                max_output_bytes: 4096,
+                timeout_ms: 1000,
+            })
+            .unwrap();
+        engine
+    } else {
+        engine
+    };
     if behavior == ServerReply::Text {
         let model = FollowingModel {
             source: input.clone(),
@@ -294,6 +353,19 @@ fn dispatch(behavior: ServerReply) {
         .unwrap();
     assert_eq!(receipt.actor, agent.actor());
     let call = McpCall::from_payload(&receipt.payload).unwrap();
+    if with_hook {
+        let frame = entries
+            .iter()
+            .find(|entry| entry.kind == AuditEventKind::HookInvocationV1)
+            .unwrap();
+        let invocation = irmind_app::hooks::HookInvocation::from_payload(&frame.payload).unwrap();
+        assert_eq!(invocation.tool_action, call.proposal);
+        let dispatch = entries
+            .iter()
+            .find(|entry| hex(&entry.hash) == call.dispatch)
+            .unwrap();
+        assert_eq!(dispatch.prev, frame.hash);
+    }
     assert_eq!(call.result.is_some(), behavior == ServerReply::Text);
     assert_eq!(
         call.outcome,

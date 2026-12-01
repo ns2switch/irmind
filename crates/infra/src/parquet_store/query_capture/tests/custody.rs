@@ -636,24 +636,59 @@ mod signed_dispatch {
 
     #[test]
     fn ambiguous_submission_is_only_called_once_after_durable_intent() {
-        signed_dispatch(false, false);
+        signed_dispatch(false, false, false);
     }
 
     #[test]
     fn signed_dispatch_fetches_and_atomically_publishes_a_partial_capture() {
-        signed_dispatch(true, false);
+        signed_dispatch(true, false, false);
     }
 
     #[test]
     fn signed_dispatch_through_the_normal_tool_path_requires_exact_approval() {
-        signed_dispatch(true, true);
+        signed_dispatch(true, true, false);
+    }
+
+    #[test]
+    fn source_query_hook_runs_after_plan_approval_and_before_dispatch() {
+        signed_dispatch(true, true, true);
+    }
+
+    struct PassHook;
+
+    #[irmind_app::async_trait]
+    impl irmind_app::hooks::ConstrainedLocalRunner for PassHook {
+        fn verify_profile(
+            &self,
+            _: &irmind_app::hooks::HookAdmission,
+        ) -> Result<(), irmind_app::hooks::HookFailure> {
+            Ok(())
+        }
+
+        async fn run(
+            &self,
+            _: &irmind_app::hooks::HookAdmission,
+            request: &[u8],
+            _: &CancellationToken,
+        ) -> Result<Vec<u8>, irmind_app::hooks::HookFailure> {
+            let frame: serde_json::Value = serde_json::from_slice(request).unwrap();
+            assert_eq!(frame["tool"], "source_query");
+            assert_eq!(frame["fields"], serde_json::json!({}));
+            serde_json::to_vec(&serde_json::json!({
+                "decision": 0,
+                "invocation": frame["invocation"],
+                "text": "",
+                "version": 1,
+            }))
+            .map_err(|_| irmind_app::hooks::HookFailure::InvalidResponse)
+        }
     }
 
     #[allow(
         clippy::too_many_lines,
         reason = "Use one signed fixture for both dispatch outcomes"
     )]
-    fn signed_dispatch(complete: bool, from_tool: bool) {
+    fn signed_dispatch(complete: bool, from_tool: bool, with_hook: bool) {
         let root = tempfile::tempdir().unwrap();
         let identity = TestDecoder.identity();
         let (catalog, template) = synthetic_catalog_and_result(identity);
@@ -712,9 +747,33 @@ mod signed_dispatch {
             store.clone(),
             decoder,
             analyst,
-            agent,
+            agent.clone(),
             Some(queries),
         );
+        let engine = if with_hook {
+            use irmind_app::hooks::{HookAdmission, HookRuntime};
+            let engine = engine
+                .with_hook_runtime(HookRuntime::new(Arc::new(PassHook), agent).unwrap())
+                .unwrap();
+            engine
+                .admit_hook(&HookAdmission {
+                    version: 1,
+                    id: "00000000-0000-4000-8000-000000000083".into(),
+                    program: "1".repeat(64),
+                    runtime: "2".repeat(64),
+                    configuration: HookAdmission::configuration_digest(0).unwrap(),
+                    policy: engine.hook_policy_digest(),
+                    mode: 0,
+                    tools: vec!["source_query".into()],
+                    max_input_bytes: 4096,
+                    max_output_bytes: 4096,
+                    timeout_ms: 1000,
+                })
+                .unwrap();
+            engine
+        } else {
+            engine
+        };
         let authorized = authorize(&engine, &case, &plan).unwrap();
         let configuration: SignedOperation = serde_json::from_slice(CONFIGURATION).unwrap();
         let admission = SignedSourceQueryAdmission {
@@ -726,7 +785,15 @@ mod signed_dispatch {
         };
         let cancel = CancellationToken::new();
         if from_tool {
-            check_tool_plan(&engine, &case, &store, &authorized, &executor, &cancel);
+            check_tool_plan(
+                &engine,
+                &case,
+                &store,
+                &authorized,
+                &executor,
+                &cancel,
+                with_hook,
+            );
             return;
         }
         let mut tampered = chain[3].clone();
@@ -784,6 +851,7 @@ mod signed_dispatch {
         authorized: &irmind_domain::AuthorizedCall,
         executor: &SimulatedExecutor,
         cancel: &CancellationToken,
+        with_hook: bool,
     ) {
         let feedback = engine
             .request_tool_as_analyst(
@@ -818,6 +886,23 @@ mod signed_dispatch {
             )
             .unwrap();
         assert_eq!(result.rows, 2);
+        if with_hook {
+            let entries = store.entries(case).unwrap();
+            let hook = entries
+                .iter()
+                .find(|entry| entry.kind == AuditEventKind::HookInvocationV1)
+                .unwrap();
+            let body = irmind_app::hooks::HookInvocation::from_payload(&hook.payload).unwrap();
+            assert_eq!(body.tool_action, irmind_app::hex(&last.hash));
+            assert_eq!(
+                entries[(hook.seq - 2) as usize].kind,
+                AuditEventKind::SourceQueryApprovalV1
+            );
+            assert_eq!(
+                entries[hook.seq as usize].kind,
+                AuditEventKind::SourceQueryReservationV1
+            );
+        }
         assert!(engine.verify(case).is_ok());
         assert_eq!(executor.submissions.load(Ordering::SeqCst), 1);
         check_released_dispatch_slot(store, case);

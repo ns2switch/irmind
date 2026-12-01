@@ -12,7 +12,7 @@ pub(crate) struct ToolHooks {
 }
 
 impl ToolHooks {
-    pub(crate) fn append_notices(&self, result: &mut String) {
+    fn append_notices(&self, result: &mut String) {
         for notice in &self.notices {
             result.push_str("\n[Local hook] ");
             result.push_str(notice);
@@ -45,6 +45,7 @@ impl Engine<'_> {
         &self,
         id: &CaseId,
         call: &AuthorizedCall,
+        binding: Option<[u8; 32]>,
         cancel: &CancellationToken,
     ) -> Result<ToolHooks, AppError> {
         let tool = call.tool().as_str();
@@ -57,17 +58,10 @@ impl Engine<'_> {
             });
         }
 
-        let action = serde_json::json!({
-            "case_id": id.as_str(),
-            "tool": tool,
-            "arguments": call.proposal_args(),
-            "decision_sequence": call.decision_seq(),
-        });
-        let mut preimage = b"irmind-hook-action-v1\0".to_vec();
-        preimage.extend(
-            crate::canonical_j::typed_body(&action, 256 << 10).map_err(|_| HookError::Record)?,
-        );
-        let action = hex(&sha256(&preimage));
+        let action = match binding {
+            Some(known) => hex(&known),
+            None => tool_action(id, call)?,
+        };
         let mut hooks = ToolHooks {
             admissions,
             action,
@@ -110,7 +104,27 @@ impl Engine<'_> {
         Ok(hooks)
     }
 
-    pub(crate) async fn after_tool_hooks(
+    pub(crate) async fn finish_tool_hooks(
+        &self,
+        id: &CaseId,
+        call: &AuthorizedCall,
+        mut hooks: ToolHooks,
+        mut result: Result<(String, String), AppError>,
+        cancel: &CancellationToken,
+    ) -> Result<(String, String), AppError> {
+        if let Err(error) = self
+            .after_tool_hooks(id, call, &mut hooks, result.is_ok(), cancel)
+            .await
+        {
+            tracing::warn!(%error, "local after-hook receipt could not be recorded");
+        }
+        if let Ok((text, _)) = &mut result {
+            hooks.append_notices(text);
+        }
+        result
+    }
+
+    async fn after_tool_hooks(
         &self,
         id: &CaseId,
         call: &AuthorizedCall,
@@ -230,6 +244,78 @@ impl Engine<'_> {
         Ok((outcome, text))
     }
 
+    pub(crate) async fn finish_source_query_hooks(
+        &self,
+        id: &CaseId,
+        call: &AuthorizedCall,
+        mut hooks: ToolHooks,
+        result: &mut Result<crate::source_queries::AcquiredSourceQuery, AppError>,
+        cancel: &CancellationToken,
+    ) {
+        if hooks.admissions.is_empty() {
+            return;
+        }
+        let case = id.clone();
+        let lock = self
+            .blocking_local(move |local| local.repo.lock_case(&case))
+            .await;
+        match lock {
+            Ok(_held) => {
+                if let Err(error) = self
+                    .after_tool_hooks(id, call, &mut hooks, result.is_ok(), cancel)
+                    .await
+                {
+                    tracing::warn!(%error, "local after-hook receipt could not be recorded");
+                }
+            }
+            Err(error) => tracing::warn!(%error, "local after-hook case lock failed"),
+        }
+        if let Ok(acquired) = result {
+            hooks.append_notices(&mut acquired.hook_notices);
+        }
+    }
+
+    pub(crate) fn require_source_query_before_hooks(
+        &self,
+        entries: &[crate::SignedEntry],
+        plan: &crate::SignedEntry,
+    ) -> Result<(), AppError> {
+        // The acquisition path already holds the global-operations lock and
+        // has authenticated this case's ledger.
+        let active = self.active_hooks_unlocked()?;
+        let action = hex(&plan.hash);
+        for (hash, admission) in active {
+            if admission.mode != 0 || !admission.tools.iter().any(|tool| tool == "source_query") {
+                continue;
+            }
+            if admission.policy != self.hook_policy_digest() {
+                return Err(HookError::Blocked.into());
+            }
+            let target = hex(&hash);
+            let mut observed = None;
+            for entry in entries
+                .iter()
+                .rev()
+                .take_while(|entry| entry.seq > plan.seq)
+            {
+                if entry.kind == AuditEventKind::HookInvocationV1 {
+                    let receipt = HookInvocation::from_payload(&entry.payload)?;
+                    if receipt.admission == target
+                        && receipt.tool_action == action
+                        && receipt.phase == 0
+                    {
+                        observed = Some(receipt.outcome);
+                        break;
+                    }
+                }
+            }
+            if !matches!(observed, Some(0 | 1)) {
+                return Err(HookError::Blocked.into());
+            }
+        }
+        Ok(())
+    }
+
     pub fn refresh_hook_status(
         &self,
         id: &CaseId,
@@ -291,4 +377,17 @@ impl Engine<'_> {
         *cache = text.as_ref().map(|text| (id.clone(), text.clone()));
         Ok(text)
     }
+}
+
+fn tool_action(id: &CaseId, call: &AuthorizedCall) -> Result<String, AppError> {
+    let action = serde_json::json!({
+        "case_id": id.as_str(),
+        "tool": call.tool().as_str(),
+        "arguments": call.proposal_args(),
+        "decision_sequence": call.decision_seq(),
+    });
+    let mut preimage = b"irmind-hook-action-v1\0".to_vec();
+    preimage
+        .extend(crate::canonical_j::typed_body(&action, 256 << 10).map_err(|_| HookError::Record)?);
+    Ok(hex(&sha256(&preimage)))
 }

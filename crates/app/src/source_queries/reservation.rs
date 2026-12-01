@@ -102,6 +102,7 @@ impl Engine<'_> {
 
         if dispatch {
             self.check_live_query_allocation(&entries)?;
+            self.require_source_query_before_hooks(&entries, admission.plan)?;
         }
         let contains = |entry: &crate::SignedEntry| {
             entry

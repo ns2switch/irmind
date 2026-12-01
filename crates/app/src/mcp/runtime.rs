@@ -133,6 +133,9 @@ impl Engine<'_> {
         let prepared = self
             .blocking_local(move |host| host.prepare_mcp(&id_owned, &authorized, &cancel_local))
             .await?;
+        let hooks = self
+            .before_tool_hooks(id, call, Some(prepared.proposal.hash), cancel)
+            .await?;
         let deadline = tokio::time::Instant::now() + DEADLINE;
         let (mut session, mut protocol, request) = bounded(
             deadline,
@@ -169,7 +172,11 @@ impl Engine<'_> {
                     None,
                 )?;
                 if dispatch.prev != proposal.hash {
-                    return Err(AppError::InvalidChain(dispatch.seq));
+                    let entries = host.audit_log.entries(&id_owned)?;
+                    let history = super::McpJournal::from_entries(&entries, &cancel_local)?;
+                    if history.proposal_tip(proposal.hash) != Some(dispatch.prev) {
+                        return Err(AppError::InvalidChain(dispatch.seq));
+                    }
                 }
                 host.audit_log.append(&dispatch)?;
                 Ok((dispatch, lock))
@@ -189,7 +196,10 @@ impl Engine<'_> {
             Err(outcome) => outcome,
         };
         let id_owned = id.clone();
-        self.blocking_local(move |host| host.settle_mcp(&id_owned, &prepared, &dispatch, outcome))
+        let result = self
+            .blocking_local(move |host| host.settle_mcp(&id_owned, &prepared, &dispatch, outcome))
+            .await;
+        self.finish_tool_hooks(id, call, hooks, result, cancel)
             .await
     }
 

@@ -7,6 +7,7 @@ pub struct HookJournal {
     admissions: BTreeSet<[u8; 32]>,
     invocations: BTreeMap<String, (u64, [u8; 32], u8, u8)>,
     status_invocations: usize,
+    last_status_at: Option<u64>,
 }
 
 impl HookJournal {
@@ -31,9 +32,14 @@ impl HookJournal {
         }
         if receipt.phase == 2 {
             self.status_invocations += 1;
-            if self.status_invocations > 256 {
+            if self.status_invocations > 256
+                || self
+                    .last_status_at
+                    .is_some_and(|at| entry.at.saturating_sub(at) < 2)
+            {
                 return Err(invalid());
             }
+            self.last_status_at = Some(entry.at);
         }
         self.admissions.insert(admission);
         if self

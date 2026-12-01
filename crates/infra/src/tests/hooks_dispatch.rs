@@ -34,6 +34,15 @@ impl ConstrainedLocalRunner for Veto {
 
 #[test]
 fn required_veto_prevents_dispatch_and_its_admission_survives_sealed_export() {
+    run_veto_case(0);
+}
+
+#[test]
+fn advice_only_veto_is_invalid_without_changing_the_tool_result() {
+    run_veto_case(1);
+}
+
+fn run_veto_case(mode: u8) {
     let root = tempfile::tempdir().unwrap();
     let store = Arc::new(open_source_store(root.path()).unwrap());
     let analyst = Arc::new(LocalSigner {
@@ -73,9 +82,9 @@ fn required_veto_prevents_dispatch_and_its_admission_survives_sealed_export() {
             id: "00000000-0000-4000-8000-000000000081".into(),
             program: "1".repeat(64),
             runtime: "2".repeat(64),
-            configuration: HookAdmission::configuration_digest(0).unwrap(),
+            configuration: HookAdmission::configuration_digest(mode).unwrap(),
             policy: engine.hook_policy_digest(),
-            mode: 0,
+            mode,
             tools: vec!["graph_summary".into()],
             max_input_bytes: 4096,
             max_output_bytes: 1024,
@@ -91,22 +100,34 @@ fn required_veto_prevents_dispatch_and_its_admission_survives_sealed_export() {
         },
         &cancel,
     );
-    assert!(matches!(
-        result,
-        Err(AppError::Hook(irmind_app::hooks::HookError::Blocked))
-    ));
+    if mode == 0 {
+        assert!(matches!(
+            result,
+            Err(AppError::Hook(irmind_app::hooks::HookError::Blocked))
+        ));
+    } else {
+        let reply = result.unwrap();
+        assert!(reply.contains("[Local hook]"));
+        assert!(!reply.contains("synthetic analyst veto"));
+    }
     let entries = store.entries(&case.id).unwrap();
-    assert!(!entries.iter().any(|entry| matches!(
-        entry.kind,
-        AuditEventKind::Allowed | AuditEventKind::ToolDispatch | AuditEventKind::ToolResult
-    )));
+    let dispatches = entries
+        .iter()
+        .filter(|entry| {
+            matches!(
+                entry.kind,
+                AuditEventKind::Allowed | AuditEventKind::ToolDispatch
+            )
+        })
+        .count();
+    assert_eq!(dispatches, usize::from(mode == 1));
     let receipt = entries
         .iter()
         .find(|entry| entry.kind == AuditEventKind::HookInvocationV1)
         .unwrap();
     assert_eq!(receipt.actor, agent.actor());
     let body = HookInvocation::from_payload(&receipt.payload).unwrap();
-    assert_eq!(body.outcome, 2);
+    assert_eq!(body.outcome, if mode == 0 { 2 } else { 5 });
     assert_eq!(body.admission, hex(&signed.hash));
 
     engine

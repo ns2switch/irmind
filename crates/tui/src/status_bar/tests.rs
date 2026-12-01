@@ -172,3 +172,23 @@ fn editor_selection_is_visible_without_relying_on_color() {
     assert!(shown.contains("› 2. Segments and order"));
     assert!(!shown.contains("› 1. Choose preset"));
 }
+
+#[test]
+fn hook_footer_uses_spare_cells_without_hiding_security_warnings() {
+    let mut data = StatusData::preview();
+    data.warnings = vec!["FULL INSTANCE SCOPE".into()];
+    data.hook = Some("hook-status\x1b[2J\u{202e}".into());
+    let template = StatusBarTemplate::minimal();
+    for width in [22, 80, 100, 200] {
+        let line = render(&template, &data, width, Theme::plain());
+        let shown = line.to_string();
+        assert!(line.width() <= width);
+        assert!(shown.starts_with("FULL INSTANCE SCOPE"));
+        assert!(!shown.chars().any(char::is_control));
+        assert!(!shown.contains('\u{202e}'));
+        assert_eq!(
+            shown.contains("hook-status"),
+            width == 200 || width == 100 || width == 80
+        );
+    }
+}

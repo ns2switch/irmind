@@ -24,6 +24,7 @@ pub struct McpJournal {
 
 struct Proposal {
     hash: [u8; 32],
+    tip: [u8; 32],
     args: String,
     policy: String,
 }
@@ -76,10 +77,29 @@ impl McpJournal {
                 {
                     self.proposal = Some(Proposal {
                         hash: entry.hash,
+                        tip: entry.hash,
                         args: entry.payload.clone(),
                         policy,
                     });
                 }
+            }
+            Kind::HookInvocationV1 if proposal.is_some() => {
+                let mut proposal = proposal.ok_or_else(invalid)?;
+                let hook = crate::hooks::HookInvocation::from_payload(&entry.payload)
+                    .map_err(|_| invalid())?;
+                if !matches!(entry.actor, Actor::Agent(_))
+                    || hook.phase != 0
+                    || hook.case_id != entry.case_id
+                    || hook.tool_action != hex(&proposal.hash)
+                    || entry.prev != proposal.tip
+                    || hook.outcome == 2
+                {
+                    // A veto or unrelated hook receipt cannot connect a proposal
+                    // to a dispatch. Retain the receipt in the case journal.
+                    return Ok(());
+                }
+                proposal.tip = entry.hash;
+                self.proposal = Some(proposal);
             }
             Kind::Allowed | Kind::ToolDispatch if entry.payload.starts_with(PREFIX) => {
                 self.accept_dispatch(entry, proposal.ok_or_else(invalid)?, source_present)?;
@@ -124,7 +144,7 @@ impl McpJournal {
             || entry.origin != "policy"
             || entry.evidence.is_some()
             || !self.local_scope
-            || entry.prev != proposal.hash
+            || entry.prev != proposal.tip
             || entry.payload != proposal.args
             || self.dispatches.len() >= MAX_DISPATCHES
         {
@@ -184,6 +204,13 @@ impl McpJournal {
         }
         dispatch.settled = true;
         Ok(())
+    }
+
+    pub(super) fn proposal_tip(&self, hash: [u8; 32]) -> Option<[u8; 32]> {
+        self.proposal
+            .as_ref()
+            .filter(|proposal| proposal.hash == hash)
+            .map(|proposal| proposal.tip)
     }
 
     pub(super) fn accepts_admission(&self, admission: [u8; 32]) -> bool {
