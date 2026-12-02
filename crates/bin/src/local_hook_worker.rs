@@ -1,23 +1,20 @@
 mod launch;
+mod validation;
 
 pub(crate) use launch::runtime;
+use validation::{
+    HOST, INPUT_BYTES, MEMORY_BYTES, MODULE_BYTES, compile_module, hook_engine, read_frame,
+};
 
 use anyhow::{Result, anyhow, bail};
 use std::io::{self, Read, Write};
-use wasmi::{
-    Caller, Config, Engine, Extern, ExternType, Linker, Module, Store, StoreLimits,
-    StoreLimitsBuilder,
-};
+use wasmi::{Caller, Extern, Linker, Store, StoreLimits, StoreLimitsBuilder};
 
 const WORKER: &str = "--irmind-hook-worker-v1";
 const READY: &[u8] = b"IRMIND-HOOK-CONTAINED-v1\n";
-const MODULE_BYTES: usize = 1 << 20;
-const INPUT_BYTES: usize = 16 << 10;
 const OUTPUT_BYTES: usize = 4 << 10;
-const MEMORY_BYTES: usize = 8 << 20;
 const TABLE_ELEMENTS: usize = 256;
 const FUEL: u64 = 2_000_000;
-const HOST: &str = "irmind";
 
 pub(super) fn run_if_requested() -> Result<bool> {
     let mut args = std::env::args_os().skip(1);
@@ -75,59 +72,10 @@ pub(super) fn run_if_requested() -> Result<bool> {
     Ok(true)
 }
 
-fn read_frame(reader: &mut impl Read, max: usize) -> io::Result<Vec<u8>> {
-    let mut header = [0; 4];
-    reader.read_exact(&mut header)?;
-    let len = usize::try_from(u32::from_be_bytes(header)).map_err(io::Error::other)?;
-    if !(1..=max).contains(&len) {
-        return Err(io::ErrorKind::InvalidData.into());
-    }
-    let mut bytes = vec![0; len];
-    reader.read_exact(&mut bytes)?;
-    Ok(bytes)
-}
-
 struct Guest<'a> {
     input: &'a [u8],
     output: Option<Vec<u8>>,
     limits: StoreLimits,
-}
-
-fn hook_engine() -> Engine {
-    Engine::new(
-        Config::default()
-            .consume_fuel(true)
-            .set_max_stack_height(256 * 1024)
-            .set_max_recursion_depth(128)
-            .wasm_multi_memory(false),
-    )
-}
-
-fn compile_module(engine: &Engine, bytes: &[u8]) -> Result<Module, wasmi::Error> {
-    let module = Module::new(engine, bytes)?;
-    for import in module.imports() {
-        let ExternType::Func(signature) = import.ty() else {
-            return Err(wasmi::Error::new("unsupported import"));
-        };
-        let expected: &[wasmi::ValType] = match (import.module(), import.name()) {
-            (HOST, "read_input") => &[wasmi::ValType::I32],
-            (HOST, "write_output") => &[],
-            _ => return Err(wasmi::Error::new("unsupported import")),
-        };
-        if signature.params() != [wasmi::ValType::I32; 2] || signature.results() != expected {
-            return Err(wasmi::Error::new("unsupported import signature"));
-        }
-    }
-    if !matches!(
-        module.get_export("memory"),
-        Some(ExternType::Memory(memory)) if memory.minimum() <= MEMORY_BYTES as u64 / 65_536
-    ) || !matches!(
-        module.get_export("irmind_run"),
-        Some(ExternType::Func(entry)) if entry.params().is_empty() && entry.results().is_empty()
-    ) {
-        return Err(wasmi::Error::new("unsupported hook exports"));
-    }
-    Ok(module)
 }
 
 fn run_module(module: &[u8], input: &[u8]) -> Result<Vec<u8>, wasmi::Error> {

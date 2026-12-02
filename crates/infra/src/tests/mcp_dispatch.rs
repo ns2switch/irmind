@@ -300,26 +300,7 @@ fn dispatch(behavior: ServerReply, with_hook: bool) {
     }
     let signed = engine.admit_mcp(&admission(), &cancel).unwrap();
     let engine = if with_hook {
-        use irmind_app::hooks::{HookAdmission, HookRuntime};
-        let engine = engine
-            .with_hook_runtime(HookRuntime::new(Arc::new(AdvisoryHook), agent.clone()).unwrap())
-            .unwrap();
-        engine
-            .admit_hook(&HookAdmission {
-                version: 1,
-                id: "00000000-0000-4000-8000-000000000082".into(),
-                program: "1".repeat(64),
-                runtime: "2".repeat(64),
-                configuration: HookAdmission::configuration_digest(1).unwrap(),
-                policy: engine.hook_policy_digest(),
-                mode: 1,
-                tools: vec!["mcp_call".into()],
-                max_input_bytes: 4096,
-                max_output_bytes: 4096,
-                timeout_ms: 1000,
-            })
-            .unwrap();
-        engine
+        admit_advisory_hook(engine, agent.clone())
     } else {
         engine
     };
@@ -354,17 +335,7 @@ fn dispatch(behavior: ServerReply, with_hook: bool) {
     assert_eq!(receipt.actor, agent.actor());
     let call = McpCall::from_payload(&receipt.payload).unwrap();
     if with_hook {
-        let frame = entries
-            .iter()
-            .find(|entry| entry.kind == AuditEventKind::HookInvocationV1)
-            .unwrap();
-        let invocation = irmind_app::hooks::HookInvocation::from_payload(&frame.payload).unwrap();
-        assert_eq!(invocation.tool_action, call.proposal);
-        let dispatch = entries
-            .iter()
-            .find(|entry| hex(&entry.hash) == call.dispatch)
-            .unwrap();
-        assert_eq!(dispatch.prev, frame.hash);
+        check_mcp_hook_order(&entries, &call);
     }
     assert_eq!(call.result.is_some(), behavior == ServerReply::Text);
     assert_eq!(
@@ -424,4 +395,41 @@ fn dispatch(behavior: ServerReply, with_hook: bool) {
     let damaged = root.path().join("missing-proof.irmind");
     std::fs::write(&damaged, missing).unwrap();
     assert!(irmind_app::verify_export_details(&LocalExportVerifier, &damaged, Some(&key)).is_err());
+}
+
+fn admit_advisory_hook(engine: Engine<'_>, agent: Arc<LocalSigner>) -> Engine<'_> {
+    use irmind_app::hooks::{HookAdmission, HookRuntime};
+    let engine = engine
+        .with_hook_runtime(HookRuntime::new(Arc::new(AdvisoryHook), agent).unwrap())
+        .unwrap();
+    engine
+        .admit_hook(&HookAdmission {
+            version: 1,
+            id: "00000000-0000-4000-8000-000000000082".into(),
+            program: "1".repeat(64),
+            runtime: "2".repeat(64),
+            configuration: HookAdmission::configuration_digest(1).unwrap(),
+            policy: engine.hook_policy_digest(),
+            mode: 1,
+            tools: vec!["mcp_call".into()],
+            max_input_bytes: 4096,
+            max_output_bytes: 4096,
+            timeout_ms: 1000,
+        })
+        .unwrap();
+    engine
+}
+
+fn check_mcp_hook_order(entries: &[irmind_app::SignedEntry], call: &McpCall) {
+    let frame = entries
+        .iter()
+        .find(|entry| entry.kind == AuditEventKind::HookInvocationV1)
+        .unwrap();
+    let invocation = irmind_app::hooks::HookInvocation::from_payload(&frame.payload).unwrap();
+    assert_eq!(invocation.tool_action, call.proposal);
+    let dispatch = entries
+        .iter()
+        .find(|entry| hex(&entry.hash) == call.dispatch)
+        .unwrap();
+    assert_eq!(dispatch.prev, frame.hash);
 }

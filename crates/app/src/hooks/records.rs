@@ -17,6 +17,8 @@ pub enum HookError {
     Record,
     #[error("local hook or its authenticated runtime is unavailable")]
     Unavailable,
+    #[error("Local hooks are supported only on Linux x86-64/arm64 in v0.8.")]
+    UnsupportedPlatform,
     #[error("the required local hook blocked the tool. Review active hooks and their receipts.")]
     Blocked,
 }

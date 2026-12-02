@@ -68,6 +68,20 @@ and model-token counts. The organization can reduce the default ceiling of
 Retirement is an Analyst-signed operation from
 `/hooks retire <admission SHA-256>`. Retrieve that hash with `/hooks list`.
 
+## Receipts and concurrent cases
+
+Each engine runtime has four shared hook slots. If concurrent cases share an
+engine, for example through a server, and all four slots are in use, a new hook
+does not wait for a slot. IRMind records outcome `4` (unavailable). A required
+before-hook always fails closed in this situation and blocks the tool. A current
+`irmind serve` stdio session admits one case per process, so independent stdio
+processes have separate pools.
+
+If an after-hook may have run and its signed receipt cannot be recorded, IRMind
+withholds its output and shows a session warning in the conversation and `/hooks`.
+The warning is local and unsigned. The signed case still describes the tool's
+settled result, and a later successful invocation receives its own receipt.
+
 ## Guest interface
 
 Export linear memory as `memory` and an entry function `irmind_run () -> ()`.

@@ -38,6 +38,16 @@ class FuzzScopeTests(unittest.TestCase):
         self.assertEqual(pr_targets(ROOT, self.targets, ["fuzz/fuzz_targets/parser_fdr.rs"]),
                          ["fuzz:parser_fdr"])
 
+    def test_hook_targets_run_in_the_scheduled_fuzz_job(self):
+        targets = {key: filename for key, filename in self.targets.items()
+                   if key.startswith("fuzz:hook_")}
+        self.assertEqual(len(targets), 2)
+        self.assertEqual(pr_targets(ROOT, self.targets, list(targets.values())), [])
+        self.assertIn("fuzz:hook_worker", daily_targets(
+            ROOT, self.targets, ["crates/bin/src/local_hook_worker/validation.rs"]))
+        self.assertIn("fuzz:hook_response", daily_targets(
+            ROOT, self.targets, ["crates/app/src/hooks/frames.rs"]))
+
     def test_isolated_workspaces_do_not_confuse_target_names(self):
         self.assertEqual(self.targets["helpers/evtx/fuzz:evtx_protocol"],
                          "helpers/evtx/fuzz/fuzz_targets/evtx_protocol.rs")

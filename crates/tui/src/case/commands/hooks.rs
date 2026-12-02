@@ -2,7 +2,7 @@ use super::CaseRuntime;
 use crate::case::Confirmation;
 use irmind_app::{
     AppError, hex,
-    hooks::{HookAdmission, HookRetirement},
+    hooks::{AFTER_HOOK_RECEIPT_WARNING, HookAdmission, HookRetirement},
 };
 use std::io::Read as _;
 use std::path::Path;
@@ -11,19 +11,29 @@ impl CaseRuntime<'_, '_, '_> {
     pub(super) fn hooks_command(&mut self, prompt: &str) -> bool {
         if prompt == "/hooks" || prompt == "/hooks list" {
             let engine = self.engine;
+            let id = self.id;
             self.start_task("List signed hooks", move |_| {
-                let active = engine.active_hooks()?;
+                let mut lines = Vec::new();
+                if engine.hook_receipt_warning(id).is_some() {
+                    lines.push(AFTER_HOOK_RECEIPT_WARNING.to_owned());
+                }
+                let active = match engine.active_hooks() {
+                    Ok(active) => active,
+                    Err(error) if lines.is_empty() => return Err(error),
+                    Err(_) => {
+                        lines.push("Signed hooks could not be listed.".to_owned());
+                        return Ok(lines.join("\n"));
+                    }
+                };
                 if active.is_empty() {
-                    return Ok(format!(
+                    lines.push(format!(
                         "No active local hooks. Use /hooks admit <manifest> or /hooks retire <admission SHA-256>. Policy SHA-256: {}.",
                         engine.hook_policy_digest(),
                     ));
                 }
-                Ok(active
-                    .into_iter()
-                    .map(|(hash, admission)| format!("{} · mode {} · {}",
-                        hex(&hash), admission.mode, admission.tools.join(", ")))
-                    .collect::<Vec<_>>().join("\n"))
+                lines.extend(active.into_iter().map(|(hash, admission)| format!("{} · mode {} · {}",
+                    hex(&hash), admission.mode, admission.tools.join(", "))));
+                Ok(lines.join("\n"))
             });
             return true;
         }
@@ -31,6 +41,7 @@ impl CaseRuntime<'_, '_, '_> {
         if prompt == "/hooks profile" {
             let engine = self.engine;
             self.start_task("Show local hook profile", move |_| {
+                engine.check_hook_admission_available()?;
                 let profile = engine
                     .hook_runtime_digest()
                     .ok_or(irmind_app::hooks::HookError::Unavailable)?;
@@ -64,6 +75,10 @@ impl CaseRuntime<'_, '_, '_> {
 
     fn hook_admission(&mut self, prompt: &str, path: &str) {
         let engine = self.engine;
+        if let Err(error) = engine.check_hook_admission_available() {
+            self.state.messages.push(error.to_string());
+            return;
+        }
         if let Some(Confirmation::HookAdmission {
             command, admission, ..
         }) = self.state.confirmed_action.take()

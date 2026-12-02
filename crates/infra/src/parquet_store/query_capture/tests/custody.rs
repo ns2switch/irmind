@@ -887,21 +887,7 @@ mod signed_dispatch {
             .unwrap();
         assert_eq!(result.rows, 2);
         if with_hook {
-            let entries = store.entries(case).unwrap();
-            let hook = entries
-                .iter()
-                .find(|entry| entry.kind == AuditEventKind::HookInvocationV1)
-                .unwrap();
-            let body = irmind_app::hooks::HookInvocation::from_payload(&hook.payload).unwrap();
-            assert_eq!(body.tool_action, irmind_app::hex(&last.hash));
-            assert_eq!(
-                entries[(hook.seq - 2) as usize].kind,
-                AuditEventKind::SourceQueryApprovalV1
-            );
-            assert_eq!(
-                entries[hook.seq as usize].kind,
-                AuditEventKind::SourceQueryReservationV1
-            );
+            check_approved_query_hook_order(&store.entries(case).unwrap(), &last);
         }
         assert!(engine.verify(case).is_ok());
         assert_eq!(executor.submissions.load(Ordering::SeqCst), 1);
@@ -942,6 +928,20 @@ mod signed_dispatch {
         assert_eq!(current.allocation.scan_bytes, Some(64 << 20));
         assert_eq!(current.used, status.used);
         assert!(engine.verify(case).is_ok());
+    }
+
+    fn check_approved_query_hook_order(entries: &[SignedEntry], plan: &SignedEntry) {
+        let [approval, hook, reservation] = entries
+            .windows(3)
+            .find(|window| window[1].kind == AuditEventKind::HookInvocationV1)
+            .unwrap()
+        else {
+            unreachable!()
+        };
+        let body = irmind_app::hooks::HookInvocation::from_payload(&hook.payload).unwrap();
+        assert_eq!(body.tool_action, irmind_app::hex(&plan.hash));
+        assert_eq!(approval.kind, AuditEventKind::SourceQueryApprovalV1);
+        assert_eq!(reservation.kind, AuditEventKind::SourceQueryReservationV1);
     }
 
     fn check_authenticated_budget_display(

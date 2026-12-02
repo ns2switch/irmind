@@ -72,6 +72,21 @@ La organización puede reducir el techo predeterminado de 256 evaluaciones
 por caso con `max_status_hook_evaluations_per_case` en `policy.toml`.
 El valor `0` desactiva la evaluación del hook de estado.
 
+## Recibos y casos concurrentes
+
+Cada instancia del motor comparte cuatro huecos para hooks. Si varios casos
+comparten el motor, por ejemplo a través de un servidor, y los cuatro huecos
+están ocupados, el siguiente hook no espera. IRMind registra el resultado `4`
+(no disponible). Para un hook previo obligatorio, el fallo es siempre cerrado
+y bloquea la herramienta. Cada sesión stdio actual de `irmind serve` admite un
+caso por proceso, por lo que procesos independientes tienen sus propios huecos.
+
+Si un hook posterior pudo ejecutarse y no se puede registrar su recibo firmado,
+IRMind retiene su salida y muestra un aviso de sesión en la conversación y en
+`/hooks`. Es un aviso local sin firma. El caso firmado conserva el resultado
+final de la herramienta y cada invocación posterior que termine correctamente
+recibe su propio recibo.
+
 ## Interfaz del módulo
 
 Exporta la memoria lineal como `memory` y la función de entrada

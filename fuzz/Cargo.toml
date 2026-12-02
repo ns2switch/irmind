@@ -8,6 +8,7 @@ license = "MIT OR Apache-2.0"
 [features]
 export = ["dep:irmind-infra"]
 sigma-zip = ["export", "irmind-infra/sigma"]
+hook-worker = ["dep:wasmi"]
 
 [package.metadata]
 cargo-fuzz = true
@@ -71,6 +72,7 @@ irmind-mod-parser-declarative = { path = "../crates/modules/parser-declarative",
 irmind-mod-parser-eztools = { path = "../crates/modules/parser-eztools", version = "0.1.0" }
 
 irmind-infra = { path = "../crates/infra", version = "0.1.0", optional = true }
+wasmi = { version = "=2.0.4", default-features = false, features = ["validate", "stable", "deterministic", "portable-dispatch"], optional = true }
 tempfile = "3"
 serde_json = "1"
 
@@ -409,6 +411,21 @@ required-features = ["sigma-zip"]
 [[bin]]
 name = "sigma_run_results_v3"
 path = "fuzz_targets/sigma_run_results_v3.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "hook_worker"
+path = "fuzz_targets/hook_worker.rs"
+test = false
+doc = false
+bench = false
+required-features = ["hook-worker"]
+
+[[bin]]
+name = "hook_response"
+path = "fuzz_targets/hook_response.rs"
 test = false
 doc = false
 bench = false

@@ -259,11 +259,13 @@ impl Engine<'_> {
             Err(AppError::Cancelled) => return Ok((6, None)),
             Err(error) => return Err(error),
         }
+        let mut launch_attempted = false;
         let result = if admission.policy != self.hook_policy_digest()
             || !self.active_hooks()?.contains_key(&hash)
         {
             Err(HookFailure::Unavailable)
         } else if let Ok(_slot) = runtime.slots.try_acquire() {
+            launch_attempted = true;
             runtime
                 .launcher
                 .run(admission, &request_bytes, cancel)
@@ -298,16 +300,35 @@ impl Engine<'_> {
             input: hex(&sha256(&request_bytes)),
             result,
         };
+        self.record_hook_invocation(id, runtime, &receipt, launch_attempted)?;
+        Ok((outcome, text))
+    }
+
+    fn record_hook_invocation(
+        &self,
+        id: &CaseId,
+        runtime: &super::HookRuntime,
+        receipt: &HookInvocation,
+        launch_attempted: bool,
+    ) -> Result<(), AppError> {
         let mut agent = self.local_handle();
         agent.signer = runtime.agent.clone();
-        agent.audit(
-            id,
-            AuditOrigin::Agent,
-            AuditEventKind::HookInvocationV1,
-            &receipt.payload()?,
-            None,
-        )?;
-        Ok((outcome, text))
+        let recorded = receipt
+            .payload()
+            .map_err(AppError::from)
+            .and_then(|payload| {
+                agent.audit(
+                    id,
+                    AuditOrigin::Agent,
+                    AuditEventKind::HookInvocationV1,
+                    &payload,
+                    None,
+                )
+            });
+        if recorded.is_err() && receipt.phase == 1 && launch_attempted {
+            runtime.record_receipt_warning(id);
+        }
+        recorded
     }
 
     pub(crate) async fn finish_source_query_hooks(

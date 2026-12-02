@@ -2,7 +2,7 @@ use super::{HookAdmission, HookError, HookRetirement};
 use crate::{
     Actor, AppError, CancellationToken, Engine, SignedOperation, Signer, async_trait, hex,
 };
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, VecDeque};
 use std::sync::Arc;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -42,6 +42,34 @@ pub trait HookAdmissionStore: Send + Sync {
 }
 
 pub const MAX_STATUS_EVALUATIONS_PER_CASE: usize = 256;
+pub const AFTER_HOOK_RECEIPT_WARNING: &str = "An after-hook may have run without a signed receipt. IRMind withheld its output. This warning is local to this session.";
+
+#[derive(Default)]
+struct ReceiptWarnings {
+    sequence: u64,
+    cases: VecDeque<(crate::CaseId, u64)>,
+}
+
+impl ReceiptWarnings {
+    fn record(&mut self, case: &crate::CaseId) {
+        const MAX_CASES: usize = 64;
+        self.sequence = self.sequence.saturating_add(1);
+        self.cases.retain(|(id, _)| id != case);
+        if self.cases.len() == MAX_CASES {
+            self.cases.pop_front();
+        }
+        self.cases.push_back((case.clone(), self.sequence));
+    }
+}
+
+impl HookRuntime {
+    pub(super) fn record_receipt_warning(&self, case: &crate::CaseId) {
+        self.receipt_warnings
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .record(case);
+    }
+}
 
 pub struct HookRuntime {
     pub(crate) launcher: Arc<dyn ConstrainedLocalRunner>,
@@ -49,6 +77,7 @@ pub struct HookRuntime {
     pub(crate) slots: tokio::sync::Semaphore,
     pub(crate) status: std::sync::Mutex<Option<(crate::CaseId, String)>>,
     pub(crate) status_limit: usize,
+    receipt_warnings: std::sync::Mutex<ReceiptWarnings>,
 }
 
 impl HookRuntime {
@@ -65,6 +94,7 @@ impl HookRuntime {
             slots: tokio::sync::Semaphore::new(4),
             status: std::sync::Mutex::new(None),
             status_limit: MAX_STATUS_EVALUATIONS_PER_CASE,
+            receipt_warnings: std::sync::Mutex::default(),
         })
     }
 
@@ -94,8 +124,38 @@ impl Engine<'_> {
         Ok(self)
     }
 
+    pub fn check_hook_admission_available(&self) -> Result<(), HookError> {
+        if self.hook_runtime.is_some() {
+            return Ok(());
+        }
+        #[cfg(all(
+            target_os = "linux",
+            any(target_arch = "x86_64", target_arch = "aarch64")
+        ))]
+        return Err(HookError::Unavailable);
+        #[cfg(not(all(
+            target_os = "linux",
+            any(target_arch = "x86_64", target_arch = "aarch64")
+        )))]
+        return Err(HookError::UnsupportedPlatform);
+    }
+
+    /// In-memory analyst notice. The serial changes on each failed receipt.
+    pub fn hook_receipt_warning(&self, case: &crate::CaseId) -> Option<u64> {
+        self.hook_runtime
+            .as_ref()?
+            .receipt_warnings
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .cases
+            .iter()
+            .find(|(id, _)| id == case)
+            .map(|(_, serial)| *serial)
+    }
+
     pub fn admit_hook(&self, admission: &HookAdmission) -> Result<SignedOperation, AppError> {
         self.require_attended_analyst("admit local hook")?;
+        self.check_hook_admission_available()?;
         let runtime = self.hook_runtime.as_ref().ok_or(HookError::Unavailable)?;
         let payload = admission.payload()?;
         if admission.policy != self.hook_policy_digest()
