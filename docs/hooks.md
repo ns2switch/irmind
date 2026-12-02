@@ -17,12 +17,8 @@ dependencies.
 
 ```sh
 rustup target add wasm32v1-none
-rustc --edition 2024 --target wasm32v1-none --crate-type cdylib \
-  -C opt-level=s -C panic=abort -C link-arg=--strip-all \
-  examples/hooks/tool.rs -o tool-hook.wasm
-rustc --edition 2024 --target wasm32v1-none --crate-type cdylib \
-  -C opt-level=s -C panic=abort -C link-arg=--strip-all \
-  examples/hooks/status.rs -o status-hook.wasm
+rustc --edition 2024 --target wasm32v1-none --crate-type cdylib -C opt-level=s -C panic=abort -C link-arg=--strip-all examples/hooks/tool.rs -o tool-hook.wasm
+rustc --edition 2024 --target wasm32v1-none --crate-type cdylib -C opt-level=s -C panic=abort -C link-arg=--strip-all examples/hooks/status.rs -o status-hook.wasm
 sha256sum tool-hook.wasm status-hook.wasm
 ```
 

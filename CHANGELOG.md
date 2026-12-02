@@ -10,6 +10,9 @@ This file records user-visible changes. IRMind remains a pre-release for evaluat
   reserved scan and retention shares. The signed query plan is bound to its
   branch before the analyst reviews it. V12 includes the resulting captures
   and branch checkpoints for offline verification.
+- Linux x86-64 and arm64 support signed [WebAssembly hooks](docs/hooks.md)
+  for tools and the status bar. Required before-hooks fail closed, and their
+  receipts and admissions can be verified from export V12.
 
 ## 0.8.0-alpha.1 — Case format consolidation
 
