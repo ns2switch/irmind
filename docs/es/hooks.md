@@ -12,21 +12,23 @@ aporta texto plano a un segmento de la barra.
 
 ## Compilar las plantillas
 
-Compila desde la raíz con el toolchain fijado por el repositorio. Las dos
-plantillas usan la base de WebAssembly sin WASI y carecen de dependencias de
-crates.
+Compila desde la raíz con el toolchain fijado por el repositorio. Las
+plantillas en Rust generan módulos WebAssembly base sin WASI. Solo usan la
+biblioteca estándar de Rust.
 
 ```sh
-rustup target add wasm32v1-none
-rustc --edition 2024 --target wasm32v1-none --crate-type cdylib -C opt-level=s -C panic=abort -C link-arg=--strip-all examples/hooks/tool.rs -o tool-hook.wasm
-rustc --edition 2024 --target wasm32v1-none --crate-type cdylib -C opt-level=s -C panic=abort -C link-arg=--strip-all examples/hooks/status.rs -o status-hook.wasm
+rustc --edition 2024 examples/hooks/tool.rs -o build-tool-hook
+rustc --edition 2024 examples/hooks/status.rs -o build-status-hook
+./build-tool-hook tool-hook.wasm
+./build-status-hook status-hook.wasm
 sha256sum tool-hook.wasm status-hook.wasm
 ```
 
 La primera plantilla permite continuar. La segunda devuelve el aviso
-`Local hook ready` para la barra de estado. Revisa el hash del módulo
-compilado antes de firmar su admisión. Vuelve a compilar y revisa el nuevo
-hash después de cada cambio.
+`Local hook ready` para la barra de estado. Edita `DECISION` y `TEXT` para
+cambiar lo que devuelve cada plantilla. IRMind ejecuta el fichero `.wasm`
+generado. Revisa su hash antes de firmar la admisión. Vuelve a compilar y
+revisa el nuevo hash después de cada cambio.
 
 ## Admitir y retirar un hook
 

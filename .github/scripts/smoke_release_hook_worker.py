@@ -3,6 +3,7 @@
 
 import argparse
 import hashlib
+import json
 import os
 from pathlib import Path
 import selectors
@@ -36,7 +37,8 @@ def frame(value: bytes) -> bytes:
     return struct.pack(">I", len(value)) + value
 
 
-def probe(binary: Path, module: bytes, *, validate: bool = False, substitute: bool = False):
+def probe(binary: Path, module: bytes, *, validate: bool = False, substitute: bool = False,
+          request: bytes = b"{}"):
     digest = "0" * 64 if substitute else hashlib.sha256(module).hexdigest()
     args = [binary, "--irmind-hook-worker-v1", str(os.getpid()), digest]
     if validate:
@@ -54,15 +56,50 @@ def probe(binary: Path, module: bytes, *, validate: bool = False, substitute: bo
                         raise RuntimeError("hook sandbox did not report readiness")
                 if child.stderr.readline() != READY:
                     raise RuntimeError("hook sandbox rejected startup")
-                request = frame(module)
+                payload = frame(module)
                 if not validate:
-                    request += frame(b"{}")
-                out, errors = child.communicate(request, timeout=10)
+                    payload += frame(request)
+                out, errors = child.communicate(payload, timeout=10)
                 return child.returncode, out, errors
             finally:
                 if child.poll() is None:
                     child.kill()
                     child.wait()
+
+
+def canonical(event: dict) -> bytes:
+    return json.dumps(event, sort_keys=True, separators=(",", ":")).encode("ascii")
+
+
+def check_templates(binary: Path):
+    examples = Path(__file__).resolve().parents[2] / "examples" / "hooks"
+    with tempfile.TemporaryDirectory(prefix="irmind-hook-templates-") as work:
+        for name, tool, phase, fields, decision, text in (
+            ("tool", "graph_summary", 0, {}, 0, ""),
+            ("status", "", 2, {"model_tokens": 112, "tool_calls": 5}, 1, "Local hook ready"),
+        ):
+            generator = Path(work) / name
+            module = generator.with_suffix(".wasm")
+            subprocess.run(
+                ["rustc", "--edition", "2024", "-D", "warnings", examples / f"{name}.rs", "-o", generator],
+                check=True,
+                timeout=60,
+            )
+            subprocess.run([generator, module], check=True, timeout=10)
+            for invocation in (
+                "80e42a62-0eb9-440a-8da8-103e1f158a51",
+                "d0c7506c-5801-4ccd-a5bc-eeaea8be09f3",
+            ):
+                request = canonical({
+                    "action": "0" * 64 if phase == 2 else "1" * 64,
+                    "fields": fields, "invocation": invocation, "phase": phase,
+                    "tool": tool, "version": 1,
+                })
+                expected = canonical({
+                    "decision": decision, "invocation": invocation, "text": text, "version": 1,
+                })
+                status, out, errors = probe(binary, module.read_bytes(), request=request)
+                assert status == 0 and out == frame(expected), (name, status, out, errors)
 
 
 def main():
@@ -79,6 +116,7 @@ def main():
     for forbidden in ("open_file", "socket"):
         status, out, errors = probe(binary, guest(forbidden), validate=True)
         assert status != 0 and not out and b"Hook module rejected" in errors, (status, errors)
+    check_templates(binary)
     print("The Linux distribution worker validated and ran a bounded synthetic hook under containment")
 
 

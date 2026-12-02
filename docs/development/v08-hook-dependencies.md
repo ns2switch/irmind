@@ -32,9 +32,10 @@ ban, license and source checks for the workspace and fuzz lockfiles.
 The baseline is [v0.8.0-beta.1](https://github.com/ns2switch/irmind/releases/tag/v0.8.0-beta.1)
 (`cb50e813`). The hook build measures [`a16206ae`](https://github.com/ns2switch/irmind/actions/runs/46984449856),
 which includes the hook isolation and receipt-warning code. Subsequent
-commits update the documentation and pin the complete audit-kind list
-in a test. Sizes are raw executable bytes, and the deltas include the
-whole change from beta.1, including shared code on unsupported platforms.
+commits update the documentation and authoring templates and pin the
+complete audit-kind list in a test. Sizes are raw executable bytes. The
+deltas cover the whole change from beta.1, including shared code on
+unsupported platforms.
 The production dependency graph includes Wasmi only on Linux x86-64 and arm64.
 
 The distribution jobs use Rust and Cargo 1.97.1, `cargo build --release --locked`,

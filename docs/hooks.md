@@ -12,20 +12,21 @@ hook supplies plain text for one status segment.
 ## Compile the templates
 
 Build the examples from the repository root with its pinned Rust toolchain.
-Both templates use the WebAssembly baseline without WASI and have no crate
-dependencies.
+The Rust templates generate baseline WebAssembly modules without WASI.
+They use only the Rust standard library.
 
 ```sh
-rustup target add wasm32v1-none
-rustc --edition 2024 --target wasm32v1-none --crate-type cdylib -C opt-level=s -C panic=abort -C link-arg=--strip-all examples/hooks/tool.rs -o tool-hook.wasm
-rustc --edition 2024 --target wasm32v1-none --crate-type cdylib -C opt-level=s -C panic=abort -C link-arg=--strip-all examples/hooks/status.rs -o status-hook.wasm
+rustc --edition 2024 examples/hooks/tool.rs -o build-tool-hook
+rustc --edition 2024 examples/hooks/status.rs -o build-status-hook
+./build-tool-hook tool-hook.wasm
+./build-status-hook status-hook.wasm
 sha256sum tool-hook.wasm status-hook.wasm
 ```
 
 The first template returns pass. The second returns the advisory text
-`Local hook ready` for the status bar. Review the compiled module's hash
-before signing its admission. Rebuild and review the new hash after every
-change to a module.
+`Local hook ready` for the status bar. Edit `DECISION` and `TEXT` to change
+their outputs. IRMind runs the generated `.wasm` file. Review its hash before
+signing an admission, and rebuild and review the new hash after every change.
 
 ## Admit and retire a hook
 

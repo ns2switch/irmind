@@ -17,7 +17,7 @@ class CommandOwnership(unittest.TestCase):
             self.assertIn('--made-up-flag', check_docs.irmind_flag_citations('gcloud logging read query --format=json'+suffix))
 
     def test_hook_template_compiler_flags_belong_to_rustc(self):
-        command = "rustc --edition 2024 --target wasm32v1-none --crate-type cdylib -C link-arg=--strip-all examples/hooks/tool.rs -o tool-hook.wasm"
+        command = "rustc --edition 2024 examples/hooks/tool.rs -o build-tool-hook"
         self.assertEqual(check_docs.irmind_flag_citations(command), set())
         for suffix in [" && irmind --unknown-option", "\nirmind --crate-type cdylib"]:
             self.assertTrue(check_docs.irmind_flag_citations(command + suffix))
