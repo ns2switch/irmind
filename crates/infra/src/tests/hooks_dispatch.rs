@@ -460,15 +460,20 @@ fn passing_and_advisory_required_hooks_do_not_override_policy_or_analyst_approva
     }
 }
 
-#[cfg(any(target_os = "macos", target_os = "windows"))]
 #[test]
+#[cfg_attr(
+    not(any(target_os = "macos", target_os = "windows")),
+    ignore = "requires a native macOS or Windows runtime"
+)]
 fn native_unsupported_platform_refuses_hook_admission_before_signing_or_execution() {
     let root = tempfile::tempdir().unwrap();
     let (store, engine, _, _) = hook_case_engine(root.path());
     let admission = admission(&engine, 0, vec!["graph_summary".into()]);
-    let result = engine.admit_hook(&admission).unwrap_err();
+    let Err(error) = engine.admit_hook(&admission) else {
+        panic!("this platform unexpectedly admitted a hook");
+    };
     assert!(
-        result
+        error
             .to_string()
             .contains("only on Linux x86-64/arm64 in v0.8")
     );
