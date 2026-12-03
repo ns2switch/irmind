@@ -24,6 +24,7 @@ pub struct AcquiredSourceQuery {
     pub rows: u64,
     pub rejected_rows: u64,
     pub completeness: Vec<String>,
+    pub(crate) hook_notices: String,
 }
 
 impl AcquiredSourceQuery {
@@ -34,11 +35,12 @@ impl AcquiredSourceQuery {
             self.completeness.join(", ")
         };
         format!(
-            "Source query capture {}. Rows indexed {}, rows rejected {}. Coverage {}.",
+            "Source query capture {}. Rows indexed {}, rows rejected {}. Coverage {}.{}",
             self.capture.as_str(),
             self.rows,
             self.rejected_rows,
             coverage,
+            self.hook_notices,
         )
     }
 }
@@ -238,6 +240,7 @@ impl Engine<'_> {
             rows: staged.summary.rows - staged.rejected,
             rejected_rows: staged.rejected,
             completeness,
+            hook_notices: String::new(),
         })
     }
 

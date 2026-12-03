@@ -355,6 +355,11 @@ impl PreparedStartup {
         );
         #[cfg(target_os = "linux")]
         let runtime_agent = agent.clone();
+        #[cfg(all(
+            target_os = "linux",
+            any(target_arch = "x86_64", target_arch = "aarch64")
+        ))]
+        let hook_agent = agent.clone();
         let services = super::skills::services(&self.home, agent)?.with_catalog(
             self.store.catalog_services().with_source(
                 Arc::new(super::catalog_source::GitHubCatalogSource),
@@ -406,6 +411,12 @@ impl PreparedStartup {
         } else {
             engine
         };
+
+        #[cfg(all(
+            target_os = "linux",
+            any(target_arch = "x86_64", target_arch = "aarch64")
+        ))]
+        let engine = self.attach_hook_runtime(engine, hook_agent)?;
         apply_session_policy(
             engine,
             self.organization.as_ref(),
@@ -413,6 +424,24 @@ impl PreparedStartup {
             self.config_store.as_ref(),
             &self.manifests,
         )
+    }
+
+    #[cfg(all(
+        target_os = "linux",
+        any(target_arch = "x86_64", target_arch = "aarch64")
+    ))]
+    fn attach_hook_runtime<'a>(
+        &self,
+        engine: Engine<'a>,
+        agent: Arc<dyn irmind_app::Signer>,
+    ) -> Result<Engine<'a>> {
+        let runtime = super::local_hook_worker::runtime(&self.home, agent)?;
+        let runtime = if let Some(policy) = &self.organization {
+            runtime.with_status_limit(policy.max_status_hook_evaluations_per_case)?
+        } else {
+            runtime
+        };
+        Ok(engine.with_hook_runtime(runtime)?)
     }
 }
 

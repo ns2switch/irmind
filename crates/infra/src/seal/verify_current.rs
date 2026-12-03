@@ -101,6 +101,7 @@ fn verify_open_export_with_catalog(
             skills: &chain.skills,
             offsets: &offsets,
             mcp: &chain.mcp,
+            hooks: &chain.hooks,
             verifier: &chain.verifier,
             analyst: &header.seal.public_key,
         },
@@ -335,6 +336,7 @@ struct ChainState {
     artifact_sources: BTreeSet<String>,
     source_count: usize,
     mcp: irmind_app::mcp::McpJournal,
+    hooks: irmind_app::hooks::HookJournal,
 }
 
 impl ChainState {
@@ -365,6 +367,7 @@ impl ChainState {
             artifact_sources: BTreeSet::new(),
             source_count: 0,
             mcp: irmind_app::mcp::McpJournal::default(),
+            hooks: irmind_app::hooks::HookJournal::default(),
         }
     }
 
@@ -413,6 +416,7 @@ impl ChainState {
         super::mapping_proofs::collect(&entry, &mut self.mapping_installations)?;
         self.skills.accept(&entry, &crate::TomlSkillCompiler)?;
         self.accept_ingest_outcome(&entry)?;
+        self.hooks.accept(&entry)?;
         self.mcp
             .accept(&entry, |source| self.source_hashes.contains(source))?;
         self.accept_metadata(&entry)?;

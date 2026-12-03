@@ -2,12 +2,11 @@ use super::{
     AgentBatch, AppError, CancellationToken, CaseId, Engine, ReadEffect, StartedSubagentPlan,
     TaskSession, invalid,
 };
+use crate::hooks::ToolHooks;
 use crate::subagents::runtime::approvals::{ApprovalWait, TaskApprovalDecision};
 use crate::subagents::{
-    BranchToolCall, BranchToolProposal, ReservationAction, ReservationPurpose,
-    ReservationTransition, SubagentBranchPayload, SubagentDigest, SubagentRecord,
-    SubagentReservationV1, SubagentResources, SubagentTaskSpec, TaskEvidenceResult,
-    TaskQueryPartialReason,
+    BranchToolCall, BranchToolProposal, SubagentBranchPayload, SubagentDigest, SubagentRecord,
+    SubagentTaskSpec, TaskEvidenceResult, TaskQueryPartialReason,
 };
 use crate::{Decision, ProposedCall, Tool};
 
@@ -199,18 +198,34 @@ impl Engine<'_> {
                 }
             }
             TaskApprovalDecision::Granted(call) => {
-                let effect =
-                    self.reserve_approved_child(started, task, state, &pending, &call, cancel)?;
+                let Some((effect, hooks)) = self
+                    .reserve_approved_child(started, task, state, &pending, &call, cancel)
+                    .await?
+                else {
+                    return Ok(false);
+                };
                 let response = self
                     .run_child_remote(started, task, &effect, &call, cancel)
                     .await;
+                let completed = response.is_ok() && self.clock.now()? <= task.deadline_at;
                 self.finish_child_read(started, task, state, &effect, response)?;
+                if let Some(hooks) = hooks {
+                    self.finish_child_hooks(
+                        call.case_id(),
+                        call.tool().as_str(),
+                        state,
+                        hooks,
+                        completed,
+                        cancel,
+                    )
+                    .await;
+                }
             }
         }
         self.execute_child_tools(started, task, state, vec![], cancel)
             .await
     }
-    fn reserve_approved_child(
+    async fn reserve_approved_child(
         &self,
         started: &StartedSubagentPlan,
         task: &SubagentTaskSpec,
@@ -218,11 +233,10 @@ impl Engine<'_> {
         pending: &PendingChildTool,
         call: &crate::AuthorizedCall,
         cancel: &CancellationToken,
-    ) -> Result<ReadEffect, AppError> {
+    ) -> Result<Option<(ReadEffect, Option<ToolHooks>)>, AppError> {
         let case = CaseId::parse(&started.plan.case_id).map_err(|_| invalid())?;
-        let _lock = self.repo.lock_case(&case)?;
-        let mut batch = AgentBatch::new(self, &case, self.verifier.as_ref())?;
-        batch
+        let lock = self.repo.lock_case(&case)?;
+        AgentBatch::new(self, &case, self.verifier.as_ref())?
             .journal
             .task_view(started, task.task_id, &self.policy)
             .map_err(|_| invalid())?;
@@ -234,33 +248,37 @@ impl Engine<'_> {
         {
             return Err(invalid());
         }
+        let tool = call.tool().as_str();
+        let admissions = self.active_tool_hooks(tool)?;
+        let (_lock, hooks) = if admissions.is_empty() {
+            (lock, None)
+        } else {
+            drop(lock);
+            let Some(hooks) = self
+                .before_child_hooks(&case, tool, admissions, state, pending.proposal, cancel)
+                .await?
+            else {
+                return Ok(None);
+            };
+            (self.repo.lock_case(&case)?, Some(hooks))
+        };
+        if cancel.is_cancelled() || self.clock.now()? >= task.deadline_at {
+            return Ok(None);
+        }
+        let mut batch = AgentBatch::new(self, &case, self.verifier.as_ref())?;
+        batch
+            .journal
+            .task_view(started, task.task_id, &self.policy)
+            .map_err(|_| invalid())?;
         state.call += 1;
-        let reservation = SubagentReservationV1::prepare(
-            &started.plan,
-            Some(task.task_id),
-            state.call,
-            ReservationAction::ReserveRequest,
-            ReservationPurpose::Tool,
-            ReservationTransition {
-                amount: SubagentResources {
-                    calls: 1,
-                    ..SubagentResources::default()
-                },
-                parent_operation: Some(started.allocation.operation_id),
-                cause_sha256: state.checkpoint_id()?.ok_or_else(invalid)?,
-                accounting_audit_sha256: None,
-            },
-        )
-        .map_err(|_| invalid())?;
-        batch.push(&reservation)?;
         let checkpoint = state.checkpoint.as_ref().ok_or_else(invalid)?;
-        let cloud = Self::reserve_child_bytes(
+        let (reservation, cloud) = Self::reserve_child_call(
             &mut batch,
             started,
             task,
             &pending.call,
-            state.call,
             checkpoint,
+            state.call,
         )?;
         let mut effect = ReadEffect {
             cloud,
@@ -276,7 +294,7 @@ impl Engine<'_> {
         )?;
         batch.publish(cancel)?;
         effect.remember_reservations(state);
-        Ok(effect)
+        Ok(Some((effect, hooks)))
     }
     pub(super) fn retain_child_remote_result(
         &self,

@@ -6,6 +6,7 @@ use super::{CaseWorkflow, FindingKind, PathBuf, PathPicker, Result, parse_approv
 use irmind_app::CaseScope;
 
 mod export;
+mod hooks;
 mod parsers;
 mod recovery;
 mod skills;
@@ -920,6 +921,9 @@ impl<'env, 'ports> CaseRuntime<'_, 'env, 'ports> {
             return Ok(true);
         }
         if self.report_command(prompt) {
+            return Ok(true);
+        }
+        if self.hooks_command(prompt) {
             return Ok(true);
         }
         match prompt {

@@ -134,6 +134,7 @@ pub struct Engine<'a> {
     pub(crate) subagents: Option<Arc<crate::subagents::SubagentPorts>>,
     pub(crate) source_queries: Option<Arc<crate::source_queries::SourceQueryPorts>>,
     pub(crate) mcp_runtime: Option<Arc<crate::mcp::McpRuntime>>,
+    pub(crate) hook_runtime: Option<Arc<crate::hooks::HookRuntime>>,
     pub(crate) subagent_runtime: Arc<crate::subagents::runtime::SubagentRuntime>,
 }
 
@@ -243,6 +244,7 @@ impl<'a> Engine<'a> {
             subagents: self.subagents.clone(),
             source_queries: self.source_queries.clone(),
             mcp_runtime: self.mcp_runtime.clone(),
+            hook_runtime: self.hook_runtime.clone(),
             subagent_runtime: self.subagent_runtime.clone(),
         }
     }

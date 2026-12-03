@@ -13,6 +13,7 @@ use crate::subagents::ChildQueryContext;
 
 struct ExecutionProofs {
     call: AuthorizedCall,
+    hooks: crate::hooks::ToolHooks,
     plan: SignedEntry,
     approval: Option<SignedEntry>,
     reservation: SignedEntry,
@@ -56,19 +57,25 @@ impl Engine<'_> {
         cancel: &CancellationToken,
     ) -> Result<AcquiredSourceQuery, AppError> {
         self.require_attended_analyst("run a source-query plan")?;
-        let proof = self.prepare_execution_proofs(case, plan_id, approval_reason, None, cancel)?;
-        self.acquire_signed_source_query_cancelable(
-            &proof.call,
-            SignedSourceQueryAdmission {
-                plan: &proof.plan,
-                approval: proof.approval.as_ref(),
-                reservation: &proof.reservation,
-                intent: &proof.intent,
-                configuration: &proof.operation,
-            },
-            cancel,
-        )
-        .await
+        let proof = self
+            .prepare_execution_proofs(case, plan_id, approval_reason, None, cancel)
+            .await?;
+        let mut result = self
+            .acquire_signed_source_query_cancelable(
+                &proof.call,
+                SignedSourceQueryAdmission {
+                    plan: &proof.plan,
+                    approval: proof.approval.as_ref(),
+                    reservation: &proof.reservation,
+                    intent: &proof.intent,
+                    configuration: &proof.operation,
+                },
+                cancel,
+            )
+            .await;
+        self.finish_source_query_hooks(case, &proof.call, proof.hooks, &mut result, cancel)
+            .await;
+        result
     }
 
     /// Review and sign the committed plan. Only the owning live task may submit it.
@@ -168,24 +175,33 @@ impl Engine<'_> {
         child: &ChildQueryContext<'_>,
         cancel: &CancellationToken,
     ) -> Result<AcquiredSourceQuery, AppError> {
-        let proof =
-            self.prepare_execution_proofs(call.case_id(), plan, None, Some(child), cancel)?;
-        self.acquire_source_query_with_context(
-            call,
-            SignedSourceQueryAdmission {
-                plan: &proof.plan,
-                approval: proof.approval.as_ref(),
-                reservation: &proof.reservation,
-                intent: &proof.intent,
-                configuration: &proof.operation,
-            },
-            Some(child),
-            cancel,
-        )
-        .await
+        let proof = self
+            .prepare_execution_proofs(call.case_id(), plan, None, Some(child), cancel)
+            .await?;
+        let mut result = self
+            .acquire_source_query_with_context(
+                call,
+                SignedSourceQueryAdmission {
+                    plan: &proof.plan,
+                    approval: proof.approval.as_ref(),
+                    reservation: &proof.reservation,
+                    intent: &proof.intent,
+                    configuration: &proof.operation,
+                },
+                Some(child),
+                cancel,
+            )
+            .await;
+        self.finish_source_query_hooks(call.case_id(), call, proof.hooks, &mut result, cancel)
+            .await;
+        result
     }
 
-    fn prepare_execution_proofs(
+    #[allow(
+        clippy::too_many_lines,
+        reason = "Keep plan approval, hook receipt and reservation in signed order"
+    )]
+    async fn prepare_execution_proofs(
         &self,
         case: &CaseId,
         plan_id: &str,
@@ -196,11 +212,14 @@ impl Engine<'_> {
         if !super::types::digest(plan_id) {
             return Err(SourceQueryError::Invalid.into());
         }
-        let _lock = self.repo.lock_case(case)?;
+        let case_owned = case.clone();
+        let lock = self
+            .blocking_local(move |host| host.repo.lock_case(&case_owned))
+            .await?;
         self.verify_unlocked_cancelable(case, cancel)?;
         let entries = self.audit_log.entries(case)?;
         let metadata = self.repo.get_case(case)?;
-        let mut last = entries.last().ok_or(AppError::InvalidChain(0))?;
+        let last = entries.last().ok_or(AppError::InvalidChain(0))?;
         let (plan_frame, plan) = lookup_plan(&entries, plan_id)?;
         if plan.task_id() != child.map(ChildQueryContext::task).as_deref() {
             return Err(SourceQueryError::Subagent.into());
@@ -224,15 +243,25 @@ impl Engine<'_> {
         if let Some(context) = child {
             context.verify(self, &authorized, cancel)?;
         }
-        let at = self.query_now()?;
         let existing = existing_approval(&entries, plan_id)?;
         let approval =
             self.confirm_query_plan(case, plan_id, &plan, last, reason, existing, threshold)?;
-        if let Some((frame, _)) = &approval
-            && frame.seq > last.seq
-        {
-            last = frame;
-        }
+        drop(lock);
+        let hooks = self
+            .before_case_tool_hooks(
+                case,
+                authorized.tool().as_str(),
+                plan_frame.hash,
+                None,
+                cancel,
+            )
+            .await?;
+        let _lock = self.repo.lock_case(case)?;
+        let at = self.query_now()?;
+        let last = self
+            .audit_log
+            .last_entry(case)?
+            .ok_or(AppError::InvalidChain(0))?;
         let reservation = SourceQueryReservationV1::for_plan(
             &plan,
             approval.as_ref().map(|(_, value)| value),
@@ -241,7 +270,7 @@ impl Engine<'_> {
         let intent = SourceQueryExecutionV1::intent_for_plan(case, &plan, &reservation, at)?;
         let reservation = self.sign_query_frame(
             case,
-            Some(last),
+            Some(&last),
             AuditEventKind::SourceQueryReservationV1,
             &reservation,
         )?;
@@ -253,6 +282,7 @@ impl Engine<'_> {
         )?;
         Ok(ExecutionProofs {
             call: authorized,
+            hooks,
             plan: plan_frame.clone(),
             approval: approval.map(|(frame, _)| frame),
             reservation,

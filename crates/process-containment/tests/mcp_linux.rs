@@ -5,7 +5,7 @@
 #![forbid(unsafe_code)]
 #![allow(clippy::unwrap_used, clippy::panic)]
 
-use irmind_process_containment::{enter_mcp, seal_mcp_input};
+use irmind_process_containment::{enter_hook, enter_mcp, seal_mcp_input};
 use rustix::process::{Pid, PidfdFlags, getpid, pidfd_open};
 use std::{
     env,
@@ -124,9 +124,18 @@ fn sealed_input_is_the_only_program_file_and_cancel_reaps_the_child() {
 }
 
 #[test]
-fn sudden_launcher_exit_kills_the_contained_child() {
+fn sudden_launcher_exit_kills_the_contained_mcp_child() {
+    check_launcher_exit("mcp_test_launcher");
+}
+
+#[test]
+fn sudden_launcher_exit_kills_the_contained_hook_child() {
+    check_launcher_exit("hook_test_launcher");
+}
+
+fn check_launcher_exit(role: &str) {
     let (work, _external) = ready();
-    let mut launcher = KillOnDrop(command("mcp_test_launcher", work.path()).spawn().unwrap());
+    let mut launcher = KillOnDrop(command(role, work.path()).spawn().unwrap());
     let witness = wait_witness(&mut launcher.0);
     let pid = Pid::from_raw(witness.trim().parse().unwrap()).unwrap();
     let worker = pidfd_open(pid, PidfdFlags::empty()).unwrap();
@@ -172,10 +181,19 @@ fn worker_exited(worker: &impl std::os::fd::AsFd) -> bool {
 
 #[test]
 fn mcp_test_launcher() {
-    if env::var("IRMIND_MCP_TEST_ROLE").as_deref() != Ok("mcp_test_launcher") {
+    launch_test_worker("mcp_test_launcher", "mcp_test_worker");
+}
+
+#[test]
+fn hook_test_launcher() {
+    launch_test_worker("hook_test_launcher", "hook_test_worker");
+}
+
+fn launch_test_worker(launcher: &str, worker: &str) {
+    if env::var("IRMIND_MCP_TEST_ROLE").as_deref() != Ok(launcher) {
         return;
     }
-    let mut worker = KillOnDrop(command("mcp_test_worker", Path::new(".")).spawn().unwrap());
+    let mut worker = KillOnDrop(command(worker, Path::new(".")).spawn().unwrap());
     assert_eq!(wait_witness(&mut worker.0), "");
     println!("{WITNESS} {}", worker.0.id());
     io::stdout().flush().unwrap();
@@ -205,6 +223,39 @@ fn mcp_test_worker() {
     assert_eq!(program, FIXTURE);
     assert_denied(fs::read("unrelated"));
     assert_denied((&unrelated).read(&mut [0; 32]));
+    assert_denied(fs::write("unrelated-output", b"forbidden"));
+    assert_denied(std::net::TcpListener::bind(("127.0.0.1", 0)));
+    assert_denied(std::net::UdpSocket::bind(("::1", 0)));
+    assert_denied(UnixStream::pair());
+    assert_denied(UnixStream::connect("external"));
+    assert_denied(Command::new("/proc/self/exe").spawn());
+    assert_denied(std::thread::Builder::new().spawn(|| ()));
+    println!("{WITNESS}");
+    io::stdout().flush().unwrap();
+    assert_eq!(io::stdin().read(&mut [0; 1]).unwrap(), 0);
+}
+
+#[test]
+fn hook_pipe_worker_denies_external_access_and_can_be_reaped() {
+    let (work, _external) = ready();
+    let mut worker = KillOnDrop(command("hook_test_worker", work.path()).spawn().unwrap());
+    assert_eq!(wait_witness(&mut worker.0), "");
+    assert!(worker.0.try_wait().unwrap().is_none());
+    worker.0.kill().unwrap();
+    assert!(!worker.0.wait().unwrap().success());
+    assert!(!work.path().join("unrelated-output").exists());
+}
+
+#[test]
+fn hook_test_worker() {
+    if env::var("IRMIND_MCP_TEST_ROLE").as_deref() != Ok("hook_test_worker") {
+        return;
+    }
+    let parent = env::var("IRMIND_MCP_TEST_PARENT").unwrap().parse().unwrap();
+    let unrelated = File::open("unrelated").unwrap();
+    enter_hook(parent).unwrap();
+    assert_denied((&unrelated).read(&mut [0; 32]));
+    assert_denied(fs::read("unrelated"));
     assert_denied(fs::write("unrelated-output", b"forbidden"));
     assert_denied(std::net::TcpListener::bind(("127.0.0.1", 0)));
     assert_denied(std::net::UdpSocket::bind(("::1", 0)));

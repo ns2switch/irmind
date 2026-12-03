@@ -1,3 +1,4 @@
+pub(super) mod hook_footer;
 mod input;
 mod presentation;
 use super::CaseExit;
@@ -33,6 +34,8 @@ pub(super) struct CaseRuntime<'scope, 'env, 'ports> {
     pub exit_to: CaseExit,
     pub status_bar: irmind_app::StatusBarTemplate,
     pub status_data: crate::status_bar::StatusData,
+    pub hook_footer: hook_footer::HookFooter<'scope>,
+    pub last_hook_receipt_warning: Option<u64>,
     pub query_status: (Option<[u8; 32]>, crate::status_bar::StatusData),
     pub data_directory: Option<std::path::PathBuf>,
 }
@@ -50,10 +53,23 @@ impl<'scope> CaseRuntime<'scope, '_, '_> {
                 update(&mut self.state, CaseMessage::Progress(progress));
             }
             self.poll_model_progress()?;
+            self.show_hook_receipt_warning();
             self.subagents.tick(self.engine, self.id, &mut self.state)?;
             self.finish_task()?;
             self.refresh()?;
             self.presentation_tick()?;
+            if self.state.case.sealed {
+                self.hook_footer.stop();
+                self.hook_footer.text = None;
+            } else {
+                self.hook_footer.tick(
+                    self.scope,
+                    self.engine,
+                    self.id,
+                    self.shutdown,
+                    self.active.is_none(),
+                );
+            }
             self.render()?;
             if self.state.confirm_exit == crate::ExitConfirmation::Inactive {
                 self.subagents.rendered();
@@ -79,6 +95,7 @@ impl<'scope> CaseRuntime<'scope, '_, '_> {
                 ));
             }
         }
+        self.hook_footer.stop();
         if let Some((cancel, task, label)) = self.active.take() {
             cancel.cancel();
             if let Ok(Err(irmind_app::AppError::Cancelled)) = task.join() {
@@ -87,6 +104,20 @@ impl<'scope> CaseRuntime<'scope, '_, '_> {
             }
         }
         Ok(self.exit_to.clone())
+    }
+
+    fn show_hook_receipt_warning(&mut self) {
+        if let Some(serial) = self.engine.hook_receipt_warning(self.id)
+            && self.last_hook_receipt_warning != Some(serial)
+        {
+            self.last_hook_receipt_warning = Some(serial);
+            self.state.conversation.push(super::conversation::Card::new(
+                super::conversation::CardKind::Notice,
+                "",
+                irmind_app::hooks::AFTER_HOOK_RECEIPT_WARNING,
+                false,
+            ));
+        }
     }
 
     fn poll_model_progress(&mut self) -> Result<()> {

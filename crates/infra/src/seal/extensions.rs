@@ -34,6 +34,7 @@ pub(super) fn write(
     let family = V10ProofFamily::Report;
     let mut objects = BTreeMap::new();
     let mut mcp = irmind_app::mcp::McpJournal::default();
+    let mut hooks = irmind_app::hooks::HookJournal::default();
     let mut sources = BTreeSet::new();
     store.for_each_audit_entry(case, |entry| {
         if cancel.is_cancelled() {
@@ -44,6 +45,7 @@ pub(super) fn write(
                 .map_err(|_| AppError::InvalidChain(entry.seq))?;
             sources.insert(manifest.source.sha256);
         }
+        hooks.accept(&entry)?;
         mcp.accept(&entry, |source| {
             irmind_domain::EvidenceHash::parse(source).is_ok_and(|hash| sources.contains(&hash))
         })?;
@@ -82,13 +84,14 @@ pub(super) fn write(
     let verifier = super::LocalVerifier {
         trusted: BTreeMap::new(),
     };
-    let operations = if mcp.admissions().is_empty() {
+    let operations = if mcp.admissions().is_empty() && hooks.admissions().is_empty() {
         Vec::new()
     } else {
         store.global_operations()?
     };
-    irmind_app::mcp::write_mcp_proofs(
+    irmind_app::mcp::write_runtime_proofs(
         output,
+        hooks.admissions(),
         mcp.admissions(),
         &operations,
         &verifier,
@@ -105,6 +108,7 @@ pub(super) struct ReportVerification<'a> {
     pub skills: &'a SkillReceiptVerifier,
     pub offsets: &'a BTreeMap<String, u64>,
     pub mcp: &'a irmind_app::mcp::McpJournal,
+    pub hooks: &'a irmind_app::hooks::HookJournal,
     pub verifier: &'a dyn irmind_app::Verifier,
     pub analyst: &'a [u8],
 }
@@ -116,14 +120,16 @@ pub(super) fn verify(
 ) -> Result<(), AppError> {
     let sigma = V10ObjectSection::scan(input, V10ProofFamily::Sigma, cancel)?;
     let section = V10ObjectSection::scan(input, V10ProofFamily::Report, cancel)?;
-    let admissions = irmind_app::mcp::read_mcp_proofs(
+    let admissions = irmind_app::mcp::read_runtime_proofs(
         input,
+        context.hooks.admissions(),
         context.mcp.admissions(),
         context.verifier,
         context.analyst,
         cancel,
     )?;
-    context.mcp.verify_admissions(&admissions)?;
+    context.mcp.verify_admissions(&admissions.mcp)?;
+    context.hooks.verify_admissions(&admissions.hooks)?;
     if input.read(&mut [0]).map_err(storage)? != 0 {
         return Err(storage_reason("export has trailing bytes"));
     }
@@ -443,8 +449,8 @@ mod tests {
         assert!(verify_empty(&mut bytes.as_slice()).is_err());
     }
     #[test]
-    fn mcp_admission_proof_matches_independent_signed_vector() {
-        use irmind_app::mcp::{read_mcp_proofs, write_mcp_proofs};
+    fn v12_runtime_proofs_authenticate_hook_and_mcp_signed_vectors() {
+        use irmind_app::mcp::{read_runtime_proofs, write_runtime_proofs};
 
         let vectors: serde_json::Value = serde_json::from_str(include_str!(
             "../../../../docs/development/v08-implementation-vectors/wire.json"
@@ -452,50 +458,72 @@ mod tests {
         .unwrap();
         let vector =
             |value: &serde_json::Value| hex::decode(value["hex"].as_str().unwrap()).unwrap();
-        let operation_bytes = vector(&vectors["mcp"]["signed_operation"]);
-        let operation: SignedOperation = serde_json::from_slice(&operation_bytes).unwrap();
-        let key = operation.public_key.clone();
-        let required = BTreeSet::from([operation.hash]);
+        let decode = |family: &str| -> SignedOperation {
+            serde_json::from_slice(&vector(&vectors[family]["signed_operation"])).unwrap()
+        };
+        let hook = decode("hooks");
+        let mcp = decode("mcp");
+        let key = hook.public_key.clone();
+        let hooks = BTreeSet::from([hook.hash]);
+        let mcps = BTreeSet::from([mcp.hash]);
+        let empty = BTreeSet::new();
         let verifier = super::super::LocalVerifier {
             trusted: BTreeMap::new(),
         };
         let cancel = CancellationToken::new();
-        let mut framed = Vec::new();
-        write_mcp_proofs(
-            &mut framed,
-            &required,
-            std::slice::from_ref(&operation),
-            &verifier,
-            &key,
-            &cancel,
-        )
-        .unwrap();
-        let export = vector(&vectors["case_export"]["reject_unreferenced_mcp_admission"]);
-        assert!(export.ends_with(&framed));
-
-        let read = |bytes: &[u8], hashes: &BTreeSet<[u8; 32]>, analyst: &[u8]| {
-            let mut input = bytes;
-            read_mcp_proofs(&mut input, hashes, &verifier, analyst, &cancel)
+        let operations = [mcp.clone(), hook.clone()];
+        let write = |hooks: &BTreeSet<_>, mcps: &BTreeSet<_>| {
+            let mut framed = Vec::new();
+            write_runtime_proofs(
+                &mut framed,
+                hooks,
+                mcps,
+                &operations,
+                &verifier,
+                &key,
+                &cancel,
+            )
+            .unwrap();
+            framed
         };
-        let admissions = read(&framed, &required, &key).unwrap();
+        let hook_frame = write(&hooks, &empty);
+        let mcp_frame = write(&empty, &mcps);
+        let combined = write(&hooks, &mcps);
+        assert!(
+            vector(&vectors["case_export"]["reject_unreferenced_hook_admission"])
+                .ends_with(&hook_frame)
+        );
+        assert!(
+            vector(&vectors["case_export"]["reject_unreferenced_mcp_admission"])
+                .ends_with(&mcp_frame)
+        );
+        assert_eq!(&combined[..8], &2u64.to_be_bytes());
+        assert_eq!(&combined[8..hook_frame.len()], &hook_frame[8..]);
+        assert_eq!(&combined[hook_frame.len()..], &mcp_frame[8..]);
+
+        let read = |mut bytes: &[u8], analyst: &[u8]| {
+            read_runtime_proofs(&mut bytes, &hooks, &mcps, &verifier, analyst, &cancel)
+        };
+        let admissions = read(&combined, &key).unwrap();
+        assert_eq!(admissions.hooks[&hook.hash].tools, ["timeline"]);
         assert_eq!(
-            admissions[&operation.hash].body().tools[0].name,
+            admissions.mcp[&mcp.hash].body().tools[0].name,
             "inspect_row"
         );
-        assert!(read(&framed, &BTreeSet::new(), &key).is_err());
-        assert!(read(&framed, &required, &[0; 32]).is_err());
-        assert!(read(&framed[..framed.len() - 1], &required, &key).is_err());
+        assert!(read(&combined, &[0; 32]).is_err());
+        assert!(read(&combined[..combined.len() - 1], &key).is_err());
+        let mut bad_order = 2u64.to_be_bytes().to_vec();
+        bad_order.extend_from_slice(&mcp_frame[8..]);
+        bad_order.extend_from_slice(&hook_frame[8..]);
+        assert!(read(&bad_order, &key).is_err());
 
-        let mut forged = operation;
+        let mut forged = hook;
         forged.sig[0] ^= 1;
         let bytes = serde_json::to_vec(&forged).unwrap();
-        let mut bad_signature = framed[..41].to_vec();
+        let mut bad_signature = combined[..41].to_vec();
         bad_signature.extend((bytes.len() as u64).to_be_bytes());
         bad_signature.extend(bytes);
-        assert!(read(&bad_signature, &required, &key).is_err());
-
-        let mut wrong_kind = framed;
-        wrong_kind[8] = 0;
-        assert!(read(&wrong_kind, &required, &key).is_err());
+        bad_signature.extend_from_slice(&mcp_frame[8..]);
+        assert!(read(&bad_signature, &key).is_err());
     }
 }

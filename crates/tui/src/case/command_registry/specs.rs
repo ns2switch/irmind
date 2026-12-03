@@ -20,6 +20,12 @@ pub(super) const COMMANDS: &[Command] = &[
         slash: true,
     },
     Command {
+        name: "hooks",
+        description: "Inspect or sign local hook admissions and retirements",
+        shortcut: "",
+        slash: true,
+    },
+    Command {
         name: "skills",
         description: "Inspect, install or manage signed forensic methods",
         shortcut: "",

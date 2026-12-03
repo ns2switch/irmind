@@ -1,5 +1,6 @@
 #![forbid(unsafe_code)]
 
+pub mod hooks;
 pub mod modules;
 pub mod subagents;
 pub mod tool_catalog;

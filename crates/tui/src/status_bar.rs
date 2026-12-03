@@ -15,6 +15,7 @@ mod tests;
 pub(crate) struct StatusData {
     values: BTreeMap<StatusSegment, String>,
     pub warnings: Vec<String>,
+    pub hook: Option<String>,
 }
 impl StatusData {
     pub(crate) fn insert(&mut self, segment: StatusSegment, value: impl Into<String>) {
@@ -146,6 +147,26 @@ pub(crate) fn render(
             clip(&label, available),
             style(item.color, theme),
         ));
+    }
+    if let Some(hook) = data
+        .hook
+        .as_ref()
+        .map(|text| flat(text))
+        .filter(|text| !text.is_empty())
+    {
+        let used = spans.iter().map(Span::width).sum::<usize>();
+        let gap = if spans.is_empty() {
+            0
+        } else {
+            separator.width()
+        };
+        let spare = cells.saturating_sub(used + gap);
+        if spare >= 4 {
+            if gap > 0 {
+                spans.push(Span::styled(separator.clone(), theme.muted()));
+            }
+            spans.push(Span::styled(clip(&hook, spare), theme.muted()));
+        }
     }
     Line::from(spans)
 }

@@ -663,6 +663,11 @@ impl WorkspaceIo for RootWorkspaceIo {
     }
 }
 
+#[cfg(all(
+    target_os = "linux",
+    any(target_arch = "x86_64", target_arch = "aarch64")
+))]
+mod local_hook_worker;
 #[cfg(target_os = "linux")]
 mod local_mcp;
 mod skills;
@@ -721,6 +726,13 @@ fn format_sigma_run(summary: irmind_app::v10_proofs::SigmaExecutionSummary) -> S
     text
 }
 fn main() -> Result<()> {
+    #[cfg(all(
+        target_os = "linux",
+        any(target_arch = "x86_64", target_arch = "aarch64")
+    ))]
+    if local_hook_worker::run_if_requested()? {
+        return Ok(());
+    }
     #[cfg(target_os = "linux")]
     if local_mcp::run_worker_if_requested()? {
         return Ok(());

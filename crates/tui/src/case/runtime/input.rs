@@ -779,6 +779,8 @@ impl CaseRuntime<'_, '_, '_> {
                     Confirmation::RecoverSubagents(_) => "/subagents recover".into(),
                     Confirmation::Export(command, _)
                     | Confirmation::ObjectRead(command, _)
+                    | Confirmation::HookAdmission { command, .. }
+                    | Confirmation::HookRetirement { command, .. }
                     | Confirmation::SigmaImport { command, .. }
                     | Confirmation::SigmaPackageChange { command, .. }
                     | Confirmation::SigmaRunInstalled { command, .. }

@@ -115,6 +115,7 @@ impl Engine<'_> {
         }
         let (text, partial) = match response {
             Ok(value) => query::text(value)?,
+            Err(AppError::Hook(reason)) => (reason.to_string(), true),
             Err(AppError::SourceQuery(reason))
                 if effect.call.tool == crate::Tool::SourceQuery.as_str() =>
             {

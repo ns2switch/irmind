@@ -1,8 +1,9 @@
 # Local hook admission and execution contract
 
-**Status.** Format approved. Implementation awaits review of the measured
-native-interpreter and Wasm comparison. See the
-[shared runtime and custody rules](v08-implementation-contracts.md).
+**Status.** The signed format and Wasmi 2.0.4 are approved. Initial runtime
+activation is limited to qualified Linux x86-64 and arm64 targets. See the
+[shared runtime and custody rules](v08-implementation-contracts.md) and
+[dependency review](v08-hook-dependencies.md).
 
 ## Admission and ports
 

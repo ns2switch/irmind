@@ -14,6 +14,7 @@ impl CaseRuntime<'_, '_, '_> {
         let mut data = crate::status_bar::frame_data(view);
         data.extend(self.status_data.clone());
         data.insert(StatusSegment::Clock, crate::utc_display::clock());
+        data.hook.clone_from(&self.hook_footer.text);
         data
     }
 

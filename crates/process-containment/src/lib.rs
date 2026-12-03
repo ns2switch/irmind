@@ -16,8 +16,8 @@ pub use linux::enter;
     any(target_arch = "x86_64", target_arch = "aarch64")
 ))]
 pub use linux::mcp::{
-    CpythonRuntime, enter as enter_mcp, seal_bytes as seal_mcp_bytes, seal_input as seal_mcp_input,
-    seal_system_input as seal_mcp_system_input,
+    CpythonRuntime, enter as enter_mcp, enter_hook, seal_bytes as seal_mcp_bytes,
+    seal_input as seal_mcp_input, seal_system_input as seal_mcp_system_input,
 };
 
 #[cfg(feature = "launcher")]

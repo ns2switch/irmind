@@ -400,6 +400,8 @@ pub(crate) fn run_case(
             exit_to: CaseExit::Home,
             status_bar: presentation.status_bar.cloned().unwrap_or_default(),
             status_data: crate::status_bar::StatusData::default(),
+            hook_footer: runtime::hook_footer::HookFooter::default(),
+            last_hook_receipt_warning: None,
             query_status: (None, crate::status_bar::StatusData::default()),
             data_directory: presentation.data_directory.map(std::path::Path::to_owned),
         };

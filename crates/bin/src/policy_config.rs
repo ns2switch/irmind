@@ -1,5 +1,6 @@
 use crate::{cli::terminal_safe_path, source_query_settings::SourceQuerySettings};
 use anyhow::{Context, Result, anyhow};
+use irmind_app::hooks::MAX_STATUS_EVALUATIONS_PER_CASE;
 use irmind_domain::{CaseScope, PolicyRules, Tool};
 use serde::Deserialize;
 use std::path::Path;
@@ -23,6 +24,7 @@ struct PolicyFile {
     #[serde(default)]
     scope: Option<ScopePolicyFile>,
     source_queries: Option<SourceQuerySettings>,
+    max_status_hook_evaluations_per_case: Option<usize>,
 }
 
 fn default_object_read_bytes() -> u64 {
@@ -82,6 +84,11 @@ pub(crate) struct LoadedPolicy {
     pub(crate) rules: PolicyRules,
     pub(crate) fingerprint: String,
     pub(crate) source_queries: Option<SourceQuerySettings>,
+    #[cfg(all(
+        target_os = "linux",
+        any(target_arch = "x86_64", target_arch = "aarch64")
+    ))]
+    pub(crate) max_status_hook_evaluations_per_case: usize,
 }
 
 pub(crate) fn load_policy(path: &Path) -> Result<LoadedPolicy> {
@@ -118,10 +125,23 @@ pub(crate) fn load_policy(path: &Path) -> Result<LoadedPolicy> {
             .ok_or_else(|| anyhow!("source queries require an explicit organization scope"))?;
         queries.validate(scope)?;
     }
+    let max_status_hook_evaluations_per_case = file
+        .max_status_hook_evaluations_per_case
+        .unwrap_or(MAX_STATUS_EVALUATIONS_PER_CASE);
+    if max_status_hook_evaluations_per_case > MAX_STATUS_EVALUATIONS_PER_CASE {
+        return Err(anyhow!(
+            "max_status_hook_evaluations_per_case must be between 0 and {MAX_STATUS_EVALUATIONS_PER_CASE}"
+        ));
+    }
     Ok(LoadedPolicy {
         rules: policy,
         fingerprint: irmind_app::hex(&irmind_app::sha256(&raw)),
         source_queries: file.source_queries,
+        #[cfg(all(
+            target_os = "linux",
+            any(target_arch = "x86_64", target_arch = "aarch64")
+        ))]
+        max_status_hook_evaluations_per_case,
     })
 }
 
@@ -139,6 +159,30 @@ mod tests {
         assert!(rules.validate().is_ok());
         rules.max_model_rounds_per_turn = 101;
         assert!(rules.validate().is_err());
+    }
+
+    #[test]
+    fn organization_can_disable_status_hooks_and_cannot_raise_the_compiled_ceiling() -> Result<()> {
+        let root = tempfile::tempdir()?;
+        let path = root.path().join("policy.toml");
+        let policy = "version = 1\nmax_tool_calls_per_case = 100\nmax_model_result_bytes = 10000\nmax_model_tokens_per_case = 200000\ndenied_tools = []\n";
+        std::fs::write(
+            &path,
+            format!("{policy}max_status_hook_evaluations_per_case = 0\n"),
+        )?;
+        let result = load_policy(&path);
+        assert!(result.is_ok());
+        #[cfg(all(
+            target_os = "linux",
+            any(target_arch = "x86_64", target_arch = "aarch64")
+        ))]
+        assert_eq!(result?.max_status_hook_evaluations_per_case, 0);
+        std::fs::write(
+            &path,
+            format!("{policy}max_status_hook_evaluations_per_case = 257\n"),
+        )?;
+        assert!(load_policy(&path).is_err());
+        Ok(())
     }
 
     #[test]

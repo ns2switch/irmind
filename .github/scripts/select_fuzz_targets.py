@@ -11,6 +11,8 @@ import tomllib
 ROOT = Path(__file__).resolve().parents[2]
 REGISTRIES = ("fuzz", "helpers/evtx/fuzz")
 WEEKLY = "41 2 * * 0"
+# Hook campaigns run in the existing scheduled fuzz job.
+SCHEDULED_ONLY = {"fuzz:hook_worker", "fuzz:hook_response"}
 IDENTITY = set("""
 parser_s3_access parser_elb parser_iis_w3c parser_windows_dns parser_route53
 parser_github_audit parser_google_workspace parser_macos parser_fdr parser_defender
@@ -82,6 +84,8 @@ def daily_targets(root, registered, changed):
     for key, filename in registered.items():
         registry, name = key.split(":")
         prefixes = dependency_paths(root, (root / filename).read_text())
+        if key == "fuzz:hook_worker":
+            prefixes.add("crates/bin/src/local_hook_worker/")
         seeds = {"evtx_decode": f"{registry}/seeds/security.evtx",
                  "evtx_protocol": f"{registry}/seeds/protocol/"}
         prefixes.add(seeds.get(name, f"{registry}/seeds/{name}/"))
@@ -93,7 +97,8 @@ def daily_targets(root, registered, changed):
 
 
 def pr_targets(root, registered, added):
-    result = [key for key, filename in registered.items() if filename in added]
+    result = [key for key, filename in registered.items()
+              if filename in added and key not in SCHEDULED_ONLY]
     for path in added:
         if not re.fullmatch(r"crates/modules/parser-[^/]+/Cargo.toml", path):
             continue

@@ -80,8 +80,8 @@ jobs:
     needs: scope
     if: ${{ inputs.evtx_large != true && inputs.native_windows != true && inputs.linux_compatibility != true && (github.event_name != 'schedule' || github.event.schedule == '41 2 * * 0') }}
     runs-on: ubuntu-latest
-    # The core targets keep ten minutes each, with time for compilation.
-    timeout-minutes: 270
+    # Existing core targets keep ten minutes each. New hook targets use 90 seconds.
+    timeout-minutes: 300
     env:
       CARGO_INCREMENTAL: 0
     steps:

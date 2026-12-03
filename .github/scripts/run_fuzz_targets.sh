@@ -46,6 +46,11 @@ print(",".join(next(target for target in targets if target["name"] == sys.argv[1
     fuzz:export)
       CARGO_PROFILE_RELEASE_OPT_LEVEL=0 cargo +nightly fuzz run "$name" --target x86_64-unknown-linux-gnu --features export --sanitizer none -- -max_total_time="$seconds" -rss_limit_mb=2048 -verbosity=0
       ;;
+    fuzz:hook_worker|fuzz:hook_response)
+      max_len=1048580
+      if [[ "$name" == hook_response ]]; then max_len=4098; fi
+      CARGO_PROFILE_RELEASE_OPT_LEVEL=1 cargo +nightly fuzz run "$name" --target x86_64-unknown-linux-gnu --sanitizer address "${features[@]}" -- -max_total_time=90 -rss_limit_mb=1024 -timeout=5 -max_len="$max_len" -verbosity=0
+      ;;
     fuzz:sigma_admission)
       cargo +nightly fuzz run "$name" --target x86_64-unknown-linux-gnu --sanitizer address -- -max_total_time="$seconds" -rss_limit_mb=2048 -max_len=65537 -verbosity=0
       ;;

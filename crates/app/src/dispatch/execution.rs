@@ -13,9 +13,25 @@ impl Engine<'_> {
     ) -> Result<(String, String), AppError> {
         let started = std::time::Instant::now();
         crate::diagnostics::tool_started(call.tool());
-        let result = self
-            .execute_authorized_inner(id, call, approved, cancel)
-            .await;
+        let result = async {
+            if call.tool() == &Tool::McpCall {
+                return self.execute_mcp(id, call, cancel).await;
+            }
+            if call.tool() == &Tool::SourceQuery {
+                // A source-query proposal can stop at an unapproved plan.
+                // Hooks surround the actual, approved provider acquisition.
+                return self
+                    .execute_authorized_inner(id, call, approved, cancel)
+                    .await;
+            }
+            let hooks = self.before_tool_hooks(id, call, None, cancel).await?;
+            let result = self
+                .execute_authorized_inner(id, call, approved, cancel)
+                .await;
+            self.finish_tool_hooks(id, call, hooks, result, cancel)
+                .await
+        }
+        .await;
         crate::diagnostics::tool_finished(call.tool(), result.is_ok(), started.elapsed());
         result
     }
@@ -27,9 +43,6 @@ impl Engine<'_> {
         approved: bool,
         cancel: &CancellationToken,
     ) -> Result<(String, String), AppError> {
-        if call.tool() == &Tool::McpCall {
-            return self.execute_mcp(id, call, cancel).await;
-        }
         if call.tool() == &Tool::SourceQuery {
             let prepared = self.plan_source_query(call, cancel).await?;
             if prepared.needs_analyst_approval {
