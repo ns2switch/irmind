@@ -1,12 +1,15 @@
 use crate::{
-    AppError, AuditLog, CaseId, EvidenceStore, LocalStore, OpenOptions, Path, PathBuf, Read,
-    Repository, Write, fs, hex, params, private_file, sha256, storage, storage_reason,
+    AppError, AuditLog, CaseId, EvidenceStore, LocalStore, Path, PathBuf, Read, Repository, Write,
+    fs, hex, params, private_file, sha256, storage, storage_reason,
 };
 use irmind_app::{AdapterPolicyError, FixedAppError, MAX_COPIED_EVIDENCE_BYTES};
 use irmind_domain::SourceManifestV1;
 
 pub(crate) fn read_evidence_file(path: &Path) -> Result<Vec<u8>, AppError> {
-    let file = fs::File::open(path).map_err(storage)?;
+    read_evidence_bytes(fs::File::open(path).map_err(storage)?)
+}
+
+fn read_evidence_bytes(file: fs::File) -> Result<Vec<u8>, AppError> {
     if file.metadata().map_err(storage)?.len() > 50_000_000 {
         return Err(storage_reason("evidence file exceeds 50 MB"));
     }
@@ -73,6 +76,41 @@ impl LocalStore {
         }
         Ok(bytes)
     }
+
+    fn publish_evidence(&self, hash: &str, bytes: &[u8]) -> Result<(), AppError> {
+        let destination = self.evidence_path(hash)?;
+        let name = Path::new(hash);
+        match irmind_fs::open_regular_no_follow(&self.evidence_dir, name) {
+            Ok(existing) => {
+                if read_evidence_bytes(existing)? != bytes {
+                    return Err(storage_reason("existing evidence differs"));
+                }
+            }
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                // Other cases can share this digest. Publish only after all
+                // bytes and permissions are in place, without replacing an
+                // already-published blob.
+                let mut staged =
+                    tempfile::NamedTempFile::new_in(&self.evidence_dir).map_err(storage)?;
+                private_file(staged.path()).map_err(storage)?;
+                staged.write_all(bytes).map_err(storage)?;
+                staged.as_file().sync_all().map_err(storage)?;
+                match staged.persist_noclobber(&destination) {
+                    Ok(published) => published.sync_all().map_err(storage)?,
+                    Err(error) if error.error.kind() == std::io::ErrorKind::AlreadyExists => {
+                        let existing = irmind_fs::open_regular_no_follow(&self.evidence_dir, name)
+                            .map_err(storage)?;
+                        if read_evidence_bytes(existing)? != bytes {
+                            return Err(storage_reason("existing evidence differs"));
+                        }
+                    }
+                    Err(error) => return Err(storage(error.error)),
+                }
+            }
+            Err(error) => return Err(storage(error)),
+        }
+        irmind_fs::sync_directory(&self.evidence_dir).map_err(storage)
+    }
 }
 impl EvidenceStore for LocalStore {
     fn put_evidence(&self, id: &CaseId, hash: &str, bytes: &[u8]) -> Result<(), AppError> {
@@ -85,27 +123,7 @@ impl EvidenceStore for LocalStore {
         if hex(&sha256(bytes)) != hash {
             return Err(storage_reason("evidence hash does not match content"));
         }
-        let path = self.evidence_path(hash)?;
-        let mut options = OpenOptions::new();
-        options.write(true).create_new(true);
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::OpenOptionsExt as _;
-            options.mode(0o600);
-        }
-        match options.open(&path) {
-            Ok(mut file) => {
-                private_file(&path).map_err(storage)?;
-                file.write_all(bytes).map_err(storage)?;
-                file.sync_all().map_err(storage)?;
-            }
-            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
-                if read_evidence_file(&path)? != bytes {
-                    return Err(storage_reason("existing evidence differs"));
-                }
-            }
-            Err(e) => return Err(storage(e)),
-        }
+        self.publish_evidence(hash, bytes)?;
         self.conn()?
             .execute(
                 "INSERT OR IGNORE INTO evidence (case_id,hash) VALUES (?1,?2)",
