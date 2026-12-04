@@ -41,6 +41,7 @@ pub enum AuditEventKind {
     Prompt,
     Proposal,
     SourceManifestV2,
+    EvtxIngestSummaryV1,
     ParserSelectionRequired,
     TaintDeclassified,
     ToolDispatch,
@@ -72,7 +73,7 @@ pub enum AuditEventKind {
 }
 
 impl AuditEventKind {
-    pub const ALL: [Self; 66] = [
+    pub const ALL: [Self; 67] = [
         Self::Allowed,
         Self::ApprovalDenied,
         Self::ApprovalGranted,
@@ -111,6 +112,7 @@ impl AuditEventKind {
         Self::Prompt,
         Self::Proposal,
         Self::SourceManifestV2,
+        Self::EvtxIngestSummaryV1,
         Self::ParserSelectionRequired,
         Self::TaintDeclassified,
         Self::ToolDispatch,
@@ -181,6 +183,7 @@ impl AuditEventKind {
             Self::Prompt => "Prompt",
             Self::Proposal => "Proposal",
             Self::SourceManifestV2 => "SourceManifestV2",
+            Self::EvtxIngestSummaryV1 => "evtx-ingest-summary-v1",
             Self::ParserSelectionRequired => "ParserSelectionRequired",
             Self::TaintDeclassified => "TaintDeclassified",
             Self::ToolDispatch => "ToolDispatch",
@@ -258,7 +261,7 @@ mod tests {
 
     #[test]
     fn wire_names_are_stable_and_unknown_names_fail() {
-        const EXPECTED: [&str; 66] = [
+        const EXPECTED: [&str; 67] = [
             "Allowed",
             "ApprovalDenied",
             "ApprovalGranted",
@@ -297,6 +300,7 @@ mod tests {
             "Prompt",
             "Proposal",
             "SourceManifestV2",
+            "evtx-ingest-summary-v1",
             "ParserSelectionRequired",
             "TaintDeclassified",
             "ToolDispatch",

@@ -234,7 +234,9 @@ fn verify_operation_frames(
             .map_err(|_| AppError::InvalidChain(operation.seq))?;
         previous = operation.hash;
     }
-    if !chain.source_hashes.is_subset(&chain.artifact_sources) {
+    if chain.source_hashes.iter().any(|hash| {
+        !chain.artifact_sources.contains(hash) && !chain.empty_source_hashes.contains(hash)
+    }) {
         return Err(AppError::InvalidChain(header.seal.seq));
     }
     Ok(operations)
@@ -332,6 +334,8 @@ struct ChainState {
     proof_checkpoints: BTreeSet<u64>,
     sources: BTreeMap<(String, u64), usize>,
     source_hashes: BTreeSet<String>,
+    evtx_sources: BTreeMap<irmind_domain::EvidenceHash, String>,
+    empty_source_hashes: BTreeSet<String>,
     artifact_paths: BTreeSet<String>,
     artifact_sources: BTreeSet<String>,
     source_count: usize,
@@ -363,6 +367,8 @@ impl ChainState {
             proof_checkpoints: BTreeSet::new(),
             sources: BTreeMap::new(),
             source_hashes: BTreeSet::new(),
+            evtx_sources: BTreeMap::new(),
+            empty_source_hashes: BTreeSet::new(),
             artifact_paths: BTreeSet::new(),
             artifact_sources: BTreeSet::new(),
             source_count: 0,
@@ -559,9 +565,17 @@ impl ChainState {
                 self.source_hashes.insert(hash.to_owned());
             }
             AuditEventKind::SourceManifestV2 => {
-                let source = SourceManifestV2::decode(&entry.payload)
-                    .map_err(|_| AppError::InvalidChain(entry.seq))?
-                    .source;
+                let manifest = SourceManifestV2::decode(&entry.payload)
+                    .map_err(|_| AppError::InvalidChain(entry.seq))?;
+                if manifest.parser_id == "parser-evtx" {
+                    self.evtx_sources.insert(
+                        manifest
+                            .identity()
+                            .map_err(|_| AppError::InvalidChain(entry.seq))?,
+                        manifest.source.sha256.as_str().to_owned(),
+                    );
+                }
+                let source = manifest.source;
                 if entry.evidence.is_some() || self.source_count >= MAX_SOURCE_MANIFESTS {
                     return Err(AppError::InvalidChain(entry.seq));
                 }
@@ -574,6 +588,17 @@ impl ChainState {
                         .sources
                         .entry((source.sha256.as_str().into(), source.size))
                         .or_default() += 1;
+                }
+            }
+            AuditEventKind::EvtxIngestSummaryV1 => {
+                let receipt = irmind_domain::EvtxIngestSummaryV1::decode(&entry.payload)
+                    .map_err(|_| AppError::InvalidChain(entry.seq))?;
+                if receipt.retained_records == 0 {
+                    let hash = self
+                        .evtx_sources
+                        .get(&receipt.manifest)
+                        .ok_or(AppError::InvalidChain(entry.seq))?;
+                    self.empty_source_hashes.insert(hash.clone());
                 }
             }
             AuditEventKind::SourceRecordSetV1 => {

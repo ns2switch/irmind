@@ -1,6 +1,6 @@
-# Proposed EVTX ingestion receipt
+# EVTX ingestion receipt
 
-Status: proposed for review.
+Status: approved by the analyst on 2026-12-04; implemented in the EVTX ingestion fix.
 
 The current case can already sign the identity of the complete original and
 the number of rejected records in a mapped source. `SourceRecordSetV1` requires
@@ -11,7 +11,7 @@ and section counts, and uses the existing signed audit envelope.
 
 ## Payload and binding
 
-Proposed audit kind: `evtx-ingest-summary-v1`. Its payload uses the same
+Audit kind: `evtx-ingest-summary-v1`. Its payload uses the same
 lowercase hexadecimal encoding as source manifests. The decoded payload is
 the following fields in order. Integers are unsigned and big-endian.
 

@@ -7,11 +7,11 @@ use ed25519_dalek::{Signer as _, SigningKey};
 use irmind_app::modules::{ModuleConfig, ModuleRegistry, ParserChoice};
 use irmind_app::{
     AuditLog, CancellationToken, CryptoPorts, Engine, EnginePorts, LargeCaseUseCases,
-    ParserSelection, Signer, Verifier as _, sha256,
+    ParserSelection, Signer, SourceCheckMode, Verifier as _, sha256,
 };
 use irmind_app::{SourceDecoder as _, source_mapping::SourceDecoderSelection};
 use irmind_domain::{Actor, ExecutionMode};
-use irmind_infra::{LocalStore, LocalVerifier, SystemClock};
+use irmind_infra::{LocalExportVerifier, LocalStore, LocalVerifier, SystemClock};
 use irmind_mod_parser_evtx::EvtxParser;
 use irmind_security::MandatoryGuard;
 use std::{path::Path, sync::Arc};
@@ -86,6 +86,171 @@ fn mapping_modules() -> Vec<Arc<dyn irmind_app::SourceMapper>> {
     mappings.push(Arc::new(PowerShellMapping::new().unwrap()));
     mappings.push(Arc::new(SysmonMapping::new().unwrap()));
     mappings
+}
+
+#[test]
+fn empty_evtx_is_signed_without_fabricated_rows_and_exports_in_v12() {
+    use irmind_app::ExportVerifier as _;
+    let root = tempfile::tempdir().unwrap();
+    let inputs = root.path().join("inputs");
+    std::fs::create_dir(&inputs).unwrap();
+    for (name, fixture) in [
+        (
+            "empty-unallocated.evtx",
+            &include_bytes!("../fuzz/seeds/recovery/empty-unallocated.evtx")[..],
+        ),
+        (
+            "empty-allocated.evtx",
+            &include_bytes!("../fuzz/seeds/recovery/empty-allocated.evtx")[..],
+        ),
+    ] {
+        std::fs::write(inputs.join(name), fixture).unwrap();
+    }
+    let (engine, store, parser) = setup(root.path());
+    let case = engine
+        .create_case("Synthetic empty EVTX", "no records")
+        .unwrap();
+    let selected = SourceDecoderSelection::new(parser.clone());
+    let use_cases = LargeCaseUseCases {
+        engine: &engine,
+        store: store.as_ref(),
+        parser: &selected,
+    };
+    let accepted = use_cases
+        .ingest_local_batch(
+            &case.id,
+            &inputs,
+            &[
+                "empty-unallocated.evtx".into(),
+                "empty-allocated.evtx".into(),
+            ],
+            false,
+            &CancellationToken::new(),
+        )
+        .unwrap();
+    assert_eq!(accepted.len(), 2);
+    let entries = store.entries(&case.id).unwrap();
+    assert_eq!(
+        entries
+            .iter()
+            .filter(|e| e.kind == irmind_app::AuditEventKind::EvtxIngestSummaryV1)
+            .count(),
+        2
+    );
+    assert_eq!(
+        entries
+            .iter()
+            .filter(|e| e.kind == irmind_app::AuditEventKind::SourceRecordSetV1)
+            .count(),
+        0
+    );
+    assert_eq!(irmind_app::artifact_catalog(&entries).unwrap().all.len(), 0);
+    engine.verify(&case.id).unwrap();
+    let status = engine
+        .case_evidence_status(&case.id, &CancellationToken::new())
+        .unwrap();
+    assert!(status.contains("records 0 accepted / 0 rejected"));
+    assert!(status.contains("0 valid / 1 unallocated / 0 rejected"));
+    assert!(status.contains("1 valid / 0 unallocated / 0 rejected"));
+    assert_eq!(
+        engine
+            .verify_with_mapping_and_query_notices(&case.id, &CancellationToken::new())
+            .unwrap()
+            .evtx
+            .len(),
+        2
+    );
+    let checked = use_cases
+        .verify_sources(
+            &case.id,
+            &inputs,
+            SourceCheckMode::Full,
+            &CancellationToken::new(),
+        )
+        .unwrap();
+    assert_eq!((checked.checked, checked.missing_or_changed.len()), (2, 0));
+    assert_eq!(
+        use_cases
+            .verify_parquet_rebuild(&case.id, &inputs, &CancellationToken::new())
+            .unwrap(),
+        0
+    );
+    engine.seal(&case.id).unwrap();
+    let package = root.path().join("empty.irmind");
+    let expected = irmind_app::export_case_with_originals(
+        &engine,
+        store.as_ref(),
+        &case.id,
+        &package,
+        None,
+        false,
+        &CancellationToken::new(),
+    )
+    .unwrap();
+    let details = LocalExportVerifier
+        .verify_export_details(&package, Some(&expected))
+        .unwrap();
+    assert_eq!(details.format_version, 12);
+    assert_eq!(details.source_manifests, 2);
+}
+
+#[test]
+fn mixed_empty_and_nonempty_evtx_rebuilds_without_empty_rowset() {
+    let root = tempfile::tempdir().unwrap();
+    let inputs = root.path().join("inputs");
+    std::fs::create_dir(&inputs).unwrap();
+    std::fs::write(
+        inputs.join("a-empty.evtx"),
+        include_bytes!("../fuzz/seeds/recovery/empty-unallocated.evtx"),
+    )
+    .unwrap();
+    std::fs::write(
+        inputs.join("b-security.evtx"),
+        include_bytes!("../../../crates/testkit/fixtures/parser-evtx/source/Security.evtx"),
+    )
+    .unwrap();
+    let (engine, store, parser) = setup(root.path());
+    let case = engine
+        .create_case("Synthetic mixed EVTX", "no real records")
+        .unwrap();
+    let selected = SourceDecoderSelection::new(parser.clone());
+    let use_cases = LargeCaseUseCases {
+        engine: &engine,
+        store: store.as_ref(),
+        parser: &selected,
+    };
+    let accepted = use_cases
+        .ingest_local_batch(
+            &case.id,
+            &inputs,
+            &["a-empty.evtx".into(), "b-security.evtx".into()],
+            false,
+            &CancellationToken::new(),
+        )
+        .unwrap();
+    assert_eq!(accepted.len(), 2);
+    let entries = store.entries(&case.id).unwrap();
+    assert_eq!(
+        entries
+            .iter()
+            .filter(|e| e.kind == irmind_app::AuditEventKind::EvtxIngestSummaryV1)
+            .count(),
+        2
+    );
+    assert_eq!(
+        entries
+            .iter()
+            .filter(|e| e.kind == irmind_app::AuditEventKind::SourceRecordSetV1)
+            .count(),
+        1
+    );
+    assert_eq!(
+        use_cases
+            .verify_parquet_rebuild(&case.id, &inputs, &CancellationToken::new())
+            .unwrap(),
+        1
+    );
+    engine.verify(&case.id).unwrap();
 }
 
 #[test]

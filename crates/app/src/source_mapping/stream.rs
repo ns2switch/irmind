@@ -182,7 +182,7 @@ impl<'a> SourceRecordAccumulator<'a> {
         report: &ParseReport,
         hash: EvidenceHash,
     ) -> Result<DecodedSourceCommitmentV1, AppError> {
-        if self.records == 0
+        if (self.records == 0 && report.evtx.is_none())
             || self.records != report.accepted as u64
             || report.samples.len() > 3
             || report.samples.iter().any(|s| s.len() > 256)

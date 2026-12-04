@@ -16,6 +16,10 @@ impl SealInventoryBuilder {
     pub fn accept(&mut self, entry: &SignedEntry) -> Result<(), AppError> {
         let bad = || AppError::InvalidChain(entry.seq);
         match entry.kind {
+            AuditEventKind::EvtxIngestSummaryV1 => {
+                // A zero-row EVTX still uses the source inventory commitment.
+                self.has_mapped_artifacts = true;
+            }
             AuditEventKind::SourceManifestV2 => {
                 let source = SourceManifestV2::decode(&entry.payload).map_err(|_| bad())?;
                 let payload = source.encode().map_err(|_| bad())?;
@@ -77,10 +81,12 @@ pub fn verify_seal_inventory_snapshot(
     legacy: &[String],
     payload: &str,
 ) -> Result<(), AppError> {
-    if entries
-        .iter()
-        .any(|entry| entry.kind == AuditEventKind::ParquetArtifactV3)
-    {
+    if entries.iter().any(|entry| {
+        matches!(
+            entry.kind,
+            AuditEventKind::ParquetArtifactV3 | AuditEventKind::EvtxIngestSummaryV1
+        )
+    }) {
         let count = entries
             .iter()
             .filter(|entry| {

@@ -46,6 +46,7 @@ fn decode(
         accepted: 0,
         rejected: 0,
         samples: Vec::new(),
+        evtx: None,
     };
     let mut offset = 0u64;
     let mut seen = 0usize;

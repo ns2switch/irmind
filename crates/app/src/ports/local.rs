@@ -203,7 +203,11 @@ pub struct ParseReport {
     pub accepted: usize,
     pub rejected: u64,
     pub samples: Vec<String>,
+    /// Present only for a fully validated EVTX decoder completion.
+    pub evtx: Option<EvtxDecodeSummary>,
 }
+
+pub use irmind_domain::EvtxRecoveryCounts as EvtxDecodeSummary;
 
 /// Confidence is intentionally bounded and independent of parser-specific
 /// heuristics. File names may raise a candidate, but not prove the format.

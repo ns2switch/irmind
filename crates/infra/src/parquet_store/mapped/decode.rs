@@ -198,7 +198,7 @@ fn source_result(
         }
         other => other?,
     };
-    if report.accepted == 0 {
+    if report.accepted == 0 && report.evtx.is_none() {
         return Err(rejected(
             relative_path,
             sample,

@@ -36,6 +36,7 @@ impl SourceDecoder for Decoder {
             accepted: 0,
             rejected: 0,
             samples: Vec::new(),
+            evtx: None,
         };
         let mut header: Option<Arc<[String]>> = None;
         let mut header_bytes = 0usize;

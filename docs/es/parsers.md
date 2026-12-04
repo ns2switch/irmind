@@ -1,4 +1,4 @@
-Traducción de docs/parsers.md en el commit ceaf09d3ea76d8bede187c11934e659564d69fdf; si hay diferencias, prevalece la versión en inglés.
+Traducción de docs/parsers.md en el commit 6eb7c99384974bec576a3ed2e9a54dad8fabbe74; si hay diferencias, prevalece la versión en inglés.
 
 # Parsers de logs
 
@@ -122,7 +122,7 @@ Cada fuente EVTX admite hasta 4 GiB y 8.000.000 de registros. El auxiliar tiene 
 
 EVTX está disponible al compilar desde el código y en los paquetes firmados a partir de v0.2.0. Los paquetes v0.1.x carecen del auxiliar. El módulo experimental `parser-evtx` reconoce EVTX por la firma binaria del fichero. El auxiliar independiente `irmind-evtx` comprueba la estructura y los checksums del fichero y sus bloques. Recibe un solo descriptor de lectura. Los archivos locales y los objetos descargados en el spool privado del caso siguen la misma ruta.
 
-Un EVTX marcado como dirty es un log que Windows tenía abierto o que no cerró limpiamente. El número de bloques y el último registro anotados en la cabecera pueden estar desactualizados. El auxiliar recorre los bloques completos presentes en el fichero, verifica sus CRC y recupera los registros de los bloques válidos. Un bloque dañado o un bloque final truncado puede dejar huecos. Un log vacío tiene cero eventos. Si la evidencia está incompleta, revisa su adquisición y conserva el original antes de concluir que faltó actividad.
+Un EVTX marcado como dirty es un log que Windows tenía abierto o que no cerró limpiamente. El número de bloques y el último registro anotados en la cabecera pueden estar desactualizados. El auxiliar recorre los bloques completos presentes en el fichero, verifica sus CRC y recupera los registros de los bloques válidos. Un bloque dañado o un bloque final truncado puede dejar huecos. Un log vacío válido se acepta con cero eventos, un manifiesto de fuente y un recibo firmado `evtx-ingest-summary-v1`; no crea un artefacto Parquet vacío. `/evidence` y `/verify` muestran el indicador dirty, el CRC de cabecera, los registros aceptados y rechazados y los bloques válidos, no asignados, rechazados y truncados. Si la evidencia está incompleta, revisa su adquisición y conserva el original antes de concluir que faltó actividad.
 
 `/evidence` distingue los intentos de ingesta rechazados de los registros individuales rechazados en fuentes aceptadas. Los contadores de carpeta resumen los resultados firmados de las importaciones de carpetas. Los fallos de una importación individual aparecen en los intentos de ingesta. Los diagnósticos distinguen la firma binaria EVTX incorrecta, la cabecera corrupta, los bloques corruptos de un fichero limpio, la falta de bloques válidos y el truncamiento.
 

@@ -52,6 +52,7 @@ impl SourceDecoder for ChronicleSourceDecoder {
             accepted: 0,
             rejected: 0,
             samples: vec![],
+            evtx: None,
         };
         let frames = SourceFrameEmitter::new(input.metadata, self.identity());
         for (ordinal, hit) in hits.iter().enumerate() {

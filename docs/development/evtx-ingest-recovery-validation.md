@@ -21,10 +21,13 @@ The map-side path also rejected every source with zero accepted rows.
 
 After rebasing the recovery build on main with the investigation-tool fix
 (#472), a mixed folder of eight synthetic EVTX files ingested all six files
-with records. The two valid empty logs were signed as failed folder outcomes,
-pending the separate empty-source receipt decision. The case held 15 indexed
-records; `/verify` authenticated 46 audit entries and all six accepted
-originals. The two failed files did not roll back their siblings.
+with records. Before the approved empty-source receipt was implemented, the
+two valid empty logs were signed as failed folder outcomes. The case held 15
+indexed records; `/verify` authenticated 46 audit entries and all six
+accepted originals. The two failed files did not roll back their siblings.
+The current build accepts both empty fixtures with zero rows and signs one
+`evtx-ingest-summary-v1` receipt per source. Tests cover a zero-only case and
+a mixed empty and nonempty case through rebuild, seal, and V12 export.
 
 ## Reference readers
 
@@ -40,8 +43,8 @@ emit a record even when it reports an invalid checksum.
 | Stale dirty header, two physical chunks | Rejected | 4 | 4 | 0 / 4 | 4 |
 | Dirty, failed CRC on one of two chunks | Rejected | 2 | 4 | 2 / 4 | 2 and a chunk error |
 | Dirty, one complete chunk and a partial tail | Rejected | 2 | 2 and a record error | 2 / 2 | 2 |
-| Empty, initialized chunk | Rejected | 0 at decoder, pending ingestion decision | 0 | 0 / 0 | 0 |
-| Empty, unallocated slot | Rejected | 0 at decoder, pending ingestion decision | 0 | 0 / 0 | 0 |
+| Empty, initialized chunk | Rejected | 0 at decoder; current build accepts with signed zero-row receipt | 0 | 0 / 0 | 0 |
+| Empty, unallocated slot | Rejected | 0 at decoder; current build accepts with signed zero-row receipt | 0 | 0 / 0 | 0 |
 | Dirty, circular physical layout | Rejected by the mapped input path | 4 in physical order | 4 | 4 / 4 | 4 |
 
 EvtxECmd reported the invalid file-header CRC while recovering records.

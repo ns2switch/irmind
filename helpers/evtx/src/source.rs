@@ -51,6 +51,7 @@ pub(super) struct Source<R> {
     size: u64,
     next: u64,
     full_chunks: u64,
+    flags: u32,
     dirty: bool,
     header_checksum_valid: bool,
     header_declares_empty: bool,
@@ -84,7 +85,8 @@ impl<R: Read + Seek> Source<R> {
         {
             return Err(InvalidSource::InvalidHeader.into());
         }
-        let dirty = header[120] & 1 != 0;
+        let flags = u32::from_le_bytes(header[120..124].try_into().map_err(|_| crate::invalid())?);
+        let dirty = flags & 1 != 0;
         let header_checksum_valid = header[124..128] == checksum_ieee(&header[..120]).to_le_bytes();
         if !dirty && !header_checksum_valid {
             return Err(InvalidSource::InvalidHeader.into());
@@ -96,6 +98,7 @@ impl<R: Read + Seek> Source<R> {
             size,
             next: 0,
             full_chunks: content / CHUNK_BYTES as u64,
+            flags,
             dirty,
             header_checksum_valid,
             header_declares_empty: header[24..32] == 1u64.to_le_bytes(),
@@ -165,21 +168,16 @@ impl<R: Read + Seek> Source<R> {
             .valid_chunks
             .checked_sub(unavailable_chunks)
             .ok_or_else(crate::invalid)?;
-        Ok((self.dirty
-            || self.truncated_tail()
-            || self.invalid_chunks != 0
-            || unavailable_chunks != 0)
-            .then(|| {
-                serde_json::json!({
-                    "kind": "source_diagnostic",
-                    "dirty": self.dirty,
-                    "header_checksum_valid": self.header_checksum_valid,
-                    "chunks_valid": valid,
-                    "chunks_empty": self.empty_chunks,
-                    "chunks_invalid": self.invalid_chunks + unavailable_chunks,
-                    "chunks_truncated": u64::from(self.truncated_tail()),
-                })
-            }))
+        Ok(Some(serde_json::json!({
+            "kind": "source_diagnostic",
+            "flags": self.flags,
+            "dirty": self.dirty,
+            "header_checksum_valid": self.header_checksum_valid,
+            "chunks_valid": valid,
+            "chunks_empty": self.empty_chunks,
+            "chunks_invalid": self.invalid_chunks + unavailable_chunks,
+            "chunks_truncated": u64::from(self.truncated_tail()),
+        })))
     }
 }
 

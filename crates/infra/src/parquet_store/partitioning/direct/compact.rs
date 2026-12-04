@@ -272,6 +272,7 @@ pub(super) fn replay(
         accepted: usize::try_from(count).map_err(storage)?,
         rejected: 0,
         samples: vec![],
+        evtx: None,
     };
     let record_set = account.finish(receipts.as_file_mut(), &report)?;
     Ok(MappedSourceAcquisition {

@@ -21,10 +21,11 @@ fn synthetic_records_keep_real_offsets_counts_and_100ns_timestamps() {
             .filter(|l| !l.is_empty())
             .map(|l| serde_json::from_slice::<serde_json::Value>(l).unwrap())
             .collect::<Vec<_>>();
-        assert_eq!(lines.len(), count + 2, "{name}: {lines:?}");
+        assert_eq!(lines.len(), count + 3, "{name}: {lines:?}");
         assert_eq!(lines.last().unwrap()["accepted"], count);
         assert_eq!(lines.last().unwrap()["rejected"], 0);
-        for row in &lines[1..lines.len() - 1] {
+        assert_eq!(lines[lines.len() - 2]["kind"], "source_diagnostic");
+        for row in &lines[1..lines.len() - 2] {
             let offset = usize::try_from(row["offset"].as_u64().unwrap()).unwrap();
             assert_eq!(&bytes[offset..offset + 4], b"\x2a\x2a\0\0");
             assert_eq!(
@@ -96,12 +97,20 @@ fn empty_files_complete_and_source_errors_use_fixed_codes() {
         include_bytes!("../fuzz/seeds/recovery/empty-allocated.evtx"),
         include_bytes!("../fuzz/seeds/recovery/empty-unallocated.evtx"),
     ] {
-        let mut output = Vec::new();
-        irmind_evtx::decode(Cursor::new(bytes), &mut output).unwrap();
-        assert_eq!(
-            frames(&output).last().unwrap(),
-            &serde_json::json!({"kind":"complete","accepted":0,"rejected":0})
-        );
+        for dirty in [false, true] {
+            let mut input = bytes.to_vec();
+            if dirty {
+                input[120] |= 1;
+            }
+            let mut output = Vec::new();
+            irmind_evtx::decode(Cursor::new(input), &mut output).unwrap();
+            let rows = frames(&output);
+            assert_eq!(rows[rows.len() - 2]["dirty"], dirty);
+            assert_eq!(
+                rows.last().unwrap(),
+                &serde_json::json!({"kind":"complete","accepted":0,"rejected":0})
+            );
+        }
     }
     let clean = include_bytes!("../../../crates/testkit/fixtures/parser-evtx/source/Security.evtx");
     let mut invalid_header = clean.to_vec();

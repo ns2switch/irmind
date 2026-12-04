@@ -1,5 +1,5 @@
 use super::{bad, strict};
-use irmind_app::{AppError, EvtxSourceFormatError, FixedAppError, ParseReport};
+use irmind_app::{AppError, EvtxDecodeSummary, EvtxSourceFormatError, FixedAppError, ParseReport};
 use serde::Deserialize;
 
 pub(super) const PROTOCOL: &str = "irmind-evtx-ndjson-v1";
@@ -33,6 +33,7 @@ enum Frame {
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct ChunkDiagnostics {
+    flags: u32,
     dirty: bool,
     header_checksum_valid: bool,
     chunks_valid: u64,
@@ -48,7 +49,8 @@ impl ChunkDiagnostics {
             .chunks_valid
             .checked_add(self.chunks_empty)
             .and_then(|total| total.checked_add(self.chunks_invalid));
-        if (!self.dirty && !self.header_checksum_valid)
+        if self.dirty != (self.flags & 1 != 0)
+            || (!self.dirty && !self.header_checksum_valid)
             || full_chunks != Some(payload / 65_536)
             || self.chunks_truncated != u64::from(!payload.is_multiple_of(65_536))
             || (self.chunks_valid == 0 && seen != 0)
@@ -85,6 +87,7 @@ pub(super) struct State {
     ready: bool,
     complete: bool,
     saw_diagnostic: bool,
+    diagnostic: Option<EvtxDecodeSummary>,
     source_error: Option<EvtxSourceFormatError>,
     report: ParseReport,
     seen: u64,
@@ -98,11 +101,13 @@ impl State {
             ready: false,
             complete: false,
             saw_diagnostic: false,
+            diagnostic: None,
             source_error: None,
             report: ParseReport {
                 accepted: 0,
                 rejected: 0,
                 samples: Vec::new(),
+                evtx: None,
             },
             seen: 0,
             decoder_accepted: 0,
@@ -182,8 +187,7 @@ impl State {
                 self.complete = true;
             }
             Frame::SourceDiagnostic(diagnostics) if self.ready && !self.saw_diagnostic => {
-                diagnostics.validate(self.size, self.seen)?;
-                self.saw_diagnostic = true;
+                self.accept_diagnostic(&diagnostics)?;
             }
             Frame::Complete { accepted, rejected } if self.ready => {
                 if accepted != self.decoder_accepted || rejected != self.decoder_rejected {
@@ -193,6 +197,23 @@ impl State {
             }
             _ => return Err(bad("unexpected EVTX protocol frame or version")),
         }
+        Ok(())
+    }
+
+    fn accept_diagnostic(&mut self, diagnostics: &ChunkDiagnostics) -> Result<(), AppError> {
+        diagnostics.validate(self.size, self.seen)?;
+        self.diagnostic = Some(EvtxDecodeSummary {
+            flags: diagnostics.flags,
+            header_crc_valid: diagnostics.header_checksum_valid,
+            valid_chunks: u32::try_from(diagnostics.chunks_valid)
+                .map_err(|_| bad("invalid EVTX chunk diagnostics"))?,
+            unallocated_chunks: u32::try_from(diagnostics.chunks_empty)
+                .map_err(|_| bad("invalid EVTX chunk diagnostics"))?,
+            rejected_chunks: u32::try_from(diagnostics.chunks_invalid)
+                .map_err(|_| bad("invalid EVTX chunk diagnostics"))?,
+            truncated_tail: diagnostics.chunks_truncated != 0,
+        });
+        self.saw_diagnostic = true;
         Ok(())
     }
     fn next(&mut self) -> Result<(), AppError> {
@@ -210,13 +231,17 @@ impl State {
         }
         Ok(())
     }
-    pub(super) fn finish(self) -> Result<ParseReport, AppError> {
+    pub(super) fn finish(mut self) -> Result<ParseReport, AppError> {
         if let Some(error) = self.source_error {
             return Err(AppError::Fixed(FixedAppError::EvtxSourceFormat(error)));
         }
         if !self.complete {
             return Err(bad("EVTX decoder ended without completion"));
         }
+        self.report.evtx = Some(
+            self.diagnostic
+                .ok_or_else(|| bad("missing EVTX source diagnostic"))?,
+        );
         Ok(self.report)
     }
 }
