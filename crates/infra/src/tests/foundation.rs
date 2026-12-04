@@ -44,6 +44,56 @@ fn refuses_oversized_evidence_file_before_loading_it() {
     assert!(read_evidence_file(&path).is_err());
 }
 
+#[test]
+fn concurrent_cases_share_only_complete_evidence_blobs() {
+    let root = tempfile::tempdir().unwrap();
+    let (store, engine) = source_fixture(root.path(), 179);
+    let cases: Vec<_> = (0..8)
+        .map(|index| {
+            engine
+                .create_case(&format!("Synthetic evidence writer {index}"), "local")
+                .unwrap()
+                .id
+        })
+        .collect();
+    let bytes = vec![b'x'; 2 * 1024 * 1024];
+    let hash = hex(&sha256(&bytes));
+    let starting = std::sync::Barrier::new(cases.len());
+    std::thread::scope(|scope| {
+        let workers: Vec<_> = cases
+            .iter()
+            .map(|case| {
+                let (store, hash, bytes, starting) = (&store, &hash, &bytes, &starting);
+                scope.spawn(move || {
+                    starting.wait();
+                    store.put_evidence(case, hash, bytes)
+                })
+            })
+            .collect();
+        for worker in workers {
+            worker.join().unwrap().unwrap();
+        }
+    });
+    for case in cases {
+        assert_eq!(store.get_evidence(&case, &hash).unwrap(), bytes);
+    }
+    let directory = root.path().join("evidence");
+    let published = directory.join(&hash);
+    assert_eq!(fs::read(&published).unwrap(), bytes);
+    assert_eq!(directory.read_dir().unwrap().count(), 1);
+
+    fs::write(&published, b"different synthetic bytes").unwrap();
+    let rejected_case = engine
+        .create_case("Synthetic blob mismatch", "local")
+        .unwrap();
+    assert!(matches!(
+        store.put_evidence(&rejected_case.id, &hash, &bytes),
+        Err(AppError::Storage(message)) if message == "existing evidence differs"
+    ));
+    assert!(store.evidence_hashes(&rejected_case.id).unwrap().is_empty());
+    assert_eq!(fs::read(&published).unwrap(), b"different synthetic bytes");
+}
+
 pub(super) struct ObedientModel {
     pub(super) seen: Mutex<Vec<String>>,
 }

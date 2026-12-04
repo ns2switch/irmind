@@ -31,6 +31,13 @@ impl LocalStore {
     }
 }
 
+fn read_limited() -> AppError {
+    irmind_app::FixedAppError::AdapterPolicy(
+        irmind_app::AdapterPolicyError::OriginalRecordReadLimited,
+    )
+    .into()
+}
+
 fn unavailable(reason: &'static str) -> AppError {
     AppError::Policy(reason.into())
 }
@@ -80,9 +87,7 @@ impl OriginalReader {
         }
         self.busy
             .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
-            .map_err(|_| {
-                unavailable("An original-record read is still stopping; retry after it finishes")
-            })?;
+            .map_err(|_| read_limited())?;
         let permit = ReadPermit(Arc::clone(&self.busy));
         let deadline = Instant::now() + budget;
         let snapshot = self
@@ -132,9 +137,7 @@ fn wait<T>(
         }
         let remaining = deadline.saturating_duration_since(Instant::now());
         if remaining.is_zero() {
-            return Err(unavailable(
-                "Original-record read exceeded 10 seconds; no original was returned",
-            ));
+            return Err(read_limited());
         }
         match receive.recv_timeout(remaining.min(Duration::from_millis(20))) {
             Ok(result) => {
@@ -142,9 +145,7 @@ fn wait<T>(
                     return Err(AppError::Cancelled);
                 }
                 if Instant::now() >= deadline {
-                    return Err(unavailable(
-                        "Original-record deadline exceeded; no original was returned",
-                    ));
+                    return Err(read_limited());
                 }
                 return result;
             }

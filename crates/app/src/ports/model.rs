@@ -167,9 +167,33 @@ pub enum ModelEvent {
 
 pub enum ModelProgress {
     Notice(String),
-    RoundStarted { round: usize, limit: usize },
+    RoundStarted {
+        round: usize,
+        limit: usize,
+    },
     TextDelta(String),
-    ToolProposed(String),
+    ToolProposed {
+        id: [u8; 16],
+        tool: &'static str,
+        label: String,
+    },
+    ToolFinished {
+        id: [u8; 16],
+        outcome: TurnToolOutcome,
+    },
+    TurnInterrupted {
+        reason: &'static str,
+    },
+}
+
+/// Live presentation of a call. This is separate from signed custody records.
+#[derive(Clone, Debug)]
+pub enum TurnToolOutcome {
+    Completed(Option<String>),
+    Failed(&'static str),
+    ApprovalRequired(String),
+    NotExecuted(&'static str),
+    Cancelled,
 }
 
 impl std::fmt::Debug for ModelEvent {

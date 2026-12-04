@@ -148,7 +148,11 @@ impl CaseRuntime<'_, '_, '_> {
         for entry in self.state.entries.iter().skip(self.state.audit_cursor) {
             if matches!(
                 entry.kind,
-                AuditEventKind::Prompt | AuditEventKind::FinalAnswer | AuditEventKind::Proposal
+                AuditEventKind::Prompt
+                    | AuditEventKind::FinalAnswer
+                    | AuditEventKind::Proposal
+                    | AuditEventKind::ToolDispatch
+                    | AuditEventKind::ToolResult
             ) && self
                 .state
                 .live_reply_cutoff_seq
@@ -157,7 +161,20 @@ impl CaseRuntime<'_, '_, '_> {
                 continue;
             }
             if let Some(card) = audit_card(entry, &self.state, self.engine)? {
-                self.state.conversation.push(card);
+                let approval_id = matches!(
+                    entry.kind,
+                    AuditEventKind::NeedsApproval
+                        | AuditEventKind::ApprovalGranted
+                        | AuditEventKind::ApprovalDenied
+                )
+                .then(|| serde_json::from_str::<serde_json::Value>(&entry.payload).ok())
+                .flatten()
+                .and_then(|value| value.get("id")?.as_str().map(str::to_owned));
+                if let Some(id) = approval_id {
+                    self.state.conversation.show_tool_approval(&id, card);
+                } else {
+                    self.state.conversation.push(card);
+                }
             }
         }
         self.state.audit_cursor = self.state.entries.len();

@@ -179,9 +179,10 @@ pub(super) fn time_rules(filter: &GraphQueryFilter) -> Vec<Predicate> {
 
 pub(super) fn complete(status: ScanStatus) -> Result<(), AppError> {
     if status == ScanStatus::Deadline {
-        Err(AppError::Policy(
-            "Parquet query exceeded 10-second budget".into(),
-        ))
+        Err(irmind_app::FixedAppError::AdapterPolicy(
+            irmind_app::AdapterPolicyError::GraphQueryDeadline,
+        )
+        .into())
     } else {
         Ok(())
     }

@@ -27,6 +27,7 @@ pub(super) struct CaseRuntime<'scope, 'env, 'ports> {
     pub progress_rx: mpsc::Receiver<String>,
     pub model_tx: mpsc::Sender<irmind_app::ModelProgress>,
     pub model_rx: mpsc::Receiver<irmind_app::ModelProgress>,
+    pub interrupted_summary: Option<String>,
     pub confirmation_tx: mpsc::Sender<Confirmation>,
     pub confirmation_rx: mpsc::Receiver<Confirmation>,
     pub overrides_active: bool,
@@ -52,7 +53,7 @@ impl<'scope> CaseRuntime<'scope, '_, '_> {
                 };
                 update(&mut self.state, CaseMessage::Progress(progress));
             }
-            self.poll_model_progress()?;
+            self.poll_model_progress(256)?;
             self.show_hook_receipt_warning();
             self.subagents.tick(self.engine, self.id, &mut self.state)?;
             self.finish_task()?;
@@ -120,9 +121,9 @@ impl<'scope> CaseRuntime<'scope, '_, '_> {
         }
     }
 
-    fn poll_model_progress(&mut self) -> Result<()> {
+    fn poll_model_progress(&mut self, max_events: usize) -> Result<()> {
         let mut preview_dirty = false;
-        for _ in 0..256 {
+        for _ in 0..max_events {
             let Ok(progress) = self.model_rx.try_recv() else {
                 break;
             };
@@ -152,17 +153,16 @@ impl<'scope> CaseRuntime<'scope, '_, '_> {
                     update(&mut self.state, CaseMessage::ModelDelta(delta));
                     preview_dirty = true;
                 }
-                irmind_app::ModelProgress::ToolProposed(summary) => {
-                    let safe = self.engine.guard.screen(&summary)?.text;
-                    self.state.conversation.push(
-                        super::conversation::Card::new(
-                            super::conversation::CardKind::Proposal,
-                            safe,
-                            "waiting for policy decision",
-                            false,
-                        )
-                        .with_summary("waiting for policy decision"),
-                    );
+                irmind_app::ModelProgress::ToolProposed { id, tool, label } => {
+                    let safe = self.engine.guard.screen(&label)?.text;
+                    self.state.conversation.propose_tool(id, tool, safe);
+                }
+                irmind_app::ModelProgress::ToolFinished { id, outcome } => {
+                    self.state.conversation.finish_tool(id, outcome);
+                }
+                irmind_app::ModelProgress::TurnInterrupted { reason } => {
+                    self.show_interrupted_turn(reason);
+                    preview_dirty = false;
                 }
             }
         }
@@ -175,6 +175,19 @@ impl<'scope> CaseRuntime<'scope, '_, '_> {
             self.state.conversation.set_preview(safe);
         }
         Ok(())
+    }
+
+    fn show_interrupted_turn(&mut self, reason: &str) {
+        self.state.model_preview.clear();
+        self.state.conversation.discard_preview();
+        let summary = self.state.conversation.interrupted_turn_summary(reason);
+        self.state.conversation.push(super::conversation::Card::new(
+            super::conversation::CardKind::Notice,
+            "",
+            summary.clone(),
+            false,
+        ));
+        self.interrupted_summary = Some(summary);
     }
 
     fn finish_task(&mut self) -> Result<()> {
@@ -190,7 +203,17 @@ impl<'scope> CaseRuntime<'scope, '_, '_> {
         }
         if let Some((_, task, label)) = self.active.take() {
             self.state.model_preview.clear();
-            match task.join() {
+            let result = task.join();
+            if label == "IRMind" {
+                // All worker sends are complete. Drain before removing live IDs
+                // or projecting corresponding audit entries into conversation.
+                self.poll_model_progress(usize::MAX)?;
+                if result.is_err() && self.interrupted_summary.is_none() {
+                    self.show_interrupted_turn("The investigation worker stopped unexpectedly.");
+                }
+                self.state.conversation.finish_turn_tools();
+            }
+            match result {
                 Ok(Ok(text)) => self.finish_success(label, text)?,
                 Ok(Err(irmind_app::AppError::Cancelled)) => {
                     if label == "Ingest" {
@@ -218,7 +241,16 @@ impl<'scope> CaseRuntime<'scope, '_, '_> {
                     update(&mut self.state, CaseMessage::TaskFinished(message));
                 }
             }
-            self.refresh_after_task()?;
+            let refreshed = self.refresh_after_task();
+            if let Some(summary) = self.interrupted_summary.take() {
+                if refreshed.and_then(|()| self.refresh()).is_err() {
+                    return Err(anyhow::anyhow!(
+                        "{summary}\nThe case view could not be refreshed. Check custody with /verify before continuing."
+                    ));
+                }
+            } else {
+                refreshed?;
+            }
         }
         self.state.running_since = None;
         self.state.model_round = None;

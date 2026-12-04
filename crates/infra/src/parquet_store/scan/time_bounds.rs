@@ -202,7 +202,8 @@ pub(super) fn statistic_bound(stats: &Statistics, rows: i64, newest: bool) -> Ti
 }
 
 fn deadline_error() -> AppError {
-    AppError::Policy("Parquet query exceeded 10-second budget".into())
+    irmind_app::FixedAppError::AdapterPolicy(irmind_app::AdapterPolicyError::GraphQueryDeadline)
+        .into()
 }
 
 #[cfg(test)]

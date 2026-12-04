@@ -109,16 +109,20 @@ impl Engine<'_> {
     pub(crate) fn failed_skill_result(
         &self,
         id: &CaseId,
-        error: &AppError,
+        error: AppError,
     ) -> Result<String, AppError> {
-        use crate::SkillServiceError::{ContentBlocked, NotInstalled, StorageMismatch};
-        let kind = if matches!(
-            error,
-            AppError::SkillService(ContentBlocked | NotInstalled | StorageMismatch)
-        ) {
-            AuditEventKind::Denied
-        } else {
-            AuditEventKind::ToolError
+        use crate::SkillServiceError::{ContentBlocked, NotInstalled, Storage, StorageMismatch};
+        let (kind, message) = match error {
+            AppError::SkillService(ContentBlocked | NotInstalled | StorageMismatch) => (
+                AuditEventKind::Denied,
+                "The approved methodology was blocked, unavailable or changed. No methodology was exposed.",
+            ),
+            AppError::SkillService(Storage) => (
+                AuditEventKind::ToolError,
+                "The approved methodology could not be loaded or recorded. No methodology was exposed.",
+            ),
+            AppError::Cancelled => (AuditEventKind::Cancelled, "The skill read was cancelled."),
+            fatal => return Err(fatal),
         };
         self.audit(
             id,
@@ -127,9 +131,10 @@ impl Engine<'_> {
             "skill read failed; no methodology was exposed",
             None,
         )?;
-        Ok(format!(
-            "Skill read denied or unavailable: {error}. No methodology was exposed."
-        ))
+        if kind == AuditEventKind::Cancelled {
+            return Err(AppError::Cancelled);
+        }
+        Ok(message.into())
     }
     fn audit_skill_load(&self, id: &CaseId, receipt: &SkillLoadV1) -> Result<(), AppError> {
         let services = self

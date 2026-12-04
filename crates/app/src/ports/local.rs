@@ -14,6 +14,9 @@ pub trait Repository: Send + Sync {
     fn case_seal(&self, id: &CaseId) -> Result<Option<CaseSeal>, AppError>;
 }
 
+/// Maximum source size eligible for the whole-evidence reader.
+pub const MAX_COPIED_EVIDENCE_BYTES: u64 = 50_000_000;
+
 pub trait EvidenceStore: Send + Sync {
     fn put_evidence(&self, id: &CaseId, hash: &str, bytes: &[u8]) -> Result<(), AppError>;
     fn get_evidence(&self, id: &CaseId, hash: &str) -> Result<Vec<u8>, AppError>;

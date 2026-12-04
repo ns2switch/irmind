@@ -20,6 +20,11 @@ pub(super) fn audit_card(
             engine.guard.screen(&entry.payload)?.text,
             false,
         )),
+        AuditEventKind::Proposal
+            if entry.origin == "model" && model_result_follows(entry, &state.entries) =>
+        {
+            None
+        }
         AuditEventKind::Proposal | AuditEventKind::ToolDispatch => {
             Some(call_card(entry, state, engine)?)
         }
@@ -57,12 +62,46 @@ pub(super) fn audit_card(
         AuditEventKind::InjectionDetected => Some(Card::new(
             CardKind::Notice,
             "Injection detected",
-            engine.guard.screen(&entry.payload)?.text,
+            guard_notice(
+                &engine.guard.screen(&entry.payload)?.text,
+                spanish_messages(),
+            ),
             false,
         )),
         _ => None,
     };
     Ok(card)
+}
+
+fn spanish_messages() -> bool {
+    ["LC_ALL", "LC_MESSAGES", "LANG"]
+        .into_iter()
+        .filter_map(|name| std::env::var(name).ok())
+        .find(|value| !value.is_empty())
+        .is_some_and(|value| value.split(['_', '-', '.', '@']).next() == Some("es"))
+}
+
+fn guard_notice(detail: &str, spanish: bool) -> String {
+    let source = detail
+        .strip_prefix("source=")
+        .and_then(|value| value.split_once(";rule="));
+    let instruction_count = source.and_then(|(source, rule)| {
+        (source == AuditEventKind::ToolResult.as_str())
+            .then_some(rule)?
+            .strip_prefix("instruction-in-evidence;count=")?
+            .parse::<usize>()
+            .ok()
+            .filter(|count| *count > 0)
+    });
+    let headline = match (instruction_count, spanish) {
+        (Some(1), true) => "Se detectó un fragmento con forma de instrucción en el resultado. Se trató como dato no fiable.".into(),
+        (Some(count), true) => format!("Se detectaron {count} fragmentos con forma de instrucción en el resultado. Se trataron como datos no fiables."),
+        (Some(1), false) => "The tool result contained one instruction-like fragment. IRMind treated it as untrusted data.".into(),
+        (Some(count), false) => format!("The tool result contained {count} instruction-like fragments. IRMind treated them as untrusted data."),
+        (None, true) => "ContentGuard detectó contenido no fiable y aplicó sus controles.".into(),
+        (None, false) => "ContentGuard detected untrusted content and applied its controls.".into(),
+    };
+    format!("{headline}\n{detail}")
 }
 
 fn final_answer_card(text: String) -> Card {
@@ -261,13 +300,50 @@ fn short_hash(hash: &str) -> String {
     format!("{}…{}", &hash[..8], &hash[hash.len() - 7..])
 }
 
+fn model_result_follows(proposal: &SignedEntry, entries: &[SignedEntry]) -> bool {
+    let Some((tool, _)) = proposal.payload.split_once(' ') else {
+        return false;
+    };
+    let start = entries.partition_point(|entry| entry.seq <= proposal.seq);
+    let mut dispatched = false;
+    for entry in &entries[start..] {
+        match entry.kind {
+            AuditEventKind::Proposal | AuditEventKind::Prompt | AuditEventKind::ToolDispatch => {
+                break;
+            }
+            AuditEventKind::Allowed if entry.payload == proposal.payload => dispatched = true,
+            AuditEventKind::ToolResult if dispatched => {
+                return entry
+                    .payload
+                    .rsplit_once(" bytes from ")
+                    .is_some_and(|(_, name)| name == tool);
+            }
+            _ => {}
+        }
+    }
+    false
+}
+
 fn proposal_status(entry: &SignedEntry, state: &CaseState) -> &'static str {
-    let mut later = state
+    let start = state
         .entries
-        .iter()
-        .filter(|candidate| candidate.seq > entry.seq)
-        .take_while(|candidate| candidate.kind != AuditEventKind::Proposal);
-    if later
+        .partition_point(|candidate| candidate.seq <= entry.seq);
+    let mut later = state.entries[start..].iter().take_while(|candidate| {
+        !matches!(
+            candidate.kind,
+            AuditEventKind::Proposal | AuditEventKind::Prompt
+        )
+    });
+    let tool = entry.payload.split_whitespace().next();
+    if later.clone().any(|candidate| {
+        candidate.kind == AuditEventKind::ToolError && Some(candidate.payload.as_str()) == tool
+    }) {
+        "failed"
+    } else if later.clone().any(|candidate| {
+        candidate.kind == AuditEventKind::Cancelled && Some(candidate.payload.as_str()) == tool
+    }) {
+        "cancelled"
+    } else if later
         .clone()
         .any(|candidate| candidate.kind == AuditEventKind::NeedsApproval)
     {

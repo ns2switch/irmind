@@ -164,6 +164,30 @@ pub enum AdapterPolicyError {
     InvalidModuleSecretLength,
     #[error("policy denied: invalid module secret name")]
     InvalidModuleSecretName,
+    #[error("invalid evidence hash")]
+    InvalidEvidenceHash,
+    #[error("evidence is not in this case")]
+    EvidenceNotInCase,
+    #[error(
+        "The source was ingested without copying the original. Use /verify <root> to authorize original records, or use /ingest --copy-original when first ingesting the source in a new case."
+    )]
+    SourceOriginalNotCopied,
+    #[error("copied source exceeds the 50 MB evidence-view limit")]
+    CopiedSourceTooLarge,
+    #[error("invalid graph filter")]
+    InvalidGraphFilter,
+    #[error("graph filter outside case scope")]
+    GraphFilterOutsideCaseScope,
+    #[error("Parquet query exceeded 10-second budget")]
+    GraphQueryDeadline,
+    #[error(
+        "Original record unavailable. Use indexed raw_records, or authorize the source directory with /verify <root>."
+    )]
+    OriginalRecordUnavailable,
+    #[error(
+        "The original-record read reached its time or concurrency limit. Retry later or use indexed raw_records."
+    )]
+    OriginalRecordReadLimited,
     #[error("policy denied: invalid raw record pointer")]
     InvalidRawRecordPointer,
     #[error("policy denied: invalid start time")]

@@ -184,6 +184,68 @@ impl Engine<'_> {
 }
 
 fn graph_filter(call: &AuthorizedCall) -> Result<GraphQueryFilter, AppError> {
-    GraphQueryFilter::from_args(call.proposal_args())
-        .map_err(|_| AppError::Policy("invalid graph filter".into()))
+    GraphQueryFilter::from_args(call.proposal_args()).map_err(|_| {
+        crate::FixedAppError::AdapterPolicy(crate::AdapterPolicyError::InvalidGraphFilter).into()
+    })
+}
+
+/// Only expected execution failures are model feedback. Artifact, journal,
+/// signer, guard and unspecified adapter failures still stop the turn.
+pub(super) fn recoverable_tool_failure(error: &AppError) -> Option<&'static str> {
+    use crate::{AdapterPolicyError as Adapter, FixedAppError as Fixed};
+    let message = match error {
+        AppError::Fixed(Fixed::AdapterPolicy(Adapter::SourceOriginalNotCopied)) => {
+            "This source was ingested without copying the original. Use raw_records, text_search or entity_timeline, and cite the source hash and record index. The analyst can authorize original records with /verify <root> or use /ingest --copy-original when first ingesting the source in a new case."
+        }
+        AppError::Fixed(Fixed::AdapterPolicy(Adapter::CopiedSourceTooLarge)) => {
+            "This copied source exceeds the whole-evidence read limit. Use indexed records instead."
+        }
+        AppError::Fixed(Fixed::AdapterPolicy(Adapter::EvidenceNotInCase)) => {
+            "No evidence with that hash is available in this case."
+        }
+        AppError::Fixed(Fixed::AdapterPolicy(Adapter::RecordPointerIsNotIndexedInThisCase)) => {
+            "No indexed event matches this source hash and record index."
+        }
+        AppError::Fixed(Fixed::AdapterPolicy(Adapter::OriginalRecordReadLimited)) => {
+            "The original-record read reached its time or concurrency limit. Use indexed raw_records or try again later."
+        }
+        AppError::Fixed(Fixed::AdapterPolicy(Adapter::GraphQueryDeadline)) => {
+            "The local query reached its time limit. Narrow the scope or time range."
+        }
+        AppError::Fixed(Fixed::AdapterPolicy(Adapter::OriginalRecordUnavailable)) => {
+            "An original record is unavailable. Use the indexed view or ask the analyst to authorize the source directory."
+        }
+        AppError::Fixed(Fixed::AdapterPolicy(Adapter::GraphFilterOutsideCaseScope)) => {
+            "The requested filter exceeds the case scope."
+        }
+        AppError::Fixed(
+            Fixed::AdapterPolicy(
+                Adapter::InvalidEvidenceHash
+                | Adapter::InvalidGraphFilter
+                | Adapter::InvalidGraphQueryArguments
+                | Adapter::InvalidRawRecordPointer
+                | Adapter::InvalidTextSearchArguments,
+            )
+            | Fixed::PolicyMissingQuery
+            | Fixed::PolicyMissingHash
+            | Fixed::PolicyMissingIndex
+            | Fixed::PolicyMissingKind
+            | Fixed::PolicyMissingValue
+            | Fixed::PolicyMissingFromKind
+            | Fixed::PolicyMissingFromValue
+            | Fixed::PolicyMissingToKind
+            | Fixed::PolicyMissingToValue,
+        ) => "The tool arguments are invalid. Check the tool schema and try a bounded request.",
+        AppError::Fixed(Fixed::PolicyToolResultExceeds5MB) => {
+            "The tool result exceeded its size limit. Narrow the request."
+        }
+        AppError::RemoteTool => {
+            "The remote tool failed. Review the source configuration or try a narrower request."
+        }
+        AppError::Hook(crate::hooks::HookError::Blocked) => {
+            "A required hook blocked this request. Ask the analyst to review /hooks."
+        }
+        _ => return None,
+    };
+    Some(message)
 }

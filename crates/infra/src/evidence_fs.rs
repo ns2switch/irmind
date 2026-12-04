@@ -1,11 +1,15 @@
 use crate::{
-    AppError, AuditLog, CaseId, EvidenceStore, LocalStore, OpenOptions, Path, PathBuf, Read,
-    Repository, Write, fs, hex, params, private_file, sha256, storage, storage_reason,
+    AppError, AuditLog, CaseId, EvidenceStore, LocalStore, Path, PathBuf, Read, Repository, Write,
+    fs, hex, params, private_file, sha256, storage, storage_reason,
 };
+use irmind_app::{AdapterPolicyError, FixedAppError, MAX_COPIED_EVIDENCE_BYTES};
 use irmind_domain::SourceManifestV1;
 
 pub(crate) fn read_evidence_file(path: &Path) -> Result<Vec<u8>, AppError> {
-    let file = fs::File::open(path).map_err(storage)?;
+    read_evidence_bytes(fs::File::open(path).map_err(storage)?)
+}
+
+fn read_evidence_bytes(file: fs::File) -> Result<Vec<u8>, AppError> {
     if file.metadata().map_err(storage)?.len() > 50_000_000 {
         return Err(storage_reason("evidence file exceeds 50 MB"));
     }
@@ -22,7 +26,9 @@ pub(crate) fn read_evidence_file(path: &Path) -> Result<Vec<u8>, AppError> {
 impl LocalStore {
     fn evidence_path(&self, hash: &str) -> Result<PathBuf, AppError> {
         if hash.len() != 64 || !hash.chars().all(|c| c.is_ascii_hexdigit()) {
-            return Err(storage_reason("invalid evidence hash"));
+            return Err(
+                FixedAppError::AdapterPolicy(AdapterPolicyError::InvalidEvidenceHash).into(),
+            );
         }
         Ok(self.evidence_dir.join(hash.to_ascii_lowercase()))
     }
@@ -46,26 +52,64 @@ impl LocalStore {
         source: &SourceManifestV1,
     ) -> Result<Vec<u8>, AppError> {
         if !source.copied {
-            return Err(storage_reason(
-                "original source was not copied; open it from its recorded location",
-            ));
+            return Err(
+                FixedAppError::AdapterPolicy(AdapterPolicyError::SourceOriginalNotCopied).into(),
+            );
+        }
+        if source.size > MAX_COPIED_EVIDENCE_BYTES {
+            return Err(
+                FixedAppError::AdapterPolicy(AdapterPolicyError::CopiedSourceTooLarge).into(),
+            );
         }
         let case_dir = self.parquet.case_dir(id)?;
         let relative = PathBuf::from(format!("originals/{}", source.sha256.as_str()));
         let file = irmind_fs::open_regular_no_follow(&case_dir, &relative).map_err(storage)?;
-        if file.metadata().map_err(storage)?.len() > 50_000_000 {
-            return Err(storage_reason(
-                "copied source exceeds the 50 MB evidence-view limit",
-            ));
+        if file.metadata().map_err(storage)?.len() != source.size {
+            return Err(AppError::EvidenceMismatch(source.sha256.as_str().into()));
         }
         let mut bytes = Vec::new();
-        file.take(50_000_001)
+        file.take(source.size + 1)
             .read_to_end(&mut bytes)
             .map_err(storage)?;
         if bytes.len() as u64 != source.size || hex(&sha256(&bytes)) != source.sha256.as_str() {
             return Err(AppError::EvidenceMismatch(source.sha256.as_str().into()));
         }
         Ok(bytes)
+    }
+
+    fn publish_evidence(&self, hash: &str, bytes: &[u8]) -> Result<(), AppError> {
+        let destination = self.evidence_path(hash)?;
+        let name = Path::new(hash);
+        match irmind_fs::open_regular_no_follow(&self.evidence_dir, name) {
+            Ok(existing) => {
+                if read_evidence_bytes(existing)? != bytes {
+                    return Err(storage_reason("existing evidence differs"));
+                }
+            }
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                // Other cases can share this digest. Publish only after all
+                // bytes and permissions are in place, without replacing an
+                // already-published blob.
+                let mut staged =
+                    tempfile::NamedTempFile::new_in(&self.evidence_dir).map_err(storage)?;
+                private_file(staged.path()).map_err(storage)?;
+                staged.write_all(bytes).map_err(storage)?;
+                staged.as_file().sync_all().map_err(storage)?;
+                match staged.persist_noclobber(&destination) {
+                    Ok(published) => published.sync_all().map_err(storage)?,
+                    Err(error) if error.error.kind() == std::io::ErrorKind::AlreadyExists => {
+                        let existing = irmind_fs::open_regular_no_follow(&self.evidence_dir, name)
+                            .map_err(storage)?;
+                        if read_evidence_bytes(existing)? != bytes {
+                            return Err(storage_reason("existing evidence differs"));
+                        }
+                    }
+                    Err(error) => return Err(storage(error.error)),
+                }
+            }
+            Err(error) => return Err(storage(error)),
+        }
+        irmind_fs::sync_directory(&self.evidence_dir).map_err(storage)
     }
 }
 impl EvidenceStore for LocalStore {
@@ -79,27 +123,7 @@ impl EvidenceStore for LocalStore {
         if hex(&sha256(bytes)) != hash {
             return Err(storage_reason("evidence hash does not match content"));
         }
-        let path = self.evidence_path(hash)?;
-        let mut options = OpenOptions::new();
-        options.write(true).create_new(true);
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::OpenOptionsExt as _;
-            options.mode(0o600);
-        }
-        match options.open(&path) {
-            Ok(mut file) => {
-                private_file(&path).map_err(storage)?;
-                file.write_all(bytes).map_err(storage)?;
-                file.sync_all().map_err(storage)?;
-            }
-            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
-                if read_evidence_file(&path)? != bytes {
-                    return Err(storage_reason("existing evidence differs"));
-                }
-            }
-            Err(e) => return Err(storage(e)),
-        }
+        self.publish_evidence(hash, bytes)?;
         self.conn()?
             .execute(
                 "INSERT OR IGNORE INTO evidence (case_id,hash) VALUES (?1,?2)",
@@ -120,9 +144,9 @@ impl EvidenceStore for LocalStore {
             )
             .map_err(storage)?;
         if exists == 0 {
-            let source = self
-                .signed_source(id, &hash.to_ascii_lowercase())?
-                .ok_or_else(|| storage_reason("evidence not in case"))?;
+            let source = self.signed_source(id, &hash.to_ascii_lowercase())?.ok_or(
+                FixedAppError::AdapterPolicy(AdapterPolicyError::EvidenceNotInCase),
+            )?;
             return self.read_copied_source(id, &source);
         }
         let bytes = read_evidence_file(&path)?;

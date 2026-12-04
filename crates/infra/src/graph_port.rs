@@ -1,6 +1,5 @@
 use crate::{
     AppError, AuditLog, CaseId, EvidenceGraph, LocalStore, Repository, TimelineEvent, storage,
-    storage_reason,
 };
 use irmind_app::CancellationToken;
 use irmind_domain::{CaseScope, GraphQueryFilter, ParquetArtifact};
@@ -174,7 +173,9 @@ impl EvidenceGraph for LocalStore {
                 .parquet
                 .queries(&artifacts.source_names)
                 .raw_native(id, &artifacts, &hash, index, &CancellationToken::new())?
-                .ok_or_else(|| storage_reason("record pointer missing from signed Parquet"))?;
+                .ok_or(irmind_app::FixedAppError::AdapterPolicy(
+                    irmind_app::AdapterPolicyError::RecordPointerIsNotIndexedInThisCase,
+                ))?;
             return Ok(format_raw(&hash, index, &raw));
         }
         Err(AppError::Fixed(irmind_app::FixedAppError::AdapterPolicy(
@@ -203,7 +204,10 @@ impl LocalStore {
         let scope = CaseScope::parse(&case.scope)
             .map_err(|_| AppError::Policy("invalid case scope".into()))?;
         if !filter.within_scope(&scope) {
-            return Err(AppError::Policy("graph filter outside case scope".into()));
+            return Err(irmind_app::FixedAppError::AdapterPolicy(
+                irmind_app::AdapterPolicyError::GraphFilterOutsideCaseScope,
+            )
+            .into());
         }
         self.query_catalog(id)
     }

@@ -43,7 +43,7 @@ fn local_catalog() -> Vec<ToolSpec> {
         },
         ToolSpec {
             name: "evidence_read",
-            description: "Read a bounded excerpt of an evidence item in the active case",
+            description: "Read a bounded excerpt of an eligible copied original or stored result in the active case. To show events, use raw_records, text_search or entity_timeline and cite the source hash and record index.",
             parameters: json!({"type":"object","properties":{"hash":{"type":"string"},"limit":{"type":"integer"}},"required":["hash"],"additionalProperties":false}),
         },
         ToolSpec {

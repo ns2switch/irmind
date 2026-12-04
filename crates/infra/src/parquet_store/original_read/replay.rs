@@ -112,14 +112,20 @@ impl ReadJob {
             )
         } else {
             if manifest.source.source.contains("://") {
-                return Err(unavailable(
-                    "Remote originals are not fetched by raw_records; explicitly acquire or retain a local copy",
-                ));
+                return Err(original_unavailable());
             }
-            (self.root.clone().ok_or_else(|| unavailable("Originals are not authorized in this session; select their directory with /verify <source-root>"))?, manifest.source.source.clone())
+            (
+                self.root.clone().ok_or_else(original_unavailable)?,
+                manifest.source.source.clone(),
+            )
         };
-        irmind_fs::open_regular_no_follow(&root, Path::new(&path))
-            .map_err(|_| unavailable("Original unavailable or unsafe source path; select the verified originals directory"))
+        irmind_fs::open_regular_no_follow(&root, Path::new(&path)).map_err(|error| {
+            if manifest.source.copied {
+                crate::storage(error)
+            } else {
+                original_unavailable()
+            }
+        })
     }
 }
 fn authenticate(
@@ -164,4 +170,11 @@ fn replay_error(error: AppError) -> AppError {
             "Decoded original records do not reproduce the signed input set; no original was returned",
         )
     }
+}
+
+fn original_unavailable() -> AppError {
+    irmind_app::FixedAppError::AdapterPolicy(
+        irmind_app::AdapterPolicyError::OriginalRecordUnavailable,
+    )
+    .into()
 }

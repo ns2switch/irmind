@@ -65,6 +65,9 @@ impl Engine<'_> {
                 .filter(|tool| match tool.name {
                     "delegate_task" => turn.allow_delegation,
                     "skill_read" => true,
+                    "evidence_read" => {
+                        turn.has_readable_sources && active.tools.contains("evidence_read")
+                    }
                     name => active.tools.contains(name),
                 })
                 .collect();
@@ -137,7 +140,7 @@ impl Engine<'_> {
                 &cancel,
             ) {
                 Ok(text) => Ok(text),
-                Err(error) => local.failed_skill_result(&id, &error),
+                Err(error) => local.failed_skill_result(&id, error),
             }
         })
         .await

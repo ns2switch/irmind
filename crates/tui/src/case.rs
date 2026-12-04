@@ -393,6 +393,7 @@ pub(crate) fn run_case(
             progress_rx,
             model_tx,
             model_rx,
+            interrupted_summary: None,
             confirmation_tx,
             confirmation_rx,
             overrides_active: presentation.overrides_active,

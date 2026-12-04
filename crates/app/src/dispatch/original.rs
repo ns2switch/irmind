@@ -1,4 +1,6 @@
-use crate::{AppError, AuthorizedCall, CancellationToken, Engine};
+use crate::{
+    AdapterPolicyError, AppError, AuthorizedCall, CancellationToken, Engine, FixedAppError,
+};
 use irmind_domain::EvidenceHash;
 
 impl Engine<'_> {
@@ -24,8 +26,12 @@ impl Engine<'_> {
             "original" => {
                 let source = EvidenceHash::parse(&hash.to_ascii_lowercase())
                     .map_err(|_| AppError::Policy("invalid original source hash".into()))?;
-                let reader = self.source_evidence_reader.as_ref().ok_or_else(|| AppError::Policy(
-                    "Original record reading is unavailable; the indexed projection is not the original".into()))?;
+                let reader =
+                    self.source_evidence_reader
+                        .as_ref()
+                        .ok_or(FixedAppError::AdapterPolicy(
+                            AdapterPolicyError::OriginalRecordUnavailable,
+                        ))?;
                 let record =
                     reader.read_verified_record(call.case_id(), &source, index as u64, cancel)?;
                 let mut fields = Err(AppError::Policy("invalid original source fields".into()));
