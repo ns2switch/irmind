@@ -111,11 +111,15 @@ impl Engine<'_> {
         id: &CaseId,
         error: AppError,
     ) -> Result<String, AppError> {
-        use crate::SkillServiceError::{ContentBlocked, NotInstalled, StorageMismatch};
+        use crate::SkillServiceError::{ContentBlocked, NotInstalled, Storage, StorageMismatch};
         let (kind, message) = match error {
             AppError::SkillService(ContentBlocked | NotInstalled | StorageMismatch) => (
                 AuditEventKind::Denied,
                 "The approved methodology was blocked, unavailable or changed. No methodology was exposed.",
+            ),
+            AppError::SkillService(Storage) => (
+                AuditEventKind::ToolError,
+                "The approved methodology could not be loaded or recorded. No methodology was exposed.",
             ),
             AppError::Cancelled => (AuditEventKind::Cancelled, "The skill read was cancelled."),
             fatal => return Err(fatal),

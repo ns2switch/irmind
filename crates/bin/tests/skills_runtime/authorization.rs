@@ -272,11 +272,21 @@ fn failed_agent_signature_never_exposes_methodology() {
     engine
         .investigate(&case.id, "Load the relevant method.", &model)
         .unwrap();
-    assert!(!model.requests.lock().unwrap().iter().any(|r| {
-        r.messages
+    let requests = model.requests.lock().unwrap();
+    assert_eq!(requests.len(), 2);
+    assert!(!requests.iter().any(|request| {
+        request
+            .messages
             .iter()
-            .any(|m| m.content.contains("## Establish coverage"))
+            .any(|message| message.content.contains("## Establish coverage"))
     }));
+    assert!(requests[1].messages.iter().any(|message| {
+        message.role == irmind_app::MessageRole::Tool
+            && message.content.contains(
+                "The approved methodology could not be loaded or recorded. No methodology was exposed.",
+            )
+    }));
+    drop(requests);
     let entries = store.entries(&case.id).unwrap();
     assert!(
         !entries
