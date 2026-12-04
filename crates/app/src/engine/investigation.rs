@@ -270,23 +270,23 @@ impl Engine<'_> {
             copied_sources,
         } = prepared;
         let nonce = uuid::Uuid::new_v4();
+        let has_readable_sources = !copied_sources.is_empty();
+        let original_access = if has_readable_sources {
+            format!(
+                "Copied originals eligible for evidence_read (first 32 hashes): {}",
+                copied_sources.join(", ")
+            )
+        } else {
+            "No source original is eligible for evidence_read in this case.".into()
+        };
         let case_context = format!(
-            "Scope: {}\nCase: {}\nTimeline:\n{}\nConfirmed findings:\n{}",
+            "Scope: {}\nCase: {}\nTimeline:\n{}\nConfirmed findings:\n{}\n{original_access}",
             scope.text, title.text, timeline.text, findings
         );
         let mut messages = vec![
             CompletionMessage::text(MessageRole::System, system_prompt().into()),
             untrusted_user_message(&case_context, &nonce),
         ];
-        let has_readable_sources = !copied_sources.is_empty();
-        messages.push(CompletionMessage::text(
-            MessageRole::System,
-            if has_readable_sources {
-                format!("Copied sources eligible for evidence_read (first 32 hashes): {}. To show evidence or events, prefer raw_records, text_search or entity_timeline, and cite the source hash and record index.", copied_sources.join(", "))
-            } else {
-                "No source original is eligible for evidence_read in this case. Use raw_records, text_search or entity_timeline to show evidence and cite the source hash and record index.".into()
-            },
-        ));
         if let Some(summary) = prior_summary {
             messages.push(untrusted_user_message(
                 &format!("Prior conversation summary: {summary}"),
