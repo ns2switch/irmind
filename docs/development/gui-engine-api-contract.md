@@ -3,60 +3,93 @@
 [Español](../es/development/gui-engine-api-contract.md) ·
 [Synthetic vectors](gui-engine-api-vectors/README.md)
 
-**Proposal for review.** This contract proposes RPC V3 over stdio. Case format 8,
-export V12, the existing signature domains, and the approvals already implemented
-in [RPC V2](v08-graphical-approvals-contract.md) are the reference. The V3 envelopes,
-new method handlers and native admission surface require approval before implementation.
+**Proposal for review.** RPC V3 over stdio replaces RPC V2 without dual
+support or version fallback, under the pre-1.0 policy. Tool approvals move
+from [RPC V2](v08-graphical-approvals-contract.md) to V3 with their existing
+semantics. Case format 8, export V12 and the existing signature domains stay
+unchanged. Graphical admission and case action review need approval before
+implementation.
 
-## 1. Graphical admission without a terminal
+## 1. Graphical admission and case action review
 
 The analyst configures an absolute path to the release executable they verified
 using its checksum, Sigstore bundle and provenance. The GUI launches that file
 directly with private pipes. Reject a redirected path, a replacement between
 verification and launch, and an unverifiable file identity. Prove the platform's
 launch procedure and its treatment of links before enabling it. Close unused
-pipe ends and limit inheritance to the intended child.
+pipe ends and limit inheritance to the intended child. Keep frames out of
+shared logs, transcripts, proxies, shells and developer tools.
 
-The proposed launcher selects RPC 3, a purpose of `case` or `catalog`, and an
-admission mode of `native` or `terminal`. Only case mode takes a UUID. The exact
-proposed launch argument arrays are in the vectors. Terminal mode explicitly
-requests the existing engine-owned interaction. A failed native launch terminates
-and the client offers a separate terminal launch or TUI handoff. The client
-label, PID, window handle, launch path and any displayed code confer no authority.
+The launcher selects RPC 3, a purpose of `case` or `catalog`, and an admission
+mode of `file_passphrase` or `terminal`. Only case mode takes a UUID. The exact
+launch argument arrays are in the vectors. On all platforms the primary
+graphical route is `file_passphrase`, available only with the encrypted
+file keystore. The GUI displays the exact purpose, case UUID when applicable,
+and requested authority with the escaping rules below. The analyst enters
+the passphrase in a masked input and deliberately submits it. Terminal mode
+explicitly selects the existing IRMind-owned terminal admission. A failed
+graphical launch closes the pipes. A terminal launch, including with the OS
+keystore, is a separate analyst-initiated operation. A client label, PID,
+window handle, launch path or displayed code grants no authority.
 
-Before emitting protocol bytes, IRMind creates its own local prompt. It shows
-the session purpose, case UUID for a case session, and the available authority.
-It escapes all text using the graphical approval contract's display rules.
-Require a deliberate local decision and validate the session's Analyst identity
-against the existing keystore. Allocate an in-memory admission UUID and bind it
-to the exact process, pipes, purpose, Analyst identity and case. A case admission
-authenticates custody and takes the existing case session lease. Recheck the
-displayed purpose and case under the lease before admitting the session. A catalog
-admission has no case lease and grants no case session. Opening a listed case
-requires a new process and independent admission.
+In `file_passphrase` mode, the client sends exactly one pre-admission frame,
+using the same length and canonical J limits as below, before either side
+writes the magic. The closed body is `{case_id,passphrase_hex,purpose}`.
+The case UUID or catalog null and purpose must match the launch. The engine
+verifies the passphrase with the selected encrypted file vault and checks
+that it owns the active Analyst key. It uses the existing bounded Argon2id
+and authenticated decryption under the vault lock. A valid passphrase alone
+grants no authority to another case or purpose. Terminal mode uses no secret
+frame on stdio.
 
-The startup deadline is 60 s on a monotonic clock. Cancel, EOF, unavailable
-keystore, missing desktop, invalid custody or lease failure close both pipes
-before the hello. Late native callbacks have no effect. Desktop availability is
-a deployment gate.
+The engine allocates an in-memory admission UUID and binds it to the exact
+process, pipes, purpose, Analyst identity and case. A case admission verifies
+custody, acquires the existing case session lease, and rechecks the purpose,
+case and Analyst identity under the lease. A catalog admission has no case
+lease and grants no case session. Opening a listed case requires a new process
+and independent admission. The startup deadline is 60 s on a monotonic clock,
+including verification. Cancellation, EOF, a malformed frame, unavailable
+keystore, failed verification, invalid custody or lease failure close both
+pipes before the magic or hello. One attempt is accepted per launch. Late
+verification completions have no effect. The client waits for the server's
+magic before sending its own magic and hello.
 
-| Platform | Proposed engine-owned surface and enablement gate |
-| --- | --- |
-| macOS | IRMind owns the native window and authentication context. Qualify the window's ownership, exact prompt and cancellation on Intel and Apple Silicon. Touch ID requires its separate native qualification. Use the terminal route while these prerequisites are unavailable. |
-| Windows | IRMind owns the foreground HWND in the interactive desktop. Qualify the prompt, its binding to that HWND, cancellation and another local process attempting to inject confirmation. If Windows Hello is selected, require the separately qualified Windows 11 route. Use the terminal route before qualification. |
-| Linux | Qualify a trusted local desktop surface and the engine-owned encrypted file-keystore unlock. A generic app window, an external dialog command or a GUI-provided display token cannot establish that trust. Unqualified environments use the terminal route. |
+### Secret handling and trust boundary
 
-A malicious client can draw a look-alike window and can read anything the
-analyst types into that client. The launch verifier protects the file it
-starts and the OS must enforce process, pipe and desktop isolation. Approval
-security assumes an uncompromised IRMind process, trusted desktop and
-keystore. A native route must be gated on demonstrated local trust. For a
-spoofable environment use the TUI. The existing per-decision graphical tool
-approvals and their trust assumptions still apply. The credentials used during
-startup stay with IRMind. All native dependency and port changes need a separate
-decision, including toolkit or OS authentication bindings.
+Use the existing dedicated secret decoder design from V2 for startup and
+`action_submit`. Bound the raw frame before reading it and parse the exact
+canonical shape into borrowed fields before generic JSON parsing, logging
+or construction of a JSON value. Decode lowercase hex for at most 4,096
+bytes of exact UTF-8 directly into zeroizing memory. Clear raw and decoded
+buffers on success, error, malformed input, cancellation and timeout. Both
+sides keep the phrase out of history, autofill, clipboard, arguments,
+environment, configuration, analytics, audit, model context, logs,
+transcripts and crash reports. Suppress input-method capture where supported.
+Offer the route only when the GUI input stack can meet these requirements.
+The fixtures use synthetic phrases.
 
-### Shared wire and action review
+Apply the V2 approval display rules. Render the exact values as text, using
+reversible JSON quotation and escaping for strings, with the additional
+control, bidi and invisible characters escaped as specified in V2. Disable
+links and markup. Keep evidence records and tool results out of the review.
+Literal arguments remain labelled and displayed exactly. If any material
+value would need redaction, lossy normalization or clipping to fit the frame
+or pass ContentGuard, route the action to the TUI.
+
+A compromised GUI can show different values from the ones IRMind signs,
+capture the typed passphrase and reuse it while it is valid. Private stdio,
+escaping, digest comparison and zeroization do not prevent capture at that
+endpoint. This route requires a trusted GUI. Executable verification protects
+the engine being launched. The OS must enforce process and handle isolation.
+IRMind trusts neither a client-asserted authentication result nor evidence
+as authority. The isolated TUI is the strict review path.
+
+An IRMind-owned window, Touch ID and Windows Hello are optional follow-ups,
+subject to their own platform qualification and any separate approval.
+They are outside this wire contract and do not gate the file-keystore or
+terminal paths.
+
+### Shared wire and read cursors
 
 Each admitted side writes `IRMIND-RPC-V3` followed by NUL, then sends frames
 with a nonzero big-endian u32 length and compact canonical J. Keep the 64 KiB,
@@ -67,37 +100,60 @@ by closing the connection. A decoded request for a capability or case outside
 its admission returns error 3. All fields are required unless specified as
 nullable. Decode u64 values losslessly, including in the GUI. UUIDs are canonical,
 SHA-256 digests are 64 lowercase hex characters and time values are UTC epoch
-seconds. Keep errors 1–8 from V2, with no error
-text derived from evidence, the OS or untrusted paths.
+seconds. Keep errors 1–8 from V2. Add error 9 with the fixed text
+`Action presentation closed`. Error text never comes from evidence, the OS
+or untrusted paths.
 
 `hello {client,version}` with version 3 replies `{session,purpose,case_id,capabilities}`.
 `purpose` is `catalog` or `case`, and `case_id` is null for a catalog. The
 capabilities array is sorted and lists exact method names available to this
 process. A client cannot negotiate more. Case sessions also keep `open_case`,
 `case_status`, `subscribe`, `start_turn`, `cancel` and the approved
-`approval_*` schemas for tool approvals. Tool approvals keep the dedicated
-zeroizing secret decoder and current keystore rules.
+`approval_*` schemas for tool approvals. The tool view digest, codes, deadlines,
+decision and dispatch semantics, zeroizing decoder and keystore rules carry
+over as-is, including the TUI handoff. The new `action_*` protocol does not apply to tool approvals.
 
 For new read views, use `{case_id,cursor,limit}` except where declared otherwise.
-A page is `{case_id,head,rows,next_cursor}`. A page has 1–64 requested rows
-(maximum 64), with fewer when the encoded frame requires it. Empty is valid at
-end of listing. If a single exact row cannot be returned, return error 8 and
-offer the corresponding IRMind view. Sort by the keys declared per method.
-Opaque cursor strings are server-issued 64 lowercase hex characters bound to
-session, method, case, filter and authenticated case head, or the inventory
-generation for catalog pages. First and final cursors are null. A revision
-change returns error 6 and requires a new first page. Cursors expire after
-the existing two-minute idle limit. A sealed head remains readable. Guard and
-escape displayed text as data. The signed journal remains the authority for
-state and results.
+A page is `{case_id,head,rows,next_cursor}`. Request 1–64 rows, with fewer
+when required by the frame size. Empty is valid at the end of listing. If a
+single exact row cannot be returned, return error 8 and offer the corresponding
+IRMind view. Sort by the keys declared per method. Opaque cursor strings are
+server-issued 64 lowercase hex characters bound to session, method, case and
+canonical filters, including the finding ID for citations. First and final
+cursors are null. Cursors expire after the existing two-minute idle limit. A
+sealed head remains readable. Guard and escape displayed text as data. The
+signed journal remains the authority for state and results.
 
-Operations requiring analyst review use these four methods. This review is
-separate from the existing tool approval queue.
+For `evidence_list`, `finding_list`, `finding_citations`, `report_list`,
+`sigma_list` and `subagent_list`, bind the cursor to the authenticated
+signed sequence at issuance and the last returned position in the declared
+order. Keep a high-water sequence for membership. For Sigma, also bound
+membership by the authenticated package installation sequence, and keep the
+approved digest sort. Check the authenticated seal state and the projection
+of the already traversed prefix at each continuation. The prefix includes
+emitted row values and the membership and order up to the saved position.
+After an append, a continuation succeeds if the seal and that prefix are
+unchanged. Newly appended rows start appearing on a fresh listing, even when
+their declared sort key would place them before the cursor. The page reports
+the current authenticated `head`, which is informational for continuation.
+Within the saved membership boundary, changes beyond the cursor may be
+shown as the reader reaches them. A change to an already paginated status,
+coverage, membership or order, or a seal transition, returns error 6 and
+requires a new first page. An unknown, expired or wrong-filter cursor gets
+error 2 for an otherwise admitted request. An out-of-admission case or
+capability still gets error 3. The separate `case_list` catalog cursor uses
+the authenticated inventory generation and returns error 6 if it changes.
+
+### Action review methods
+
+Operations requiring analyst review use these methods, separate from the
+existing tool approval queue.
 
 | Method | Params | Result |
 | --- | --- | --- |
 | `action_prepare` | `{case_id,head,action,arguments}`. Both case fields are null only for catalog creation. | `{presentation,view,view_sha256}` |
-| `action_request_review` | `{case_id,presentation,view_sha256}` | `{state:"reviewing"}` when IRMind can open its own qualified review surface |
+| `action_request_review` | `{case_id,presentation,view_sha256}` | `{state:"reviewing",review_expires_at}` on the file-keystore route |
+| `action_submit` | `{case_id,presentation,view_sha256,passphrase_hex}` | `{state:"reviewing"}` when the engine accepts the one-time verification attempt. Poll status for the outcome. |
 | `action_status` | `{case_id,presentation}` | `{state,result}`. Result is null until committed or a completed read result exists. |
 | `action_cancel` | `{case_id,presentation}` | `{cancelled}` |
 
@@ -121,30 +177,54 @@ other material still requires exact content verification and display during revi
 | `budget_set` | `{previous,organization}`, using the allocation shape below. Previous may be null. |
 | `subagent_start` | `{plan_sha256,lease_sha256}` |
 
-One presentation is live
-per session. It expires in at most 60 s. Only IRMind can capture the local
-confirm or cancel gesture, reauthenticate as required in the existing flow
-and issue the existing Analyst records. The request to open a review window
-is never authorization. If a surface cannot show the exact escaped data and
-apply the existing reauthentication, return error 8. For these actions the
-TUI handoff offers the corresponding command, which recomputes all arguments.
+One action presentation is live per session. A different prepare while it is
+live gets error 4. `view.expires_at` is the deadline to
+request review, at most 60 s after preparation. On the first matching request
+before that deadline, the engine opens the review phase for at most 5 minutes
+from that request, capped by any earlier applicable lease, task, policy or
+action deadline. Five minutes allows time to read a complete report or
+ingest selection and enter the phrase, while keeping an uncommitted review
+short-lived. Return its UTC deadline as `review_expires_at`, display it next
+to the exact view, and leave the view and digest unchanged. Each phase has
+both a wall-clock and monotonic deadline. Equality with either deadline
+counts as expired. Neither repeating preparation for the same live view nor
+repeating the request for an already active review extends a deadline.
+
+The GUI shows the exact view, obtains a deliberate confirmation and submits a
+fresh passphrase for that presentation. It sends no claim of authentication.
+The engine accepts a single attempt for the review. Under the case lock, or
+the catalog creation lock for `case_create`, it verifies the passphrase
+through the locked file keystore and confirms that the vault still owns the
+same Analyst key. Compare the echoed `view_sha256` to the stored digest and
+recompute the exact view using the original preparation deadline. Reauthenticate
+the chain and recheck head, seal, scope, policy, key, time, pending action,
+admitted process and lease, as applicable. Check time and cancellation again
+after the bounded password check and at commit. Consume the decision and
+issue the existing Analyst records under the same lock, using the existing
+operation's commit boundary. No operation starts from a review request or
+an accepted verification attempt alone. Allow one attempt in flight and
+at most three failed attempts per minute per session for case action
+reviews. An incorrect phrase closes that presentation with status `failed`. A new review must
+be initiated explicitly by the analyst. With an OS keystore signer, or if
+exact review is unavailable, return error 8 and route the action to
+`/approvals` in the TUI. The TUI recalculates the arguments and uses the
+existing confirmation flow for the action.
 
 Status is one of `ready`, `reviewing`, `working`, `committed`, `cancelled`,
-`stale`, `expired`, `failed`. `working` and `committed` are possible after the
-trusted confirm. Presentations, input capture and request deduplication are
-session-local. Under the existing lock recheck the authenticated case head,
-view, scope, policy, key, time and pending action before committing the exact
-operation. Consume the live decision once. Repeating preparation for the same
-view returns the live presentation with its original deadline. A new review
-request on a reviewing presentation returns `reviewing` without reopening
-the dialog. A review request on a terminal presentation gets error 5.
-Use `action_status` to retrieve its result. Reusing the RPC request ID closes
-the connection. EOF and expiry invalidate
+`stale`, `expired`, `failed`. `working` and `committed` require successful
+reauthentication and the checks above. A request to review or submit for a
+closed presentation, including a prepare-phase expiry, returns error 9.
+An unknown or replaced action presentation in the admitted session also
+returns error 9. Use `action_status` to retrieve a known terminal status and
+result. Error 5 is reserved for session expiry in the action protocol. A live
+presentation with a mismatched view digest returns error 2. Reusing the RPC
+request ID closes the connection. Presentations, input capture and request
+deduplication are session-local. EOF, cancellation and expiry invalidate
 uncommitted decisions and cancel cancellable work. A result already committed
 survives disconnect. Refresh the authenticated view instead of automatically
-retrying an uncertain mutation after restart. An operation that cannot deliver
-a safe exact preview stays in the TUI. Status events carry bounded projections
-only. A client overrun or cursor gap uses the existing resync behavior.
+retrying an uncertain mutation after restart. Status events carry bounded
+projections only. A client overrun or cursor gap uses the existing resync
+behavior.
 
 ## 2. List and create cases
 
@@ -181,9 +261,10 @@ Action `ingest_local` takes `{paths,decoder}`, with 1–32 paths (each at most
 4,096 UTF-8 bytes) and an explicit enabled decoder ID or null for detection.
 Each path is absolute for the host and contains no NUL.
 Use the same file identities, no-follow opens, parser limits and deterministic
-ordering as local ingestion. Confirm the resolved selection on IRMind's
-surface before reading evidence. Recheck the opened identity. A linked,
-changed or ambiguous selection must never silently become a different file.
+ordering as local ingestion. Use the action review above to confirm the exact
+resolved selection before reading evidence. Recheck the opened identity. A
+linked, changed or ambiguous selection must never silently become a different
+file.
 The existing per-file atomicity and signed folder outcomes apply. If the
 folder needs a parser decision or acquisition mode the GUI cannot present
 exactly, return the TUI handoff for that input while preserving completed
@@ -235,7 +316,7 @@ in IRMind. A preview is bound to the exact case head, selected format and
 language, and existing analyst text. The approved renderer verifies citations
 and inclusion of only confirmed findings. Action `report_publish` takes
 `{format,language,preview_sha256}`, requires the full exact preview in the
-trusted review surface, and executes the current signed publication.
+action review, and executes the current signed publication.
 Result is `{report_sha256,artifact_bytes}`. A changed head or digest requires
 a new preview. Markdown/PDF bytes and V12 proof objects are unchanged. Authoring
 analyst text stays in IRMind's existing signed workflow.
@@ -327,11 +408,14 @@ flow.
 
 ## Acceptance
 
-Run the vectors independently in client and server tests. Native tests must
-exercise an untrusted client, wrong-case or concurrent sessions, process
-replacement, expired admission, blocked UI controls, quick cancellation and
-late callbacks. Exercise every publication or mutation over a synthetic case:
-after a stale review, disconnect or forged callback there is no new custody
-entry. A committed action resolves to the same current IRMind record and
-proof that the TUI produces. Verify a sealed export across platforms. The
-GUI contract has no authority to alter those records or verification rules.
+Run the vectors independently in client and server tests. Exercise the
+file-keystore and terminal admission paths, wrong and malformed phrases,
+an untrusted client, wrong-case or concurrent sessions, process replacement,
+both review deadlines and late verification, cancellation, and OS-keystore
+handoff. Check stable pagination under appends, filter binding, changes to
+an already paginated row, and seal transitions. Exercise every publication
+or mutation over a synthetic case. After a stale review, disconnect or
+forged confirmation there is no new custody entry. A committed action resolves
+to the same current IRMind record and proof that the TUI produces. Verify a
+sealed export across platforms. The GUI contract has no authority to alter
+those records or verification rules.
