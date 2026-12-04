@@ -305,7 +305,7 @@ fn turn_tool_text(outcome: &TurnToolOutcome) -> (String, String) {
         TurnToolOutcome::NotExecuted(reason) => {
             (format!("not executed · {reason}"), (*reason).into())
         }
-        TurnToolOutcome::Cancelled => ("cancelled".into(), "Cancelled".into()),
+        TurnToolOutcome::Cancelled => ("cancelled".into(), "The call was cancelled.".into()),
     }
 }
 
@@ -437,7 +437,12 @@ impl Conversation {
                 _ => incomplete.push(name),
             }
         }
-        let mut summary = format!("Investigation interrupted. {reason}");
+        let mut summary = format!(
+            "Investigation interrupted. {reason} Completed {}, failed {}, not executed or cancelled {}. Review /evidence or /verify.",
+            results.len(),
+            failures.len(),
+            incomplete.len(),
+        );
         for (heading, values) in [
             ("Completed", results),
             ("Failed", failures),

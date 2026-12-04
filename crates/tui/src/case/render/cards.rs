@@ -86,7 +86,7 @@ fn guard_notice(detail: &str, spanish: bool) -> String {
         .strip_prefix("source=")
         .and_then(|value| value.split_once(";rule="));
     let instruction_count = source.and_then(|(source, rule)| {
-        (source == "ToolResult")
+        (source == AuditEventKind::ToolResult.as_str())
             .then_some(rule)?
             .strip_prefix("instruction-in-evidence;count=")?
             .parse::<usize>()
