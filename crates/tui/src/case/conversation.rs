@@ -1,5 +1,6 @@
 use super::markdown;
 use crate::theme::Theme;
+use irmind_app::TurnToolOutcome;
 use ratatui::{
     style::{Modifier, Style},
     text::{Line, Span},
@@ -26,6 +27,7 @@ pub(super) struct Card {
     markdown: bool,
     collapsed: bool,
     approval_option: usize,
+    turn_call: Option<([u8; 16], &'static str, Option<TurnToolOutcome>)>,
     lines: Vec<Line<'static>>,
 }
 
@@ -47,6 +49,7 @@ impl Card {
             markdown,
             collapsed,
             approval_option: 0,
+            turn_call: None,
             lines: Vec::new(),
         }
     }
@@ -287,6 +290,25 @@ pub(super) struct Conversation {
     color: bool,
 }
 
+fn turn_tool_text(outcome: &TurnToolOutcome) -> (String, String) {
+    match outcome {
+        TurnToolOutcome::Completed(Some(hash)) => (
+            "approved · result stored".into(),
+            format!("Result stored\nEvidence: {hash}"),
+        ),
+        TurnToolOutcome::Completed(None) => ("completed".into(), "Completed".into()),
+        TurnToolOutcome::Failed(reason) => ("failed · see detail".into(), (*reason).into()),
+        TurnToolOutcome::ApprovalRequired(_) => (
+            "not executed · analyst approval required".into(),
+            "Use /approvals to review the signed pending request.".into(),
+        ),
+        TurnToolOutcome::NotExecuted(reason) => {
+            (format!("not executed · {reason}"), (*reason).into())
+        }
+        TurnToolOutcome::Cancelled => ("cancelled".into(), "Cancelled".into()),
+    }
+}
+
 impl Conversation {
     pub(super) fn new(color: bool) -> Self {
         Self {
@@ -317,6 +339,121 @@ impl Conversation {
         } else {
             self.new_content = true;
         }
+    }
+
+    pub(super) fn propose_tool(&mut self, id: [u8; 16], tool: &'static str, label: String) {
+        let pending = "waiting for policy decision";
+        let mut card = Card::new(CardKind::Proposal, label, pending, false).with_summary(pending);
+        card.turn_call = Some((id, tool, None));
+        self.push(card);
+    }
+
+    pub(super) fn finish_tool(&mut self, id: [u8; 16], outcome: TurnToolOutcome) {
+        let Some((index, card)) = self.cards.iter_mut().enumerate().rev().find(|(_, card)| {
+            card.turn_call
+                .as_ref()
+                .is_some_and(|(key, _, status)| *key == id && status.is_none())
+        }) else {
+            return;
+        };
+        let (summary, detail) = turn_tool_text(&outcome);
+        card.summary = Some(summary);
+        card.body = detail;
+        if let Some((_, _, status)) = &mut card.turn_call {
+            *status = Some(outcome);
+        }
+        card.layout(self.width, self.color);
+        self.recalculate_from(index);
+        self.content_changed();
+    }
+
+    pub(super) fn finish_turn_tools(&mut self) {
+        // The worker has ended. A late or missing progress event cannot leave
+        // a card apparently eligible for dispatch.
+        let unresolved: Vec<_> = self
+            .cards
+            .iter()
+            .filter_map(|card| {
+                let (id, _, status) = card.turn_call.as_ref()?;
+                status.is_none().then_some(*id)
+            })
+            .collect();
+        for id in unresolved {
+            self.finish_tool(
+                id,
+                TurnToolOutcome::NotExecuted("turn ended before completion"),
+            );
+        }
+        for card in self.cards.iter_mut().rev() {
+            if matches!(card.kind, CardKind::Analyst) {
+                break;
+            }
+            if !matches!(
+                card.turn_call,
+                Some((_, _, Some(TurnToolOutcome::ApprovalRequired(_))))
+            ) {
+                card.turn_call = None;
+            }
+        }
+    }
+
+    pub(super) fn show_tool_approval(&mut self, id: &str, card: Card) {
+        let Some(index) = self.cards.iter().rposition(|old| {
+            matches!(
+                &old.turn_call,
+                Some((_, _, Some(TurnToolOutcome::ApprovalRequired(approval)))) if approval == id
+            ) || matches!(&old.kind, CardKind::Approval(approval) if approval == id)
+        }) else {
+            self.push(card);
+            return;
+        };
+        let mut card = card;
+        card.layout(self.width, self.color);
+        self.cards[index] = card;
+        self.recalculate_from(index);
+        self.content_changed();
+    }
+
+    pub(super) fn interrupted_turn_summary(&self, reason: &str) -> String {
+        let mut results = Vec::new();
+        let mut incomplete = Vec::new();
+        let mut failures = Vec::new();
+        for card in self
+            .cards
+            .iter()
+            .rev()
+            .take_while(|card| card.kind != CardKind::Analyst)
+        {
+            let Some((_, tool, outcome)) = &card.turn_call else {
+                continue;
+            };
+            let name = tool.replace('_', " ");
+            match outcome {
+                Some(TurnToolOutcome::Completed(Some(hash))) => {
+                    results.push(format!("{name} [{hash}]"));
+                }
+                Some(TurnToolOutcome::Completed(None)) => results.push(name),
+                Some(TurnToolOutcome::Failed(_)) => failures.push(name),
+                _ => incomplete.push(name),
+            }
+        }
+        let mut summary = format!("Investigation interrupted. {reason}");
+        for (heading, values) in [
+            ("Completed", results),
+            ("Failed", failures),
+            ("Not executed or cancelled", incomplete),
+        ] {
+            use std::fmt::Write as _;
+            let _ = write!(summary, "\n{heading} ({})", values.len());
+            for value in values.iter().rev().take(8) {
+                let _ = write!(summary, "\n  {value}");
+            }
+            if values.len() > 8 {
+                summary.push_str("\n  See the remaining calls in the conversation.");
+            }
+        }
+        summary.push_str("\nUse /evidence to review sources and /verify to check custody. Retry the request when ready. Use /continue for a turn stopped by a limit.");
+        summary
     }
 
     pub(super) fn begin_preview(&mut self) {

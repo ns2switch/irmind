@@ -12,15 +12,15 @@ pub(crate) use audit::{isolate_untrusted, remote_tool_error, run_async, safe_mar
 pub use local::{
     AuditLog, CaseExporter, CaseLock, CaseMutation, Clock, ContentGuard, EvidenceGraph,
     EvidenceStore, ExportVerification, ExportVerifier, LargeCaseExporter, LargeCaseStore,
-    LogParser, ParseReport, ParserConfidence, ParserIdentity, Repository, Screened, Signer,
-    SourceParallelism, StreamingEventParser, Verifier, startup_check,
+    LogParser, MAX_COPIED_EVIDENCE_BYTES, ParseReport, ParserConfidence, ParserIdentity,
+    Repository, Screened, Signer, SourceParallelism, StreamingEventParser, Verifier, startup_check,
 };
 pub use model::{
     CacheUsage, CacheWriteLifetime, CompletionMessage, CompletionRequest, LlmPort, MessageRole,
     ModelEvent, ModelOutputProfile, ModelPricing, ModelProgress, ModelResponse, ModelStream,
-    ModelToolCall, ModelUsage, OutputParameterRequirement, UsageEvent, collect_model_stream,
-    collect_model_stream_with_progress, screen_model_preview, single_completion_stream,
-    summarize_usage,
+    ModelToolCall, ModelUsage, OutputParameterRequirement, TurnToolOutcome, UsageEvent,
+    collect_model_stream, collect_model_stream_with_progress, screen_model_preview,
+    single_completion_stream, summarize_usage,
 };
 pub use object_source::{ObjectEntry, ObjectSource, ObjectSourceOutput, ObjectStream};
 pub use remote::{CloudAuditPort, EdrPort, InternalIntelPort, SiemPort, ThreatIntelPort};

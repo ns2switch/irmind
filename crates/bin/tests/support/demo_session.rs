@@ -44,6 +44,14 @@ impl DemoSession {
         }
     }
 
+    #[allow(
+        dead_code,
+        reason = "Only tests counting terminal cards need the full screen."
+    )]
+    pub(super) fn screen_text(&self) -> String {
+        self.screen.text()
+    }
+
     pub(super) fn poll(&mut self) -> Result<bool, String> {
         let mut buffer = [0u8; 8192];
         let read = self.driver.read(&mut buffer)?;

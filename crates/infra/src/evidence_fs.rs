@@ -2,6 +2,7 @@ use crate::{
     AppError, AuditLog, CaseId, EvidenceStore, LocalStore, OpenOptions, Path, PathBuf, Read,
     Repository, Write, fs, hex, params, private_file, sha256, storage, storage_reason,
 };
+use irmind_app::{AdapterPolicyError, FixedAppError, MAX_COPIED_EVIDENCE_BYTES};
 use irmind_domain::SourceManifestV1;
 
 pub(crate) fn read_evidence_file(path: &Path) -> Result<Vec<u8>, AppError> {
@@ -22,7 +23,9 @@ pub(crate) fn read_evidence_file(path: &Path) -> Result<Vec<u8>, AppError> {
 impl LocalStore {
     fn evidence_path(&self, hash: &str) -> Result<PathBuf, AppError> {
         if hash.len() != 64 || !hash.chars().all(|c| c.is_ascii_hexdigit()) {
-            return Err(storage_reason("invalid evidence hash"));
+            return Err(
+                FixedAppError::AdapterPolicy(AdapterPolicyError::InvalidEvidenceHash).into(),
+            );
         }
         Ok(self.evidence_dir.join(hash.to_ascii_lowercase()))
     }
@@ -46,20 +49,23 @@ impl LocalStore {
         source: &SourceManifestV1,
     ) -> Result<Vec<u8>, AppError> {
         if !source.copied {
-            return Err(storage_reason(
-                "original source was not copied; open it from its recorded location",
-            ));
+            return Err(
+                FixedAppError::AdapterPolicy(AdapterPolicyError::SourceOriginalNotCopied).into(),
+            );
+        }
+        if source.size > MAX_COPIED_EVIDENCE_BYTES {
+            return Err(
+                FixedAppError::AdapterPolicy(AdapterPolicyError::CopiedSourceTooLarge).into(),
+            );
         }
         let case_dir = self.parquet.case_dir(id)?;
         let relative = PathBuf::from(format!("originals/{}", source.sha256.as_str()));
         let file = irmind_fs::open_regular_no_follow(&case_dir, &relative).map_err(storage)?;
-        if file.metadata().map_err(storage)?.len() > 50_000_000 {
-            return Err(storage_reason(
-                "copied source exceeds the 50 MB evidence-view limit",
-            ));
+        if file.metadata().map_err(storage)?.len() != source.size {
+            return Err(AppError::EvidenceMismatch(source.sha256.as_str().into()));
         }
         let mut bytes = Vec::new();
-        file.take(50_000_001)
+        file.take(source.size + 1)
             .read_to_end(&mut bytes)
             .map_err(storage)?;
         if bytes.len() as u64 != source.size || hex(&sha256(&bytes)) != source.sha256.as_str() {
@@ -120,9 +126,9 @@ impl EvidenceStore for LocalStore {
             )
             .map_err(storage)?;
         if exists == 0 {
-            let source = self
-                .signed_source(id, &hash.to_ascii_lowercase())?
-                .ok_or_else(|| storage_reason("evidence not in case"))?;
+            let source = self.signed_source(id, &hash.to_ascii_lowercase())?.ok_or(
+                FixedAppError::AdapterPolicy(AdapterPolicyError::EvidenceNotInCase),
+            )?;
             return self.read_copied_source(id, &source);
         }
         let bytes = read_evidence_file(&path)?;

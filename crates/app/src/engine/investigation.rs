@@ -4,11 +4,12 @@ mod limits;
 use limits::TurnLimit;
 mod preparation;
 mod skills;
+mod tools;
 mod usage;
 use crate::{
     AppError, AuditEventKind, CancellationToken, Case, CaseId, CompletionMessage,
-    CompletionRequest, Engine, LlmPort, MessageRole, ModelProgress, ModelResponse, ModelToolCall,
-    Provenance, Screened, SourceKind, Tainted, isolate_untrusted, run_async, sha256,
+    CompletionRequest, Engine, LlmPort, MessageRole, ModelProgress, ModelResponse, Provenance,
+    Screened, SourceKind, Tainted, isolate_untrusted, run_async, sha256,
 };
 
 struct PreparedInvestigation {
@@ -21,6 +22,7 @@ struct PreparedInvestigation {
     prior_summary: Option<String>,
     history: Vec<CompletionMessage>,
     budget: crate::CaseBudgetLimits,
+    copied_sources: Vec<String>,
 }
 
 struct TurnContext {
@@ -31,6 +33,7 @@ struct TurnContext {
     budget: crate::CaseBudgetLimits,
     messages: Vec<CompletionMessage>,
     catalog: Vec<crate::tool_catalog::ToolSpec>,
+    has_readable_sources: bool,
     nonce: uuid::Uuid,
     previous: std::collections::HashMap<String, crate::dispatch::ToolFeedback>,
     skills: std::sync::Arc<std::sync::Mutex<crate::skills::runtime::SkillTurn>>,
@@ -159,6 +162,32 @@ impl Engine<'_> {
         on_text: &(dyn Fn(ModelProgress) + Send + Sync),
         allow_delegation: bool,
     ) -> Result<String, AppError> {
+        let result = self
+            .run_investigation(id, alert, model, cancel, on_text, allow_delegation)
+            .await;
+        if let Err(error) = &result {
+            let reason = match error {
+                AppError::Cancelled => "The investigation was cancelled.",
+                AppError::Model(_) => "The model request or response failed.",
+                AppError::InvalidChain(_)
+                | AppError::EvidenceMismatch(_)
+                | AppError::Signature(_) => "The engine could not verify case custody.",
+                _ => "The engine could not complete the investigation.",
+            };
+            on_text(ModelProgress::TurnInterrupted { reason });
+        }
+        result
+    }
+
+    async fn run_investigation(
+        &self,
+        id: &CaseId,
+        alert: &str,
+        model: &dyn LlmPort,
+        cancel: &CancellationToken,
+        on_text: &(dyn Fn(ModelProgress) + Send + Sync),
+        allow_delegation: bool,
+    ) -> Result<String, AppError> {
         let _tainted_alert = Tainted::from_external(
             alert,
             Provenance::new(sha256(alert.as_bytes()), None, SourceKind::AnalystInput),
@@ -238,6 +267,7 @@ impl Engine<'_> {
             prior_summary,
             history,
             budget,
+            copied_sources,
         } = prepared;
         let nonce = uuid::Uuid::new_v4();
         let case_context = format!(
@@ -248,6 +278,15 @@ impl Engine<'_> {
             CompletionMessage::text(MessageRole::System, system_prompt().into()),
             untrusted_user_message(&case_context, &nonce),
         ];
+        let has_readable_sources = !copied_sources.is_empty();
+        messages.push(CompletionMessage::text(
+            MessageRole::System,
+            if has_readable_sources {
+                format!("Copied sources eligible for evidence_read (first 32 hashes): {}. To show evidence or events, prefer raw_records, text_search or entity_timeline, and cite the source hash and record index.", copied_sources.join(", "))
+            } else {
+                "No source original is eligible for evidence_read in this case. Use raw_records, text_search or entity_timeline to show evidence and cite the source hash and record index.".into()
+            },
+        ));
         if let Some(summary) = prior_summary {
             messages.push(untrusted_user_message(
                 &format!("Prior conversation summary: {summary}"),
@@ -269,9 +308,10 @@ impl Engine<'_> {
         } else {
             self.available_tools()
         };
-        if !allow_delegation {
-            catalog.retain(|tool| tool.name != "delegate_task");
-        }
+        catalog.retain(|tool| {
+            (allow_delegation || tool.name != "delegate_task")
+                && (has_readable_sources || tool.name != "evidence_read")
+        });
         let turn = TurnContext {
             allow_delegation,
             cloud_limit_reached: false,
@@ -280,6 +320,7 @@ impl Engine<'_> {
             budget,
             messages,
             catalog,
+            has_readable_sources,
             nonce,
             previous: std::collections::HashMap::new(),
             skills: std::sync::Arc::new(std::sync::Mutex::new(
@@ -383,6 +424,9 @@ impl Engine<'_> {
         let id = &case.id;
         let (answer, quota_exhausted) = response;
         if quota_exhausted {
+            let calls = tools::present_calls(&answer.calls, on_text);
+            self.close_unexecuted(case, turn, &calls, tools::Stop::Limit, on_text)
+                .await?;
             let text = if answer.truncated
                 && !answer
                     .text
@@ -447,93 +491,6 @@ impl Engine<'_> {
                 .map(Some);
         }
         Ok(None)
-    }
-
-    async fn dispatch_model_calls(
-        &self,
-        case: &Case,
-        model: &dyn LlmPort,
-        turn: &mut TurnContext,
-        calls: Vec<ModelToolCall>,
-        cancel: &CancellationToken,
-        on_text: &(dyn Fn(ModelProgress) + Send + Sync),
-    ) -> Result<(), AppError> {
-        let mut ids = std::collections::HashSet::new();
-        for call in &calls {
-            if !ids.insert(call.id()) {
-                return Err(AppError::Model("duplicate tool call ID".into()));
-            }
-        }
-        let mut delegated = None;
-        for call in &calls {
-            if call.proposal().tool == crate::Tool::DelegateTask {
-                delegated = Some(
-                    self.delegate_turn_plan(case, model, turn, &calls, cancel)
-                        .await?,
-                );
-                break;
-            }
-        }
-        for call in calls {
-            let key = format!(
-                "{}:{}",
-                call.proposal().tool.as_str(),
-                serde_json::to_string(&call.proposal().args)
-                    .map_err(|_| AppError::Model("cannot encode tool arguments".into()))?
-            );
-            on_text(ModelProgress::ToolProposed(format!(
-                "{}({})",
-                call.proposal().tool.as_str(),
-                call.proposal()
-                    .args
-                    .values()
-                    .next()
-                    .map_or("", String::as_str)
-            )));
-            let result = if turn.cloud_limit_reached {
-                "denied: turn stopped at the case cloud transfer limit; review /budget".into()
-            } else if call.proposal().tool == crate::Tool::DelegateTask {
-                delegated
-                    .clone()
-                    .unwrap_or_else(|| "Delegation was not available.".into())
-                    .into()
-            } else if call.proposal().tool == crate::Tool::SkillRead {
-                self.read_turn_skill(case, turn, &call, cancel)
-                    .await?
-                    .into()
-            } else if !self
-                .skill_call_declared(case, turn, call.proposal())
-                .await?
-            {
-                "denied: tool is not declared by the active skill".into()
-            } else if let Some(previous) = turn.previous.get(&key) {
-                crate::dispatch::ToolFeedback {
-                    text: format!("Repeated call; cached result: {}", previous.text),
-                    source_query_limit: previous.source_query_limit.clone(),
-                    policy_notice: previous.policy_notice,
-                }
-            } else {
-                let dispatched = self
-                    .execute_turn_proposal(case, turn, call.proposal().clone(), cancel)
-                    .await;
-                let result = match dispatched {
-                    Ok(result) => result,
-                    Err(error @ AppError::CloudTransferLimit { .. }) => {
-                        turn.cloud_limit_reached = true;
-                        error.to_string().into()
-                    }
-                    Err(error) => return Err(error),
-                };
-                turn.previous.insert(key, result.clone());
-                result
-            };
-            let content = tool_feedback_message(&result, &turn.nonce);
-            turn.messages.push(CompletionMessage::tool_result(
-                call.id().to_owned(),
-                content,
-            ));
-        }
-        self.refresh_skill_tools(turn)
     }
 
     async fn execute_turn_proposal(
@@ -645,6 +602,7 @@ mod query_feedback_tests {
                 text: forged,
                 source_query_limit: Some(limit.clone()),
                 policy_notice: false,
+                outcome: crate::TurnToolOutcome::Completed(None),
             },
             &nonce,
         );

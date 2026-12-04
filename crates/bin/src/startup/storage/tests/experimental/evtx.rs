@@ -262,3 +262,126 @@ fn unavailable_evtx_does_not_block_other_experimental_decoders() {
         .unwrap();
     assert_eq!(selected.selection.parser_version, "json-source-v1");
 }
+
+use irmind_app::{CompletionRequest, LlmPort, ModelResponse, ModelStream, ModelToolCall};
+use irmind_domain::{ProposedCall, Tool};
+use std::sync::atomic::{AtomicUsize, Ordering};
+
+struct UncopiedEvtxModel {
+    hash: String,
+    requests: AtomicUsize,
+}
+
+#[irmind_app::async_trait]
+impl LlmPort for UncopiedEvtxModel {
+    async fn complete(
+        &self,
+        request: CompletionRequest,
+        _: &CancellationToken,
+    ) -> Result<ModelStream, AppError> {
+        let first = self.requests.fetch_add(1, Ordering::SeqCst) == 0;
+        let calls = if first {
+            assert!(
+                !request
+                    .tools
+                    .iter()
+                    .any(|tool| tool.name == "evidence_read")
+            );
+            [
+                ("summary", Tool::GraphSummary, BTreeMap::new()),
+                (
+                    "read",
+                    Tool::EvidenceRead,
+                    BTreeMap::from([("hash".into(), self.hash.clone())]),
+                ),
+                (
+                    "raw",
+                    Tool::RawRecords,
+                    BTreeMap::from([
+                        ("hash".into(), self.hash.clone()),
+                        ("index".into(), "0".into()),
+                    ]),
+                ),
+            ]
+            .into_iter()
+            .map(|(id, tool, args)| ModelToolCall::from_proposal(id, ProposedCall { tool, args }))
+            .collect::<Result<Vec<_>, _>>()?
+        } else {
+            let read = request
+                .messages
+                .iter()
+                .find(|msg| msg.tool_call_id.as_deref() == Some("read"))
+                .unwrap();
+            assert!(
+                read.content
+                    .contains("ingested without copying the original")
+            );
+            let raw = request
+                .messages
+                .iter()
+                .find(|msg| msg.tool_call_id.as_deref() == Some("raw"))
+                .unwrap();
+            assert!(raw.content.contains(&format!("{}#0", self.hash)));
+            Vec::new()
+        };
+        Ok(irmind_app::single_completion_stream(
+            ModelResponse {
+                raw: "synthetic EVTX provider frame".into(),
+                text: if first {
+                    String::new()
+                } else {
+                    "The synthetic EVTX event is available by row reference.".into()
+                },
+                calls,
+                truncated: false,
+            },
+            None,
+        ))
+    }
+}
+
+#[test]
+fn uncopied_security_evtx_does_not_abort_model_turn() {
+    let data = tempfile::tempdir().unwrap();
+    let sources = tempfile::tempdir().unwrap();
+    let registry = match evtx_registry(data.path()) {
+        Ok(registry) => registry,
+        Err(reason) => {
+            assert!(
+                std::env::var_os("GITHUB_ACTIONS").is_none(),
+                "EVTX integration requires verified isolation: {reason}"
+            );
+            eprintln!("EVTX native integration unavailable: {reason}");
+            return;
+        }
+    };
+    let (_, engine) = setup(data.path(), false);
+    let store =
+        crate::startup::storage::experimental(data.path(), &PersistentConfig::default(), &registry)
+            .unwrap()
+            .unwrap();
+    let case = engine
+        .create_case("Synthetic Windows investigation", "local")
+        .unwrap();
+    write_sources(sources.path());
+    ingest_selected(
+        &engine,
+        &store,
+        &registry,
+        sources.path(),
+        &case.id,
+        "windows.evtx",
+    );
+    let model = UncopiedEvtxModel {
+        hash: irmind_app::hex(&irmind_app::sha256(
+            &std::fs::read(sources.path().join("windows.evtx")).unwrap(),
+        )),
+        requests: AtomicUsize::new(0),
+    };
+    let reply = engine
+        .investigate(&case.id, "Show me the case events", &model)
+        .unwrap();
+    assert!(reply.contains("row reference"));
+    assert_eq!(model.requests.load(Ordering::SeqCst), 2);
+    engine.verify(&case.id).unwrap();
+}

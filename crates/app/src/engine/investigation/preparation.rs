@@ -20,6 +20,13 @@ impl Engine<'_> {
         let budget = self.case_budget_unlocked(id_owned)?.require_effective()?;
         let entries = self.audit_log.entries(id_owned)?;
         let (prior_summary, history) = self.conversation_history(&entries)?;
+        let copied_sources = crate::large_case::read_manifest_index(&entries)?
+            .sources
+            .into_iter()
+            .filter(|source| source.copied && source.size <= crate::MAX_COPIED_EVIDENCE_BYTES)
+            .take(32)
+            .map(|source| source.sha256.as_str().to_owned())
+            .collect();
         let findings = self
             .findings_unlocked(id_owned, &entries)?
             .into_iter()
@@ -40,18 +47,22 @@ impl Engine<'_> {
             self.screen_and_audit(id_owned, alert_owned, AuditEventKind::Prompt.as_str(), None)?;
         let title = self.screen_and_audit(id_owned, &case.title, "CaseTitle", None)?;
         let scope = self.screen_and_audit(id_owned, &case.scope, "CaseScope", None)?;
-        let timeline_text = self
-            .graph
-            .timeline(id_owned, 20)?
-            .iter()
-            .map(|event| {
-                format!(
-                    "{} {} [{}#{}]",
-                    event.at, event.event, event.evidence_hash, event.record_index
-                )
-            })
-            .collect::<Vec<_>>()
-            .join("\n");
+        let timeline_text = match self.graph.timeline(id_owned, 20) {
+            Ok(events) => events
+                .iter()
+                .map(|event| {
+                    format!(
+                        "{} {} [{}#{}]",
+                        event.at, event.event, event.evidence_hash, event.record_index
+                    )
+                })
+                .collect::<Vec<_>>()
+                .join("\n"),
+            Err(AppError::Fixed(crate::FixedAppError::AdapterPolicy(
+                crate::AdapterPolicyError::GraphQueryDeadline,
+            ))) => "The initial timeline was not available within its time limit.".into(),
+            Err(error) => return Err(error),
+        };
         let timeline = self.screen_and_audit(id_owned, &timeline_text, "Timeline", None)?;
         Ok(PreparedInvestigation {
             case,
@@ -63,6 +74,7 @@ impl Engine<'_> {
             prior_summary,
             history,
             budget,
+            copied_sources,
         })
     }
 

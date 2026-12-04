@@ -2,6 +2,7 @@ use super::*;
 #[allow(clippy::unwrap_used)]
 mod output;
 mod rpc;
+mod tool_lifecycle;
 
 #[derive(Default)]
 struct ProtocolModel {

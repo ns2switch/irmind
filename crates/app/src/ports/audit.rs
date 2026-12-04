@@ -15,7 +15,7 @@ pub enum AppError {
     #[error("direct group rejected {0} sources; the exclusion limit is 16; group rolled back")]
     SourceGroupExclusionLimit(usize),
     #[error(transparent)]
-    Fixed(FixedAppError),
+    Fixed(#[from] FixedAppError),
     #[error("module secret not found")]
     SecretMissing,
     #[error("operation cancelled")]
@@ -88,8 +88,14 @@ pub enum AppError {
     EvidenceMismatch(String),
 }
 
-pub(crate) fn remote_tool_error(_error: AppError) -> AppError {
-    AppError::RemoteTool
+pub(crate) fn remote_tool_error(error: AppError) -> AppError {
+    match error {
+        AppError::InvalidChain(_)
+        | AppError::EvidenceMismatch(_)
+        | AppError::Signature(_)
+        | AppError::Guard(_) => error,
+        _ => AppError::RemoteTool,
+    }
 }
 
 pub(crate) fn run_async<T>(

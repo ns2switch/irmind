@@ -30,6 +30,7 @@ impl AnalystToolOutcome {
 pub(crate) struct ToolFeedback {
     pub(crate) text: String,
     pub(crate) policy_notice: bool,
+    pub(crate) outcome: crate::TurnToolOutcome,
     pub(crate) source_query_limit: Option<crate::source_queries::SourceQueryLimitNotice>,
 }
 
@@ -39,6 +40,7 @@ impl From<String> for ToolFeedback {
             text,
             source_query_limit: None,
             policy_notice: false,
+            outcome: crate::TurnToolOutcome::Completed(None),
         }
     }
 }
@@ -49,9 +51,10 @@ impl From<&str> for ToolFeedback {
 }
 
 impl ToolFeedback {
-    fn policy_notice(text: String) -> Self {
+    pub(crate) fn policy_notice(text: String, reason: &'static str) -> Self {
         Self {
             policy_notice: true,
+            outcome: crate::TurnToolOutcome::NotExecuted(reason),
             ..text.into()
         }
     }
@@ -154,9 +157,21 @@ impl Engine<'_> {
         cancel: &CancellationToken,
     ) -> Result<ToolFeedback, AppError> {
         let id = &case.id;
+        let tool = proposal.tool.as_str();
         let (decision, quota_reached) = self
             .evaluate_proposal_with_quota(case, proposal, origin)
             .await?;
+        if cancel.is_cancelled() {
+            self.audit_local(
+                id,
+                crate::AuditOrigin::System,
+                AuditEventKind::Cancelled,
+                tool,
+                None,
+            )
+            .await?;
+            return Err(AppError::Cancelled);
+        }
         match decision {
             Decision::Deny(reason) => {
                 self.audit_local(
@@ -167,20 +182,23 @@ impl Engine<'_> {
                     None,
                 )
                 .await?;
-                if quota_reached {
+                let (text, status) = if quota_reached {
                     let owned = id.clone();
-                    return self
+                    let notice = self
                         .blocking_local(move |local| {
-                            Ok(ToolFeedback::policy_notice(format!(
-                                "denied: {reason}. {}",
-                                local
-                                    .case_budget_unlocked(&owned)?
-                                    .notice("case tool call limit")
-                            )))
+                            Ok(local
+                                .case_budget_unlocked(&owned)?
+                                .notice("case tool call limit"))
                         })
-                        .await;
-                }
-                Ok(ToolFeedback::policy_notice(format!("denied: {reason}")))
+                        .await?;
+                    (
+                        format!("denied: {reason}. {notice}"),
+                        "tool budget exhausted",
+                    )
+                } else {
+                    (format!("denied: {reason}"), "denied by policy")
+                };
+                Ok(ToolFeedback::policy_notice(text, status))
             }
             Decision::NeedsApproval(pending) => {
                 if let Some(reason) = self.pending_unavailable_reason(&pending) {
@@ -192,18 +210,28 @@ impl Engine<'_> {
                         None,
                     )
                     .await?;
-                    return Ok(ToolFeedback::policy_notice(format!("denied: {reason}")));
+                    return Ok(ToolFeedback::policy_notice(
+                        format!("denied: {reason}"),
+                        "denied by policy",
+                    ));
                 }
                 let id_owned = id.clone();
                 let mode = self.mode;
                 let challenge_id = self
                     .blocking_local(move |local| local.audit_pending(&id_owned, &pending, mode))
                     .await?;
-                Ok(ToolFeedback::policy_notice(format!(
-                    "approval pending: {challenge_id}; request was not executed"
-                )))
+                Ok(ToolFeedback {
+                    outcome: crate::TurnToolOutcome::ApprovalRequired(challenge_id.clone()),
+                    ..ToolFeedback::policy_notice(
+                        format!("approval pending: {challenge_id}; request was not executed"),
+                        "analyst approval required",
+                    )
+                })
             }
-            Decision::Allow(call) => self.execute_allowed_proposal(id, &call, cancel).await,
+            Decision::Allow(call) => {
+                self.execute_allowed_proposal(id, &call, origin, cancel)
+                    .await
+            }
         }
     }
 
@@ -211,6 +239,7 @@ impl Engine<'_> {
         &self,
         id: &CaseId,
         call: &AuthorizedCall,
+        origin: crate::AuditOrigin,
         cancel: &CancellationToken,
     ) -> Result<ToolFeedback, AppError> {
         if let Some(reason) = self.unavailable_reason(call) {
@@ -222,7 +251,10 @@ impl Engine<'_> {
                 None,
             )
             .await?;
-            return Ok(ToolFeedback::policy_notice(format!("denied: {reason}")));
+            return Ok(ToolFeedback::policy_notice(
+                format!("denied: {reason}"),
+                "denied by policy",
+            ));
         }
         let (screened, hash) = match self.execute_authorized(id, call, false, cancel).await {
             Err(AppError::Mcp(error)) if error.is_admission_denial() => {
@@ -235,9 +267,26 @@ impl Engine<'_> {
                     None,
                 )
                 .await?;
-                return Ok(ToolFeedback::policy_notice(format!("denied: {reason}")));
+                return Ok(ToolFeedback::policy_notice(
+                    format!("denied: {reason}"),
+                    "denied by policy",
+                ));
+            }
+            Err(error) if origin == crate::AuditOrigin::Model => {
+                let Some(message) = local::recoverable_tool_failure(&error) else {
+                    return Err(error);
+                };
+                return Ok(ToolFeedback {
+                    outcome: crate::TurnToolOutcome::Failed(message),
+                    ..format!("Tool error: {message}").into()
+                });
             }
             other => other?,
+        };
+        let outcome = if hash.is_empty() && call.tool() == &Tool::SourceQuery {
+            crate::TurnToolOutcome::NotExecuted("analyst approval required")
+        } else {
+            crate::TurnToolOutcome::Completed((!hash.is_empty()).then(|| hash.clone()))
         };
         let source_query_limit = self
             .query_limit_for_tool_result(id, call.tool(), hash, cancel)
@@ -246,6 +295,7 @@ impl Engine<'_> {
             text: screened,
             policy_notice: false,
             source_query_limit,
+            outcome,
         })
     }
 
