@@ -106,7 +106,7 @@ impl FolderPass {
         );
     }
 
-    fn add(&mut self, outcome: &IngestFileOutcome) {
+    fn add(&mut self, outcome: &IngestFileOutcome, decoder_errors: &BTreeMap<String, String>) {
         match outcome {
             IngestFileOutcome::Disposition {
                 path,
@@ -123,7 +123,9 @@ impl FolderPass {
                     self.details.push(format!(
                         "Failed {}: {}{missing}",
                         escape_display(path),
-                        reason.description()
+                        decoder_errors
+                            .get(path)
+                            .map_or_else(|| reason.description(), String::as_str)
                     ));
                 }
             }
@@ -282,8 +284,12 @@ pub fn import_folder(
         inventory.len(),
     )?;
     let entries = engine.audit_log.entries(req.id)?;
+    let mut decoder_errors = BTreeMap::new();
     for entry in entries.iter().filter(|entry| entry.seq > first_seq) {
         if let Some(rejected) = irmind_app::RejectedSource::from_audit(entry)? {
+            if decoder_errors.len() < DISPLAYED_FAILURES {
+                decoder_errors.insert(rejected.source().to_owned(), rejected.display_reason());
+            }
             outcomes.push(disposition(
                 req,
                 rejected.source(),
@@ -300,7 +306,7 @@ pub fn import_folder(
     )?;
     engine.record_ingest_outcomes(req.id, &outcomes, req.cancel)?;
     for outcome in &outcomes {
-        result.add(outcome);
+        result.add(outcome, &decoder_errors);
     }
     Ok(result)
 }

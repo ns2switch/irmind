@@ -88,7 +88,7 @@ pub use parser_time::{
 };
 pub use parser_time_json::{ParserTimeFields, json_time_requirement};
 mod ports;
-pub use fixed_errors::FixedAppError;
+pub use fixed_errors::{EvtxSourceFormatError, FixedAppError};
 mod report;
 pub use report::{
     ReportDocument, ReportDocumentFormat, ReportDocumentLanguage, ReportLimitation, ReportLocator,

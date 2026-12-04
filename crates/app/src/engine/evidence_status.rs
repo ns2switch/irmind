@@ -35,8 +35,15 @@ impl Engine<'_> {
         let totals = self.graph.graph_summary(id).unwrap_or_else(|_| {
             "Indexed event count and time range unavailable; use /verify for details.".to_owned()
         });
+        let rejected_records = sources.iter().try_fold(0u64, |total, source| {
+            total
+                .checked_add(source.rejected_records)
+                .ok_or(AppError::InvalidChain(
+                    entries.last().map_or(0, |entry| entry.seq),
+                ))
+        })?;
         let mut report = format!(
-            "Case evidence\nSources: {} · Local evidence blobs: {local_blobs} · Decoder rejections: {}\n{totals}\nFolder outcomes: {}",
+            "Case evidence\nSources: {} · Local evidence blobs: {local_blobs}\nRejected source attempts: {} · Rejected records in accepted sources: {rejected_records}\n{totals}\nFolder outcomes (folder imports only): {}",
             sources.len(),
             failures.len(),
             folder.summary()
@@ -56,11 +63,7 @@ impl Engine<'_> {
         for failed in failures.iter().take(DISPLAYED_FILES) {
             let name = self.guard.screen(failed.source())?.text;
             let name = visible_source(&name);
-            let _ = write!(
-                report,
-                "\nFailed {name} · {}",
-                failed.reason().description()
-            );
+            let _ = write!(report, "\nFailed {name} · {}", failed.display_reason());
         }
         for notice in folder.limitations.iter().take(DISPLAYED_FILES) {
             let (path, reason) = notice.description();

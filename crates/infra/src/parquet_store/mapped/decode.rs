@@ -170,6 +170,16 @@ fn source_result(
                 vec![],
             )?);
         }
+        Err(AppError::Fixed(irmind_app::FixedAppError::EvtxSourceFormat(reason)))
+            if !callback_failed =>
+        {
+            return Err(rejected(
+                relative_path,
+                sample,
+                irmind_app::SourceFailureReason::Format,
+                vec![format!("evtx:{}", reason.code())],
+            )?);
+        }
         Err(AppError::Fixed(irmind_app::FixedAppError::SourceLimit)) if !callback_failed => {
             return Err(rejected(
                 relative_path,

@@ -213,7 +213,7 @@ fn report_rejected_sources(engine: &Engine<'_>, id: &CaseId, start_seq: u64) -> 
             eprintln!(
                 "rejected {}: {}",
                 terminal_safe_path(Path::new(&safe)),
-                rejected.reason().description()
+                rejected.display_reason()
             );
             count += 1;
         }

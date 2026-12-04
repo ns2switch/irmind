@@ -1,5 +1,5 @@
 use super::{bad, strict};
-use irmind_app::{AppError, ParseReport};
+use irmind_app::{AppError, EvtxSourceFormatError, FixedAppError, ParseReport};
 use serde::Deserialize;
 
 pub(super) const PROTOCOL: &str = "irmind-evtx-ndjson-v1";
@@ -21,10 +21,42 @@ enum Frame {
         offset: Option<u64>,
         code: String,
     },
+    SourceError {
+        code: String,
+    },
+    SourceDiagnostic(ChunkDiagnostics),
     Complete {
         accepted: u64,
         rejected: u64,
     },
+}
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ChunkDiagnostics {
+    dirty: bool,
+    header_checksum_valid: bool,
+    chunks_valid: u64,
+    chunks_empty: u64,
+    chunks_invalid: u64,
+    chunks_truncated: u64,
+}
+
+impl ChunkDiagnostics {
+    fn validate(&self, size: u64, seen: u64) -> Result<(), AppError> {
+        let payload = size.saturating_sub(4096);
+        let full_chunks = self
+            .chunks_valid
+            .checked_add(self.chunks_empty)
+            .and_then(|total| total.checked_add(self.chunks_invalid));
+        if (!self.dirty && !self.header_checksum_valid)
+            || full_chunks != Some(payload / 65_536)
+            || self.chunks_truncated != u64::from(!payload.is_multiple_of(65_536))
+            || (self.chunks_valid == 0 && seen != 0)
+        {
+            return Err(bad("invalid EVTX chunk diagnostics"));
+        }
+        Ok(())
+    }
 }
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -52,6 +84,8 @@ pub(super) struct State {
     size: u64,
     ready: bool,
     complete: bool,
+    saw_diagnostic: bool,
+    source_error: Option<EvtxSourceFormatError>,
     report: ParseReport,
     seen: u64,
     decoder_accepted: u64,
@@ -63,6 +97,8 @@ impl State {
             size,
             ready: false,
             complete: false,
+            saw_diagnostic: false,
+            source_error: None,
             report: ParseReport {
                 accepted: 0,
                 rejected: 0,
@@ -94,7 +130,7 @@ impl State {
                 offset,
                 timestamp,
                 event,
-            } if self.ready => {
+            } if self.ready && !self.saw_diagnostic => {
                 self.next()?;
                 self.offset(offset)?;
                 self.decoder_accepted += 1;
@@ -119,7 +155,7 @@ impl State {
                 record_id,
                 offset,
                 code,
-            } if self.ready => {
+            } if self.ready && !self.saw_diagnostic => {
                 self.next()?;
                 if let Some(offset) = offset {
                     self.offset(offset)?;
@@ -135,6 +171,19 @@ impl State {
                         record_id.map_or_else(|| "unknown".into(), |id| id.to_string())
                     ));
                 }
+            }
+            Frame::SourceError { code } if !self.saw_diagnostic => {
+                let error = EvtxSourceFormatError::from_code(&code)
+                    .ok_or_else(|| bad("unknown EVTX source error code"))?;
+                if self.seen != 0 && error != EvtxSourceFormatError::InvalidChunk {
+                    return Err(bad("unexpected EVTX source error after records"));
+                }
+                self.source_error = Some(error);
+                self.complete = true;
+            }
+            Frame::SourceDiagnostic(diagnostics) if self.ready && !self.saw_diagnostic => {
+                diagnostics.validate(self.size, self.seen)?;
+                self.saw_diagnostic = true;
             }
             Frame::Complete { accepted, rejected } if self.ready => {
                 if accepted != self.decoder_accepted || rejected != self.decoder_rejected {
@@ -162,6 +211,9 @@ impl State {
         Ok(())
     }
     pub(super) fn finish(self) -> Result<ParseReport, AppError> {
+        if let Some(error) = self.source_error {
+            return Err(AppError::Fixed(FixedAppError::EvtxSourceFormat(error)));
+        }
         if !self.complete {
             return Err(bad("EVTX decoder ended without completion"));
         }
@@ -170,21 +222,7 @@ impl State {
 }
 
 pub(super) fn detect(sample: &[u8]) -> bool {
-    if sample.len() < 128
-        || sample.get(..8) != Some(b"ElfFile\0")
-        || sample[38..40] != 3u16.to_le_bytes()
-        || sample[40..42] != 4096u16.to_le_bytes()
-    {
-        return false;
-    }
-    let mut crc = u32::MAX;
-    for byte in &sample[..120] {
-        crc ^= u32::from(*byte);
-        for _ in 0..8 {
-            crc = (crc >> 1) ^ (0xedb8_8320u32.wrapping_mul(crc & 1));
-        }
-    }
-    !crc == u32::from_le_bytes([sample[124], sample[125], sample[126], sample[127]])
+    sample.starts_with(b"ElfFile\0")
 }
 
 #[cfg(test)]

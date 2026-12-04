@@ -1,5 +1,5 @@
-use crate::{MAX_RECORDS, invalid, output};
-use evtx::{EvtxChunkData, EvtxParser, ParserSettings};
+use crate::{MAX_RECORDS, invalid, output, source::Source};
+use evtx::{EvtxChunkData, ParserSettings};
 use std::{
     io::{self, Read, Seek},
     sync::{
@@ -11,7 +11,7 @@ use std::{
 
 enum Frame {
     Records(Vec<(Vec<u8>, bool)>),
-    End,
+    End { decoded: bool },
     Error(io::Error),
 }
 struct Slot {
@@ -21,23 +21,21 @@ struct Slot {
 }
 
 pub(super) fn chunks<R: Read + Seek + Send>(
-    parser: &mut EvtxParser<R>,
+    source: &mut Source<R>,
     settings: &Arc<ParserSettings>,
-    size: u64,
     workers: usize,
     writer: &mut output::Output<'_>,
-) -> io::Result<(u64, u64)> {
+) -> io::Result<(u64, u64, u64)> {
+    let size = source.size();
     if workers == 1 {
-        let mut counts = (0, 0);
-        for chunk in parser.chunks() {
-            decode(
-                chunk.map_err(|_| invalid())?,
-                settings,
-                size,
-                &mut |bytes, valid| append(writer, &mut counts, &bytes, valid),
-            )?;
+        let (mut counts, mut unavailable) = ((0, 0), 0);
+        while let Some(chunk) = source.next_chunk()? {
+            let decoded = decode(chunk, settings, size, &mut |bytes, valid| {
+                append(writer, &mut counts, &bytes, valid)
+            })?;
+            unavailable += u64::from(!decoded);
         }
-        return Ok(counts);
+        return Ok((counts.0, counts.1, unavailable));
     }
     thread::scope(|scope| {
         let mut slots = Vec::new();
@@ -47,8 +45,10 @@ pub(super) fn chunks<R: Read + Seek + Send>(
             let settings = Arc::clone(settings);
             thread::Builder::new().spawn_scoped(scope, move || {
                 while let Ok(chunk) = jobs.recv() {
-                    if let Err(error) = decode_batched(chunk, &settings, size, &frames)
-                        .and_then(|()| frames.send(Frame::End).map_err(|_| invalid()))
+                    if let Err(error) =
+                        decode_batched(chunk, &settings, size, &frames).and_then(|decoded| {
+                            frames.send(Frame::End { decoded }).map_err(|_| invalid())
+                        })
                     {
                         let _ = frames.send(Frame::Error(error));
                         return;
@@ -61,7 +61,7 @@ pub(super) fn chunks<R: Read + Seek + Send>(
                 active: false,
             });
         }
-        let result = ordered(parser, &mut slots, writer);
+        let result = ordered(source, &mut slots, writer);
         // Disconnect both directions before scope joins; a producer must never
         // retain a blocked output send after a sink error or early termination.
         drop(slots);
@@ -69,20 +69,17 @@ pub(super) fn chunks<R: Read + Seek + Send>(
     })
 }
 fn ordered<R: Read + Seek + Send>(
-    parser: &mut EvtxParser<R>,
+    source: &mut Source<R>,
     slots: &mut [Slot],
     writer: &mut output::Output<'_>,
-) -> io::Result<(u64, u64)> {
-    let mut chunks = parser.chunks();
+) -> io::Result<(u64, u64, u64)> {
     for slot in &mut *slots {
-        if let Some(chunk) = chunks.next() {
-            slot.send
-                .send(chunk.map_err(|_| invalid())?)
-                .map_err(|_| invalid())?;
+        if let Some(chunk) = source.next_chunk()? {
+            slot.send.send(chunk).map_err(|_| invalid())?;
             slot.active = true;
         }
     }
-    let (mut accepted, mut rejected) = (0, 0);
+    let (mut counts, mut unavailable) = ((0, 0), 0);
     while slots.iter().any(|slot| slot.active) {
         for slot in &mut *slots {
             if !slot.active {
@@ -91,26 +88,25 @@ fn ordered<R: Read + Seek + Send>(
             loop {
                 match slot.receive.recv().map_err(|_| invalid())? {
                     Frame::Records(records) => {
-                        let mut counts = (accepted, rejected);
                         for (bytes, valid) in records {
                             append(writer, &mut counts, &bytes, valid)?;
                         }
-                        (accepted, rejected) = counts;
                     }
-                    Frame::End => break,
+                    Frame::End { decoded } => {
+                        unavailable += u64::from(!decoded);
+                        break;
+                    }
                     Frame::Error(error) => return Err(error),
                 }
             }
             slot.active = false;
-            if let Some(chunk) = chunks.next() {
-                slot.send
-                    .send(chunk.map_err(|_| invalid())?)
-                    .map_err(|_| invalid())?;
+            if let Some(chunk) = source.next_chunk()? {
+                slot.send.send(chunk).map_err(|_| invalid())?;
                 slot.active = true;
             }
         }
     }
-    Ok((accepted, rejected))
+    Ok((counts.0, counts.1, unavailable))
 }
 // Batch only transport, not protocol frames: file order, frame bounds and bytes stay unchanged.
 // Each channel holds one batch; a batch is at most 512 KiB or one already-bounded frame.
@@ -119,10 +115,10 @@ fn decode_batched(
     settings: &Arc<ParserSettings>,
     size: u64,
     frames: &SyncSender<Frame>,
-) -> io::Result<()> {
+) -> io::Result<bool> {
     let mut records = Vec::new();
     let mut pending = 0usize;
-    decode(chunk, settings, size, &mut |bytes, valid| {
+    let decoded = decode(chunk, settings, size, &mut |bytes, valid| {
         if pending.saturating_add(bytes.len()) > 512 * 1024 && !records.is_empty() {
             frames
                 .send(Frame::Records(std::mem::take(&mut records)))
@@ -138,21 +134,23 @@ fn decode_batched(
             .send(Frame::Records(records))
             .map_err(|_| invalid())?;
     }
-    Ok(())
+    Ok(decoded)
 }
 fn decode(
     mut chunk: EvtxChunkData,
     settings: &Arc<ParserSettings>,
     size: u64,
     emit: &mut dyn FnMut(Vec<u8>, bool) -> io::Result<()>,
-) -> io::Result<()> {
+) -> io::Result<bool> {
     let base = chunk
         .number
         .ok_or_else(invalid)?
         .checked_mul(65_536)
         .and_then(|v| v.checked_add(4096))
         .ok_or_else(invalid)?;
-    let mut parsed = chunk.parse(Arc::clone(settings)).map_err(|_| invalid())?;
+    let Ok(mut parsed) = chunk.parse(Arc::clone(settings)) else {
+        return Ok(false);
+    };
     for record in parsed.iter() {
         let (frame, valid) = if let Ok(record) = record {
             let offset = base
@@ -178,7 +176,7 @@ fn decode(
         let bytes = output::encode(&frame)?;
         emit(bytes, valid)?;
     }
-    Ok(())
+    Ok(true)
 }
 fn rejected(record: Option<u64>, offset: Option<u64>) -> serde_json::Value {
     serde_json::json!({"kind":"rejected","record_id":record,"offset":offset,"code":"invalid-record"})

@@ -294,7 +294,7 @@ fn invalid_later_chunk_rolls_back_every_partial_row_and_manifest() {
         store: store.as_ref(),
         parser: &selected,
     };
-    let error = use_cases
+    let ingested = use_cases
         .ingest_local_batch_selected(
             &case.id,
             root.path(),
@@ -303,11 +303,18 @@ fn invalid_later_chunk_rolls_back_every_partial_row_and_manifest() {
             &std::collections::BTreeMap::from([("synthetic-corrupt.evtx".into(), selection)]),
             &CancellationToken::new(),
         )
-        .unwrap_err();
-    assert!(
-        matches!(&error, irmind_app::AppError::Policy(message) if message.starts_with("EVTX helper exited unsuccessfully") && message.contains("entire file rejected; no partial ingestion")),
-        "unexpected corrupt-source rejection: {error:?}"
+        .unwrap();
+    assert!(ingested.is_empty());
+    let entries = store.entries(&case.id).unwrap();
+    let rejected = entries
+        .iter()
+        .find_map(|entry| irmind_app::RejectedSource::from_audit(entry).unwrap())
+        .unwrap();
+    assert_eq!(
+        rejected.display_reason(),
+        "invalid EVTX chunk in a clean file"
     );
+    assert_eq!(rejected.samples(), &["evtx:invalid-chunk"]);
     assert!(
         !store
             .entries(&case.id)
@@ -326,6 +333,64 @@ fn invalid_later_chunk_rolls_back_every_partial_row_and_manifest() {
         0
     );
     engine.verify(&case.id).unwrap();
+}
+
+#[test]
+fn corrupt_clean_member_does_not_discard_verified_dirty_members_of_the_batch() {
+    let root = tempfile::tempdir().unwrap();
+    let (engine, store, parser) = setup(root.path());
+    let case = engine
+        .create_case("Synthetic mixed EVTX", "local evidence only")
+        .unwrap();
+    let stale = include_bytes!("../fuzz/seeds/recovery/dirty-stale-header.evtx");
+    let partial = include_bytes!("../fuzz/seeds/recovery/dirty-truncated-record.evtx");
+    let mut invalid = partial.to_vec();
+    invalid[24] ^= 1;
+    invalid[120] = 0;
+    let mut selections = std::collections::BTreeMap::new();
+    for (name, bytes) in [
+        ("bad-header.evtx", invalid.as_slice()),
+        ("dirty-partial.evtx", partial.as_slice()),
+        ("dirty-stale.evtx", stale.as_slice()),
+    ] {
+        std::fs::write(root.path().join(name), bytes).unwrap();
+        selections.insert(
+            name.to_owned(),
+            ParserSelection {
+                parser_id: "parser-evtx".into(),
+                parser_version: parser.identity().version.into(),
+                confidence: 95,
+                mode: irmind_app::ParserSelectionMode::Automatic,
+                timestamp_context: None,
+                cluster_context: None,
+                format_sample_sha256: sha256(&bytes[..65536]),
+            },
+        );
+    }
+    let selected = SourceDecoderSelection::new(parser);
+    let use_cases = LargeCaseUseCases {
+        engine: &engine,
+        store: store.as_ref(),
+        parser: &selected,
+    };
+    let cancel = CancellationToken::new();
+    let sources = use_cases
+        .ingest_local_batch_selected(
+            &case.id,
+            root.path(),
+            &selections.keys().cloned().collect::<Vec<_>>(),
+            false,
+            &selections,
+            &cancel,
+        )
+        .unwrap();
+    assert_eq!(sources.len(), 2);
+    let summary = engine.case_evidence_status(&case.id, &cancel).unwrap();
+    assert!(summary.contains("Rejected source attempts: 1"));
+    assert!(summary.contains("Rejected records in accepted sources: 1"));
+    assert!(summary.contains("Failed bad-header.evtx · invalid EVTX file header"));
+    assert!(summary.contains("Folder outcomes (folder imports only): 0 skipped · 0 failed"));
+    assert!(summary.contains("Parquet records=5"));
 }
 
 fn store_source_has_records(store: &LocalStore, case: &irmind_app::CaseId, name: &str) -> bool {
