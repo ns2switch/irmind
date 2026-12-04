@@ -201,19 +201,25 @@ mod tests {
     use sha2::{Digest, Sha256};
 
     #[test]
-    fn approved_empty_vector_is_byte_exact() {
+    fn approved_empty_vector_is_byte_exact() -> Result<(), DomainError> {
         let payload = "69726d696e642d657674782d696e676573742d73756d6d6172792d763100010101010101010101010101010101010101010101010101010101010101010100000000010000000000000001000000000000000000000000000000000000000000";
-        let receipt = EvtxIngestSummaryV1::decode(payload).unwrap();
-        assert_eq!(receipt.encode().unwrap(), payload);
+        let receipt = EvtxIngestSummaryV1::decode(payload)?;
+        assert_eq!(receipt.encode()?, payload);
         let bytes = payload
             .as_bytes()
             .chunks_exact(2)
-            .map(|pair| (hex_digit(pair[0]).unwrap() << 4) | hex_digit(pair[1]).unwrap())
-            .collect::<Vec<_>>();
+            .map(|pair| {
+                Ok(
+                    (hex_digit(pair[0]).ok_or(DomainError::InvalidManifest)? << 4)
+                        | hex_digit(pair[1]).ok_or(DomainError::InvalidManifest)?,
+                )
+            })
+            .collect::<Result<Vec<_>, DomainError>>()?;
         assert_eq!(
             EvidenceHash::from_bytes(Sha256::digest(bytes).into()).as_str(),
             "47e211b809beb0b413d8c475df696607f35ecc412f28d2d1d11ab9b2d3e6affb"
         );
+        Ok(())
     }
 
     #[test]

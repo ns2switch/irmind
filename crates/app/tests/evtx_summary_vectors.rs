@@ -4,23 +4,35 @@ use serde_json::Value;
 use sha2::{Digest, Sha256};
 
 #[test]
-fn approved_evtx_receipt_payloads_have_exact_bytes_and_digests() {
+fn approved_evtx_receipt_payloads_have_exact_bytes_and_digests()
+-> Result<(), Box<dyn std::error::Error>> {
     let vectors: Vec<Value> = serde_json::from_str(include_str!(
         "../../../docs/development/evtx-ingest-summary-vectors.json"
-    ))
-    .unwrap();
+    ))?;
     assert_eq!(vectors.len(), 13);
     for vector in vectors {
-        let name = vector["name"].as_str().unwrap();
-        let payload = vector["payload_hex"].as_str().unwrap();
-        let bytes = hex::decode(payload).unwrap();
+        let name = vector["name"].as_str().ok_or("missing vector name")?;
+        let payload = vector["payload_hex"].as_str().ok_or("missing payload")?;
+        let bytes = hex::decode(payload)?;
         let hash = hex::encode(Sha256::digest(&bytes));
-        assert_eq!(hash, vector["payload_sha256"].as_str().unwrap(), "{name}");
+        assert_eq!(
+            hash,
+            vector["payload_sha256"].as_str().ok_or("missing digest")?,
+            "{name}"
+        );
         let parsed = EvtxIngestSummaryV1::decode(payload);
         if name == "invalid_boolean" {
             assert!(parsed.is_err(), "{name}");
         } else {
-            assert_eq!(parsed.unwrap().encode().unwrap(), payload, "{name}");
+            let receipt = parsed.map_err(|_| "invalid approved vector")?;
+            assert_eq!(
+                receipt
+                    .encode()
+                    .map_err(|_| "approved vector failed to encode")?,
+                payload,
+                "{name}"
+            );
         }
     }
+    Ok(())
 }
