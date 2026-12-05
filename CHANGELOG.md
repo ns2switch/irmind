@@ -14,6 +14,13 @@ This file records user-visible changes. IRMind remains a pre-release for evaluat
   for tools and the status bar. Required before-hooks fail closed, and their
   receipts and admissions can be verified from export V12.
 
+- Investigations keep recoverable local tool failures in the turn, settle each
+  tool card in place, and summarize interruptions locally. Answers are prompted
+  to cite the source SHA-256 and exact record index. `raw_records` returns a
+  labeled indexed view when the local original has no session authorization.
+- `/case delete` from a direct case launch runs before the home verification
+  scan can take the departing case's lock.
+
 ## 0.8.0-alpha.1 — Case format consolidation
 
 **Format impact:** Case marker 7 and export V11 supersede case marker 6 and

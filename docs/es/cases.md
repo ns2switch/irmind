@@ -13,6 +13,14 @@ de fuentes, los intentos fallidos registrados, el número de eventos indexados
 y su intervalo temporal. IRMind responde en local. `/evidence <hash>` sigue
 abriendo una copia de evidencia guardada.
 
+Cuando IRMind responde sobre la evidencia, comprueba el SHA-256 completo de la
+fuente y el índice del registro, que empieza en cero, en
+`[source-sha256#record-index]`. Si no hay un registro que respalde una afirmación,
+la respuesta debe indicar qué queda sin verificar. `raw_records` usa por defecto
+los campos indexados. Si se pide un original local sin autorización para esa
+sesión, muestra la vista indexada y la identifica como tal. Usa `/verify <raíz>`
+para autorizar los originales verificados durante la sesión.
+
 ## Casos y exportaciones de una versión anterior
 
 La versión 0.8 usa el marcador de caso 8, artefactos Parquet V3 con mapeo y la

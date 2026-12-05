@@ -11,6 +11,13 @@ known failed attempts and the indexed event count and time range. IRMind
 answers these questions locally. `/evidence <hash>` continues to display a
 stored evidence blob.
 
+When IRMind answers a question about the evidence, look for the full source
+SHA-256 and the zero-based record index in `[source-sha256#record-index]`.
+Without a supporting record, an answer should state what remains unverified.
+`raw_records` uses indexed fields by default. A request for a local original
+without session authorization returns an explicitly labeled indexed view.
+Use `/verify <root>` to authorize verified originals for this session.
+
 ## Cases and exports from an earlier version
 
 Version 0.8 uses case marker 8, mapped V3 Parquet artifacts and export V12. Use

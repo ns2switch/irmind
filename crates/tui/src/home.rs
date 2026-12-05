@@ -385,6 +385,7 @@ mod new_case;
 mod resume;
 mod runtime;
 mod state;
+mod verification;
 use runtime::HomeRuntime;
 pub(crate) use state::{HomeAction, update};
 
@@ -411,34 +412,7 @@ pub(crate) fn run_home(
         };
         startup.open(&mut state, launch)?;
     }
-    let (tx, rx) = mpsc::channel::<(CaseId, CaseStatus)>();
     std::thread::scope(|scope| -> Result<crate::WorkspaceOutcome> {
-        let scan_cancel = shutdown.child_token();
-        let rows = state
-            .rows
-            .iter()
-            .map(|row| (row.id.clone(), row.status))
-            .collect::<Vec<_>>();
-        let worker_cancel = scan_cancel.clone();
-        let scanner = scope.spawn(move || -> Result<()> {
-            for (id, status) in rows {
-                if worker_cancel.is_cancelled() {
-                    break;
-                }
-                let next = match engine.verify_cancelable(&id, &worker_cancel) {
-                    Ok(_) => status,
-                    Err(irmind_app::AppError::Cancelled) => {
-                        engine.record_cancellation(&id, irmind_app::CancelledOperation::Verify)?;
-                        break;
-                    }
-                    Err(_) => CaseStatus::Inconsistent,
-                };
-                if tx.send((id, next)).is_err() {
-                    break;
-                }
-            }
-            Ok(())
-        });
         let mut runtime = HomeRuntime {
             subagent_review: launch.subagent_review,
             demo_speed: options.demo_speed,
@@ -450,7 +424,7 @@ pub(crate) fn run_home(
             shutdown,
             scope,
             state,
-            statuses: rx,
+            scanner: None,
             new_analyst_key: launch.new_analyst_key,
             mouse_capture: launch.mouse_capture,
             verify_task: None,
@@ -462,10 +436,7 @@ pub(crate) fn run_home(
             outcome: crate::WorkspaceOutcome::Exit,
         };
         let outcome = runtime.run();
-        scan_cancel.cancel();
-        scanner
-            .join()
-            .map_err(|_| anyhow::anyhow!("case verification worker failed"))??;
+        runtime.stop_case_scan()?;
         outcome
     })
 }
