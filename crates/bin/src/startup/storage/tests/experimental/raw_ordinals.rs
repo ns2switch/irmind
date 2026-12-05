@@ -1,5 +1,5 @@
 use super::*;
-use irmind_app::{AdapterPolicyError, FixedAppError};
+use irmind_app::{AdapterPolicyError, AnalystToolOutcome, FixedAppError};
 use irmind_domain::EvidenceHash;
 use std::{io::Write as _, time::Instant};
 
@@ -67,13 +67,18 @@ fn evtx_raw_ordinals_are_bounded_by_the_authenticated_source() {
 
 fn assert_source(registry: &ModuleRegistry, source: &Path, name: &str, records: usize) {
     let data = tempfile::tempdir().unwrap();
-    let (_, engine) = setup(data.path(), false);
     let store =
         crate::startup::storage::experimental(data.path(), &PersistentConfig::default(), registry)
             .unwrap()
             .unwrap();
     let store = Arc::new(store);
     let reader = store.source_evidence_reader();
+    let engine = Engine::new(
+        test_ports(data.path(), &store).with_source_evidence_reader(reader.clone()),
+        ExecutionMode::Attended,
+        Arc::new(SystemClock),
+    )
+    .unwrap();
     let case = engine
         .create_case("Synthetic record ordinals", "local")
         .unwrap();
@@ -85,6 +90,7 @@ fn assert_source(registry: &ModuleRegistry, source: &Path, name: &str, records: 
     let original = |index| {
         reader.read_verified_record(&case.id, &hash, index as u64, &CancellationToken::new())
     };
+    assert_tool_policy(&engine, &case.id, &hash, records);
     for index in [99_999, 100_000, records - 1] {
         assert!(
             indexed(index)
@@ -119,6 +125,61 @@ fn assert_source(registry: &ModuleRegistry, source: &Path, name: &str, records: 
             break;
         }
         assert_record(&result.unwrap(), &hash, index as u64);
+    }
+}
+
+fn assert_tool_policy(
+    engine: &Engine<'_>,
+    case: &irmind_app::CaseId,
+    hash: &EvidenceHash,
+    count: usize,
+) {
+    let cancel = CancellationToken::new();
+    let request = |index: &str, view: &str| {
+        engine.request_tool_as_analyst_outcome(
+            case,
+            ProposedCall {
+                tool: Tool::RawRecords,
+                args: BTreeMap::from([
+                    ("hash".into(), hash.as_str().into()),
+                    ("index".into(), index.into()),
+                    ("view".into(), view.into()),
+                ]),
+            },
+            &cancel,
+        )
+    };
+    let citation = format!("source={}#100000 ", hash.as_str());
+    assert!(matches!(
+        request("100000", "indexed").unwrap(),
+        AnalystToolOutcome::Result(output) if output.contains(&citation)
+    ));
+    for view in ["indexed", "original"] {
+        for index in [
+            count.to_string(),
+            (count + 1).to_string(),
+            u64::MAX.to_string(),
+        ] {
+            assert!(matches!(
+                request(&index, view),
+                Err(AppError::Fixed(FixedAppError::AdapterPolicy(
+                    AdapterPolicyError::RecordPointerIsNotIndexedInThisCase
+                )))
+            ));
+        }
+    }
+    for index in [
+        "-1",
+        "-0",
+        "+100000",
+        "not-a-number",
+        "1e5",
+        "18446744073709551616",
+    ] {
+        assert!(matches!(
+            request(index, "indexed").unwrap(),
+            AnalystToolOutcome::PolicyNotice(text) if text == "denied: invalid tool arguments"
+        ));
     }
 }
 

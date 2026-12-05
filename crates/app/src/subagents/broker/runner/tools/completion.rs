@@ -122,6 +122,12 @@ impl Engine<'_> {
                 "The original-record read reached its time or concurrency limit. Use indexed raw_records.".into(),
                 true,
             ),
+            Err(AppError::Fixed(crate::FixedAppError::AdapterPolicy(
+                crate::AdapterPolicyError::RecordPointerIsNotIndexedInThisCase,
+            ))) => (
+                "No indexed event matches this source hash and record index in the task's signed view.".into(),
+                true,
+            ),
             Err(AppError::SourceQuery(reason))
                 if effect.call.tool == crate::Tool::SourceQuery.as_str() =>
             {
