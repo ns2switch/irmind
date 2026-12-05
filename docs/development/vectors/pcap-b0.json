@@ -167,8 +167,24 @@
       "name": "pcap-bad-fraction",
       "bytes_hex": "d4c3b2a1020004000000000000000000ffff0000010000001100000040420f002a0000002a00000002000000000202000000000108004500001c0001000040110000c0000201c63364023039003500080000",
       "sha256": "949ff94a8641257b137c46f5d0d118a994fc9f82b7153041477cd5c40aec349d",
-      "status": "invalid-time",
-      "accepted_rows": [],
+      "status": "complete",
+      "accepted_rows": [
+        {
+          "index": 0,
+          "offset": 24,
+          "timestamp_ns": null,
+          "captured_length": 42,
+          "original_length": 42,
+          "section": 0,
+          "interface": 0,
+          "transport": "udp",
+          "source_ip": "192.0.2.1",
+          "destination_ip": "198.51.100.2",
+          "source_port": 12345,
+          "destination_port": 53,
+          "notice": "invalid-timestamp"
+        }
+      ],
       "rejected_records": 0
     },
     {
@@ -441,6 +457,205 @@
       "sha256": "0328892f86afb284882b05d806d752bfd27d440ffb5806b765f44642f21df9fd",
       "status": "resource-limit",
       "accepted_rows": [],
+      "rejected_records": 0
+    },
+    {
+      "name": "dns-single-query",
+      "bytes_hex": "d4c3b2a1020004000000000000000000ffff000001000000110000007b0000004a0000004a00000002000000000202000000000108004500003c0001000040110000c0000201c633640230390035002800000007010000010000000000000161076578616d706c6504746573740000010001",
+      "sha256": "f040e64add12bb7c260afa91809b9b898f15a29b09f52643508f68871506fe19",
+      "status": "complete",
+      "accepted_rows": [
+        {
+          "index": 0,
+          "offset": 24,
+          "timestamp_ns": 17000123000,
+          "captured_length": 74,
+          "original_length": 74,
+          "section": 0,
+          "interface": 0,
+          "transport": "udp",
+          "source_ip": "192.0.2.1",
+          "destination_ip": "198.51.100.2",
+          "source_port": 12345,
+          "destination_port": 53,
+          "application": {
+            "name": "a.example.test",
+            "type": 1
+          }
+        }
+      ],
+      "rejected_records": 0
+    },
+    {
+      "name": "tls-single-client-hello",
+      "bytes_hex": "d4c3b2a1020004000000000000000000ffff000001000000110000007b0000008a0000008a00000002000000000202000000000108004500007c0001000040060000c0000201c6336402303901bb00000001000000015018100000000000160303004f0100004b0303000000000000000000000000000000000000000000000000000000000000000000000213010100002000000013001100000e612e6578616d706c652e74657374001000050003026832",
+      "sha256": "9bfa0b293c9d9ac03980cf31f47b4e3aebea62beccd6ab2a1c2ef96b476080c0",
+      "status": "complete",
+      "accepted_rows": [
+        {
+          "index": 0,
+          "offset": 24,
+          "timestamp_ns": 17000123000,
+          "captured_length": 138,
+          "original_length": 138,
+          "section": 0,
+          "interface": 0,
+          "transport": "tcp",
+          "application": {
+            "sni": "a.example.test",
+            "alpn": [
+              "h2"
+            ]
+          },
+          "source_port": 12345,
+          "source_ip": "192.0.2.1",
+          "destination_ip": "198.51.100.2",
+          "destination_port": 443
+        }
+      ],
+      "rejected_records": 0
+    },
+    {
+      "name": "http-single-request",
+      "bytes_hex": "d4c3b2a1020004000000000000000000ffff000001000000110000007b00000067000000670000000200000000020200000000010800450000590001000040060000c0000201c63364023039005000000001000000015018100000000000474554202f73796e74686574696320485454502f312e310d0a486f73743a20612e6578616d706c652e746573740d0a0d0a",
+      "sha256": "2ed30eea54389f4937b2f65cb4bffc896b2c4b47dc3946c08df532aea8980a83",
+      "status": "complete",
+      "accepted_rows": [
+        {
+          "index": 0,
+          "offset": 24,
+          "timestamp_ns": 17000123000,
+          "captured_length": 103,
+          "original_length": 103,
+          "section": 0,
+          "interface": 0,
+          "transport": "tcp",
+          "application": {
+            "host": "a.example.test",
+            "method": "GET",
+            "uri": "/synthetic"
+          },
+          "source_port": 12345,
+          "source_ip": "192.0.2.1",
+          "destination_ip": "198.51.100.2",
+          "destination_port": 80
+        }
+      ],
+      "rejected_records": 0
+    },
+    {
+      "name": "ipv6-extension-count-2",
+      "bytes_hex": "d4c3b2a1020004000000000000000000ffff000001000000110000007b0000004e0000004e00000002000000000202000000000186dd6000000000183c4020010db800000000000000000000000120010db80000000000000000000000023c0000000000000011000000000000003039003500080000",
+      "sha256": "72a7e9d8f127a7374dfa61c406e46f207cf1bff13f3aee85aedd3d28f335cd48",
+      "status": "complete",
+      "accepted_rows": [
+        {
+          "index": 0,
+          "offset": 24,
+          "timestamp_ns": 17000123000,
+          "captured_length": 78,
+          "original_length": 78,
+          "section": 0,
+          "interface": 0,
+          "transport": "udp",
+          "source_ip": "2001:db8::1",
+          "destination_ip": "2001:db8::2",
+          "source_port": 12345,
+          "destination_port": 53
+        }
+      ],
+      "rejected_records": 0
+    },
+    {
+      "name": "ipv6-extension-count-9",
+      "bytes_hex": "d4c3b2a1020004000000000000000000ffff000001000000110000007b000000860000008600000002000000000202000000000186dd6000000000503c4020010db800000000000000000000000120010db80000000000000000000000023c000000000000003c000000000000003c000000000000003c000000000000003c000000000000003c000000000000003c000000000000003c0000000000000011000000000000003039003500080000",
+      "sha256": "e6b93ac783fea7f5e12f53786a5a45cfaca0c33c235e74965cb84dbe5b9e50a1",
+      "status": "complete",
+      "accepted_rows": [
+        {
+          "index": 0,
+          "offset": 24,
+          "timestamp_ns": 17000123000,
+          "captured_length": 134,
+          "original_length": 134,
+          "section": 0,
+          "interface": 0,
+          "transport": null,
+          "source_ip": "2001:db8::1",
+          "destination_ip": "2001:db8::2",
+          "notice": "extension-limit"
+        }
+      ],
+      "rejected_records": 0
+    },
+    {
+      "name": "gzip-two-members",
+      "bytes_hex": "1f8b08000000000000ff011800e7ffd4c3b2a1020004000000000000000000ffff000001000000e1d7a111180000001f8b08000000000000ff013a00c5ff110000007b0000002a0000002a00000002000000000202000000000108004500001c0001000040110000c0000201c6336402303900350008000046ec6bea3a000000",
+      "sha256": "ad09261081cb9a2a00fa7730a05f346f652274711e64bc0c1f4092724ebaf6b0",
+      "status": "complete",
+      "accepted_rows": [
+        {
+          "index": 0,
+          "offset": null,
+          "timestamp_ns": 17000123000,
+          "captured_length": 42,
+          "original_length": 42,
+          "section": 0,
+          "interface": 0,
+          "transport": "udp",
+          "source_ip": "192.0.2.1",
+          "destination_ip": "198.51.100.2",
+          "source_port": 12345,
+          "destination_port": 53,
+          "decoded_offset": 24
+        }
+      ],
+      "rejected_records": 0
+    },
+    {
+      "name": "gzip-truncated-trailer",
+      "bytes_hex": "1f8b08000000000000ff011800e7ffd4c3b2a1020004000000000000000000ffff000001000000e1d7a111180000001f8b08000000000000ff013a00c5ff110000007b0000002a0000002a00000002000000000202000000000108004500001c0001000040110000c0000201c6336402303900350008000046ec6bea3a",
+      "sha256": "51bcca72cc0e8ebe94aa2e798ab094426f1c8665bac084547777cf07e9de2367",
+      "status": "invalid-compression",
+      "accepted_rows": [],
+      "rejected_records": 0
+    },
+    {
+      "name": "pcap-out-of-order-time",
+      "bytes_hex": "d4c3b2a1020004000000000000000000ffff000001000000120000007b0000002a0000002a00000002000000000202000000000108004500001c0001000040110000c0000201c63364023039003500080000110000007b0000002a0000002a00000002000000000202000000000108004500001c0001000040110000c0000201c63364023039003500080000",
+      "sha256": "4dd41388c56eed916d9754af9929cbbca4163b26a599e762bbbe220b3db2fa33",
+      "status": "complete",
+      "accepted_rows": [
+        {
+          "index": 0,
+          "offset": 24,
+          "timestamp_ns": 18000123000,
+          "captured_length": 42,
+          "original_length": 42,
+          "section": 0,
+          "interface": 0,
+          "transport": "udp",
+          "source_ip": "192.0.2.1",
+          "destination_ip": "198.51.100.2",
+          "source_port": 12345,
+          "destination_port": 53
+        },
+        {
+          "index": 1,
+          "offset": 82,
+          "timestamp_ns": 17000123000,
+          "captured_length": 42,
+          "original_length": 42,
+          "section": 0,
+          "interface": 0,
+          "transport": "udp",
+          "source_ip": "192.0.2.1",
+          "destination_ip": "198.51.100.2",
+          "source_port": 12345,
+          "destination_port": 53,
+          "notice": "out-of-order"
+        }
+      ],
       "rejected_records": 0
     }
   ]
