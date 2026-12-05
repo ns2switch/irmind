@@ -4,6 +4,8 @@ use irmind_app::{
 };
 use irmind_domain::Actor;
 use secrecy::SecretString;
+#[cfg(feature = "keystore-file")]
+use secrecy::{ExposeSecret as _, zeroize::Zeroizing};
 use serde::Deserialize;
 #[cfg(feature = "keystore-file")]
 use std::io::Read;
@@ -127,8 +129,10 @@ fn write_config(home: &Path, selection: &Selection) -> Result<()> {
 #[cfg(feature = "keystore-file")]
 fn read_passphrase(fd: Option<u32>) -> Result<SecretString> {
     let value = match fd {
-        None => rpassword::prompt_password("Keystore passphrase (input hidden): ")
-            .context("read passphrase from terminal")?,
+        None => SecretString::from(
+            rpassword::prompt_password("Keystore passphrase (input hidden): ")
+                .context("read passphrase from terminal")?,
+        ),
         Some(descriptor) => {
             #[cfg(unix)]
             let input = fs::File::open(format!("/dev/fd/{descriptor}"))
@@ -139,24 +143,23 @@ fn read_passphrase(fd: Option<u32>) -> Result<SecretString> {
             } else {
                 return Err(anyhow!("Windows supports --passphrase-fd 0 only"));
             };
-            let mut text = String::new();
+            let mut bytes = Zeroizing::new(Vec::with_capacity(4097));
             input
                 .take(4097)
-                .read_to_string(&mut text)
+                .read_to_end(&mut bytes)
                 .context("read passphrase descriptor")?;
-            if text.len() > 4096 {
+            if bytes.len() > 4096 {
                 return Err(anyhow!("passphrase descriptor exceeds 4096 bytes"));
             }
-            while text.ends_with(['\r', '\n']) {
-                text.pop();
-            }
-            text
+            let text =
+                std::str::from_utf8(&bytes).context("passphrase descriptor must be UTF-8")?;
+            SecretString::from(text.trim_end_matches(['\r', '\n']))
         }
     };
-    if value.is_empty() {
+    if value.expose_secret().is_empty() {
         return Err(anyhow!("empty keystore passphrase"));
     }
-    Ok(SecretString::from(value))
+    Ok(value)
 }
 
 fn os_backend() -> Result<(Arc<dyn SignerBackend>, Arc<dyn SecretBackend>)> {
