@@ -39,7 +39,9 @@ macro_rules! table_module {
         }
     };
 }
+mod operations;
 mod security;
+pub use operations::OperationsMapping;
 pub use security::SecurityMapping;
 table_module!(
     SystemMapping,

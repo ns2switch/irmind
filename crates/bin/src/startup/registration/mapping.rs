@@ -221,7 +221,8 @@ fn register_contextual(registry: &mut ModuleRegistry) -> Result<()> {
 #[cfg(feature = "mapping-evtx")]
 fn register_evtx(registry: &mut ModuleRegistry) -> Result<()> {
     use irmind_mod_mapping_evtx::{
-        DnsAnalyticalMapping, PowerShellMapping, SecurityMapping, SysmonMapping, SystemMapping,
+        DnsAnalyticalMapping, OperationsMapping, PowerShellMapping, SecurityMapping, SysmonMapping,
+        SystemMapping,
     };
     for &event_id in SecurityMapping::EVENT_IDS {
         registry.register(
@@ -230,6 +231,7 @@ fn register_evtx(registry: &mut ModuleRegistry) -> Result<()> {
         )?;
     }
     registry.register(Box::new(SystemMapping::new()?), &ModuleConfig::new())?;
+    registry.register(Box::new(OperationsMapping::new()?), &ModuleConfig::new())?;
     registry.register(Box::new(PowerShellMapping::new()?), &ModuleConfig::new())?;
     registry.register(Box::new(SysmonMapping::new()?), &ModuleConfig::new())?;
     registry.register(Box::new(DnsAnalyticalMapping::new()?), &ModuleConfig::new())?;

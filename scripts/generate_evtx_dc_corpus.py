@@ -42,6 +42,27 @@ CHANNELS = (
 )
 
 
+class ProfileXml(SizedXml):
+    def named_event_data(self, name):
+        self.open("EventData", attributes=True)
+        self.attribute("Name", name)
+        self.data.append(0x02)
+
+    def data_field(self, name, value):
+        if name != "ResultCode" or not isinstance(value, int):
+            return super().data_field(name, value)
+        self.open("Data", attributes=True)
+        self.attribute("Name", name)
+        self.data.extend(b"\x02\x05\x08" + struct.pack("<I", value))
+        self.end()
+
+
+TASK_TEMPLATES = {
+    106: "TaskRegisteredEvent", 140: "TaskUpdated", 141: "TaskDeleted",
+    200: "ActionStart", 201: "ActionSuccess",
+}
+
+
 def real_channel_profile():
     """Only channel proportions come from the measurement. Event bodies are synthetic."""
     profile = Path(__file__).with_name("evtx_dc_profiles") / "real-channel-weights.tsv"
@@ -81,7 +102,7 @@ def synthetic_channel_fields(_):
     return [("Message", "Synthetic channel record")]
 
 
-def write_channel(output, mode, channel, provider, event_ids, fields, total):
+def write_channel(output, mode, channel, provider, event_ids, fields, total, profile):
     count = (total + 19) // 20
     sample_ids = (event_ids * 20)[:20]
     header = bytearray(make(channel, sample_ids, provider=provider, fields=synthetic_channel_fields)[:HEADER_BYTES])
@@ -91,6 +112,7 @@ def write_channel(output, mode, channel, provider, event_ids, fields, total):
     checksum_header(header)
     if mode == "dirty-stale":
         struct.pack_into("<H", header, 42, 1)
+    named_task = profile == 'dc-real' and provider == 'Microsoft-Windows-TaskScheduler'
     filename = channel.replace("/", "-") + ".evtx"
     with (output / filename).open("wb") as stream:
         stream.write(header)
@@ -98,7 +120,8 @@ def write_channel(output, mode, channel, provider, event_ids, fields, total):
             offset = index * 20
             batch = sample_ids[:total - offset]
             chunk = bytearray(make(
-                channel, batch, provider=provider, fields=fields, xml_builder=SizedXml,
+                channel, batch, provider=provider, fields=fields, xml_builder=ProfileXml if named_task else SizedXml,
+                event_data_name=TASK_TEMPLATES.get if named_task else None,
                 first_record=offset + 1, tick_offset=index * 200,
             )[HEADER_BYTES:])
             if mode == "dirty-damaged":
@@ -116,7 +139,7 @@ def generate(output, mode, profile="balanced"):
         for channel, provider, ids, fields, chunks in CHANNELS
     )
     for channel, provider, event_ids, fields, total in channels:
-        write_channel(output, mode, channel, provider, event_ids, fields, total)
+        write_channel(output, mode, channel, provider, event_ids, fields, total, profile)
 
 
 def main():
