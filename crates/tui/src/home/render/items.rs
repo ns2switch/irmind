@@ -478,7 +478,7 @@ pub(in crate::home) fn model_items(
         }
         model::ModelStep::Key => {
             rows.push(
-                "API key (stored in the selected SecretBackend; Enter skips if optional):".into(),
+                "API key · Tab to enter a model ID using the key already in the keystore".into(),
             );
             rows.push(format!(
                 "> {}",

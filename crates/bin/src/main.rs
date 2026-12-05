@@ -750,7 +750,8 @@ fn main() -> Result<()> {
             signal_cancel.cancel();
         }
     });
-    while !cancel.is_cancelled() && startup::run_once(&cancel)? {}
+    let mut descriptor_secret = None;
+    while !cancel.is_cancelled() && startup::run_once(&cancel, &mut descriptor_secret)? {}
     Ok(())
 }
 
