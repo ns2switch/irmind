@@ -43,7 +43,12 @@ hashes, identical event-bearing logs, and circular, corrupt-chunk and partial-ta
 fixtures. The same error ended the run after 215 signed source manifests and
 409 signed decoder rejections. The folder wrote no disposition records or
 final summary. The remaining 79 entries had neither a source manifest nor a
-decoder rejection. These are counts from the synthetic reproduction.
+decoder rejection. The recovery build recorded a result for all 703 paths
+on the same input. It accepted 623, including 405 empty logs, and recorded
+80 event-bearing duplicates as already indexed in the folder summary.
+Verification authenticated all 623 accepted originals. `verify-graph`
+rebuilt and compared the artifacts for all 218 sources with events. No
+path was left unaccounted for in that run.
 
 The old decoder traversed circular chunks in logical order and supplied
 their physical offsets in decreasing order. The mapping accumulator

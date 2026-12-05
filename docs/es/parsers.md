@@ -1,4 +1,4 @@
-Traducción de docs/parsers.md en el commit 28dc775d35b80ff030bf8b641379a863a34c96f2; si hay diferencias, prevalece la versión en inglés.
+Traducción de docs/parsers.md en el commit 48b33c9efcadb69caa8f39b7e5ff6b5b83f38ae5; si hay diferencias, prevalece la versión en inglés.
 
 # Parsers de logs
 
