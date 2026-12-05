@@ -1,5 +1,7 @@
 # PCAP B0 contract for review
 
+[Español](../es/pcap-b0-contract.md)
+
 This contract proposes offline PCAP and PCAPNG ingestion as a patch release.
 Case format 8 and export V12 retain their current envelopes and validation.
 B0 contains documentation and synthetic vectors. It changes no dependency,
@@ -15,6 +17,19 @@ section boundary. Support Interface Description, Enhanced Packet and Simple
 Packet blocks. A Simple Packet uses interface zero and has no timestamp.
 This classifier does not infer a format from a file name or adjacent files.
 
+Recognize gzip by its own magic followed by a PCAP or PCAPNG magic in at
+most 64 KiB of decoded sample. The preflight uses the CloudTrail procedure.
+Stream every member, verify CRC and length, count decoded bytes before
+normalizing, and recheck source identity and hash after normalization.
+Stop the second pass at its measured decoded-byte ceiling. Keep the 50 GiB
+decoded maximum and the earlier source and disk policy ceilings. Reserve the
+disk required by the existing spool before the second pass. B1 must measure
+a conservative reservation for the bounded packet projection, including the
+minimum envelope size. A change to the spool budget needs its own approval.
+A truncated gzip member fails preflight even if its decoded prefix contains
+complete packets. A structurally valid gzip whose decoded capture ends at an
+incomplete packet follows the same cut-tail rule as a plain capture.
+
 Validate a full record or block envelope before using any packet byte.
 In PCAPNG, lengths must be aligned, fit their type-specific minima, and
 agree with the trailing length. Check the captured length, declared original
@@ -24,21 +39,24 @@ unsupported, entirely framed control blocks. Decryption Secrets Blocks,
 Name Resolution Blocks, optional comments, unknown vendor data and
 application payloads have no effect on the projection. No live capture,
 decryption, name resolution, reassembly, parser subprocess or network access
-is part of this design.
+is part of this design. Unknown control blocks contribute to a local count.
 
 Use a 1 MiB maximum captured packet or block, 256 interfaces per section,
-and 256 options per description. Use the existing source-read and output
+and 256 options per description. Cap each file at 10 million complete packets
+and 1 million nonpacket blocks. Use the existing source-read and output
 limits and cancellation points. Earlier limits still apply when tighter.
 Check increases and offset arithmetic before allocating, converting or
 advancing. Unknown block types inside a valid envelope can be skipped
 without keeping their body. Keep at most one bounded record in memory.
 Option 9 (if_tsresol) defaults to decimal microseconds when absent.
 Respect its decimal or binary encoding and the signed if_tsoffset.
-Use integer arithmetic and reject a resolution or conversion outside the
-existing supported time range. Missing timestamps remain absent. A timestamp
+Use checked integer arithmetic. An unsupported resolution or time outside
+the indexed range marks that packet time unavailable. A malformed option
+envelope remains a structural error. Timestamp regressions are flagged in
+file order. Timeline can sort by the existing timestamp and citation key. Missing timestamps remain absent. A timestamp
 with excess precision is represented at nanosecond precision by flooring
 the fractional second. Retain the original tick and scale in the record view.
-Classic PCAP fractional values must be within the unit.
+An out-of-range classic PCAP fractional part marks time unavailable.
 
 A capture cut at physical EOF retains every complete packet up to the last
 verified boundary. One nonempty incomplete terminal record or block counts
@@ -66,7 +84,11 @@ counts complete packet records and blocks from zero over the entire input.
 Control blocks and the cut suffix consume no packet index. The reference
 includes the original source SHA-256, packet index, and the physical byte
 offset of the packet-record or packet-block header. The offset is measured
-from the start of the admitted source, before any packet-level header.
+from the start of the admitted **uncompressed** source, before any packet
+header. For gzip, the original-source byte offset is absent. The bounded
+packet view carries a separate decoded-stream offset and the packet ordinal.
+Verification uses the hash of the compressed original and a bounded decode
+to recover the position.
 Interface ID, section ordinal, timestamp and timestamp precision, link
 type, original length and captured length remain readable even when the
 transport is unclassified.
@@ -85,7 +107,10 @@ Baseline layer scope is Ethernet (bounded VLAN stack), raw IPv4/IPv6,
 Linux cooked v1/v2 and loopback/null. Run a bounded IPv4 or IPv6 header walk
 for validated IP. Report literal IP version and final transport protocol
 when present. Read TCP and UDP ports only from available first fragments,
-including the IPv6 fragment-header case. Preserve unsupported link types
+including the IPv6 fragment-header case. Keep at most eight IPv6 extension
+headers and a two-tag VLAN stack, advancing on checked lengths. Record
+ICMP and ICMPv6 type and code only from a complete header. Record each
+fragment and its offset without reassembly. Preserve unsupported link types
 and truncated snapshots as an unclassified packet with the observed lengths.
 An original length exceeding captured length is a snapshot observation, not
 evidence of a cut capture file. For routing or tunnel payloads, only the
@@ -96,9 +121,62 @@ packet, including the offset and any missing-layer or cut-snapshot reason.
 It is legible without a hex dump. No packet payload, optional comments, key
 material or decoded user text appears in a model-facing raw record by default.
 Original capture bytes remain under normal evidence access policy.
+A new decoder registration and the magic sample are the only required
+classifier changes. The retired case and export classifier remains at
+case 8 and V12. Give PCAP its own mapping identity. When a shared
+private network binding has to change to expose reuse, compare the affected
+native mapping V2 closures in the five distributions and let the maintainer
+review the identity change before B1. Reusing the public network contract
+does not require changing the CommonEvent schema.
+
 Search, timeline, seal, rebuild and V12 export retain existing traceability
 through the source digest and record index. Unsupported receivers should see
 the same explicit exact-decoder/mapping capability error as any new source.
+
+## Flow and application views
+
+Use the existing network projection and CommonEvent ECS fields used by
+Zeek and Suricata. The PCAP binding is a distinct source class within that
+mapping family. Sigma does not opt into PCAP in this patch. Preserve
+packet records in the existing evidence tools and filter them with the
+current time and worker budgets.
+
+An optional, deterministic local flow summary groups supported packet
+rows by protocol, ordered endpoint pair (IP and port), and VLAN stack.
+It runs within one source, section and interface. The first observed
+direction sets forward/reverse. A 60-second inactivity gap or 15-minute
+window closes a flow. A bounded table holds at most 65,536 active flows,
+capped at 32 MiB before a run. At capacity, evict the oldest active entry
+by last observed packet ordinal and then the canonical key. Keep counts
+and surface evictions. Only timestamped, fully identified tuples enter
+the summary. On a time regression retain file order and flag the row.
+The flow's last-seen clock is monotonic. Counters use observed original
+packet sizes and the summary distinguishes FIN, RST and incomplete or
+unknown TCP state. A summary always points back to its source packets.
+It is an on-demand projection over authenticated packet rows.
+
+Use single-packet, bounded optional fields. Parse DNS names with at most
+16 compression pointer hops, names up to 253 bytes and up to 16 answers,
+and report query name, type, rcode and bounded answers. A complete
+TLS ClientHello within one record and packet may expose SNI and up to
+eight ALPN values, with at most 64 extensions and a 16 KiB inspection
+cap. A complete cleartext HTTP/1.x request within one packet may expose
+Host, method and URI, with at most 8 KiB inspected and a 2 KiB URI.
+Malformed lengths or incomplete application messages omit application
+fields. A packet stays searchable. Keep all values tainted and send them
+through ContentGuard. B1 may omit individual application metadata
+families if they cannot pass the agreed bounds and vector checks.
+
+The per-file result retains its current signed envelope. SourceManifestV2
+commits the count of rejected incomplete records and bounded diagnostics.
+The existing source record set commits the complete-packet count and
+each packet's decoding, truncation and fragment indicators. The verification
+command can recompute those counters from the admitted data. The local summary also
+reports unknown control blocks and flows and evictions for a flow view.
+Those three counters are not stored as new signed scalars. Inspect the
+original capture when an independent recount of unknown blocks is needed.
+If exact signed file-level counters beyond those derived from existing V12
+records become a requirement, take a format contract to v0.9.
 
 ## Dependency decision
 
@@ -112,12 +190,37 @@ The comparison below remains useful if B1 needs a broader compatible subset.
 | Option | Dependency and review implications |
 |---|---|
 | Small bounded reader in existing Rust pipeline | Zero new dependencies, fixed block/packet budgets and explicit distinction between clean EOF, incomplete terminal envelope and structural error. IRMind maintains the limited grammar and tests every supported length, endian and timestamp boundary. |
-| [pcap-parser 0.17.0](https://docs.rs/crate/pcap-parser/0.17.0/source/Cargo.toml) | MIT OR Apache-2.0. Streaming API available with no default features. Adds the crate, circular buffer, nom and rusticata macros to the existing lockfile. Still needs IRMind limits, application-specific EOF classification, link/transport projection, and a dependency/advisory review before adoption. |
-| [pcap-file 2.0.0](https://docs.rs/crate/pcap-file/2.0.0/source/Cargo.toml) | Rust PCAP/PCAPNG reader/writer. Carries the writer/round-trip API and a byte-order helper. Still needs the same checked bounds, original-evidence rules and deployment dependency review. |
+| [pcap-parser 0.17.0](https://docs.rs/crate/pcap-parser/0.17.0/source/Cargo.toml) | MIT OR Apache-2.0. Streaming API available with no default features and Rust 1.65. The prototype resolves circular, nom, memchr and rusticata-macros. The crate and circular include unsafe code. Still needs IRMind limits, application-specific EOF classification, link/transport projection, and a dependency/advisory review before adoption. |
+| [pcap-file 2.0.0](https://docs.rs/crate/pcap-file/2.0.0/source/Cargo.toml) | MIT, MSRV undeclared in the examined manifest. The probe pulls byteorder_slice, byteorder, thiserror and two generations of syn through proc-macros. The read buffer uses unsafe code. Still needs the same checked bounds, original-evidence rules and deployment dependency review. |
+| [etherparse 0.21.1](https://docs.rs/crate/etherparse/0.21.1/source/Cargo.toml) with the proposed reader | MIT OR Apache-2.0, Rust 1.83, arrayvec only with default features disabled. Uses unsafe internally and does not parse a capture container. 0.21.1 fixes [RUSTSEC-2026-0596](https://rustsec.org/advisories/RUSTSEC-2026-0596.html). |
 | Live libpcap/Npcap binding | Exceeds the offline acceptance boundary and changes the native deployment requirements. |
 
-A packet-layer crate would be a separate decision if the B1 scope expands
-beyond those fixed headers. There is no dependency update in this block.
+On 2026-12-05, the pinned crate sources for pcap-parser and pcap-file
+were available. pcap-file has a 3.x line and this comparison measures 2.0.0
+only. etherparse published the 0.21.1 fix in response to its IPv6 advisory.
+An adoption decision would need the full resolved workspace advisory and
+license checks, including the transitive unsafe dependencies. The parser
+proposal uses safe Rust. No dependency is changed in this block.
+
+| Release microbenchmark, warm-cache median of 3 | Stripped probe bytes | Delta vs. bounded reader | Seconds |
+|---|---:|---:|---:|
+| Bounded reader + fixed Ethernet/IPv4/UDP probe | 349,072 | 0 | 0.0752 |
+| pcap-parser + that same fixed packet probe | 356,856 | +7,784 | 0.0488 |
+| pcap-file + that same fixed packet probe | 358,104 | +9,032 | 0.0434 |
+| Bounded reader + etherparse strict slicer | 376,048 | +26,976 | 0.1726 |
+
+Linux x86-64, Rust 1.97.1, ThinLTO, one codegen unit. Each probe counted
+4,653,056 complete records and returned the same source-port sum
+57,441,976,320 over 269,877,272 bytes (SHA-256
+0a61b998fe5be458bbc2b5621068b0f348fdedf20cd1d4285766dd6c9b40d8b5).
+The file repeats the generator's synthetic Ethernet/IPv4/UDP packet 71
+times in batches of 65,536. The method measures fixed classic PCAP framing
+and port extraction only. The sizes describe those stripped executables.
+B1 will measure the full parser, peak RSS and IRMind binary with its actual
+features, including capture I/O, gzip, projection, and Parquet writing. The
+faster framing-only results do not address provenance, retained metadata
+or the failure semantics required in this contract. For that scoped
+grammar, prefer the zero-dependency reader.
 Format references are IETF work in progress, pinned here
 [classic PCAP](https://datatracker.ietf.org/doc/html/draft-ietf-opsawg-pcap-09),
 [PCAPNG](https://datatracker.ietf.org/doc/html/draft-ietf-opsawg-pcapng-06)
@@ -137,8 +240,10 @@ and [link types](https://datatracker.ietf.org/doc/html/draft-ietf-opsawg-pcaplin
   export → exact rebuild. Capture the old source-format and export-V12
   vectors unchanged and compare the five distribution manifests. Test with
   the new mapping isolated from existing native identities.
-- Before a PCAP patch, finish the agreed B1–B3 work and exercise the release
-  installer, reproducibility and public provenance gates.
+- Use the existing workflow for fuzzing the container and packet decoders
+  with AddressSanitizer, including unknown blocks, cuts and decompression.
+- B2 rehearses and verifies the release installers, publication, reproducibility
+  and provenance before tagging. B3 proposes a synthetic case study after B2.
 
 Regenerate the vectors with `python3 -B docs/development/vectors/pcap-b0.py`.
 The generator produces test inputs and expected observations. It does not
