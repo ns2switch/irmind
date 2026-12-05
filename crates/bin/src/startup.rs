@@ -128,17 +128,35 @@ fn admit_stdio_case(case_id: &str, passphrase_fd: Option<u32>) -> Result<()> {
 
 #[cfg(unix)]
 fn validate_serve_passphrase_descriptor(fd: u32) -> Result<()> {
-    use std::os::unix::fs::MetadataExt as _;
+    use std::{
+        fs::{File, OpenOptions},
+        os::{
+            fd::AsFd as _,
+            unix::fs::{MetadataExt as _, OpenOptionsExt as _},
+        },
+    };
 
     if fd < 3 {
         return Err(anyhow!(
             "serve requires a separate --passphrase-fd of 3 or higher"
         ));
     }
-    let supplied = std::fs::metadata(format!("/dev/fd/{fd}"))
+    // Darwin exposes /dev/fd entries as special files. Compare the opened
+    // endpoints so a duplicate of stdin is detected on Linux and macOS.
+    let supplied = OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_NONBLOCK)
+        .open(format!("/dev/fd/{fd}"))
+        .and_then(|file| file.metadata())
         .context("inspect the separate passphrase descriptor")?;
-    for stdio in ["/dev/fd/0", "/dev/fd/1", "/dev/fd/2"] {
-        let reserved = std::fs::metadata(stdio).context("inspect serve standard streams")?;
+    for stdio in [
+        std::io::stdin().as_fd().try_clone_to_owned(),
+        std::io::stdout().as_fd().try_clone_to_owned(),
+        std::io::stderr().as_fd().try_clone_to_owned(),
+    ] {
+        let reserved = stdio
+            .and_then(|fd| File::from(fd).metadata())
+            .context("inspect serve standard streams")?;
         if (supplied.dev(), supplied.ino()) == (reserved.dev(), reserved.ino()) {
             return Err(anyhow!(
                 "the passphrase descriptor aliases a standard stream"
