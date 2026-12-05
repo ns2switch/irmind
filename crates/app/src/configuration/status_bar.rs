@@ -82,7 +82,7 @@ impl StatusSegment {
             Self::Cost => "Estimated cost",
             Self::Subagents => "Active subagents",
             Self::Approvals => "Pending approvals",
-            Self::Detections => "Detections",
+            Self::Detections => "ContentGuard alerts",
             Self::Sources => "Ingested sources",
             Self::Keystore => "Keystore profile",
             Self::DataDirectory => "Data directory",

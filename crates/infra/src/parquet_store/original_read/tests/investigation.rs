@@ -29,6 +29,9 @@ impl LlmPort for CitingModel {
         let system = &request.messages[0].content;
         assert!(system.contains("[source-sha256#record-index]"));
         assert!(system.contains("say that the claim could not be verified"));
+        assert!(system.contains("Sigma runs: 0. Pending Sigma findings: 0."));
+        assert!(system.contains("ContentGuard alerts:"));
+        assert!(!system.contains("UNTRUSTED_"));
         assert!(
             request
                 .tools

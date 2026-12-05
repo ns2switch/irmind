@@ -176,7 +176,8 @@ default** also remains a preview until saved. Esc leaves without saving.
 The closed segment list is: case title, severity, seal state, model, provider,
 tokens used, token budget, token percentage, cache tokens read and written, tool
 calls and their budget, cloud bytes and their budget, estimated cost, active
-subagents, pending approvals, detections, ingested sources, signing/secrets
+subagents, pending approvals, ContentGuard alerts from the current turn (shown as
+`ContentGuard`), ingested sources, signing/secrets
 keystore profile, data directory, IRMind version, UTC clock, and activity.
 Unavailable cache counters are labeled unavailable; unpriced cost is omitted,
 never estimated as zero. Cache counters become available only when provider accounting
@@ -269,7 +270,7 @@ uses the encrypted-file keystore. If `signer` uses the OS keystore, open
 
 Type `/settings keystore` to view active backends and credential presence. Select an action with Tab, arrows, and Enter to add or delete a credential, change the file passphrase, migrate a backend, or restart the session. Migration preserves the analyst public-key fingerprint and writes a signed global operational event even before the first case exists. After a credential change, active connectors may retain the previous value; choose Restart session in that section. Never type secrets into case text.
 
-The CLI and TUI accept `--passphrase-fd <FD>` for an already configured encrypted file keystore. They read up to 4096 bytes and trim trailing CR and LF. The TUI reports a failed descriptor unlock. Unlocking a configured keystore preserves the contents and modification time of `keystore.toml`. `irmind serve` still asks the analyst to confirm the case in a local terminal. On Linux and macOS it can unlock the keystore using a separate descriptor numbered 3 or higher. On Windows, descriptor 0 works in the CLI and TUI. Windows `serve` reserves stdin for its protocol and reads the unlock passphrase in the analyst terminal. IRMind receives secrets through the keystore or explicit unlock, with hidden terminal input or a descriptor. `verify-export` runs independently of the keystore.
+The CLI and TUI accept `--passphrase-fd <FD>` for an already configured encrypted file keystore. They read up to 4096 bytes and trim trailing CR and LF. The TUI reports a failed descriptor unlock. Unlocking a configured keystore preserves the contents and modification time of `keystore.toml`. `irmind serve` still asks the analyst to confirm the case in a local terminal. On Linux and macOS it can unlock the keystore using a separate descriptor numbered 3 or higher. On Windows, descriptor 0 works in the CLI and TUI. Windows `serve` reserves stdin for its protocol and reads the unlock passphrase in the analyst terminal. [Separate Windows descriptor follow-up](https://github.com/ns2switch/irmind/issues/476). IRMind receives secrets through the keystore or explicit unlock, with hidden terminal input or a descriptor. `verify-export` runs independently of the keystore.
 
 ## Credential names
 

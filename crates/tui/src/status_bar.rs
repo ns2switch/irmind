@@ -216,14 +216,7 @@ pub(crate) fn frame_data(view: &crate::case::CaseFrame<'_>) -> StatusData {
         );
     }
     if view.detections != 0 {
-        data.insert(
-            Detections,
-            format!(
-                "{} detection{}",
-                view.detections,
-                if view.detections == 1 { "" } else { "s" }
-            ),
-        );
+        data.insert(Detections, format!("{} ContentGuard", view.detections));
     }
     let mut activity = view.status.to_owned();
     for marker in [
