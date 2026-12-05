@@ -136,6 +136,60 @@ fn missing_audit_state_is_unknown_and_no_network_address_is_invented() {
     }
 }
 #[test]
+fn process_creation_keeps_classification_when_optional_text_is_empty() {
+    let events = sources("security");
+    let offset = SecurityMapping::EVENT_IDS
+        .iter()
+        .position(|id| *id == 4688)
+        .unwrap();
+    let mut raw = original(&events[offset]);
+    let mapper = SecurityMapping::new(4688).unwrap();
+    raw["Event"]["System"]["Version"] = json!(2);
+    raw["Event"]["EventData"]["CommandLine"] = json!("");
+    for (index, parent) in ["synthetic-parent.exe", ""].into_iter().enumerate() {
+        raw["Event"]["EventData"]["ParentProcessName"] = json!(parent);
+        let source = source(index as u64, &raw);
+        let output = mapper.map(&source).unwrap();
+        let event = &output.record().common;
+        assert_eq!(
+            event.event().categories().bits(),
+            irmind_domain::CategorySet::new([irmind_domain::EventCategory::Process]).bits()
+        );
+        assert_eq!(event.event().outcome(), EventOutcome::Success);
+        assert!(event.context().get(F::ProcessPid).is_some());
+        assert!(event.context().get(F::ProcessCommandLine).is_none());
+        assert_eq!(
+            event.context().get(F::ProcessParentExecutable).is_none(),
+            parent.is_empty()
+        );
+        assert_eq!(event.origin(), source.origin());
+        assert_eq!(
+            serde_json::from_str::<Value>(&output.record().indexed.record.text).unwrap(),
+            raw
+        );
+    }
+}
+
+#[test]
+fn explicit_credentials_keep_unknown_logon_outcome_after_audit_success() {
+    let events = sources("security");
+    let offset = SecurityMapping::EVENT_IDS
+        .iter()
+        .position(|id| *id == 4648)
+        .unwrap();
+    let mut raw = original(&events[offset]);
+    raw["Event"]["System"]["Keywords"] = json!("0x8020000000000000");
+    let output = SecurityMapping::new(4648)
+        .unwrap()
+        .map(&source(0, &raw))
+        .unwrap();
+    assert_eq!(
+        output.record().common.event().outcome(),
+        EventOutcome::Unknown
+    );
+}
+
+#[test]
 fn documented_dash_markers_omit_only_projected_values() {
     let mut raw = original(&sources("security")[1]);
     for key in [

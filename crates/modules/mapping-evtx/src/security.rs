@@ -69,7 +69,7 @@ const DEFINITIONS: &[Entry] = &[
     (
         4688,
         include_str!("tables/security-4688.toml"),
-        "f039708bb47ecf0aa0626eea5a3bf560b5c1c4462dec40e4d232f844f5248572",
+        "b84b0224ab1950f55b8286788e7dbe69561bf9797fd543be70e85137f0aa3454",
         ModuleManifest {
             id: "mapping-evtx-security-4688",
             version: "0.1.0",
