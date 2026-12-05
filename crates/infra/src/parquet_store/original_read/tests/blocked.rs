@@ -44,7 +44,12 @@ fn a_blocked_decoder_cannot_stop_the_deadline_or_spawn_unbounded_read_workers() 
         &CancellationToken::new(),
         Duration::from_secs(2),
     );
-    assert!(result.is_err());
+    assert!(matches!(
+        result,
+        Err(AppError::Fixed(irmind_app::FixedAppError::AdapterPolicy(
+            irmind_app::AdapterPolicyError::OriginalRecordReadLimited,
+        )))
+    ));
     assert!(entered.load(Ordering::Acquire));
     assert!(started.elapsed() < Duration::from_secs(4));
     assert!(f.reader.busy.load(Ordering::Acquire));

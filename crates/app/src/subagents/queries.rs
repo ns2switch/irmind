@@ -125,9 +125,7 @@ impl TaskEvidenceQuery {
             Self::EvidenceRead { hash, limit } => {
                 view.sources.contains(hash.as_str()) && (1..=20).contains(limit)
             }
-            Self::RawRecords { hash, index, .. } => {
-                view.sources.contains(hash.as_str()) && *index < 100_000
-            }
+            Self::RawRecords { hash, .. } => view.sources.contains(hash.as_str()),
             Self::EntityLookup { kind, value, .. } => irmind_domain::valid_entity(kind, value),
             Self::Neighbors {
                 kind, value, limit, ..

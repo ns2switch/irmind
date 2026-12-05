@@ -28,6 +28,7 @@ pub use ports::{
 };
 pub use prepared::{BoundMappingSource, MappedArtifactProjection, PreparedMappingSource};
 
+pub(crate) use stream::record_ordinal_limit;
 pub use stream::{
     DecodedSourceCommitmentV1, MappedSourceRecord, PreparedSourceRecord, ReorderedRecords,
     SourceRecordAccumulator, SourceRecordPreparer, SourceRecordReplay,

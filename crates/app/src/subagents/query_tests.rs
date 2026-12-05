@@ -42,7 +42,7 @@ fn task_query_view_cannot_fall_back_from_missing_sources_or_invalid_limits() {
             original: true
         }
         .validate(&view)
-        .is_err()
+        .is_ok()
     );
     assert!(
         TaskEvidenceQuery::Neighbors {

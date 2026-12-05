@@ -52,6 +52,11 @@ impl TaskEvidenceQueries for TaskQueries {
         {
             return Err(AppError::Policy("TaskSourceViewUnsupported: a task source is absent from its frozen query generation".into()));
         }
+        if let TaskEvidenceQuery::RawRecords { hash, index, .. } = &query
+            && !catalog.contains_record_ordinal(hash, *index)
+        {
+            return Err(invalid());
+        }
         let queries = self
             .store
             .parquet

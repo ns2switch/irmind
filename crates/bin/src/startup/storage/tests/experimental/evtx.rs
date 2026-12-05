@@ -1,4 +1,6 @@
 use super::*;
+#[path = "raw_ordinals.rs"]
+mod raw_ordinals;
 use irmind_app::{EvidenceGraph, GraphQueryFilter};
 use irmind_mod_mapping_evtx::{PowerShellMapping, SecurityMapping, SysmonMapping, SystemMapping};
 use irmind_mod_parser_evtx::EvtxParser;
@@ -71,7 +73,7 @@ fn ingest_selected(
     source_root: &Path,
     case: &irmind_app::CaseId,
     name: &str,
-) {
+) -> irmind_domain::EvidenceHash {
     use std::io::Read as _;
     let mut sample = Vec::new();
     std::fs::File::open(source_root.join(name))
@@ -114,7 +116,11 @@ fn ingest_selected(
         &BTreeMap::from([(name.into(), selected.selection)]),
         &CancellationToken::new(),
     )
-    .unwrap();
+    .unwrap()
+    .into_iter()
+    .next()
+    .unwrap()
+    .1
 }
 #[test]
 fn authentication_failure_unifies_windows_linux_and_cloudtrail_with_roles_and_custody() {

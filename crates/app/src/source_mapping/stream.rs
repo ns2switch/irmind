@@ -16,6 +16,7 @@ use irmind_domain::{
 };
 pub use prepared::{PreparedSourceRecord, SourceRecordPreparer};
 pub use replay::SourceRecordReplay;
+pub(crate) use replay::record_ordinal_limit;
 use sha2::{Digest, Sha256};
 use std::{
     collections::{BTreeMap, BTreeSet},

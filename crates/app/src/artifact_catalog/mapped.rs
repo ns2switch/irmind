@@ -22,6 +22,9 @@ impl ArtifactCatalogBuilder {
                 {
                     return Err(bad());
                 }
+                let limit = crate::source_mapping::record_ordinal_limit(&set).ok_or_else(bad)?;
+                self.input_record_limits
+                    .insert(set.identity().map_err(|_| bad())?, limit);
                 self.mapped.input(set)
             }
             K::MappingProfileV1 => {

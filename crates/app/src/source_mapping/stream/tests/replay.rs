@@ -12,27 +12,32 @@ fn input_set(rows: &[Tainted<SourceRecordV1>]) -> irmind_domain::SourceRecordSet
     }
     let decoded = acc.finish(&mut spool, &report(rows.len())).unwrap();
     decoded
-        .bind_manifest(&SourceManifestV2 {
-            source: SourceManifestV1 {
-                source: "logs/record.json".into(),
-                size: 100,
-                modified_unix_seconds: None,
-                version: None,
-                provider_checksum: None,
-                sha256: EvidenceHash::from_bytes([7; 32]),
-                copied: false,
-            },
-            parser_id: "parser-json".into(),
-            parser_version: "json-source-v1".into(),
-            confidence: 90,
-            selection: ParserSelectionMode::Automatic,
-            timestamp_context: None,
-            cluster_context: None,
-            rejected_records: 0,
-            rejected_sample: vec![],
-        })
+        .bind_manifest(&manifest("logs/record.json", 0))
         .unwrap()
 }
+
+fn manifest(location: &str, rejected_records: u64) -> SourceManifestV2 {
+    SourceManifestV2 {
+        source: SourceManifestV1 {
+            source: location.into(),
+            size: 100,
+            modified_unix_seconds: None,
+            version: None,
+            provider_checksum: None,
+            sha256: EvidenceHash::from_bytes([7; 32]),
+            copied: false,
+        },
+        parser_id: "parser-json".into(),
+        parser_version: "json-source-v1".into(),
+        confidence: 90,
+        selection: ParserSelectionMode::Automatic,
+        timestamp_context: None,
+        cluster_context: None,
+        rejected_records,
+        rejected_sample: vec![],
+    }
+}
+
 fn metadata<'a>(
     reference: &'a SourceReferenceV1,
     cancel: &'a CancellationToken,
@@ -109,16 +114,11 @@ fn replay_rejects_duplicate_order_provenance_and_frozen_context_changes() {
     );
 }
 #[test]
-fn selected_records_are_not_released_after_cancellation_or_if_the_pointer_is_missing() {
+fn selected_records_are_not_released_after_cancellation_or_outside_the_committed_count() {
     let rows = [record(0, 0), record(1, 20)];
     let set = input_set(&rows);
     let cancel = CancellationToken::new();
-    let mut replay =
-        SourceRecordReplay::new(&set, metadata(set.reference(), &cancel), 100, 2).unwrap();
-    for row in &rows {
-        replay.accept(row).unwrap();
-    }
-    assert!(replay.finish(&report(2)).is_err());
+    assert!(SourceRecordReplay::new(&set, metadata(set.reference(), &cancel), 100, 2).is_err());
     let mut replay =
         SourceRecordReplay::new(&set, metadata(set.reference(), &cancel), 100, 0).unwrap();
     for row in &rows {
@@ -129,4 +129,43 @@ fn selected_records_are_not_released_after_cancellation_or_if_the_pointer_is_mis
         replay.finish(&report(2)),
         Err(AppError::Cancelled)
     ));
+}
+
+#[test]
+fn the_exact_record_above_the_old_limit_is_returned_after_verifying_all_records() {
+    let count = 100_002;
+    let rows = (0..count)
+        .map(|ordinal| record(ordinal, 0))
+        .collect::<Vec<_>>();
+    let set = input_set(&rows);
+    let cancel = CancellationToken::new();
+    let mut replay =
+        SourceRecordReplay::new(&set, metadata(set.reference(), &cancel), 100, 100_000).unwrap();
+    for row in &rows {
+        replay.accept(row).unwrap();
+    }
+    assert_eq!(replay.finish(&report(rows.len())).unwrap(), rows[100_000]);
+    assert!(SourceRecordReplay::new(&set, metadata(set.reference(), &cancel), 100, count).is_err());
+}
+
+#[test]
+fn rejected_provider_rows_count_towards_the_ordinal_bound_but_file_rejections_do_not() {
+    let source = manifest("synthetic.json", 3);
+    for (kind, limit) in [(SourceKind::File, 2), (SourceKind::ToolResult, 5)] {
+        let reference = SourceReferenceV1::try_new(
+            &source.source.source,
+            kind,
+            (kind == SourceKind::ToolResult).then(|| EvidenceHash::from_bytes([1; 32])),
+        )
+        .unwrap();
+        let set = irmind_domain::SourceRecordSetV1::from_manifest(
+            &source,
+            reference,
+            vec![SourceFormatIdentityV1::try_new("json", "source-json-v1").unwrap()],
+            2,
+            EvidenceHash::from_bytes([0; 32]),
+        )
+        .unwrap();
+        assert_eq!(record_ordinal_limit(&set), Some(limit));
+    }
 }

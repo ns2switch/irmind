@@ -1,6 +1,14 @@
 //! Reproduce a signed decoded input set without executing a mapping or spooling.
 use super::{AppError, OffsetState, SourceMetadata, SourceRecordV1, invalid, validation};
-use irmind_domain::{EvidenceHash, SourceFormatIdentityV1, SourceRecordSetV1, Tainted};
+use irmind_domain::{EvidenceHash, SourceFormatIdentityV1, SourceKind, SourceRecordSetV1, Tainted};
+
+pub(crate) fn record_ordinal_limit(set: &SourceRecordSetV1) -> Option<u64> {
+    // Capture rows keep provider ordinals, including gaps for rejected rows.
+    match set.reference().kind() {
+        SourceKind::ToolResult => set.records().checked_add(set.rejected()),
+        _ => Some(set.records()),
+    }
+}
 use sha2::{Digest, Sha256};
 use std::collections::BTreeSet;
 
@@ -25,7 +33,7 @@ impl<'a> SourceRecordReplay<'a> {
         size: u64,
         requested: u64,
     ) -> Result<Self, AppError> {
-        if requested >= 100_000
+        if record_ordinal_limit(expected).is_none_or(|limit| requested >= limit)
             || expected.source() != &EvidenceHash::from_bytes(metadata.evidence_hash)
             || expected.reference() != metadata.source
             || expected.cluster_context() != metadata.cluster_context

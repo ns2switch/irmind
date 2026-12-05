@@ -15,7 +15,6 @@ impl Engine<'_> {
         let index = call
             .arg("index")
             .and_then(|v| v.parse::<usize>().ok())
-            .filter(|n| *n < 100_000)
             .ok_or(AppError::Fixed(crate::FixedAppError::PolicyMissingIndex))?;
         let indexed = || self.graph.raw_record(call.case_id(), hash, index);
         match call.arg("view").unwrap_or("indexed") {

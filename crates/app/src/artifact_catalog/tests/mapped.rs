@@ -104,6 +104,8 @@ fn mapped_catalog_preserves_signed_order_and_receipt_gated_parent_retention() {
         original.active,
         parents.iter().cloned().map(Into::into).collect::<Vec<_>>()
     );
+    let source = &parents[0].core().source_hashes[0];
+    assert_eq!(original.record_limits, [(source.clone(), 2)].into());
     let child = ParquetLayoutV1::replacement(&parents, 123, hash("4")).unwrap();
     let receipt = ParquetLayoutV1::between(&parents, &child).unwrap();
     entries.push(entry(
@@ -118,6 +120,7 @@ fn mapped_catalog_preserves_signed_order_and_receipt_gated_parent_retention() {
     let catalog = artifact_catalog(&entries).unwrap();
     assert_eq!(catalog.all.len(), 3);
     assert_eq!(catalog.active, vec![child.into()]);
+    assert_eq!(catalog.record_limits, original.record_limits);
     let inventory = seal_inventory(&entries, &[]).unwrap();
     assert_eq!(
         irmind_domain::SealInventoryV2::decode(&inventory[0])
