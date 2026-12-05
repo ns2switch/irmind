@@ -9,6 +9,7 @@ pub(super) struct CommitContext<'a> {
     pub(super) id: &'a crate::CaseId,
     pub(super) selections: &'a std::collections::BTreeMap<String, crate::ParserSelection>,
     pub(super) known_artifacts: &'a std::collections::BTreeMap<String, ParquetArtifact>,
+    pub(super) empty_evtx_sources: &'a std::collections::BTreeSet<EvidenceHash>,
     pub(super) cancel: &'a crate::CancellationToken,
 }
 
@@ -66,6 +67,7 @@ impl LargeCaseUseCases<'_, '_> {
             return Err(invalid_manifest());
         }
 
+        reject_conflicting_source_hashes(request, metadata)?;
         let mut sources = Vec::new();
         let mut events = rejection_events(rejected)?;
         let mut receipts = Vec::new();
@@ -201,6 +203,32 @@ impl LargeCaseUseCases<'_, '_> {
         ));
         Ok(outputs)
     }
+}
+
+/// Duplicate empty logs have independent path receipts. A hash that already
+/// identifies indexed records cannot also identify a zero-record manifest.
+fn reject_conflicting_source_hashes(
+    request: &CommitContext<'_>,
+    metadata: &PreparedMappedGroup,
+) -> Result<(), AppError> {
+    let mut group = std::collections::BTreeMap::new();
+    for source in &metadata.sources {
+        let hash = &source.manifest.sha256;
+        let empty = source.report.accepted == 0;
+        if group
+            .insert(hash, empty)
+            .is_some_and(|earlier| !earlier || !empty)
+            || (empty
+                && request
+                    .known_artifacts
+                    .values()
+                    .any(|artifact| artifact.source_hashes().contains(hash)))
+            || (!empty && request.empty_evtx_sources.contains(hash))
+        {
+            return Err(crate::FixedAppError::PolicyMappedSourceAlreadyIndexed.into());
+        }
+    }
+    Ok(())
 }
 
 pub(super) fn publish_mapped_files(

@@ -59,6 +59,10 @@ pub struct FolderPass {
 }
 
 impl FolderPass {
+    pub fn has_failures(&self) -> bool {
+        self.failed != 0 || self.mismatches != 0 || self.invalid_paths != 0
+    }
+
     pub fn summary(&self) -> String {
         let mut result = format!(
             "Ingested {} files · {} skipped · {} failed · {} SHA-256 matches · {} SHA-256 mismatches",
@@ -286,7 +290,11 @@ pub fn import_folder(
     let entries = engine.audit_log.entries(req.id)?;
     let mut decoder_errors = BTreeMap::new();
     for entry in entries.iter().filter(|entry| entry.seq > first_seq) {
-        if let Some(rejected) = irmind_app::RejectedSource::from_audit(entry)? {
+        if let Some(rejected) = irmind_app::RejectedSource::from_audit(entry)?
+            && plan
+                .binary_search_by(|(path, _)| path.as_str().cmp(rejected.source()))
+                .is_ok()
+        {
             if decoder_errors.len() < DISPLAYED_FAILURES {
                 decoder_errors.insert(rejected.source().to_owned(), rejected.display_reason());
             }
@@ -380,7 +388,7 @@ fn commit_plan(
             .count();
         let (group, rest) = remaining.split_at(end);
         remaining = rest;
-        let mut sources = group
+        let sources = group
             .iter()
             .map(|(path, _)| path.clone())
             .collect::<Vec<_>>();
@@ -393,7 +401,8 @@ fn commit_plan(
             store,
             parser: first.parser.as_ref() as &dyn StreamingEventParser,
         };
-        while !sources.is_empty() {
+        let mut batches = vec![sources];
+        while let Some(mut sources) = batches.pop() {
             cancelled(req.cancel)?;
             let start = engine
                 .audit_log
@@ -412,7 +421,6 @@ fn commit_plan(
                         result.ingested += 1;
                         progress(result.ingested, total, &path, hash.as_str());
                     }
-                    break;
                 }
                 Err(
                     AppError::Fixed(FixedAppError::PolicyMappedSourceDecoderUnavailable)
@@ -421,69 +429,80 @@ fn commit_plan(
                     for path in sources {
                         outcomes.push(disposition(req, &path, FileReason::PipelineUnavailable)?);
                     }
-                    break;
                 }
                 Err(AppError::Fixed(FixedAppError::PolicyMappedSourceAlreadyIndexed)) => {
-                    for path in &sources {
-                        match ingest.ingest_local_batch_selected(
-                            req.id,
-                            req.root,
-                            std::slice::from_ref(path),
-                            req.copy_original,
-                            &selections,
-                            req.cancel,
-                        ) {
-                            Ok(rows) => {
-                                for (path, hash) in rows {
-                                    result.ingested += 1;
-                                    progress(result.ingested, total, &path, hash.as_str());
-                                }
+                    discard_completed(engine, req, &mut sources, start, |path, hash| {
+                        result.ingested += 1;
+                        progress(result.ingested, total, path, hash);
+                    })?;
+                    match sources.as_slice() {
+                        [] => {}
+                        [path] => {
+                            // Even a multi-file attempt may leave one uncommitted
+                            // source after reconciling its earlier groups.
+                            outcomes.push(disposition(req, path, FileReason::PipelineUnavailable)?);
+                            if result.details.len() < DISPLAYED_FAILURES {
+                                result.details.push(format!(
+                                    "{}: these bytes already have a mapped generation in the case",
+                                    escape_display(path)
+                                ));
                             }
-                            Err(AppError::Fixed(
-                                FixedAppError::PolicyMappedSourceAlreadyIndexed,
-                            )) => {
-                                outcomes.push(disposition(
-                                    req,
-                                    path,
-                                    FileReason::PipelineUnavailable,
-                                )?);
-                                if result.details.len() < DISPLAYED_FAILURES {
-                                    result.details.push(format!(
-                                        "{}: these bytes already have a mapped generation in the case",
-                                        escape_display(path)
-                                    ));
-                                }
-                            }
-                            Err(error) => return Err(error),
+                        }
+                        _ => {
+                            let later = sources.split_off(sources.len() / 2);
+                            batches.push(later);
+                            batches.push(sources);
                         }
                     }
-                    break;
                 }
                 Err(AppError::SourceGroupExclusionLimit(_)) => {
-                    let entries = engine.audit_log.entries(req.id)?;
-                    let since = entries
-                        .iter()
-                        .position(|entry| entry.seq > start)
-                        .unwrap_or(entries.len());
-                    let mut finished = BTreeSet::new();
-                    for entry in &entries[since..] {
-                        if let Some(source) = irmind_app::RejectedSource::from_audit(entry)? {
-                            finished.insert(source.source().to_owned());
-                        }
-                    }
-                    let accepted = manifests(&entries[since..])?;
-                    result.ingested += accepted.len();
-                    finished.extend(accepted.into_keys());
                     let previous = sources.len();
-                    sources.retain(|path| !finished.contains(path));
+                    discard_completed(engine, req, &mut sources, start, |path, hash| {
+                        result.ingested += 1;
+                        progress(result.ingested, total, path, hash);
+                    })?;
                     if sources.len() == previous {
                         return Err(AppError::InvalidChain(start));
+                    }
+                    if !sources.is_empty() {
+                        batches.push(sources);
                     }
                 }
                 Err(error) => return Err(error),
             }
         }
     }
+    Ok(())
+}
+
+/// A batch can fail after signing earlier groups. Retry only paths with
+/// no signed result from this attempt.
+fn discard_completed(
+    engine: &Engine<'_>,
+    req: &FolderImport<'_>,
+    sources: &mut Vec<String>,
+    start: u64,
+    mut accepted: impl FnMut(&str, &str),
+) -> Result<(), AppError> {
+    let entries = engine.audit_log.entries(req.id)?;
+    let since = entries.partition_point(|entry| entry.seq <= start);
+    let entries = &entries[since..];
+    let pending = sources.iter().map(String::as_str).collect::<BTreeSet<_>>();
+    let mut finished = BTreeSet::new();
+    for entry in entries {
+        if let Some(source) = irmind_app::RejectedSource::from_audit(entry)?
+            && pending.contains(source.source())
+        {
+            finished.insert(source.source().to_owned());
+        }
+    }
+    for (path, manifest) in manifests(entries)? {
+        if pending.contains(path.as_str()) {
+            accepted(&path, manifest.sha256.as_str());
+            finished.insert(path);
+        }
+    }
+    sources.retain(|path| !finished.contains(path));
     Ok(())
 }
 

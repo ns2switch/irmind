@@ -39,6 +39,7 @@ pub struct SourceCheckReport {
 pub(crate) struct ManifestIndex {
     pub sources: Vec<SourceManifestV1>,
     pub artifacts: Vec<ParquetArtifact>,
+    pub empty_evtx_sources: BTreeSet<EvidenceHash>,
 }
 
 #[derive(Clone, Debug)]
@@ -154,6 +155,7 @@ impl LargeCaseUseCases<'_, '_> {
             return Err(AppError::Policy("duplicate source path in batch".into()));
         }
         let index = read_manifest_index(&self.engine.audit_log.entries(id)?)?;
+        let mut empty_evtx_sources = index.empty_evtx_sources;
         let mut known_artifacts = index
             .artifacts
             .into_iter()
@@ -172,6 +174,7 @@ impl LargeCaseUseCases<'_, '_> {
                 copy_original,
                 selections,
                 known_artifacts: &mut known_artifacts,
+                empty_evtx_sources: &mut empty_evtx_sources,
                 known_sources: &known_sources,
                 cancel,
             })?

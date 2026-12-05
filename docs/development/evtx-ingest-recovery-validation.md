@@ -29,6 +29,41 @@ The current build accepts both empty fixtures with zero rows and signs one
 `evtx-ingest-summary-v1` receipt per source. Tests cover a zero-only case and
 a mixed empty and nonempty case through rebuild, seal, and V12 export.
 
+## Folder ingestion on v0.7.5
+
+A folder containing a clean synthetic Security log and
+`dirty-circular.evtx` is enough to reproduce the early abort. In a separate
+synthetic case, `irmind ingest <case-id> <folder>` exited with status 1 and
+`mapping output does not match the decoded source`. Neither path received a
+signed source manifest or folder disposition in the two-file reproduction.
+
+A larger run used 703 synthetic inputs with repeated basenames in distinct
+directories. It mixed valid empty logs, event-bearing logs with different
+hashes, identical event-bearing logs, and circular, corrupt-chunk and partial-tail
+fixtures. The same error ended the run after 215 signed source manifests and
+409 signed decoder rejections. The folder wrote no disposition records or
+final summary. The remaining 79 entries had neither a source manifest nor a
+decoder rejection. These are counts from the synthetic reproduction.
+
+The old decoder traversed circular chunks in logical order and supplied
+their physical offsets in decreasing order. The mapping accumulator
+rejected that sequence before the folder could finalize its results. The
+decoder now emits physical offsets in order. The folder retry also reads
+its signed results before retrying a group, so a duplicate found later
+cannot cause earlier files to be indexed or counted twice. The signed
+chain still rejects inconsistent custody.
+
+The CLI regression tests 700 EVTX paths with repeated names under distinct
+Unicode directories. It authenticates 698 source manifests and EVTX
+receipts, including 694 zero-record files, and two signed dispositions.
+One disposition is for a byte-identical positive log already indexed, and
+one is for a file truncated before its first complete chunk. It also
+checks a dirty circular log, a recoverable corrupt chunk and a recoverable
+partial tail. The CLI reports both dispositions in its final summary and
+exits with status 1. The test verifies the originals, seals the case and
+verifies the export. A separate single-file attempt also returns status 1
+with the fixed truncation diagnostic.
+
 ## Reference readers
 
 Regenerate the small input files using `python3 scripts/generate_evtx_recovery_fixtures.py`.

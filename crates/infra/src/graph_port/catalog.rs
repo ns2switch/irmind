@@ -1,13 +1,14 @@
 use super::{AppError, AuditLog, CaseId, LocalStore, Repository, storage};
 use irmind_app::{SignedOperation, seal_challenge, sha256};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 struct CatalogContents {
     artifacts: Option<Vec<ParquetArtifact>>,
-    source_names: std::collections::BTreeMap<String, String>,
+    source_names: BTreeMap<String, String>,
+    empty_evtx_sources: BTreeSet<EvidenceHash>,
 }
 
-use irmind_domain::{AuditEventKind, ParquetArtifact, SourceManifestV2};
+use irmind_domain::{AuditEventKind, EvidenceHash, ParquetArtifact, SourceManifestV2};
 
 pub(crate) struct CachedCatalog {
     seq: u64,
@@ -16,7 +17,8 @@ pub(crate) struct CachedCatalog {
     operation_hash: [u8; 32],
     data_version: u64,
     artifacts: Option<Vec<ParquetArtifact>>,
-    source_names: std::collections::BTreeMap<String, String>,
+    source_names: BTreeMap<String, String>,
+    empty_evtx_sources: BTreeSet<EvidenceHash>,
 }
 
 impl LocalStore {
@@ -42,6 +44,7 @@ impl LocalStore {
         Ok(super::QueryCatalog {
             artifacts: contents.artifacts.unwrap_or_default(),
             source_names: contents.source_names,
+            empty_evtx_sources: contents.empty_evtx_sources,
         })
     }
 
@@ -52,6 +55,7 @@ impl LocalStore {
         Ok(super::QueryCatalog {
             artifacts: data.artifacts.clone().unwrap_or_default(),
             source_names: data.source_names.clone(),
+            empty_evtx_sources: data.empty_evtx_sources.clone(),
         })
     }
 
@@ -103,6 +107,7 @@ impl LocalStore {
         let CatalogContents {
             artifacts: selected,
             source_names,
+            empty_evtx_sources,
         } = {
             let entries = self.entries(id)?;
             self.verify_installed_mapping_metadata(&entries)?;
@@ -118,6 +123,7 @@ impl LocalStore {
                 data_version,
                 artifacts: selected.clone(),
                 source_names,
+                empty_evtx_sources,
             },
         );
         Ok(selected)
@@ -154,7 +160,14 @@ fn collect_signed_artifacts(
         return Err(AppError::InvalidChain(last.seq));
     }
     verify_operations(id, operations)?;
-    let selected = irmind_app::artifact_catalog(entries)?.active;
+    let catalog = irmind_app::artifact_catalog(entries)?;
+    let selected = catalog.active;
+    let empty = catalog
+        .empty_evtx_sources
+        .iter()
+        .map(EvidenceHash::as_str)
+        .collect::<BTreeSet<_>>();
+    source_names.retain(|hash, _| !empty.contains(hash.as_str()));
     let covered = selected
         .iter()
         .flat_map(ParquetArtifact::source_hashes)
@@ -169,6 +182,7 @@ fn collect_signed_artifacts(
     Ok(CatalogContents {
         artifacts: (!selected.is_empty()).then_some(selected),
         source_names,
+        empty_evtx_sources: catalog.empty_evtx_sources,
     })
 }
 

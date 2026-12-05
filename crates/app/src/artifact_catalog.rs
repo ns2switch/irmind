@@ -6,6 +6,7 @@ pub use inventory::{SealInventoryBuilder, verify_seal_inventory_snapshot};
 pub struct ArtifactCatalog {
     pub all: Vec<irmind_domain::ParquetArtifact>,
     pub active: Vec<irmind_domain::ParquetArtifact>,
+    pub empty_evtx_sources: std::collections::BTreeSet<irmind_domain::EvidenceHash>,
 }
 
 #[derive(Default)]
@@ -78,6 +79,7 @@ impl ArtifactCatalogBuilder {
         if self.evtx_manifests.len() != self.evtx_receipts.len() {
             return Err(bad());
         }
+        let mut empty_evtx_sources = std::collections::BTreeSet::new();
         for (id, receipt) in &self.evtx_receipts {
             let manifest = self.evtx_manifests.get(id).ok_or_else(bad)?;
             let set = self.evtx_sets.get(id);
@@ -87,10 +89,20 @@ impl ArtifactCatalogBuilder {
             receipt
                 .validate_manifest(manifest, set)
                 .map_err(|_| bad())?;
+            if receipt.retained_records == 0 {
+                empty_evtx_sources.insert(manifest.source.sha256.clone());
+            }
         }
         let mapped = self.mapped.all().map_err(|_| bad())?;
         let mut by_path = std::collections::BTreeMap::new();
         for artifact in mapped.into_iter().cloned().map(ParquetArtifact::V3) {
+            if artifact
+                .source_hashes()
+                .iter()
+                .any(|hash| empty_evtx_sources.contains(hash))
+            {
+                return Err(bad());
+            }
             if by_path
                 .insert(artifact.path().to_owned(), artifact)
                 .is_some()
@@ -117,7 +129,11 @@ impl ArtifactCatalogBuilder {
             .filter(|a| active_paths.contains(a.path()))
             .cloned()
             .collect();
-        Ok(ArtifactCatalog { all, active })
+        Ok(ArtifactCatalog {
+            all,
+            active,
+            empty_evtx_sources,
+        })
     }
 }
 

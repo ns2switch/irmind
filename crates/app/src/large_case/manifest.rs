@@ -46,8 +46,13 @@ pub(crate) fn read_manifest_index(
             _ => {}
         }
     }
-    validate_manifest_links(entries, &sources, &artifacts, parser_selections)?;
-    Ok(ManifestIndex { sources, artifacts })
+    let empty_evtx_sources =
+        validate_manifest_links(entries, &sources, &artifacts, parser_selections)?;
+    Ok(ManifestIndex {
+        sources,
+        artifacts,
+        empty_evtx_sources,
+    })
 }
 
 fn validate_manifest_links(
@@ -55,7 +60,7 @@ fn validate_manifest_links(
     sources: &[SourceManifestV1],
     artifacts: &[ParquetArtifact],
     parser_selections: BTreeMap<String, (SourceManifestV2, u64)>,
-) -> Result<(), AppError> {
+) -> Result<BTreeSet<EvidenceHash>, AppError> {
     let indexed: BTreeSet<_> = artifacts
         .iter()
         .flat_map(|artifact| artifact.source_hashes().iter())
@@ -119,7 +124,7 @@ fn validate_manifest_links(
             return Err(AppError::InvalidChain(seq));
         }
     }
-    Ok(())
+    Ok(empty_source_hashes)
 }
 
 fn record_parser_manifest(

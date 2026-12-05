@@ -15,6 +15,7 @@ pub(super) struct Request<'a> {
     pub copy_original: bool,
     pub selections: &'a BTreeMap<String, ParserSelection>,
     pub known_artifacts: &'a mut BTreeMap<String, ParquetArtifact>,
+    pub empty_evtx_sources: &'a mut std::collections::BTreeSet<EvidenceHash>,
     pub known_sources: &'a BTreeMap<String, SourceManifestV1>,
     pub cancel: &'a CancellationToken,
 }
@@ -138,7 +139,7 @@ impl LargeCaseUseCases<'_, '_> {
     }
     fn finish_direct_attempt(
         &self,
-        request: &Request<'_>,
+        request: &mut Request<'_>,
         paths: &[String],
         prepared: &mut dyn crate::PreparedMappedIngest,
         rejected: &[RejectedSource],
@@ -151,17 +152,27 @@ impl LargeCaseUseCases<'_, '_> {
             .get(..prepared.metadata().sources.len())
             .filter(|paths| !paths.is_empty())
             .ok_or_else(invalid_manifest)?;
-        self.commit_direct(
+        let accepted = self.commit_direct(
             &commit::CommitContext {
                 id: request.id,
                 selections: request.selections,
                 known_artifacts: request.known_artifacts,
+                empty_evtx_sources: request.empty_evtx_sources,
                 cancel: request.cancel,
             },
             actual,
             prepared,
             rejected,
-        )
+        )?;
+        request.empty_evtx_sources.extend(
+            prepared
+                .metadata()
+                .sources
+                .iter()
+                .filter(|source| source.report.accepted == 0)
+                .map(|source| source.manifest.sha256.clone()),
+        );
+        Ok(accepted)
     }
     fn prepare_direct_attempt(
         &self,
