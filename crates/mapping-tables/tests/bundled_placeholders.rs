@@ -175,3 +175,50 @@ fn bundled_tables_omit_declared_placeholders_from_the_projection_only() {
         }
     }
 }
+
+#[test]
+fn sigma_binds_current_bundled_mapping_versions() {
+    let crates = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
+    let mut bundled = BTreeMap::<String, Vec<String>>::new();
+    for module in fs::read_dir(crates.join("modules")).unwrap() {
+        let module = module.unwrap();
+        if !module.file_name().to_string_lossy().starts_with("mapping-") {
+            continue;
+        }
+        for path in definitions(&module.path().join("src")) {
+            let text = fs::read_to_string(path).unwrap();
+            let table: toml::Value = toml::from_str(&text).unwrap();
+            if table.get("interpreter").and_then(toml::Value::as_str)
+                != Some("irmind-mapping-tables-v2")
+            {
+                continue;
+            }
+            bundled
+                .entry(table["id"].as_str().unwrap().into())
+                .or_default()
+                .push(table["version"].as_str().unwrap().into());
+        }
+    }
+    for path in definitions(&crates.join("infra/src/sigma_pack")) {
+        let text = fs::read_to_string(&path).unwrap();
+        let table: toml::Value = toml::from_str(&text).unwrap();
+        for variant in table
+            .get("variants")
+            .and_then(toml::Value::as_array)
+            .into_iter()
+            .flatten()
+        {
+            let version = variant["mapping_version"].as_str().unwrap();
+            let id = variant["mapping_id"].as_str().unwrap();
+            if version.starts_with('@') {
+                continue;
+            }
+            if let Some(versions) = bundled.get(id) {
+                assert!(
+                    versions.iter().any(|current| current == version),
+                    "{path:?}: Sigma binds retired mapping {id} {version}"
+                );
+            }
+        }
+    }
+}

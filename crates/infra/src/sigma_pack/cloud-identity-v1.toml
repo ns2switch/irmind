@@ -267,7 +267,7 @@ service = "gcp.audit"
 parser_id = "parser-gcp-audit"
 parser_version = "gcp-audit-source-v1"
 mapping_id = "mapping-gcp-audit"
-mapping_version = "gcp-audit-tables-v1"
+mapping_version = "gcp-audit-tables-v2"
 dataset = "gcp-audit"
 events = [
   { path = ["protoPayload", "@type"], equals = "type.googleapis.com/google.cloud.audit.AuditLog" },
