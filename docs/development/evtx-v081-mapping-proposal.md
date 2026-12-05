@@ -12,8 +12,13 @@ coverage. Defer SystemDataArchiver, Shell-Core, Kernel-IO and Storage-StorPort
 until their events can be interpreted. Treat Winlogon subscriber notifications
 and GroupPolicy informational events as a separate review, with no inferred
 logon or policy outcome. Keep the highest-volume diagnostic families for separate schema review
-and report their volume separately from investigation coverage. The reference case
-has no Sysmon rows, so Sysmon hash extraction remains a separate proposal.
+and report their volume separately from investigation coverage. In the reference
+distribution, SystemDataArchiver 2049 and 2050 expose only
+`Event.EventData.LogString` after the event header. Shell-Core AppDefaults
+62443 exposes only `Event.EventData.Info`. Both values remain searchable as
+original text and warrant separate schema work before assigning semantics.
+The reference case has no Sysmon rows, so Sysmon hash extraction remains a
+separate proposal.
 
 Match each event on the exact channel, provider, and event ID. The common host
 binding for every proposed event is `Event.System.Computer` → `host.name` with
