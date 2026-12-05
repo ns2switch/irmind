@@ -225,7 +225,9 @@ The other six previous native roots are outside the changed
 input paths. Confirm this exact allow-list against the verified native manifest
 artifacts of both distribution builds before publishing v0.8.1. The
 CloudTrail and Cloud Audit Logs capture aliases also inherit the revised
-declarative identities. Case format 8 and export V12 still use the same
+declarative identities. The bundled Sigma source classes pin the revised
+versions of their declarative mappers. Field bindings and signed Sigma
+encodings stay unchanged. Case format 8 and export V12 still use the same
 envelopes.
 
 ## Approved follow-up patch

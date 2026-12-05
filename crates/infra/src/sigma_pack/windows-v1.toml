@@ -6,7 +6,7 @@ service = "security"
 parser_id = "parser-evtx"
 parser_version = "evtx-source-v1"
 mapping_id = "mapping-evtx-security-4624"
-mapping_version = "evtx-security-4624-tables-v1"
+mapping_version = "evtx-security-4624-tables-v2"
 channel = "Security"
 events = [
   { path = ["Event", "System", "Channel"], equals = "Security" },
@@ -29,7 +29,7 @@ service = "security"
 parser_id = "parser-evtx"
 parser_version = "evtx-source-v1"
 mapping_id = "mapping-evtx-security-4625"
-mapping_version = "evtx-security-4625-tables-v1"
+mapping_version = "evtx-security-4625-tables-v2"
 channel = "Security"
 events = [
   { path = ["Event", "System", "Channel"], equals = "Security" },
@@ -52,7 +52,7 @@ service = "security"
 parser_id = "parser-evtx"
 parser_version = "evtx-source-v1"
 mapping_id = "mapping-evtx-security-4634"
-mapping_version = "evtx-security-4634-tables-v1"
+mapping_version = "evtx-security-4634-tables-v2"
 channel = "Security"
 events = [
   { path = ["Event", "System", "Channel"], equals = "Security" },
@@ -75,7 +75,7 @@ service = "security"
 parser_id = "parser-evtx"
 parser_version = "evtx-source-v1"
 mapping_id = "mapping-evtx-security-4648"
-mapping_version = "evtx-security-4648-tables-v1"
+mapping_version = "evtx-security-4648-tables-v2"
 channel = "Security"
 events = [
   { path = ["Event", "System", "Channel"], equals = "Security" },
@@ -98,7 +98,7 @@ service = "security"
 parser_id = "parser-evtx"
 parser_version = "evtx-source-v1"
 mapping_id = "mapping-evtx-security-4672"
-mapping_version = "evtx-security-4672-tables-v1"
+mapping_version = "evtx-security-4672-tables-v2"
 channel = "Security"
 events = [
   { path = ["Event", "System", "Channel"], equals = "Security" },
@@ -122,7 +122,7 @@ category = "process_creation"
 parser_id = "parser-evtx"
 parser_version = "evtx-source-v1"
 mapping_id = "mapping-evtx-security-4688"
-mapping_version = "evtx-security-4688-tables-v1"
+mapping_version = "evtx-security-4688-tables-v3"
 channel = "Security"
 events = [
   { path = ["Event", "System", "Channel"], equals = "Security" },
@@ -148,7 +148,7 @@ service = "security"
 parser_id = "parser-evtx"
 parser_version = "evtx-source-v1"
 mapping_id = "mapping-evtx-security-4697"
-mapping_version = "evtx-security-4697-tables-v1"
+mapping_version = "evtx-security-4697-tables-v2"
 channel = "Security"
 events = [
   { path = ["Event", "System", "Channel"], equals = "Security" },
@@ -171,7 +171,7 @@ service = "security"
 parser_id = "parser-evtx"
 parser_version = "evtx-source-v1"
 mapping_id = "mapping-evtx-security-4720"
-mapping_version = "evtx-security-4720-tables-v1"
+mapping_version = "evtx-security-4720-tables-v2"
 channel = "Security"
 events = [
   { path = ["Event", "System", "Channel"], equals = "Security" },
@@ -194,7 +194,7 @@ service = "security"
 parser_id = "parser-evtx"
 parser_version = "evtx-source-v1"
 mapping_id = "mapping-evtx-security-4722"
-mapping_version = "evtx-security-4722-tables-v1"
+mapping_version = "evtx-security-4722-tables-v2"
 channel = "Security"
 events = [
   { path = ["Event", "System", "Channel"], equals = "Security" },
@@ -217,7 +217,7 @@ service = "security"
 parser_id = "parser-evtx"
 parser_version = "evtx-source-v1"
 mapping_id = "mapping-evtx-security-4724"
-mapping_version = "evtx-security-4724-tables-v1"
+mapping_version = "evtx-security-4724-tables-v2"
 channel = "Security"
 events = [
   { path = ["Event", "System", "Channel"], equals = "Security" },
@@ -240,7 +240,7 @@ service = "security"
 parser_id = "parser-evtx"
 parser_version = "evtx-source-v1"
 mapping_id = "mapping-evtx-security-4728"
-mapping_version = "evtx-security-4728-tables-v1"
+mapping_version = "evtx-security-4728-tables-v2"
 channel = "Security"
 events = [
   { path = ["Event", "System", "Channel"], equals = "Security" },
@@ -263,7 +263,7 @@ service = "security"
 parser_id = "parser-evtx"
 parser_version = "evtx-source-v1"
 mapping_id = "mapping-evtx-security-4732"
-mapping_version = "evtx-security-4732-tables-v1"
+mapping_version = "evtx-security-4732-tables-v2"
 channel = "Security"
 events = [
   { path = ["Event", "System", "Channel"], equals = "Security" },
@@ -286,7 +286,7 @@ service = "security"
 parser_id = "parser-evtx"
 parser_version = "evtx-source-v1"
 mapping_id = "mapping-evtx-security-4756"
-mapping_version = "evtx-security-4756-tables-v1"
+mapping_version = "evtx-security-4756-tables-v2"
 channel = "Security"
 events = [
   { path = ["Event", "System", "Channel"], equals = "Security" },
@@ -309,7 +309,7 @@ service = "security"
 parser_id = "parser-evtx"
 parser_version = "evtx-source-v1"
 mapping_id = "mapping-evtx-security-4768"
-mapping_version = "evtx-security-4768-tables-v1"
+mapping_version = "evtx-security-4768-tables-v2"
 channel = "Security"
 events = [
   { path = ["Event", "System", "Channel"], equals = "Security" },
@@ -332,7 +332,7 @@ service = "security"
 parser_id = "parser-evtx"
 parser_version = "evtx-source-v1"
 mapping_id = "mapping-evtx-security-4769"
-mapping_version = "evtx-security-4769-tables-v1"
+mapping_version = "evtx-security-4769-tables-v2"
 channel = "Security"
 events = [
   { path = ["Event", "System", "Channel"], equals = "Security" },
@@ -355,7 +355,7 @@ service = "security"
 parser_id = "parser-evtx"
 parser_version = "evtx-source-v1"
 mapping_id = "mapping-evtx-security-4771"
-mapping_version = "evtx-security-4771-tables-v1"
+mapping_version = "evtx-security-4771-tables-v2"
 channel = "Security"
 events = [
   { path = ["Event", "System", "Channel"], equals = "Security" },
@@ -378,7 +378,7 @@ service = "security"
 parser_id = "parser-evtx"
 parser_version = "evtx-source-v1"
 mapping_id = "mapping-evtx-security-4776"
-mapping_version = "evtx-security-4776-tables-v1"
+mapping_version = "evtx-security-4776-tables-v2"
 channel = "Security"
 events = [
   { path = ["Event", "System", "Channel"], equals = "Security" },
@@ -402,7 +402,7 @@ category = "process_creation"
 parser_id = "parser-evtx"
 parser_version = "evtx-source-v1"
 mapping_id = "mapping-evtx-sysmon"
-mapping_version = "evtx-sysmon-tables-v1"
+mapping_version = "evtx-sysmon-tables-v2"
 channel = "Microsoft-Windows-Sysmon/Operational"
 events = [
   { path = ["Event", "System", "Channel"], equals = "Microsoft-Windows-Sysmon/Operational" },
@@ -442,7 +442,7 @@ category = "network_connection"
 parser_id = "parser-evtx"
 parser_version = "evtx-source-v1"
 mapping_id = "mapping-evtx-sysmon"
-mapping_version = "evtx-sysmon-tables-v1"
+mapping_version = "evtx-sysmon-tables-v2"
 channel = "Microsoft-Windows-Sysmon/Operational"
 events = [
   { path = ["Event", "System", "Channel"], equals = "Microsoft-Windows-Sysmon/Operational" },
@@ -466,7 +466,7 @@ category = "file_event"
 parser_id = "parser-evtx"
 parser_version = "evtx-source-v1"
 mapping_id = "mapping-evtx-sysmon"
-mapping_version = "evtx-sysmon-tables-v1"
+mapping_version = "evtx-sysmon-tables-v2"
 channel = "Microsoft-Windows-Sysmon/Operational"
 events = [
   { path = ["Event", "System", "Channel"], equals = "Microsoft-Windows-Sysmon/Operational" },
@@ -487,7 +487,7 @@ category = "registry_set"
 parser_id = "parser-evtx"
 parser_version = "evtx-source-v1"
 mapping_id = "mapping-evtx-sysmon"
-mapping_version = "evtx-sysmon-tables-v1"
+mapping_version = "evtx-sysmon-tables-v2"
 channel = "Microsoft-Windows-Sysmon/Operational"
 events = [
   { path = ["Event", "System", "Channel"], equals = "Microsoft-Windows-Sysmon/Operational" },
@@ -512,7 +512,7 @@ category = "image_load"
 parser_id = "parser-evtx"
 parser_version = "evtx-source-v1"
 mapping_id = "mapping-evtx-sysmon"
-mapping_version = "evtx-sysmon-tables-v1"
+mapping_version = "evtx-sysmon-tables-v2"
 channel = "Microsoft-Windows-Sysmon/Operational"
 events = [
   { path = ["Event", "System", "Channel"], equals = "Microsoft-Windows-Sysmon/Operational" },
@@ -545,7 +545,7 @@ category = "registry_add"
 parser_id = "parser-evtx"
 parser_version = "evtx-source-v1"
 mapping_id = "mapping-evtx-sysmon"
-mapping_version = "evtx-sysmon-tables-v1"
+mapping_version = "evtx-sysmon-tables-v2"
 channel = "Microsoft-Windows-Sysmon/Operational"
 events = [
   { path = ["Event", "System", "Channel"], equals = "Microsoft-Windows-Sysmon/Operational" },
@@ -571,7 +571,7 @@ category = "registry_delete"
 parser_id = "parser-evtx"
 parser_version = "evtx-source-v1"
 mapping_id = "mapping-evtx-sysmon"
-mapping_version = "evtx-sysmon-tables-v1"
+mapping_version = "evtx-sysmon-tables-v2"
 channel = "Microsoft-Windows-Sysmon/Operational"
 events = [
   { path = ["Event", "System", "Channel"], equals = "Microsoft-Windows-Sysmon/Operational" },
@@ -597,7 +597,7 @@ category = "registry_rename"
 parser_id = "parser-evtx"
 parser_version = "evtx-source-v1"
 mapping_id = "mapping-evtx-sysmon"
-mapping_version = "evtx-sysmon-tables-v1"
+mapping_version = "evtx-sysmon-tables-v2"
 channel = "Microsoft-Windows-Sysmon/Operational"
 events = [
   { path = ["Event", "System", "Channel"], equals = "Microsoft-Windows-Sysmon/Operational" },
@@ -623,7 +623,7 @@ category = "dns_query"
 parser_id = "parser-evtx"
 parser_version = "evtx-source-v1"
 mapping_id = "mapping-evtx-sysmon"
-mapping_version = "evtx-sysmon-tables-v1"
+mapping_version = "evtx-sysmon-tables-v2"
 channel = "Microsoft-Windows-Sysmon/Operational"
 events = [
   { path = ["Event", "System", "Channel"], equals = "Microsoft-Windows-Sysmon/Operational" },
@@ -646,7 +646,7 @@ category = "ps_module"
 parser_id = "parser-evtx"
 parser_version = "evtx-source-v1"
 mapping_id = "mapping-evtx-powershell"
-mapping_version = "evtx-powershell-tables-v1"
+mapping_version = "evtx-powershell-tables-v2"
 channel = "Microsoft-Windows-PowerShell/Operational"
 events = [
   { path = ["Event", "System", "Channel"], equals = "Microsoft-Windows-PowerShell/Operational" },
@@ -667,7 +667,7 @@ category = "ps_script"
 parser_id = "parser-evtx"
 parser_version = "evtx-source-v1"
 mapping_id = "mapping-evtx-powershell"
-mapping_version = "evtx-powershell-tables-v1"
+mapping_version = "evtx-powershell-tables-v2"
 channel = "Microsoft-Windows-PowerShell/Operational"
 events = [
   { path = ["Event", "System", "Channel"], equals = "Microsoft-Windows-PowerShell/Operational" },
