@@ -1,0 +1,1397 @@
+{
+  "status": "proposal-only",
+  "license": "MIT OR Apache-2.0",
+  "notes": "Synthetic decoded rows. Values are invented. The outcomes are proposed expectations, not current product output.",
+  "events": [
+    {
+      "proposed_outcome": "success",
+      "Event": {
+        "System": {
+          "Channel": "Security",
+          "Provider": {
+            "#attributes": {
+              "Name": "Microsoft-Windows-Security-Auditing"
+            }
+          },
+          "EventID": 5379,
+          "Computer": "fixture-dc.example.test"
+        },
+        "EventData": {
+          "SubjectUserSid": "S-1-5-21-1000-1000-1000-1001",
+          "SubjectUserName": "synthetic-operator",
+          "SubjectDomainName": "EXAMPLE",
+          "SubjectLogonId": "0x100",
+          "TargetName": "fixture-account",
+          "Type": 1,
+          "ReadOperation": "%%8099",
+          "CountOfCredentialsReturned": 1,
+          "ReturnCode": 0,
+          "ProcessCreationTime": "2026-01-01T10:00:00Z",
+          "ClientProcessId": 1234
+        }
+      }
+    },
+    {
+      "proposed_outcome": "unknown",
+      "Event": {
+        "System": {
+          "Channel": "Security",
+          "Provider": {
+            "#attributes": {
+              "Name": "Microsoft-Windows-Security-Auditing"
+            }
+          },
+          "EventID": 5379,
+          "Computer": "fixture-dc.example.test"
+        },
+        "EventData": {
+          "SubjectUserSid": "S-1-5-21-1000-1000-1000-1001",
+          "SubjectUserName": "synthetic-operator",
+          "SubjectDomainName": "EXAMPLE",
+          "SubjectLogonId": "0x100",
+          "TargetName": "fixture-account",
+          "ReadOperation": "%%8099",
+          "ReturnCode": "not-a-status"
+        }
+      },
+      "variant": "non-numeric status"
+    },
+    {
+      "proposed_outcome": "success",
+      "Event": {
+        "System": {
+          "Channel": "Security",
+          "Provider": {
+            "#attributes": {
+              "Name": "Microsoft-Windows-Security-Auditing"
+            }
+          },
+          "EventID": 4798,
+          "Computer": "fixture-dc.example.test"
+        },
+        "EventData": {
+          "SubjectUserSid": "S-1-5-21-1000-1000-1000-1001",
+          "SubjectUserName": "synthetic-operator",
+          "SubjectDomainName": "EXAMPLE",
+          "SubjectLogonId": "0x100",
+          "TargetSid": "S-1-5-21-1000-1000-1000-1002",
+          "TargetUserName": "synthetic-target",
+          "TargetDomainName": "EXAMPLE",
+          "CallerProcessId": "0x4d2",
+          "CallerProcessName": "C:\\Synthetic\\reader.exe"
+        }
+      }
+    },
+    {
+      "proposed_outcome": "success",
+      "Event": {
+        "System": {
+          "Channel": "Security",
+          "Provider": {
+            "#attributes": {
+              "Name": "Microsoft-Windows-Security-Auditing"
+            }
+          },
+          "EventID": 4799,
+          "Computer": "fixture-dc.example.test"
+        },
+        "EventData": {
+          "SubjectUserSid": "S-1-5-21-1000-1000-1000-1001",
+          "SubjectUserName": "synthetic-operator",
+          "SubjectDomainName": "EXAMPLE",
+          "SubjectLogonId": "0x100",
+          "TargetSid": "S-1-5-21-1000-1000-1000-1002",
+          "TargetUserName": "synthetic-target",
+          "TargetDomainName": "EXAMPLE",
+          "CallerProcessId": "0x4d2",
+          "CallerProcessName": "C:\\Synthetic\\reader.exe"
+        }
+      }
+    },
+    {
+      "proposed_outcome": "success",
+      "Event": {
+        "System": {
+          "Channel": "Security",
+          "Provider": {
+            "#attributes": {
+              "Name": "Microsoft-Windows-Security-Auditing"
+            }
+          },
+          "EventID": 5058,
+          "Computer": "fixture-dc.example.test"
+        },
+        "EventData": {
+          "SubjectUserSid": "S-1-5-21-1000-1000-1000-1001",
+          "SubjectUserName": "synthetic-operator",
+          "SubjectDomainName": "EXAMPLE",
+          "SubjectLogonId": "0x100",
+          "AlgorithmName": "RSA",
+          "KeyName": "synthetic-key",
+          "KeyType": "%%2499",
+          "Operation": "%%2480",
+          "ProviderName": "Microsoft Software Key Storage Provider",
+          "ReturnCode": "0x0",
+          "ClientProcessId": 1234,
+          "KeyFilePath": "C:\\Synthetic\\keyfile"
+        }
+      }
+    },
+    {
+      "proposed_outcome": "success",
+      "Event": {
+        "System": {
+          "Channel": "Security",
+          "Provider": {
+            "#attributes": {
+              "Name": "Microsoft-Windows-Security-Auditing"
+            }
+          },
+          "EventID": 5059,
+          "Computer": "fixture-dc.example.test"
+        },
+        "EventData": {
+          "SubjectUserSid": "S-1-5-21-1000-1000-1000-1001",
+          "SubjectUserName": "synthetic-operator",
+          "SubjectDomainName": "EXAMPLE",
+          "SubjectLogonId": "0x100",
+          "AlgorithmName": "RSA",
+          "KeyName": "synthetic-key",
+          "KeyType": "%%2499",
+          "Operation": "%%2480",
+          "ProviderName": "Microsoft Software Key Storage Provider",
+          "ReturnCode": "0x0",
+          "ClientProcessId": 1234
+        }
+      }
+    },
+    {
+      "proposed_outcome": "success",
+      "Event": {
+        "System": {
+          "Channel": "Security",
+          "Provider": {
+            "#attributes": {
+              "Name": "Microsoft-Windows-Security-Auditing"
+            }
+          },
+          "EventID": 5061,
+          "Computer": "fixture-dc.example.test"
+        },
+        "EventData": {
+          "SubjectUserSid": "S-1-5-21-1000-1000-1000-1001",
+          "SubjectUserName": "synthetic-operator",
+          "SubjectDomainName": "EXAMPLE",
+          "SubjectLogonId": "0x100",
+          "AlgorithmName": "RSA",
+          "KeyName": "synthetic-key",
+          "KeyType": "%%2499",
+          "Operation": "%%2480",
+          "ProviderName": "Microsoft Software Key Storage Provider",
+          "ReturnCode": "0x0"
+        }
+      }
+    },
+    {
+      "proposed_outcome": "unknown",
+      "Event": {
+        "System": {
+          "Channel": "Security",
+          "Provider": {
+            "#attributes": {
+              "Name": "Microsoft-Windows-Security-Auditing"
+            }
+          },
+          "EventID": 5061,
+          "Computer": "fixture-dc.example.test"
+        },
+        "EventData": {
+          "SubjectUserSid": "S-1-5-21-1000-1000-1000-1001",
+          "SubjectUserName": "synthetic-operator",
+          "SubjectDomainName": "EXAMPLE",
+          "SubjectLogonId": "0x100",
+          "AlgorithmName": "RSA",
+          "KeyName": "synthetic-key",
+          "KeyType": "%%2499",
+          "Operation": "%%2480",
+          "ProviderName": "Microsoft Software Key Storage Provider",
+          "ReturnCode": "not-a-status"
+        }
+      },
+      "variant": "invalid status"
+    },
+    {
+      "proposed_outcome": "unknown",
+      "Event": {
+        "System": {
+          "Channel": "Security",
+          "Provider": {
+            "#attributes": {
+              "Name": "Microsoft-Windows-Security-Auditing"
+            }
+          },
+          "EventID": 4647,
+          "Computer": "fixture-dc.example.test"
+        },
+        "EventData": {
+          "TargetUserSid": "S-1-5-21-1000-1000-1000-1002",
+          "TargetUserName": "synthetic-target",
+          "TargetDomainName": "EXAMPLE",
+          "TargetLogonId": "0x200"
+        }
+      }
+    },
+    {
+      "proposed_outcome": "failure",
+      "Event": {
+        "System": {
+          "Channel": "Security",
+          "Provider": {
+            "#attributes": {
+              "Name": "Microsoft-Windows-Security-Auditing"
+            }
+          },
+          "EventID": 4723,
+          "Computer": "fixture-dc.example.test",
+          "Keywords": "0x8010000000000000"
+        },
+        "EventData": {
+          "SubjectUserSid": "S-1-5-21-1000-1000-1000-1001",
+          "SubjectUserName": "synthetic-operator",
+          "SubjectDomainName": "EXAMPLE",
+          "SubjectLogonId": "0x100",
+          "TargetSid": "S-1-5-21-1000-1000-1000-1002",
+          "TargetUserName": "synthetic-target",
+          "TargetDomainName": "EXAMPLE"
+        }
+      }
+    },
+    {
+      "proposed_outcome": "success",
+      "Event": {
+        "System": {
+          "Channel": "Security",
+          "Provider": {
+            "#attributes": {
+              "Name": "Microsoft-Windows-Security-Auditing"
+            }
+          },
+          "EventID": 4725,
+          "Computer": "fixture-dc.example.test"
+        },
+        "EventData": {
+          "SubjectUserSid": "S-1-5-21-1000-1000-1000-1001",
+          "SubjectUserName": "synthetic-operator",
+          "SubjectDomainName": "EXAMPLE",
+          "SubjectLogonId": "0x100",
+          "TargetSid": "S-1-5-21-1000-1000-1000-1002",
+          "TargetUserName": "synthetic-target",
+          "TargetDomainName": "EXAMPLE"
+        }
+      }
+    },
+    {
+      "proposed_outcome": "success",
+      "Event": {
+        "System": {
+          "Channel": "Security",
+          "Provider": {
+            "#attributes": {
+              "Name": "Microsoft-Windows-Security-Auditing"
+            }
+          },
+          "EventID": 4726,
+          "Computer": "fixture-dc.example.test"
+        },
+        "EventData": {
+          "SubjectUserSid": "S-1-5-21-1000-1000-1000-1001",
+          "SubjectUserName": "synthetic-operator",
+          "SubjectDomainName": "EXAMPLE",
+          "SubjectLogonId": "0x100",
+          "TargetSid": "S-1-5-21-1000-1000-1000-1002",
+          "TargetUserName": "synthetic-target",
+          "TargetDomainName": "EXAMPLE"
+        }
+      }
+    },
+    {
+      "proposed_outcome": "success",
+      "Event": {
+        "System": {
+          "Channel": "Security",
+          "Provider": {
+            "#attributes": {
+              "Name": "Microsoft-Windows-Security-Auditing"
+            }
+          },
+          "EventID": 4740,
+          "Computer": "fixture-dc.example.test",
+          "Version": 0
+        },
+        "EventData": {
+          "SubjectUserSid": "S-1-5-21-1000-1000-1000-1001",
+          "SubjectUserName": "synthetic-operator",
+          "SubjectDomainName": "EXAMPLE",
+          "SubjectLogonId": "0x100",
+          "TargetSid": "S-1-5-21-1000-1000-1000-1002",
+          "TargetUserName": "synthetic-target",
+          "TargetDomainName": "fixture-client.example.test"
+        }
+      }
+    },
+    {
+      "proposed_outcome": "success",
+      "Event": {
+        "System": {
+          "Channel": "Security",
+          "Provider": {
+            "#attributes": {
+              "Name": "Microsoft-Windows-Security-Auditing"
+            }
+          },
+          "EventID": 4662,
+          "Computer": "fixture-dc.example.test",
+          "Keywords": "0x8020000000000000"
+        },
+        "EventData": {
+          "SubjectUserSid": "S-1-5-21-1000-1000-1000-1001",
+          "SubjectUserName": "synthetic-operator",
+          "SubjectDomainName": "EXAMPLE",
+          "SubjectLogonId": "0x100",
+          "ObjectServer": "DS",
+          "ObjectType": "%{11111111-1111-4111-8111-111111111111}",
+          "ObjectName": "%{22222222-2222-4222-8222-222222222222}",
+          "OperationType": "Object Access",
+          "AccessMask": "0x100",
+          "Properties": "{33333333-3333-4333-8333-333333333333}"
+        }
+      }
+    },
+    {
+      "proposed_outcome": "success",
+      "Event": {
+        "System": {
+          "Channel": "Security",
+          "Provider": {
+            "#attributes": {
+              "Name": "Microsoft-Windows-Security-Auditing"
+            }
+          },
+          "EventID": 5136,
+          "Computer": "fixture-dc.example.test"
+        },
+        "EventData": {
+          "SubjectUserSid": "S-1-5-21-1000-1000-1000-1001",
+          "SubjectUserName": "synthetic-operator",
+          "SubjectDomainName": "EXAMPLE",
+          "SubjectLogonId": "0x100",
+          "DSName": "example.test",
+          "ObjectDN": "CN=fixture,DC=example,DC=test",
+          "ObjectGUID": "{44444444-4444-4444-8444-444444444444}",
+          "ObjectClass": "user",
+          "OpCorrelationID": "{55555555-5555-4555-8555-555555555555}",
+          "AttributeLDAPDisplayName": "description",
+          "AttributeValue": "synthetic description",
+          "OperationType": "%%14674"
+        }
+      }
+    },
+    {
+      "proposed_outcome": "success",
+      "Event": {
+        "System": {
+          "Channel": "Security",
+          "Provider": {
+            "#attributes": {
+              "Name": "Microsoft-Windows-Security-Auditing"
+            }
+          },
+          "EventID": 5137,
+          "Computer": "fixture-dc.example.test"
+        },
+        "EventData": {
+          "SubjectUserSid": "S-1-5-21-1000-1000-1000-1001",
+          "SubjectUserName": "synthetic-operator",
+          "SubjectDomainName": "EXAMPLE",
+          "SubjectLogonId": "0x100",
+          "DSName": "example.test",
+          "ObjectDN": "CN=fixture,DC=example,DC=test",
+          "ObjectGUID": "{44444444-4444-4444-8444-444444444444}",
+          "ObjectClass": "user",
+          "OpCorrelationID": "{55555555-5555-4555-8555-555555555555}"
+        }
+      }
+    },
+    {
+      "proposed_outcome": "success",
+      "Event": {
+        "System": {
+          "Channel": "Security",
+          "Provider": {
+            "#attributes": {
+              "Name": "Microsoft-Windows-Security-Auditing"
+            }
+          },
+          "EventID": 5141,
+          "Computer": "fixture-dc.example.test"
+        },
+        "EventData": {
+          "SubjectUserSid": "S-1-5-21-1000-1000-1000-1001",
+          "SubjectUserName": "synthetic-operator",
+          "SubjectDomainName": "EXAMPLE",
+          "SubjectLogonId": "0x100",
+          "DSName": "example.test",
+          "ObjectDN": "CN=fixture,DC=example,DC=test",
+          "ObjectGUID": "{44444444-4444-4444-8444-444444444444}",
+          "ObjectClass": "user",
+          "OpCorrelationID": "{55555555-5555-4555-8555-555555555555}"
+        }
+      }
+    },
+    {
+      "proposed_outcome": "success",
+      "Event": {
+        "System": {
+          "Channel": "Security",
+          "Provider": {
+            "#attributes": {
+              "Name": "Microsoft-Windows-Eventlog"
+            }
+          },
+          "EventID": 1102,
+          "Computer": "fixture-dc.example.test"
+        },
+        "UserData": {
+          "LogFileCleared": {
+            "SubjectUserSid": "S-1-5-21-1000-1000-1000-1001",
+            "SubjectUserName": "synthetic-operator",
+            "SubjectDomainName": "EXAMPLE",
+            "SubjectLogonId": "0x100"
+          }
+        }
+      }
+    },
+    {
+      "proposed_outcome": "success",
+      "Event": {
+        "System": {
+          "Channel": "Security",
+          "Provider": {
+            "#attributes": {
+              "Name": "Microsoft-Windows-Security-Auditing"
+            }
+          },
+          "EventID": 4698,
+          "Computer": "fixture-dc.example.test"
+        },
+        "EventData": {
+          "SubjectUserSid": "S-1-5-21-1000-1000-1000-1001",
+          "SubjectUserName": "synthetic-operator",
+          "SubjectDomainName": "EXAMPLE",
+          "SubjectLogonId": "0x100",
+          "TaskName": "\\SyntheticTask",
+          "TaskContent": "<Task/>"
+        }
+      }
+    },
+    {
+      "proposed_outcome": "success",
+      "Event": {
+        "System": {
+          "Channel": "Security",
+          "Provider": {
+            "#attributes": {
+              "Name": "Microsoft-Windows-Security-Auditing"
+            }
+          },
+          "EventID": 4699,
+          "Computer": "fixture-dc.example.test"
+        },
+        "EventData": {
+          "SubjectUserSid": "S-1-5-21-1000-1000-1000-1001",
+          "SubjectUserName": "synthetic-operator",
+          "SubjectDomainName": "EXAMPLE",
+          "SubjectLogonId": "0x100",
+          "TaskName": "\\SyntheticTask",
+          "TaskContent": "<Task/>"
+        }
+      }
+    },
+    {
+      "proposed_outcome": "success",
+      "Event": {
+        "System": {
+          "Channel": "Security",
+          "Provider": {
+            "#attributes": {
+              "Name": "Microsoft-Windows-Security-Auditing"
+            }
+          },
+          "EventID": 4700,
+          "Computer": "fixture-dc.example.test"
+        },
+        "EventData": {
+          "SubjectUserSid": "S-1-5-21-1000-1000-1000-1001",
+          "SubjectUserName": "synthetic-operator",
+          "SubjectDomainName": "EXAMPLE",
+          "SubjectLogonId": "0x100",
+          "TaskName": "\\SyntheticTask",
+          "TaskContent": "<Task/>"
+        }
+      }
+    },
+    {
+      "proposed_outcome": "success",
+      "Event": {
+        "System": {
+          "Channel": "Security",
+          "Provider": {
+            "#attributes": {
+              "Name": "Microsoft-Windows-Security-Auditing"
+            }
+          },
+          "EventID": 4701,
+          "Computer": "fixture-dc.example.test"
+        },
+        "EventData": {
+          "SubjectUserSid": "S-1-5-21-1000-1000-1000-1001",
+          "SubjectUserName": "synthetic-operator",
+          "SubjectDomainName": "EXAMPLE",
+          "SubjectLogonId": "0x100",
+          "TaskName": "\\SyntheticTask",
+          "TaskContent": "<Task/>"
+        }
+      }
+    },
+    {
+      "proposed_outcome": "success",
+      "Event": {
+        "System": {
+          "Channel": "Security",
+          "Provider": {
+            "#attributes": {
+              "Name": "Microsoft-Windows-Security-Auditing"
+            }
+          },
+          "EventID": 4702,
+          "Computer": "fixture-dc.example.test"
+        },
+        "EventData": {
+          "SubjectUserSid": "S-1-5-21-1000-1000-1000-1001",
+          "SubjectUserName": "synthetic-operator",
+          "SubjectDomainName": "EXAMPLE",
+          "SubjectLogonId": "0x100",
+          "TaskName": "\\SyntheticTask",
+          "TaskContentNew": "<Task/>"
+        }
+      }
+    },
+    {
+      "proposed_outcome": "success",
+      "Event": {
+        "System": {
+          "Channel": "Microsoft-Windows-TerminalServices-LocalSessionManager/Operational",
+          "Provider": {
+            "#attributes": {
+              "Name": "Microsoft-Windows-TerminalServices-LocalSessionManager"
+            }
+          },
+          "EventID": 21,
+          "Computer": "fixture-dc.example.test"
+        },
+        "UserData": {
+          "EventXML": {
+            "User": "EXAMPLE\\synthetic-operator",
+            "SessionID": "7",
+            "Address": "192.0.2.10"
+          }
+        }
+      }
+    },
+    {
+      "proposed_outcome": "unknown",
+      "Event": {
+        "System": {
+          "Channel": "Microsoft-Windows-TerminalServices-LocalSessionManager/Operational",
+          "Provider": {
+            "#attributes": {
+              "Name": "Microsoft-Windows-TerminalServices-LocalSessionManager"
+            }
+          },
+          "EventID": 22,
+          "Computer": "fixture-dc.example.test"
+        },
+        "UserData": {
+          "EventXML": {
+            "User": "EXAMPLE\\synthetic-operator",
+            "SessionID": "7",
+            "Address": "192.0.2.10"
+          }
+        }
+      }
+    },
+    {
+      "proposed_outcome": "success",
+      "Event": {
+        "System": {
+          "Channel": "Microsoft-Windows-TerminalServices-LocalSessionManager/Operational",
+          "Provider": {
+            "#attributes": {
+              "Name": "Microsoft-Windows-TerminalServices-LocalSessionManager"
+            }
+          },
+          "EventID": 23,
+          "Computer": "fixture-dc.example.test"
+        },
+        "UserData": {
+          "EventXML": {
+            "User": "EXAMPLE\\synthetic-operator",
+            "SessionID": "7"
+          }
+        }
+      }
+    },
+    {
+      "proposed_outcome": "unknown",
+      "Event": {
+        "System": {
+          "Channel": "Microsoft-Windows-TerminalServices-LocalSessionManager/Operational",
+          "Provider": {
+            "#attributes": {
+              "Name": "Microsoft-Windows-TerminalServices-LocalSessionManager"
+            }
+          },
+          "EventID": 24,
+          "Computer": "fixture-dc.example.test"
+        },
+        "UserData": {
+          "EventXML": {
+            "User": "EXAMPLE\\synthetic-operator",
+            "SessionID": "7",
+            "Address": "192.0.2.10"
+          }
+        }
+      }
+    },
+    {
+      "proposed_outcome": "success",
+      "Event": {
+        "System": {
+          "Channel": "Microsoft-Windows-TerminalServices-LocalSessionManager/Operational",
+          "Provider": {
+            "#attributes": {
+              "Name": "Microsoft-Windows-TerminalServices-LocalSessionManager"
+            }
+          },
+          "EventID": 25,
+          "Computer": "fixture-dc.example.test"
+        },
+        "UserData": {
+          "EventXML": {
+            "User": "EXAMPLE\\synthetic-operator",
+            "SessionID": "7",
+            "Address": "192.0.2.10"
+          }
+        }
+      }
+    },
+    {
+      "proposed_outcome": "success",
+      "Event": {
+        "System": {
+          "Channel": "Microsoft-Windows-TerminalServices-LocalSessionManager/Operational",
+          "Provider": {
+            "#attributes": {
+              "Name": "Microsoft-Windows-TerminalServices-LocalSessionManager"
+            }
+          },
+          "EventID": 21,
+          "Computer": "fixture-dc.example.test"
+        },
+        "UserData": {
+          "EventXML": {
+            "User": "EXAMPLE\\synthetic-operator",
+            "SessionID": "8",
+            "Address": "LOCAL"
+          }
+        }
+      },
+      "variant": "local session"
+    },
+    {
+      "proposed_outcome": "success",
+      "Event": {
+        "System": {
+          "Channel": "Microsoft-Windows-TerminalServices-RemoteConnectionManager/Operational",
+          "Provider": {
+            "#attributes": {
+              "Name": "Microsoft-Windows-TerminalServices-RemoteConnectionManager"
+            }
+          },
+          "EventID": 1149,
+          "Computer": "fixture-dc.example.test"
+        },
+        "UserData": {
+          "EventXML": {
+            "Param1": "synthetic-operator",
+            "Param2": "EXAMPLE",
+            "Param3": "192.0.2.10"
+          }
+        }
+      }
+    },
+    {
+      "proposed_outcome": "unknown",
+      "Event": {
+        "System": {
+          "Channel": "Microsoft-Windows-WinRM/Operational",
+          "Provider": {
+            "#attributes": {
+              "Name": "Microsoft-Windows-WinRM"
+            }
+          },
+          "EventID": 91,
+          "Computer": "fixture-dc.example.test"
+        },
+        "EventData": {}
+      }
+    },
+    {
+      "proposed_outcome": "unknown",
+      "Event": {
+        "System": {
+          "Channel": "Microsoft-Windows-WinRM/Operational",
+          "Provider": {
+            "#attributes": {
+              "Name": "Microsoft-Windows-WinRM"
+            }
+          },
+          "EventID": 132,
+          "Computer": "fixture-dc.example.test"
+        },
+        "EventData": {
+          "operationName": "synthetic-operation"
+        }
+      }
+    },
+    {
+      "proposed_outcome": "success",
+      "Event": {
+        "System": {
+          "Channel": "Microsoft-Windows-WinRM/Operational",
+          "Provider": {
+            "#attributes": {
+              "Name": "Microsoft-Windows-WinRM"
+            }
+          },
+          "EventID": 142,
+          "Computer": "fixture-dc.example.test"
+        },
+        "EventData": {
+          "operationName": "synthetic-operation",
+          "errorCode": 0
+        }
+      }
+    },
+    {
+      "proposed_outcome": "unknown",
+      "Event": {
+        "System": {
+          "Channel": "Microsoft-Windows-WinRM/Operational",
+          "Provider": {
+            "#attributes": {
+              "Name": "Microsoft-Windows-WinRM"
+            }
+          },
+          "EventID": 145,
+          "Computer": "fixture-dc.example.test"
+        },
+        "EventData": {
+          "operationName": "synthetic-operation",
+          "resourceUri": "urn:synthetic"
+        }
+      }
+    },
+    {
+      "proposed_outcome": "failure",
+      "Event": {
+        "System": {
+          "Channel": "Microsoft-Windows-WinRM/Operational",
+          "Provider": {
+            "#attributes": {
+              "Name": "Microsoft-Windows-WinRM"
+            }
+          },
+          "EventID": 161,
+          "Computer": "fixture-dc.example.test"
+        },
+        "EventData": {
+          "authFailureMessage": "synthetic authentication failure"
+        }
+      }
+    },
+    {
+      "proposed_outcome": "success",
+      "Event": {
+        "System": {
+          "Channel": "Microsoft-Windows-WinRM/Operational",
+          "Provider": {
+            "#attributes": {
+              "Name": "Microsoft-Windows-WinRM"
+            }
+          },
+          "EventID": 169,
+          "Computer": "fixture-dc.example.test"
+        },
+        "EventData": {
+          "username": "EXAMPLE\\synthetic-operator",
+          "authenticationMechanism": "Kerberos"
+        }
+      }
+    },
+    {
+      "proposed_outcome": "unknown",
+      "Event": {
+        "System": {
+          "Channel": "Microsoft-Windows-WinRM/Operational",
+          "Provider": {
+            "#attributes": {
+              "Name": "Microsoft-Windows-WinRM"
+            }
+          },
+          "EventID": 193,
+          "Computer": "fixture-dc.example.test"
+        },
+        "EventData": {}
+      }
+    },
+    {
+      "proposed_outcome": "failure",
+      "Event": {
+        "System": {
+          "Channel": "Directory Service",
+          "Provider": {
+            "#attributes": {
+              "Name": "Microsoft-Windows-ActiveDirectory_DomainService"
+            }
+          },
+          "EventID": 2087,
+          "Computer": "fixture-dc.example.test"
+        },
+        "EventData": {
+          "Data": {
+            "#text": [
+              "fixture-dc.example.test",
+              "fixture-peer.example.test"
+            ]
+          }
+        }
+      }
+    },
+    {
+      "proposed_outcome": "unknown",
+      "Event": {
+        "System": {
+          "Channel": "Microsoft-Windows-Windows Defender/Operational",
+          "Provider": {
+            "#attributes": {
+              "Name": "Microsoft-Windows-Windows Defender"
+            }
+          },
+          "EventID": 1116,
+          "Computer": "fixture-dc.example.test"
+        },
+        "EventData": {
+          "Detection ID": "{66666666-6666-4666-8666-666666666666}",
+          "Threat ID": 1,
+          "Threat Name": "synthetic-detection",
+          "Severity ID": 2,
+          "Detection User": "EXAMPLE\\synthetic-target",
+          "Process Name": "C:\\Synthetic\\reader.exe",
+          "Path": "file:_C:\\Synthetic\\placeholder.bin"
+        }
+      }
+    },
+    {
+      "proposed_outcome": "unknown",
+      "Event": {
+        "System": {
+          "Channel": "Microsoft-Windows-Windows Defender/Operational",
+          "Provider": {
+            "#attributes": {
+              "Name": "Microsoft-Windows-Windows Defender"
+            }
+          },
+          "EventID": 1117,
+          "Computer": "fixture-dc.example.test"
+        },
+        "EventData": {
+          "Detection ID": "{66666666-6666-4666-8666-666666666666}",
+          "Action ID": 0,
+          "Post Clean Status": 0,
+          "Error Code": "0x0",
+          "Remediation User": "EXAMPLE\\synthetic-operator"
+        }
+      }
+    },
+    {
+      "proposed_outcome": "success",
+      "Event": {
+        "System": {
+          "Channel": "Microsoft-Windows-Windows Defender/Operational",
+          "Provider": {
+            "#attributes": {
+              "Name": "Microsoft-Windows-Windows Defender"
+            }
+          },
+          "EventID": 5001,
+          "Computer": "fixture-dc.example.test"
+        },
+        "EventData": {
+          "Product Name": "Microsoft Defender Antivirus",
+          "Product Version": "1.0"
+        }
+      }
+    },
+    {
+      "proposed_outcome": "success",
+      "Event": {
+        "System": {
+          "Channel": "Microsoft-Windows-Windows Defender/Operational",
+          "Provider": {
+            "#attributes": {
+              "Name": "Microsoft-Windows-Windows Defender"
+            }
+          },
+          "EventID": 5007,
+          "Computer": "fixture-dc.example.test"
+        },
+        "EventData": {
+          "Old Value": "synthetic value 1",
+          "New Value": "synthetic value 2"
+        }
+      }
+    },
+    {
+      "proposed_outcome": "existing",
+      "Event": {
+        "System": {
+          "Channel": "Microsoft-Windows-Sysmon/Operational",
+          "Provider": {
+            "#attributes": {
+              "Name": "Microsoft-Windows-Sysmon"
+            }
+          },
+          "EventID": 1,
+          "Computer": "fixture-dc.example.test"
+        },
+        "EventData": {
+          "Image": "C:\\Synthetic\\reader.exe",
+          "Hashes": "SHA256=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa,SHA1=bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb,MD5=cccccccccccccccccccccccccccccccc"
+        }
+      }
+    },
+    {
+      "proposed_outcome": "existing",
+      "Event": {
+        "System": {
+          "Channel": "Microsoft-Windows-Sysmon/Operational",
+          "Provider": {
+            "#attributes": {
+              "Name": "Microsoft-Windows-Sysmon"
+            }
+          },
+          "EventID": 6,
+          "Computer": "fixture-dc.example.test"
+        },
+        "EventData": {
+          "ImageLoaded": "C:\\Synthetic\\driver.sys",
+          "Hashes": "SHA256=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa,SHA1=bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb,MD5=cccccccccccccccccccccccccccccccc"
+        }
+      }
+    },
+    {
+      "proposed_outcome": "existing",
+      "Event": {
+        "System": {
+          "Channel": "Microsoft-Windows-Sysmon/Operational",
+          "Provider": {
+            "#attributes": {
+              "Name": "Microsoft-Windows-Sysmon"
+            }
+          },
+          "EventID": 7,
+          "Computer": "fixture-dc.example.test"
+        },
+        "EventData": {
+          "ImageLoaded": "C:\\Synthetic\\library.dll",
+          "Hashes": "SHA256=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa,SHA1=bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb,MD5=cccccccccccccccccccccccccccccccc"
+        }
+      }
+    },
+    {
+      "proposed_outcome": "existing",
+      "Event": {
+        "System": {
+          "Channel": "Microsoft-Windows-Sysmon/Operational",
+          "Provider": {
+            "#attributes": {
+              "Name": "Microsoft-Windows-Sysmon"
+            }
+          },
+          "EventID": 1,
+          "Computer": "fixture-dc.example.test"
+        },
+        "EventData": {
+          "Image": "C:\\Synthetic\\reader.exe",
+          "Hashes": "SHA256=invalid"
+        }
+      },
+      "variant": "invalid digest"
+    },
+    {
+      "proposed_outcome": "success",
+      "Event": {
+        "System": {
+          "Channel": "Microsoft-Windows-WMI-Activity/Operational",
+          "Provider": {
+            "#attributes": {
+              "Name": "Microsoft-Windows-WMI-Activity"
+            }
+          },
+          "EventID": 5857,
+          "Computer": "fixture-dc.example.test"
+        },
+        "UserData": {
+          "Operation_StartedOperational": {
+            "ProviderName": "fixture-provider",
+            "Code": "0x0",
+            "HostProcess": "wmiprvse.exe",
+            "ProcessID": "1234",
+            "ProviderPath": "C:\\Synthetic\\provider.dll"
+          }
+        }
+      }
+    },
+    {
+      "proposed_outcome": "failure",
+      "Event": {
+        "System": {
+          "Channel": "Microsoft-Windows-WMI-Activity/Operational",
+          "Provider": {
+            "#attributes": {
+              "Name": "Microsoft-Windows-WMI-Activity"
+            }
+          },
+          "EventID": 5858,
+          "Computer": "fixture-dc.example.test"
+        },
+        "UserData": {
+          "Operation_ClientFailure": {
+            "ClientMachine": "fixture-client.example.test",
+            "ClientProcessId": "1234",
+            "User": "EXAMPLE\\synthetic-operator",
+            "Operation": "synthetic request",
+            "ResultCode": "0x80041003"
+          }
+        }
+      }
+    },
+    {
+      "proposed_outcome": "unknown",
+      "Event": {
+        "System": {
+          "Channel": "Microsoft-Windows-WMI-Activity/Operational",
+          "Provider": {
+            "#attributes": {
+              "Name": "Microsoft-Windows-WMI-Activity"
+            }
+          },
+          "EventID": 5859,
+          "Computer": "fixture-dc.example.test"
+        },
+        "UserData": {
+          "Operation_EssStarted": {
+            "NamespaceName": "root/cimv2",
+            "Processid": "1234",
+            "User": "EXAMPLE\\synthetic-operator",
+            "Query": "synthetic query",
+            "Provider": "fixture-provider",
+            "queryid": "7"
+          }
+        }
+      }
+    },
+    {
+      "proposed_outcome": "unknown",
+      "Event": {
+        "System": {
+          "Channel": "Microsoft-Windows-WMI-Activity/Operational",
+          "Provider": {
+            "#attributes": {
+              "Name": "Microsoft-Windows-WMI-Activity"
+            }
+          },
+          "EventID": 5860,
+          "Computer": "fixture-dc.example.test"
+        },
+        "UserData": {
+          "Operation_TemporaryEssStarted": {
+            "NamespaceName": "root/cimv2",
+            "ClientMachine": "fixture-client.example.test",
+            "Processid": "1234",
+            "User": "EXAMPLE\\synthetic-operator",
+            "Query": "synthetic query"
+          }
+        }
+      }
+    },
+    {
+      "proposed_outcome": "unknown",
+      "Event": {
+        "System": {
+          "Channel": "Microsoft-Windows-WMI-Activity/Operational",
+          "Provider": {
+            "#attributes": {
+              "Name": "Microsoft-Windows-WMI-Activity"
+            }
+          },
+          "EventID": 5861,
+          "Computer": "fixture-dc.example.test"
+        },
+        "UserData": {
+          "Operation_ESStoConsumerBinding": {
+            "Namespace": "root/subscription",
+            "ESS": "fixture-filter",
+            "CONSUMER": "fixture-consumer"
+          }
+        }
+      }
+    },
+    {
+      "proposed_outcome": "success",
+      "Event": {
+        "System": {
+          "Channel": "Microsoft-Windows-Bits-Client/Operational",
+          "Provider": {
+            "#attributes": {
+              "Name": "Microsoft-Windows-Bits-Client"
+            }
+          },
+          "EventID": 3,
+          "Computer": "fixture-dc.example.test"
+        },
+        "EventData": {
+          "jobId": "{77777777-7777-4777-8777-777777777777}",
+          "jobOwner": "EXAMPLE\\synthetic-operator",
+          "jobTitle": "synthetic job",
+          "processId": 1234,
+          "processPath": "C:\\Synthetic\\reader.exe"
+        }
+      }
+    },
+    {
+      "proposed_outcome": "success",
+      "Event": {
+        "System": {
+          "Channel": "Microsoft-Windows-Bits-Client/Operational",
+          "Provider": {
+            "#attributes": {
+              "Name": "Microsoft-Windows-Bits-Client"
+            }
+          },
+          "EventID": 4,
+          "Computer": "fixture-dc.example.test"
+        },
+        "EventData": {
+          "jobId": "{77777777-7777-4777-8777-777777777777}",
+          "jobOwner": "EXAMPLE\\synthetic-operator",
+          "jobTitle": "synthetic job",
+          "fileCount": 1,
+          "bytesTransferred": 7
+        }
+      }
+    },
+    {
+      "proposed_outcome": "unknown",
+      "Event": {
+        "System": {
+          "Channel": "Microsoft-Windows-Bits-Client/Operational",
+          "Provider": {
+            "#attributes": {
+              "Name": "Microsoft-Windows-Bits-Client"
+            }
+          },
+          "EventID": 5,
+          "Computer": "fixture-dc.example.test"
+        },
+        "EventData": {
+          "jobId": "{77777777-7777-4777-8777-777777777777}",
+          "jobOwner": "EXAMPLE\\synthetic-operator",
+          "jobTitle": "synthetic job",
+          "fileCount": 1
+        }
+      }
+    },
+    {
+      "proposed_outcome": "unknown",
+      "Event": {
+        "System": {
+          "Channel": "Microsoft-Windows-Bits-Client/Operational",
+          "Provider": {
+            "#attributes": {
+              "Name": "Microsoft-Windows-Bits-Client"
+            }
+          },
+          "EventID": 59,
+          "Computer": "fixture-dc.example.test"
+        },
+        "EventData": {
+          "Id": "{77777777-7777-4777-8777-777777777777}",
+          "transferId": "{88888888-8888-4888-8888-888888888888}",
+          "url": "https://files.example.test/placeholder",
+          "name": "C:\\Synthetic\\placeholder.bin",
+          "bytesTransferred": 7
+        }
+      }
+    },
+    {
+      "proposed_outcome": "success",
+      "Event": {
+        "System": {
+          "Channel": "Microsoft-Windows-Bits-Client/Operational",
+          "Provider": {
+            "#attributes": {
+              "Name": "Microsoft-Windows-Bits-Client"
+            }
+          },
+          "EventID": 60,
+          "Computer": "fixture-dc.example.test"
+        },
+        "EventData": {
+          "Id": "{77777777-7777-4777-8777-777777777777}",
+          "transferId": "{88888888-8888-4888-8888-888888888888}",
+          "url": "https://files.example.test/placeholder",
+          "name": "C:\\Synthetic\\placeholder.bin",
+          "bytesTransferred": 7,
+          "hr": 0
+        }
+      }
+    },
+    {
+      "proposed_outcome": "failure",
+      "Event": {
+        "System": {
+          "Channel": "Microsoft-Windows-Bits-Client/Operational",
+          "Provider": {
+            "#attributes": {
+              "Name": "Microsoft-Windows-Bits-Client"
+            }
+          },
+          "EventID": 61,
+          "Computer": "fixture-dc.example.test"
+        },
+        "EventData": {
+          "Id": "{77777777-7777-4777-8777-777777777777}",
+          "transferId": "{88888888-8888-4888-8888-888888888888}",
+          "url": "https://files.example.test/placeholder",
+          "name": "C:\\Synthetic\\placeholder.bin",
+          "bytesTransferred": 7,
+          "hr": 2147500037
+        }
+      }
+    },
+    {
+      "proposed_outcome": "unknown",
+      "Event": {
+        "System": {
+          "Channel": "Microsoft-Windows-Bits-Client/Operational",
+          "Provider": {
+            "#attributes": {
+              "Name": "Microsoft-Windows-Bits-Client"
+            }
+          },
+          "EventID": 209,
+          "Computer": "fixture-dc.example.test"
+        },
+        "EventData": {
+          "jobId": "{77777777-7777-4777-8777-777777777777}",
+          "jobName": "synthetic job",
+          "isRoaming": false
+        }
+      }
+    },
+    {
+      "proposed_outcome": "unknown",
+      "Event": {
+        "System": {
+          "Channel": "Microsoft-Windows-Bits-Client/Operational",
+          "Provider": {
+            "#attributes": {
+              "Name": "Microsoft-Windows-Bits-Client"
+            }
+          },
+          "EventID": 310,
+          "Computer": "fixture-dc.example.test"
+        },
+        "EventData": {
+          "ErrorCode": "0x80004005"
+        }
+      }
+    },
+    {
+      "proposed_operational_label": true,
+      "Event": {
+        "System": {
+          "Channel": "Microsoft-Windows-SystemDataArchiver/Diagnostic",
+          "Provider": {
+            "#attributes": {
+              "Name": "Microsoft-Windows-SystemDataArchiver"
+            }
+          },
+          "EventID": 2049,
+          "Computer": "fixture-dc.example.test"
+        },
+        "EventData": {
+          "LogString": "synthetic diagnostic"
+        }
+      }
+    },
+    {
+      "proposed_operational_label": true,
+      "Event": {
+        "System": {
+          "Channel": "Microsoft-Windows-SystemDataArchiver/Diagnostic",
+          "Provider": {
+            "#attributes": {
+              "Name": "Microsoft-Windows-SystemDataArchiver"
+            }
+          },
+          "EventID": 2050,
+          "Computer": "fixture-dc.example.test"
+        },
+        "EventData": {
+          "LogString": "synthetic diagnostic"
+        }
+      }
+    },
+    {
+      "proposed_operational_label": false,
+      "Event": {
+        "System": {
+          "Channel": "Microsoft-Windows-SystemDataArchiver/Diagnostic",
+          "Provider": {
+            "#attributes": {
+              "Name": "Microsoft-Windows-SystemDataArchiver"
+            }
+          },
+          "EventID": 2051,
+          "Computer": "fixture-dc.example.test"
+        },
+        "EventData": {
+          "LogString": "synthetic diagnostic"
+        }
+      }
+    }
+  ]
+}

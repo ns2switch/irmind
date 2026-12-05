@@ -1,4 +1,4 @@
-use super::view::View;
+use super::view::{View, missing_projection_text};
 use irmind_mapping_contracts::{
     GraphRecord,
     source_mapping::{MappingError, SourceRecordV1, SourceValue, json::render_source_fields},
@@ -58,7 +58,9 @@ pub(super) fn project(
             Some(SourceValue::Number(number)) => Some(number.as_str().into()),
             _ => None,
         };
-        if let Some(value) = value.filter(|value| !value.is_empty() && value.len() <= 4096) {
+        if let Some(value) =
+            value.filter(|value| !missing_projection_text(key, value) && value.len() <= 4096)
+        {
             entities.push((kind.into(), value));
         }
     }

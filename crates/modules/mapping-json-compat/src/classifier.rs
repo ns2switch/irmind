@@ -1,7 +1,7 @@
 // Frozen role-free aliases; changes require a new mapping identity.
 pub(super) fn classify_field(key: &str, value: &str) -> Option<&'static str> {
     let key = key.to_ascii_lowercase();
-    if value.is_empty() || value.len() > 512 {
+    if missing_identity(value) || value.len() > 512 {
         return None;
     }
     if key.contains("ipaddress") || key == "ip" || key.ends_with("_ip") {
@@ -33,4 +33,8 @@ pub(super) fn classify_field(key: &str, value: &str) -> Option<&'static str> {
         return Some("account");
     }
     None
+}
+
+pub(super) fn missing_identity(value: &str) -> bool {
+    matches!(value, "" | "-" | "N/A" | "%%1793" | "NULL SID" | "S-1-0-0")
 }

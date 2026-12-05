@@ -69,3 +69,37 @@ fn shared_source_mapping_contract() {
         "journal.json", br#"{"__REALTIME_TIMESTAMP":"1793102400123456","_HOSTNAME":"synthetic","MESSAGE":"example"}"#, 1,
     ).unwrap();
 }
+
+#[test]
+fn missing_audit_identity_has_no_entity_and_the_raw_value_remains() {
+    let raw = br#"{"__REALTIME_TIMESTAMP":"1793102400123456","_HOSTNAME":"-","_AUDIT_LOGINUID":"4294967295","_EXE":"-","_COMM":"synthetic","MESSAGE":"example"}"#;
+    let cancel = CancellationToken::new();
+    let reference = irmind_domain::SourceReferenceV1::file("synthetic.json").unwrap();
+    let mapper = JournaldCompatibilityMapping::new().unwrap();
+    let report = irmind_mod_parser_linux::LinuxSourceDecoder
+        .decode_reader(
+            SourceInput {
+                metadata: SourceMetadata {
+                    cluster_context: None,
+                    source: &reference,
+                    evidence_hash: irmind_app::sha256(raw),
+                    time_context: None,
+                    cancel: &cancel,
+                },
+                reader: &mut raw.as_slice(),
+            },
+            &mut |row| {
+                row.inspect(|row| {
+                    let output = mapper.map(row).unwrap();
+                    assert_eq!(
+                        output.record().indexed.record.entities,
+                        [("process".into(), "synthetic".into())]
+                    );
+                    assert!(output.record().indexed.record.text.contains("4294967295"));
+                });
+                Ok(())
+            },
+        )
+        .unwrap();
+    assert_eq!(report.accepted, 1);
+}

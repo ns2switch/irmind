@@ -1,0 +1,279 @@
+[
+  {
+    "fixture": "service-entered-state",
+    "Event": {
+      "System": {
+        "EventID": 7036,
+        "Channel": "System",
+        "Computer": "synthetic-dc.example",
+        "Provider": {
+          "#attributes": {
+            "Name": "Service Control Manager"
+          }
+        },
+        "EventRecordID": 1
+      },
+      "EventData": {
+        "param1": "SyntheticService",
+        "param2": "running",
+        "Binary": "530079006E007400680065007400690063000000"
+      }
+    }
+  },
+  {
+    "fixture": "firewall-rule-added",
+    "Event": {
+      "System": {
+        "EventID": 2004,
+        "Channel": "Microsoft-Windows-Windows Firewall With Advanced Security/Firewall",
+        "Computer": "synthetic-dc.example",
+        "Provider": {
+          "#attributes": {
+            "Name": "Microsoft-Windows-Windows Firewall With Advanced Security"
+          }
+        },
+        "EventRecordID": 2
+      },
+      "EventData": {
+        "RuleId": "{10000000-0000-4000-8000-000000000001}",
+        "RuleName": "Synthetic test rule",
+        "ModifyingUser": "S-1-5-21-101-102-103-1100",
+        "ModifyingApplication": "C:\\Program Files\\Example\\rule-admin.exe",
+        "ApplicationPath": "C:\\Program Files\\Example\\helper.exe",
+        "ServiceName": "SyntheticService",
+        "Direction": 1,
+        "Action": 3,
+        "Active": 1,
+        "Origin": 1,
+        "Profiles": 2,
+        "Protocol": 6,
+        "LocalPorts": "8443",
+        "RemotePorts": "*",
+        "LocalAddresses": "*",
+        "RemoteAddresses": "203.0.113.0/24",
+        "SchemaVersion": 542,
+        "RuleStatus": 65536,
+        "EdgeTraversal": 0,
+        "SecurityOptions": 0,
+        "Flags": 1,
+        "EmbeddedContext": "",
+        "LocalOnlyMapped": 0,
+        "LooseSourceMapped": 0,
+        "RemoteMachineAuthorizationList": "",
+        "RemoteUserAuthorizationList": ""
+      }
+    }
+  },
+  {
+    "fixture": "firewall-rule-modified",
+    "Event": {
+      "System": {
+        "EventID": 2005,
+        "Channel": "Microsoft-Windows-Windows Firewall With Advanced Security/Firewall",
+        "Computer": "synthetic-dc.example",
+        "Provider": {
+          "#attributes": {
+            "Name": "Microsoft-Windows-Windows Firewall With Advanced Security"
+          }
+        },
+        "EventRecordID": 3
+      },
+      "EventData": {
+        "RuleId": "{10000000-0000-4000-8000-000000000001}",
+        "RuleName": "Synthetic test rule",
+        "ModifyingUser": "S-1-5-21-101-102-103-1100",
+        "ModifyingApplication": "C:\\Program Files\\Example\\rule-admin.exe",
+        "ApplicationPath": "C:\\Program Files\\Example\\helper.exe",
+        "ServiceName": "SyntheticService",
+        "Direction": 1,
+        "Action": 3,
+        "Active": 1,
+        "Origin": 1,
+        "Profiles": 2,
+        "Protocol": 6,
+        "LocalPorts": "8443",
+        "RemotePorts": "*",
+        "LocalAddresses": "*",
+        "RemoteAddresses": "203.0.113.0/24",
+        "SchemaVersion": 542,
+        "RuleStatus": 65536,
+        "EdgeTraversal": 0,
+        "SecurityOptions": 0,
+        "Flags": 1,
+        "EmbeddedContext": "",
+        "LocalOnlyMapped": 0,
+        "LooseSourceMapped": 0,
+        "RemoteMachineAuthorizationList": "",
+        "RemoteUserAuthorizationList": ""
+      }
+    }
+  },
+  {
+    "fixture": "firewall-rule-deleted",
+    "Event": {
+      "System": {
+        "EventID": 2006,
+        "Channel": "Microsoft-Windows-Windows Firewall With Advanced Security/Firewall",
+        "Computer": "synthetic-dc.example",
+        "Provider": {
+          "#attributes": {
+            "Name": "Microsoft-Windows-Windows Firewall With Advanced Security"
+          }
+        },
+        "EventRecordID": 4
+      },
+      "EventData": {
+        "RuleId": "{10000000-0000-4000-8000-000000000001}",
+        "RuleName": "Synthetic test rule",
+        "ModifyingUser": "S-1-5-21-101-102-103-1100",
+        "ModifyingApplication": "C:\\Program Files\\Example\\rule-admin.exe"
+      }
+    }
+  },
+  {
+    "fixture": "task-TaskRegisteredEvent",
+    "Event": {
+      "System": {
+        "EventID": 106,
+        "Channel": "Microsoft-Windows-TaskScheduler/Operational",
+        "Computer": "synthetic-dc.example",
+        "Provider": {
+          "#attributes": {
+            "Name": "Microsoft-Windows-TaskScheduler"
+          }
+        },
+        "EventRecordID": 5
+      },
+      "EventData": {
+        "#attributes": {
+          "Name": "TaskRegisteredEvent"
+        },
+        "TaskName": "\\Example\\SyntheticTask",
+        "UserContext": "EXAMPLE\\analyst"
+      }
+    }
+  },
+  {
+    "fixture": "task-TaskUpdated",
+    "Event": {
+      "System": {
+        "EventID": 140,
+        "Channel": "Microsoft-Windows-TaskScheduler/Operational",
+        "Computer": "synthetic-dc.example",
+        "Provider": {
+          "#attributes": {
+            "Name": "Microsoft-Windows-TaskScheduler"
+          }
+        },
+        "EventRecordID": 6
+      },
+      "EventData": {
+        "#attributes": {
+          "Name": "TaskUpdated"
+        },
+        "TaskName": "\\Example\\SyntheticTask",
+        "UserName": "EXAMPLE\\analyst"
+      }
+    }
+  },
+  {
+    "fixture": "task-TaskDeleted",
+    "Event": {
+      "System": {
+        "EventID": 141,
+        "Channel": "Microsoft-Windows-TaskScheduler/Operational",
+        "Computer": "synthetic-dc.example",
+        "Provider": {
+          "#attributes": {
+            "Name": "Microsoft-Windows-TaskScheduler"
+          }
+        },
+        "EventRecordID": 7
+      },
+      "EventData": {
+        "#attributes": {
+          "Name": "TaskDeleted"
+        },
+        "TaskName": "\\Example\\SyntheticTask",
+        "UserName": "EXAMPLE\\analyst"
+      }
+    }
+  },
+  {
+    "fixture": "task-action-started",
+    "Event": {
+      "System": {
+        "EventID": 200,
+        "Channel": "Microsoft-Windows-TaskScheduler/Operational",
+        "Computer": "synthetic-dc.example",
+        "Provider": {
+          "#attributes": {
+            "Name": "Microsoft-Windows-TaskScheduler"
+          }
+        },
+        "EventRecordID": 8
+      },
+      "EventData": {
+        "#attributes": {
+          "Name": "ActionStart"
+        },
+        "TaskName": "\\Example\\SyntheticTask",
+        "ActionName": "C:\\Program Files\\Example\\worker.exe",
+        "TaskInstanceId": "{10000000-0000-4000-8000-000000000002}",
+        "EnginePID": 1000
+      }
+    }
+  },
+  {
+    "fixture": "task-action-completed-zero",
+    "Event": {
+      "System": {
+        "EventID": 201,
+        "Channel": "Microsoft-Windows-TaskScheduler/Operational",
+        "Computer": "synthetic-dc.example",
+        "Provider": {
+          "#attributes": {
+            "Name": "Microsoft-Windows-TaskScheduler"
+          }
+        },
+        "EventRecordID": 9
+      },
+      "EventData": {
+        "#attributes": {
+          "Name": "ActionSuccess"
+        },
+        "TaskName": "\\Example\\SyntheticTask",
+        "ActionName": "C:\\Program Files\\Example\\worker.exe",
+        "TaskInstanceId": "{10000000-0000-4000-8000-000000000002}",
+        "EnginePID": 1000,
+        "ResultCode": 0
+      }
+    }
+  },
+  {
+    "fixture": "task-action-completed-nonzero",
+    "Event": {
+      "System": {
+        "EventID": 201,
+        "Channel": "Microsoft-Windows-TaskScheduler/Operational",
+        "Computer": "synthetic-dc.example",
+        "Provider": {
+          "#attributes": {
+            "Name": "Microsoft-Windows-TaskScheduler"
+          }
+        },
+        "EventRecordID": 10
+      },
+      "EventData": {
+        "#attributes": {
+          "Name": "ActionSuccess"
+        },
+        "TaskName": "\\Example\\SyntheticTask",
+        "ActionName": "C:\\Program Files\\Example\\worker.exe",
+        "TaskInstanceId": "{10000000-0000-4000-8000-000000000002}",
+        "EnginePID": 1000,
+        "ResultCode": 7
+      }
+    }
+  }
+]

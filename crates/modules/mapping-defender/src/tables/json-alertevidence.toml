@@ -1,6 +1,6 @@
 interpreter = "irmind-mapping-tables-v2"
 id = "mde-json-alertevidence"
-version = "defender-tables-v1"
+version = "defender-tables-v2"
 target_schema = "irmind-common-event-v1"
 source_contract = "irmind-source-record-v1"
 parser = "parser-defender"
@@ -12,7 +12,7 @@ native_type = "AlertEvidence"
 [[fields]]
 source = ["DeviceId"]
 target = "host.id"
-omit_text = ["", "-"]
+omit_text = ["", "-", "N/A", "%%1793"]
 observation = { kind = "host", role = "observer", scope = { kind = "host", path = ["DeviceId"] } }
 
 [[fields]]

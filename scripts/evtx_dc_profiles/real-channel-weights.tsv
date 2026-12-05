@@ -1,0 +1,106 @@
+channel	basis_points
+Active Directory Web Services	2
+Application	67
+DFS Replication	2
+DNS Server	2
+Directory Service	8
+Microsoft-Client-Licensing-Platform/Admin	12
+Microsoft-Windows-AAD/Operational	8
+Microsoft-Windows-AppModel-Runtime/Admin	143
+Microsoft-Windows-AppReadiness/Admin	110
+Microsoft-Windows-AppReadiness/Operational	6
+Microsoft-Windows-AppXDeployment/Operational	14
+Microsoft-Windows-AppXDeploymentServer/Operational	539
+Microsoft-Windows-Application-Experience/Program-Compatibility-Assistant	1
+Microsoft-Windows-Application-Experience/Program-Telemetry	4
+Microsoft-Windows-AppxPackaging/Operational	11
+Microsoft-Windows-Biometrics/Operational	1
+Microsoft-Windows-Bits-Client/Operational	12
+Microsoft-Windows-CertificateServices-Deployment/Operational	8
+Microsoft-Windows-CertificateServicesClient-Lifecycle-System/Operational	1
+Microsoft-Windows-CloudStore/Operational	43
+Microsoft-Windows-CodeIntegrity/Operational	19
+Microsoft-Windows-Containers-BindFlt/Operational	3
+Microsoft-Windows-Containers-Wcifs/Operational	3
+Microsoft-Windows-Crypto-DPAPI/BackUpKeySvc	1
+Microsoft-Windows-Crypto-DPAPI/Operational	52
+Microsoft-Windows-Crypto-NCrypt/Operational	16
+Microsoft-Windows-DNSServer/Audit	6
+Microsoft-Windows-DeviceManagement-Enterprise-Diagnostics-Provider/Admin	1
+Microsoft-Windows-DeviceManagement-Enterprise-Diagnostics-Provider/Operational	1
+Microsoft-Windows-DeviceSetupManager/Admin	349
+Microsoft-Windows-DeviceSetupManager/Operational	3
+Microsoft-Windows-Dhcp-Client/Admin	1
+Microsoft-Windows-Dhcpv6-Client/Admin	1
+Microsoft-Windows-Diagnosis-DPS/Operational	6
+Microsoft-Windows-Diagnosis-PCW/Operational	38
+Microsoft-Windows-DirectoryServices-Deployment/Operational	13
+Microsoft-Windows-Forwarding/Operational	1
+Microsoft-Windows-GroupPolicy/Operational	369
+Microsoft-Windows-HelloForBusiness/Operational	22
+Microsoft-Windows-Kernel-Boot/Operational	13
+Microsoft-Windows-Kernel-Cache/Operational	60
+Microsoft-Windows-Kernel-IO/Operational	378
+Microsoft-Windows-Kernel-PnP/Configuration	94
+Microsoft-Windows-Kernel-PnP/Device Management	5
+Microsoft-Windows-Kernel-ShimEngine/Operational	10
+Microsoft-Windows-Kernel-WHEA/Operational	16
+Microsoft-Windows-Known Folders API Service	5
+Microsoft-Windows-LiveId/Operational	48
+Microsoft-Windows-MUI/Operational	3
+Microsoft-Windows-NCSI/Operational	1
+Microsoft-Windows-NetworkProfile/Operational	21
+Microsoft-Windows-Ntfs/Operational	36
+Microsoft-Windows-Ntfs/WHC	3
+Microsoft-Windows-Partition/Diagnostic	5
+Microsoft-Windows-PowerShell/Operational	43
+Microsoft-Windows-PrintService/Admin	1
+Microsoft-Windows-Privacy-Auditing/Operational	31
+Microsoft-Windows-PushNotification-Platform/Operational	142
+Microsoft-Windows-Resource-Exhaustion-Detector/Operational	6
+Microsoft-Windows-Resource-Exhaustion-Resolver/Operational	1
+Microsoft-Windows-SMBServer/Operational	11
+Microsoft-Windows-SMBServer/Security	1
+Microsoft-Windows-Security-Mitigations/KernelMode	4
+Microsoft-Windows-Security-Netlogon/Operational	1
+Microsoft-Windows-Security-SPP-UX-Notifications/ActionCenter	1
+Microsoft-Windows-ServerManager-DeploymentProvider/Operational	19
+Microsoft-Windows-ServerManager-MgmtProvider/Operational	91
+Microsoft-Windows-ServerManager-MultiMachine/Operational	213
+Microsoft-Windows-Shell-Core/AppDefaults	248
+Microsoft-Windows-Shell-Core/Operational	439
+Microsoft-Windows-ShellCommon-StartLayoutPopulation/Operational	65
+Microsoft-Windows-SmbClient/Connectivity	14
+Microsoft-Windows-SmbClient/Security	1
+Microsoft-Windows-StateRepository/Operational	72
+Microsoft-Windows-Storage-Storport/Health	95
+Microsoft-Windows-Storage-Storport/Operational	241
+Microsoft-Windows-StorageManagement/Operational	1
+Microsoft-Windows-StorageSpaces-Driver/Operational	4
+Microsoft-Windows-Store/Operational	21
+Microsoft-Windows-Storsvc/Diagnostic	1
+Microsoft-Windows-SystemDataArchiver/Diagnostic	4156
+Microsoft-Windows-TWinUI/Operational	2
+Microsoft-Windows-TaskScheduler/Maintenance	5
+Microsoft-Windows-TaskScheduler/Operational	115
+Microsoft-Windows-TerminalServices-LocalSessionManager/Operational	37
+Microsoft-Windows-Time-Service/Operational	118
+Microsoft-Windows-UniversalTelemetryClient/Operational	30
+Microsoft-Windows-User Device Registration/Admin	31
+Microsoft-Windows-User Profile Service/Operational	45
+Microsoft-Windows-UserPnp/DeviceInstall	2
+Microsoft-Windows-VHDMP-Operational	19
+Microsoft-Windows-VolumeSnapshot-Driver/Operational	28
+Microsoft-Windows-WER-PayloadHealth/Operational	1
+Microsoft-Windows-WMI-Activity/Operational	18
+Microsoft-Windows-Wcmsvc/Operational	34
+Microsoft-Windows-WebAuthN/Operational	6
+Microsoft-Windows-WinINet-Config/ProxyConfigChanged	1
+Microsoft-Windows-WinRM/Operational	5
+Microsoft-Windows-Windows Defender/Operational	14
+Microsoft-Windows-Windows Firewall With Advanced Security/Firewall	138
+Microsoft-Windows-WindowsUpdateClient/Operational	5
+Microsoft-Windows-Winlogon/Operational	167
+Security	472
+System	162
+Windows PowerShell	25

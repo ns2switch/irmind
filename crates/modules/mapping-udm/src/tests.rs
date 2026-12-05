@@ -163,3 +163,21 @@ fn decoder_mapping_shared_contract_is_deterministic_and_cancellable() {
     )
     .unwrap();
 }
+
+#[test]
+fn placeholders_in_optional_fields_preserve_evidence_and_other_roles() {
+    let bytes = std::str::from_utf8(SAMPLE)
+        .unwrap()
+        .replacen("203.0.113.77", "-", 1)
+        .replacen("42", "", 1)
+        .replace("alice", "NULL SID");
+    let row = records(bytes.as_bytes()).remove(0);
+    let output = UdmMapping::new().unwrap().map(&row).unwrap();
+    let common = &output.record().common;
+    assert!(common.event().categories().contains(EventCategory::Network));
+    assert!(common.context().get(F::SourceIp).is_none());
+    assert!(common.context().get(F::UserId).is_none());
+    assert!(common.context().get(F::ProcessPid).is_none());
+    assert!(common.context().get(F::DestinationIp).is_some());
+    assert!(output.record().indexed.record.text.contains("NULL SID"));
+}

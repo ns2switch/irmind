@@ -7,6 +7,8 @@ use irmind_mapping_contracts::{
 };
 use irmind_mapping_tables::TableMapping;
 
+mod optional;
+
 macro_rules! table_module {
     ($name:ident, $id:literal, $file:literal, $digest:literal) => {
         pub struct $name(TableMapping);
@@ -22,7 +24,7 @@ macro_rules! table_module {
                 self.0.manifest()
             }
             fn map(&self, source: &SourceRecordV1) -> Result<MappingOutput, MappingError> {
-                self.0.map(source)
+                optional::windows_table(&self.0, source)
             }
         }
         impl MappingModule for $name {
@@ -39,32 +41,34 @@ macro_rules! table_module {
         }
     };
 }
+mod operations;
 mod security;
+pub use operations::OperationsMapping;
 pub use security::SecurityMapping;
 table_module!(
     SystemMapping,
     "mapping-evtx-system",
     "tables/system.toml",
-    "46417598368150df1cacefcf813267a6706f57b9e269f833f5b74401ff2d194c"
+    "a64ea23d7595069b5304a486cb01ad85fa27d5f7e5dc8b07e5c199345423e223"
 );
 table_module!(
     PowerShellMapping,
     "mapping-evtx-powershell",
     "tables/powershell.toml",
-    "be62964e9d118e0fdb7a9821c2dde0cd019e4302ad281e2c35dd68095f1bd13c"
+    "136f80f866f783ddf0bbf974efcfd7c46e750c305abeeb4bc4cb190ab523826a"
 );
 table_module!(
     SysmonMapping,
     "mapping-evtx-sysmon",
     "tables/sysmon.toml",
-    "4e3343194df2024e608a085dd4bad682f7ba408ac66b1ee2825ca47d9f835d05"
+    "3fe145e13492c0e696d3ab17a11319ebf60e5722413df279939f03c254895efb"
 );
 
 table_module!(
     DnsAnalyticalMapping,
     "mapping-evtx-dns-analytical",
     "tables/dns-analytical.toml",
-    "e6b1cc00e10b66c8ec352f0bf0a18c2543044a5602345ed8dbdabad1736be3c9"
+    "3cefd3e56e29899376bec3f8deccb6708715995d29a261704573ffd27a8bd71a"
 );
 
 #[cfg(test)]

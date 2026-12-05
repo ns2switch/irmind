@@ -85,12 +85,12 @@ pub(super) fn project<'a>(
     let host = aliases
         .iter()
         .find(|(kind, _)| *kind == "host")
-        .and_then(|(_, paths)| first(fields, paths))
+        .and_then(|(kind, paths)| alias(fields, kind, paths))
         .unwrap_or("");
     let mut entities = aliases
         .iter()
         .filter_map(|(kind, paths)| {
-            first(fields, paths)
+            alias(fields, kind, paths)
                 .filter(|s| !s.is_empty() && s.len() <= 4096)
                 .map(|v| ((*kind).into(), v.into()))
         })
@@ -168,15 +168,28 @@ fn event(parser: &str, source: &SourceRecordV1) -> Result<String, MappingError> 
     };
     Ok(value)
 }
-fn first<'a>(fields: &'a SourceValue, paths: &[&str]) -> Option<&'a str> {
+fn alias<'a>(fields: &'a SourceValue, kind: &str, paths: &[&str]) -> Option<&'a str> {
     paths.iter().find_map(|path| {
-        let value = path.split('.').try_fold(fields, |v, p| v.field(p))?;
-        match value {
-            SourceValue::Text(t) => Some(t.as_str()),
-            SourceValue::Number(n) => Some(n.as_str()),
-            _ => None,
-        }
+        let value = scalar(fields, path)?;
+        let identity = matches!(
+            kind,
+            "host" | "user" | "process" | "ip" | "file" | "registry"
+        );
+        (!value.is_empty()
+            && (!identity || !matches!(value, "-" | "N/A" | "%%1793" | "NULL SID" | "S-1-0-0")))
+        .then_some(value)
     })
+}
+fn first<'a>(fields: &'a SourceValue, paths: &[&str]) -> Option<&'a str> {
+    paths.iter().find_map(|path| scalar(fields, path))
+}
+fn scalar<'a>(fields: &'a SourceValue, path: &str) -> Option<&'a str> {
+    let value = path.split('.').try_fold(fields, |v, p| v.field(p))?;
+    match value {
+        SourceValue::Text(t) => Some(t.as_str()),
+        SourceValue::Number(n) => Some(n.as_str()),
+        _ => None,
+    }
 }
 fn source_tool(source: &SourceRecordV1) -> Option<&str> {
     let tool = source
