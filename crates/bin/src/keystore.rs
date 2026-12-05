@@ -3,7 +3,6 @@ use irmind_app::{
     AdapterStorageError, AppError, FixedAppError, SecretBackend, Signer, SignerBackend, hex, sha256,
 };
 use irmind_domain::Actor;
-#[cfg(feature = "keystore-file")]
 use secrecy::SecretString;
 use serde::Deserialize;
 #[cfg(feature = "keystore-file")]
@@ -37,7 +36,7 @@ type BackendPair = (Arc<dyn SignerBackend>, Arc<dyn SecretBackend>);
 #[cfg(feature = "keystore-os")]
 use irmind_mod_keystore_os::OsKeystore;
 
-#[derive(Clone, Deserialize)]
+#[derive(Clone, Deserialize, Eq, PartialEq)]
 #[serde(deny_unknown_fields)]
 struct Selection {
     signer: String,
@@ -283,15 +282,33 @@ pub(super) fn load_or_configure(
     fd: Option<u32>,
     interactive: bool,
     has_cases: bool,
+    descriptor_secret: &mut Option<SecretString>,
 ) -> Result<ActiveKeystore> {
     let configured = read_config(home)?;
-    if interactive {
+    if interactive && fd.is_none() {
         return interactive_setup(home, configured.as_ref(), has_cases);
     }
     let selection = configured.ok_or_else(|| {
         anyhow!("keystore backend is not configured; run irmind interactively first")
     })?;
-    activate(home, &selection, fd, false, has_cases, None)
+    #[cfg(feature = "keystore-file")]
+    if interactive
+        && fd.is_some()
+        && (selection.signer == "file" || selection.secrets == "file")
+        && descriptor_secret.is_none()
+    {
+        // A descriptor may be a pipe. Its passphrase is read once and the
+        // protected buffer survives a TUI settings reload in this process.
+        *descriptor_secret = Some(read_passphrase(fd)?);
+    }
+    activate(
+        home,
+        &selection,
+        fd,
+        false,
+        has_cases,
+        descriptor_secret.as_ref(),
+    )
 }
 
 fn interactive_setup(
@@ -328,7 +345,9 @@ fn interactive_setup(
             Ok(active) => {
                 let fingerprint = hex(&sha256(&active.signer.public_key()));
                 selection.analyst_key_fingerprint = Some(fingerprint.clone());
-                write_config(home, &selection).map_err(|error| setup_error(home, &error))?;
+                if configured != Some(&selection) {
+                    write_config(home, &selection).map_err(|error| setup_error(home, &error))?;
+                }
                 Ok((fingerprint, active))
             }
             Err(error) => Err(setup_error(home, &error)),

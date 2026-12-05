@@ -50,6 +50,100 @@ fn run(root: &Path, args: &[&str]) -> String {
     String::from_utf8(output.stdout).unwrap()
 }
 
+#[cfg(unix)]
+#[path = "support/demo_session.rs"]
+mod demo_session;
+#[cfg(unix)]
+#[path = "support/terminal_screen.rs"]
+mod terminal_screen;
+
+#[cfg(unix)]
+fn with_synthetic_descriptor(
+    home: &Path,
+    script: &str,
+    action: impl FnOnce(&mut demo_session::DemoSession),
+) {
+    let path = home.join("keystore.toml");
+    std::fs::File::open(&path)
+        .unwrap()
+        .set_times(
+            std::fs::FileTimes::new()
+                .set_modified(std::time::UNIX_EPOCH + std::time::Duration::from_mins(1)),
+        )
+        .unwrap();
+    let before = std::fs::read(&path).unwrap();
+    let modified = std::fs::metadata(&path).unwrap().modified().unwrap();
+    let mut command = Command::new("sh");
+    command
+        .args(["-c", script, "keystore-test", env!("CARGO_BIN_EXE_irmind")])
+        .arg(home)
+        .arg(PASSPHRASE)
+        .env("TERM", "xterm-256color")
+        .env("NO_COLOR", "1");
+    let mut session = demo_session::DemoSession::spawn_sized(&command, 110, 40).unwrap();
+    action(&mut session);
+    session.expect_exit().unwrap();
+    assert_eq!(std::fs::read(&path).unwrap(), before);
+    assert_eq!(
+        std::fs::metadata(&path).unwrap().modified().unwrap(),
+        modified
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn tui_descriptor_unlocks_and_quits_without_prompt_or_configuration_write() {
+    let home = tempfile::tempdir().unwrap();
+    configure(home.path());
+    with_synthetic_descriptor(
+        home.path(),
+        r#"printf '%s\r\n' "$3" | "$1" --home "$2" --passphrase-fd 3 3<&0 </dev/tty"#,
+        |session| {
+            session.expect("Signing key: available").unwrap();
+            assert!(!session.screen_text().contains("Unlock the configured"));
+            session.send("\x1b").unwrap();
+            session.expect("Find cases or type").unwrap();
+            session.send("/quit\r").unwrap();
+            session.expect("Exit IRMind?").unwrap();
+            session.send("\r").unwrap();
+        },
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn serve_descriptor_does_not_replace_terminal_admission_or_write_configuration() {
+    let home = tempfile::tempdir().unwrap();
+    configure(home.path());
+    let case = run(
+        home.path(),
+        &["case", "new", "Synthetic RPC gate", "--scope", "local"],
+    );
+    let case = case.trim();
+    let script = format!(
+        r#"(
+            printf 'IRMIND-RPC-V1\000' |
+              "$1" --home "$2" --passphrase-fd 3 serve {case} > "$2"/protocol-test.out
+        ) <<EOF 3<&0
+$3
+EOF"#
+    );
+    with_synthetic_descriptor(home.path(), &script, |session| {
+        session
+            .expect("IRMind local client requests access")
+            .unwrap();
+        assert_eq!(
+            std::fs::metadata(home.path().join("protocol-test.out"))
+                .unwrap()
+                .len(),
+            0
+        );
+        session.send(format!("{case}\r")).unwrap();
+    });
+    let wire = std::fs::read(home.path().join("protocol-test.out")).unwrap();
+    assert_eq!(wire, b"IRMIND-RPC-V1\0");
+}
+
 #[test]
 fn serve_cannot_take_a_keystore_passphrase_from_protocol_input() {
     let root = tempfile::tempdir().unwrap();
@@ -67,7 +161,12 @@ fn serve_cannot_take_a_keystore_passphrase_from_protocol_input() {
         .unwrap();
     assert!(!output.status.success());
     assert!(output.stdout.is_empty());
-    assert!(String::from_utf8_lossy(&output.stderr).contains("omit --passphrase-fd"));
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(stderr.contains(if cfg!(windows) {
+        "reserves stdin"
+    } else {
+        "separate --passphrase-fd"
+    }));
     assert_eq!(std::fs::read_dir(root.path()).unwrap().count(), 0);
 }
 
@@ -100,7 +199,15 @@ fn automation_ingests_mapped_artifacts_and_reopens_without_writing() {
         "2026-11-01T00:00:00.000001900Z"
     );
     drop(store);
+    let config = home.join("keystore.toml");
+    let bytes = std::fs::read(&config).unwrap();
+    let modified = std::fs::metadata(&config).unwrap().modified().unwrap();
     run(&home, &["case", "show", id.as_str()]);
+    assert_eq!(std::fs::read(&config).unwrap(), bytes);
+    assert_eq!(
+        std::fs::metadata(&config).unwrap().modified().unwrap(),
+        modified
+    );
     let store = irmind_infra::LocalStore::open(&home).unwrap();
     let after = store.entries(&id).unwrap();
     assert_eq!(

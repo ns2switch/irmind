@@ -274,7 +274,11 @@ pub(super) fn update_model(state: &mut HomeState, key: KeyCode) -> HomeAction {
                 | ModelStep::OutputRequirement => ModelStep::Review,
             };
         }
-        KeyCode::Tab if setup.step == ModelStep::AvailableModels => {
+        KeyCode::Tab
+            if setup.step == ModelStep::AvailableModels
+                || (setup.step == ModelStep::Key && setup.key.expose_secret().is_empty()) =>
+        {
+            setup.notice.clear();
             setup.step = ModelStep::Name;
         }
         KeyCode::BackTab if setup.step == ModelStep::AvailableModels => {
@@ -656,6 +660,29 @@ mod tests {
             HomeAction::None
         ));
         assert!(matches!(state.model_setup.step, ModelStep::ConfirmEgress));
+    }
+
+    #[test]
+    fn stored_credential_can_be_used_without_reading_it_into_the_model_form() {
+        let mut state = HomeState::new(Vec::new(), false);
+        state.mode = Mode::Model;
+        state.model_setup.provider = 6;
+        state.model_setup.url = "https://api.deepseek.com/".into();
+        state.model_setup.step = ModelStep::Key;
+
+        assert!(matches!(
+            update_model(&mut state, KeyCode::Tab),
+            HomeAction::None
+        ));
+        assert!(state.model_setup.step == ModelStep::Name);
+        state.model_setup.name = "deepseek-flash".into();
+        update_model(&mut state, KeyCode::Enter);
+        state.model_setup.selected_action = 1;
+        update_model(&mut state, KeyCode::Enter);
+        assert!(state.model_setup.step == ModelStep::ConfirmEgress);
+        state.model_setup.selected_action = 1;
+        let action = update_model(&mut state, KeyCode::Enter);
+        assert!(matches!(action, HomeAction::SaveModel(draft) if draft.key.is_none()));
     }
 
     #[test]

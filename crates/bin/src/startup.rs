@@ -55,7 +55,10 @@ struct PreparedStartup {
     organization: Option<LoadedPolicy>,
 }
 
-pub(super) fn run_once(cancel: &CancellationToken) -> Result<bool> {
+pub(super) fn run_once(
+    cancel: &CancellationToken,
+    descriptor_secret: &mut Option<secrecy::SecretString>,
+) -> Result<bool> {
     let cli = Cli::parse();
     #[cfg(target_os = "linux")]
     if let Some(Command::Mcp {
@@ -67,7 +70,7 @@ pub(super) fn run_once(cancel: &CancellationToken) -> Result<bool> {
     }
     if let Some(Command::Serve { case_id, .. }) = &cli.command {
         admit_stdio_case(case_id, cli.passphrase_fd)?;
-        return run_configured(cli, false, cancel)
+        return run_configured(cli, false, cancel, descriptor_secret)
             .map_err(|_| anyhow!("Local engine session ended with an error. Check the case and configuration in IRMind."));
     }
     if let Some(Command::Demo {
@@ -82,11 +85,16 @@ pub(super) fn run_once(cancel: &CancellationToken) -> Result<bool> {
     if let Some(Command::VerifyExport { path, expected_key }) = &cli.command {
         return run_verify_export(path, expected_key.as_deref());
     }
-    run_configured(cli, interactive, cancel)
+    run_configured(cli, interactive, cancel, descriptor_secret)
 }
 
-fn run_configured(cli: Cli, interactive: bool, cancel: &CancellationToken) -> Result<bool> {
-    let prepared = match PreparedStartup::new(cli, interactive) {
+fn run_configured(
+    cli: Cli,
+    interactive: bool,
+    cancel: &CancellationToken,
+    descriptor_secret: &mut Option<secrecy::SecretString>,
+) -> Result<bool> {
+    let prepared = match PreparedStartup::new(cli, interactive, descriptor_secret) {
         Err(error) if error.downcast_ref::<keystore::SetupCancelled>().is_some() => {
             return Ok(false);
         }
@@ -101,11 +109,13 @@ fn run_configured(cli: Cli, interactive: bool, cancel: &CancellationToken) -> Re
 fn admit_stdio_case(case_id: &str, passphrase_fd: Option<u32>) -> Result<()> {
     use std::io::IsTerminal as _;
     irmind_app::engine_rpc::canonical_case_id(case_id)?;
-    if passphrase_fd.is_some() || std::io::stdin().is_terminal() || std::io::stdout().is_terminal()
-    {
+    if std::io::stdin().is_terminal() || std::io::stdout().is_terminal() {
         return Err(anyhow!(
-            "serve needs separate protocol pipes and the analyst's local terminal; omit --passphrase-fd"
+            "serve needs separate protocol pipes and the analyst's local terminal"
         ));
+    }
+    if let Some(fd) = passphrase_fd {
+        validate_serve_passphrase_descriptor(fd)?;
     }
     let answer = rpassword::prompt_password(format!(
         "IRMind local client requests access to case {case_id}. Type the case ID to admit this session, or press Enter to decline: "
@@ -116,13 +126,46 @@ fn admit_stdio_case(case_id: &str, passphrase_fd: Option<u32>) -> Result<()> {
     Ok(())
 }
 
+#[cfg(unix)]
+fn validate_serve_passphrase_descriptor(fd: u32) -> Result<()> {
+    use std::os::unix::fs::MetadataExt as _;
+
+    if fd < 3 {
+        return Err(anyhow!(
+            "serve requires a separate --passphrase-fd of 3 or higher"
+        ));
+    }
+    let supplied = std::fs::metadata(format!("/dev/fd/{fd}"))
+        .context("inspect the separate passphrase descriptor")?;
+    for stdio in ["/dev/fd/0", "/dev/fd/1", "/dev/fd/2"] {
+        let reserved = std::fs::metadata(stdio).context("inspect serve standard streams")?;
+        if (supplied.dev(), supplied.ino()) == (reserved.dev(), reserved.ino()) {
+            return Err(anyhow!(
+                "the passphrase descriptor aliases a standard stream"
+            ));
+        }
+    }
+    Ok(())
+}
+
+#[cfg(windows)]
+fn validate_serve_passphrase_descriptor(_: u32) -> Result<()> {
+    Err(anyhow!(
+        "serve reserves stdin for its protocol. On Windows, unlock in the analyst terminal"
+    ))
+}
+
 impl PreparedStartup {
     #[allow(
         clippy::too_many_lines,
         reason = "Keep startup admission checks in order"
     )]
-    fn new(mut cli: Cli, interactive: bool) -> Result<Option<Self>> {
-        let (home, store, active) = open_local(&cli, interactive)?;
+    fn new(
+        mut cli: Cli,
+        interactive: bool,
+        descriptor_secret: &mut Option<secrecy::SecretString>,
+    ) -> Result<Option<Self>> {
+        let (home, store, active) = open_local(&cli, interactive, descriptor_secret)?;
         let config_store = Arc::new(TomlConfigurationStore::new(&home));
         let manifests = configuration::compiled_manifests();
         let verifier = Arc::new(trusted_verifier(
@@ -598,6 +641,7 @@ use registration::configured_registry;
 fn open_local(
     cli: &Cli,
     interactive: bool,
+    descriptor_secret: &mut Option<secrecy::SecretString>,
 ) -> Result<(PathBuf, Arc<LocalStore>, keystore::ActiveKeystore)> {
     let home = match &cli.home {
         Some(path) => path.clone(),
@@ -628,12 +672,13 @@ fn open_local(
             cli.passphrase_fd,
             interactive,
             !store.list_cases()?.is_empty(),
+            descriptor_secret,
         ) {
             Ok(active) => break active,
             Err(error) if error.downcast_ref::<keystore::SetupCancelled>().is_some() => {
                 return Err(error);
             }
-            Err(error) if interactive => {
+            Err(error) if interactive && cli.passphrase_fd.is_none() => {
                 let message = format!(
                     "Cannot read keystore configuration in {}: {error:#}. Repair the file or restore a backup, then retry.",
                     home.display()

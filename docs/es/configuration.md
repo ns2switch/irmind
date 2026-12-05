@@ -272,7 +272,9 @@ abre `/approvals` en la TUI de IRMind para decidir la solicitud.
 
 Escribe `/settings keystore` para ver los backends y comprobar qué credenciales existen. Con Tab, flechas y Enter puedes añadir o borrar credenciales, cambiar la passphrase, migrar un backend o reiniciar la sesión. La migración conserva la huella pública del analista y deja un evento operativo global firmado incluso antes del primer caso. Tras cambiar una credencial, los conectores activos pueden conservar el valor anterior; elige Reiniciar sesión en esta sección. No escribas secretos en el texto del caso.
 
-La CLI lee la passphrase del terminal sin eco o de un descriptor abierto explícitamente con `--passphrase-fd <FD>`; Windows admite actualmente solo el descriptor `0`. IRMind no acepta passphrases ni secretos por argumentos o variables de entorno. `verify-export` no necesita desbloquear ningún backend.
+La CLI y la TUI admiten `--passphrase-fd <FD>` para un llavero cifrado ya configurado. Leen hasta 4096 bytes y retiran los CR y LF finales. Si falla el desbloqueo por descriptor, la TUI devuelve el error. El desbloqueo de un llavero configurado conserva el contenido y la fecha de modificación de `keystore.toml`. `irmind serve` conserva la confirmación del caso en un terminal local. En Linux y macOS puede desbloquear el llavero con un descriptor independiente, de número 3 o superior. En Windows, el descriptor 0 está disponible en la CLI y la TUI. Para `serve`, Windows reserva stdin para el protocolo y el analista desbloquea el llavero en el terminal. IRMind recibe secretos por el llavero o durante el desbloqueo explícito, con la entrada oculta o por descriptor. `verify-export` prescinde del llavero.
+
+Si la clave del proveedor ya está guardada, pulsa Tab en el campo de credencial de `/settings model` para introducir el ID del modelo.
 
 ## Nombres de credenciales
 
