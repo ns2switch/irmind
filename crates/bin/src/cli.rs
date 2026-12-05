@@ -16,6 +16,7 @@ pub(super) struct Cli {
     pub(super) policy: Option<PathBuf>,
     #[arg(long, env = "IRMIND_LLM_MODULE")]
     pub(super) llm_module: Option<String>,
+    /// Unlock the configured file keystore from an inherited descriptor
     #[arg(long)]
     pub(super) passphrase_fd: Option<u32>,
     #[arg(long)]

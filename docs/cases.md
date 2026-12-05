@@ -18,6 +18,22 @@ Without a supporting record, an answer should state what remains unverified.
 without session authorization returns an explicitly labeled indexed view.
 Use `/verify <root>` to authorize verified originals for this session.
 
+## Verify originals stored outside the case
+
+Use `/verify <root>` in the case or `irmind verify <case-id> --source-root <root>`.
+Select the root used at ingestion and keep the original relative paths and file
+modification times. IRMind checks the signed custody chain and compares the
+originals against their signed manifests. Review the counts of checked, missing
+and changed files. For an independent check of a portable package, use
+`irmind verify-export <package> --expected-key <analyst-fingerprint>`.
+
+A standard export contains the signed source manifests, which commit to the
+hash and size of each original. To check the actual bytes of an original kept
+outside that package, retain the original separately and verify it against the
+case. For an export that carries the original bytes, seal the case and use
+`irmind export <case-id> <package> --include-originals --source-root <root>`.
+The TUI equivalent is `/export --with-originals <root>`.
+
 ## Cases and exports from an earlier version
 
 Version 0.8 uses case marker 8, mapped V3 Parquet artifacts and export V12. Use
