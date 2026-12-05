@@ -6,6 +6,7 @@ pub use inventory::{SealInventoryBuilder, verify_seal_inventory_snapshot};
 pub struct ArtifactCatalog {
     pub all: Vec<irmind_domain::ParquetArtifact>,
     pub active: Vec<irmind_domain::ParquetArtifact>,
+    pub record_limits: std::collections::BTreeMap<irmind_domain::EvidenceHash, u64>,
     pub empty_evtx_sources: std::collections::BTreeSet<irmind_domain::EvidenceHash>,
 }
 
@@ -14,6 +15,7 @@ pub struct ArtifactCatalogBuilder {
     mapped: irmind_domain::MappingLineageV1,
     names: std::collections::BTreeSet<String>,
     artifact_order: Vec<String>,
+    input_record_limits: std::collections::BTreeMap<irmind_domain::EvidenceHash, u64>,
     evtx_manifests:
         std::collections::BTreeMap<irmind_domain::EvidenceHash, irmind_domain::SourceManifestV2>,
     evtx_receipts:
@@ -110,10 +112,22 @@ impl ArtifactCatalogBuilder {
                 return Err(bad());
             }
         }
-        let active_paths = self
-            .mapped
-            .active()
-            .map_err(|_| bad())?
+        let active_mapped = self.mapped.active().map_err(|_| bad())?;
+        let mut record_limits = std::collections::BTreeMap::new();
+        for binding in active_mapped
+            .iter()
+            .flat_map(|artifact| artifact.bindings())
+        {
+            let input = binding.input();
+            let limit = *self.input_record_limits.get(input.set()).ok_or_else(bad)?;
+            if record_limits
+                .insert(input.source().clone(), limit)
+                .is_some_and(|previous| previous != limit)
+            {
+                return Err(bad());
+            }
+        }
+        let active_paths = active_mapped
             .iter()
             .map(|a| a.core().path.clone())
             .collect::<std::collections::BTreeSet<_>>();
@@ -132,6 +146,7 @@ impl ArtifactCatalogBuilder {
         Ok(ArtifactCatalog {
             all,
             active,
+            record_limits,
             empty_evtx_sources,
         })
     }
