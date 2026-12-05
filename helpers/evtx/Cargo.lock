@@ -813,6 +813,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "irmind-build-manifest"
+version = "0.1.0"
+dependencies = [
+ "sha2 0.10.9",
+]
+
+[[package]]
 name = "irmind-calendar"
 version = "0.1.0"
 dependencies = [
@@ -906,6 +913,7 @@ dependencies = [
 name = "irmind-mod-mapping-evtx"
 version = "0.1.0"
 dependencies = [
+ "irmind-build-manifest",
  "irmind-domain",
  "irmind-mapping-contracts",
  "irmind-mapping-tables",
