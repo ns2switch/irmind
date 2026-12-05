@@ -159,6 +159,20 @@ La fase 0 consolida el [formato de caso 7 y la exportación V11](development/cas
   [Windows 11 #189](https://github.com/ns2switch/irmind/issues/189) ·
   [H5 #340](https://github.com/ns2switch/irmind/issues/340).
 
+## v0.8.1 · Cobertura forense EVTX
+
+- Publicar los nueve mapeos aprobados de SCM, Firewall y Programador de tareas
+  tras la versión estable v0.8.0. Medir cobertura total y forense en las
+  cohortes fijas del caso de referencia y dc-real. Se mantienen el caso 8 y
+  la exportación V12.
+- Los demás mapeos y la etiqueta de ruido operativo quedan para revisión.
+  [Cobertura, resultados y propuesta de mapeos](../development/evtx-v081-mapping-proposal.md).
+
+## v0.8.2 · PCAP
+
+- Trasladar PCAP a esta versión con el mismo alcance y criterios B0–B3. Se
+  mantienen el formato de caso 8 y la exportación V12.
+
 ## v0.9: evidencia nativa de Windows, detección e intercambio
 
 - Añadir decodificadores nativos aislados para el registro de Windows, `$MFT`,

@@ -51,7 +51,7 @@ class Xml:
         self.data += b"\x04"
 
 
-def make(channel, ids, *, provider=None, fields=None, xml_builder=Xml, first_record=1, tick_offset=0):
+def make(channel, ids, *, provider=None, fields=None, xml_builder=Xml, first_record=1, tick_offset=0, event_data_name=None):
     file = bytearray(4096 + 65536)
     def put(at, fmt, value):
         struct.pack_into(fmt, file, at, value)
@@ -69,7 +69,12 @@ def make(channel, ids, *, provider=None, fields=None, xml_builder=Xml, first_rec
         if provider is not None: xml.provider(provider)
         for name,value in [("EventID",event),("Channel",channel),("Computer","synthetic-endpoint"),("EventRecordID",first_record+index)]:
             xml.text(name,value)
-        xml.end();xml.start("EventData")
+        xml.end()
+        name = event_data_name(event) if event_data_name else None
+        if name is None:
+            xml.start("EventData")
+        else:
+            xml.named_event_data(name)
         for name,value in (fields(event) if fields is not None else [("TargetUserName","synthetic-user"),("User","synthetic-user"),("Image",r"C:\Windows\System32\cmd.exe"),("CommandLine","cmd.exe /c synthetic"),("IpAddress","203.0.113.77"),("SourceIp","203.0.113.77"),("DestinationIp","198.51.100.42"),("SourcePort",49152),("DestinationPort",443),("LogonType",3),("ProcessId",1234),("ServiceName","SyntheticService"),("TaskName","SyntheticTask"),("TargetObject",r"HKCU\Software\Synthetic"),("ScriptBlockText","Write-Output synthetic")]):
             xml.data_field(name,value)
         xml.end();xml.end();xml.data+=b"\x00"

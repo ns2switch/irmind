@@ -309,3 +309,141 @@ fn dns_analytical_ids_use_the_same_roles_and_keep_original_wire_metadata() {
         assert!(normalized.indexed.record.text.contains("PacketData"));
     }
 }
+
+#[test]
+fn approved_operations_map_only_reviewed_events_and_preserve_every_citation() {
+    let events: Vec<Value> = serde_json::from_str(include_str!(
+        "../../../testkit/fixtures/parser-evtx/proposed-v081/candidate-events.json"
+    ))
+    .unwrap();
+    let mapping = OperationsMapping::new().unwrap();
+    assert_eq!(mapping.manifest().selectors().len(), 9);
+    assert_eq!(events.len(), 10);
+    for (index, fixture) in events.iter().enumerate() {
+        let row = source(index as u64, &json!({"Event": fixture["Event"]}));
+        let result = mapping.map(&row).unwrap();
+        let event = &result.record().common;
+        let id = fixture["Event"]["System"]["EventID"].as_u64().unwrap();
+        let data = &fixture["Event"]["EventData"];
+        let baseline = MappingOutput::unclassified(
+            &row,
+            irmind_mapping_contracts::source_mapping::MappingDiagnostic::Unclassified,
+        )
+        .unwrap();
+        assert_eq!(event.origin(), row.origin());
+        assert_eq!(
+            result.record().indexed.source_offset,
+            baseline.record().indexed.source_offset
+        );
+        assert_eq!(
+            result.record().indexed.record.text,
+            baseline.record().indexed.record.text
+        );
+        assert_eq!(
+            result.record().indexed.record.index,
+            baseline.record().indexed.record.index
+        );
+        assert_eq!(
+            event.event().categories().bits(),
+            irmind_domain::CategorySet::new([irmind_domain::EventCategory::Configuration]).bits()
+        );
+        let expected = !(id == 7036 || id == 200 || id == 201 && data["ResultCode"] != json!(0));
+        assert_eq!(
+            event.event().outcome(),
+            if expected {
+                EventOutcome::Success
+            } else {
+                EventOutcome::Unknown
+            }
+        );
+        let observations = event.observations().values();
+        assert!(
+            observations
+                .iter()
+                .any(|o| o.field() == F::HostName && o.role() == EntityRole::Observer)
+        );
+        let actors = observations
+            .iter()
+            .filter(|o| o.role() == EntityRole::Actor)
+            .collect::<Vec<_>>();
+        let actor = match id {
+            2004..=2006 => Some((F::UserId, data["ModifyingUser"].as_str().unwrap())),
+            106 => Some((F::UserName, data["UserContext"].as_str().unwrap())),
+            140 | 141 => Some((F::UserName, data["UserName"].as_str().unwrap())),
+            _ => None,
+        };
+        if let Some((field, value)) = actor {
+            assert_eq!(actors.len(), 1);
+            assert_eq!(actors[0].field(), field);
+            assert_eq!(actors[0].entity().value(), value);
+            assert!(matches!(
+                actors[0].entity().scope(),
+                EntityIdentityScope::SourceRecord { .. }
+            ));
+        } else {
+            assert!(actors.is_empty());
+        }
+    }
+}
+
+#[test]
+fn operations_reject_forged_selectors_and_do_not_infer_missing_outcomes_or_actor_ids() {
+    let events: Vec<Value> = serde_json::from_str(include_str!(
+        "../../../testkit/fixtures/parser-evtx/proposed-v081/candidate-events.json"
+    ))
+    .unwrap();
+    let mapping = OperationsMapping::new().unwrap();
+    let task = events
+        .iter()
+        .find(|r| r["Event"]["System"]["EventID"] == 201)
+        .unwrap();
+    for change in ["provider", "channel", "template"] {
+        let mut row = task.clone();
+        match change {
+            "provider" => {
+                row["Event"]["System"]["Provider"]["#attributes"]["Name"] = json!("Other");
+            }
+            "channel" => row["Event"]["System"]["Channel"] = json!("Other"),
+            _ => row["Event"]["EventData"]["#attributes"]["Name"] = json!("Other"),
+        }
+        assert!(mapping.map(&source(0, &row)).is_err());
+    }
+    for value in [Value::Null, json!("0"), json!(-1), json!({}), json!(false)] {
+        let mut row = task.clone();
+        row["Event"]["EventData"]["ResultCode"] = value;
+        let result = mapping.map(&source(0, &row)).unwrap();
+        assert_eq!(
+            result.record().common.event().outcome(),
+            EventOutcome::Unknown
+        );
+    }
+    let firewall = events
+        .iter()
+        .find(|r| r["Event"]["System"]["EventID"] == 2004)
+        .unwrap();
+    for invalid in [
+        json!("alice"),
+        json!("S-1-0-0"),
+        json!("S-1-5-4294967296"),
+        json!(42),
+        json!({}),
+    ] {
+        let mut row = firewall.clone();
+        row["Event"]["EventData"]["ModifyingUser"] = invalid;
+        row["Event"]["EventData"]["ModifyingApplication"] = json!(42);
+        let result = mapping.map(&source(0, &row)).unwrap();
+        assert_eq!(
+            result.record().common.event().outcome(),
+            EventOutcome::Success
+        );
+        assert!(
+            result
+                .record()
+                .common
+                .observations()
+                .values()
+                .iter()
+                .all(|o| o.role() != EntityRole::Actor)
+        );
+    }
+}
