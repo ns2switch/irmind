@@ -250,7 +250,41 @@ fn mixed_empty_and_nonempty_evtx_rebuilds_without_empty_rowset() {
             .unwrap(),
         1
     );
-    engine.verify(&case.id).unwrap();
+    let engine = engine.with_large_case_pipeline(store.clone(), Arc::new(selected));
+    verify_evtx_report_export(&engine, &store, &case.id, root.path());
+}
+
+fn verify_evtx_report_export(
+    engine: &Engine<'_>,
+    store: &LocalStore,
+    case: &irmind_app::CaseId,
+    output_root: &Path,
+) {
+    use irmind_app::{ExportVerifier as _, ReportDocumentFormat, ReportDocumentLanguage};
+    let cancel = CancellationToken::new();
+    for format in [ReportDocumentFormat::Markdown, ReportDocumentFormat::Pdf] {
+        let plan = store
+            .plan_cited_report(
+                engine,
+                case,
+                ReportDocumentLanguage::English,
+                format,
+                &cancel,
+            )
+            .unwrap();
+        engine.publish_cited_report(case, plan, &cancel).unwrap();
+    }
+    engine.verify(case).unwrap();
+    engine.seal(case).unwrap();
+    let package = output_root.join("mixed-evtx-reports.irmind");
+    let expected =
+        irmind_app::export_case_with_originals(engine, store, case, &package, None, false, &cancel)
+            .unwrap();
+    let details = LocalExportVerifier
+        .verify_export_details(&package, Some(&expected))
+        .unwrap();
+    assert_eq!(details.format_version, 12);
+    assert_eq!(details.source_manifests, 2);
 }
 
 #[test]

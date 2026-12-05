@@ -69,6 +69,13 @@ exits with status 1. The test verifies the originals, seals the case and
 verifies the export. A separate single-file attempt also returns status 1
 with the fixed truncation diagnostic.
 
+The portable verifier also replays the authenticated EVTX receipts when it
+reconstructs a report checkpoint. A separate mixed empty and nonempty
+fixture publishes signed Markdown and PDF, verifies the case, seals it and
+verifies the V12 export with the pinned analyst fingerprint. Omitting the
+receipts from the verifier's checkpoint view reproduces an invalid chain
+at sequence zero. The correction preserves the package and receipt bytes.
+
 ## Reference readers
 
 Regenerate the small input files using `python3 scripts/generate_evtx_recovery_fixtures.py`.

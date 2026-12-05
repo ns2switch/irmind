@@ -489,6 +489,7 @@ impl ChainState {
                         | AuditEventKind::SigmaCaseRunAdmissionV1
                         | AuditEventKind::IngestFileOutcomeV1
                         | AuditEventKind::SourceManifestV2
+                        | AuditEventKind::EvtxIngestSummaryV1
                         | AuditEventKind::SourceQueryResultV1
                         | AuditEventKind::FindingProposed
                         | AuditEventKind::FindingConfirmed
