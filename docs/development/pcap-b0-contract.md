@@ -120,6 +120,15 @@ validated outer layer is in scope. Use the versioned IANA link-type registry.
 packet, including the offset and any missing-layer or cut-snapshot reason.
 It is legible without a hex dump. No packet payload, optional comments, key
 material or decoded user text appears in a model-facing raw record by default.
+The current raw-record API rejects ordinals at or above 100,000. Approve an
+exact-record exception limited to an authenticated PCAP or PCAPNG source,
+checked against its committed record count and the decoder's 10 million
+packet ceiling. Keep the existing single-record read, acquisition policy,
+case scope and query deadlines. B1 tests 99,999, 100,000, the last admitted
+ordinal and the first out-of-range ordinal. If the exception is declined,
+the patch needs an explicit smaller per-source limit or a later format
+contract before B1.
+
 Original capture bytes remain under normal evidence access policy.
 A new decoder registration and the magic sample are the only required
 classifier changes. The retired case and export classifier remains at

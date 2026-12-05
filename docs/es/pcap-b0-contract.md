@@ -51,6 +51,14 @@ diseño, las medidas de un prototipo local y vectores sintéticos.
   queda en el original, sujeto a la política de evidencia. Sin
   captura en vivo, interfaces de red, privilegios adicionales,
   descifrado ni reensamblado.
+- La API actual de registros rechaza ordinales a partir de 100.000.
+  Se pide aprobar la lectura de un registro exacto para una fuente PCAP
+  o PCAPNG autenticada, limitada a su recuento comprometido y el techo
+  del decodificador. Se conservan el alcance del caso, la política y los
+  plazos. B1 prueba 99.999, 100.000, el último ordinal y el siguiente.
+  Sin esta aprobación, B1 requiere acordar un límite de fuente menor
+  o llevar el cambio a un contrato posterior.
+
 
 ## Red y vistas derivadas
 
