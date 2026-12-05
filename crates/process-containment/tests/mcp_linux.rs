@@ -136,9 +136,16 @@ fn sudden_launcher_exit_kills_the_contained_hook_child() {
 fn check_launcher_exit(role: &str) {
     let (work, _external) = ready();
     let mut launcher = KillOnDrop(command(role, work.path()).spawn().unwrap());
+    // The test owns the child's input. It stays open even when the launcher
+    // dies, so EOF cannot end the worker before or in place of containment.
+    let input = launcher.0.stdin.take().unwrap();
     let witness = wait_witness(&mut launcher.0);
     let pid = Pid::from_raw(witness.trim().parse().unwrap()).unwrap();
     let worker = pidfd_open(pid, PidfdFlags::empty()).unwrap();
+    assert!(
+        !worker_exited(&worker),
+        "worker exited before its launcher was killed"
+    );
     assert!(launcher.0.try_wait().unwrap().is_none());
     launcher.0.kill().unwrap();
     assert!(!launcher.0.wait().unwrap().success());
@@ -150,6 +157,7 @@ fn check_launcher_exit(role: &str) {
         assert!(Instant::now() < deadline, "worker survived launcher exit");
         std::thread::sleep(Duration::from_millis(10));
     }
+    drop(input);
 }
 
 fn worker_exited(worker: &impl std::os::fd::AsFd) -> bool {
@@ -193,7 +201,12 @@ fn launch_test_worker(launcher: &str, worker: &str) {
     if env::var("IRMIND_MCP_TEST_ROLE").as_deref() != Ok(launcher) {
         return;
     }
-    let mut worker = KillOnDrop(command(worker, Path::new(".")).spawn().unwrap());
+    let mut worker = KillOnDrop(
+        command(worker, Path::new("."))
+            .stdin(Stdio::inherit())
+            .spawn()
+            .unwrap(),
+    );
     assert_eq!(wait_witness(&mut worker.0), "");
     println!("{WITNESS} {}", worker.0.id());
     io::stdout().flush().unwrap();
