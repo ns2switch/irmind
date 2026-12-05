@@ -1,5 +1,6 @@
 #![allow(clippy::unwrap_used)]
 mod blocked;
+mod investigation;
 use super::*;
 use crate::{LocalVerifier, SystemClock, signing::LocalSigner};
 use ed25519_dalek::SigningKey;

@@ -115,7 +115,7 @@ impl ReadJob {
                 return Err(original_unavailable());
             }
             (
-                self.root.clone().ok_or_else(original_unavailable)?,
+                self.root.clone().ok_or_else(original_not_authorized)?,
                 manifest.source.source.clone(),
             )
         };
@@ -175,6 +175,13 @@ fn replay_error(error: AppError) -> AppError {
 fn original_unavailable() -> AppError {
     irmind_app::FixedAppError::AdapterPolicy(
         irmind_app::AdapterPolicyError::OriginalRecordUnavailable,
+    )
+    .into()
+}
+
+fn original_not_authorized() -> AppError {
+    irmind_app::FixedAppError::AdapterPolicy(
+        irmind_app::AdapterPolicyError::OriginalRecordNotAuthorized,
     )
     .into()
 }

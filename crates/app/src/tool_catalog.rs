@@ -43,7 +43,7 @@ fn local_catalog() -> Vec<ToolSpec> {
         },
         ToolSpec {
             name: "evidence_read",
-            description: "Read a bounded excerpt of an eligible copied original or stored result in the active case. To show events, use raw_records, text_search or entity_timeline and cite the source hash and record index.",
+            description: "Read a bounded excerpt of a copied original listed in the case context. Never use this for a source ingested without a copy. To show events, use indexed raw_records, text_search or entity_timeline and cite source hash and record index.",
             parameters: json!({"type":"object","properties":{"hash":{"type":"string"},"limit":{"type":"integer"}},"required":["hash"],"additionalProperties":false}),
         },
         ToolSpec {
@@ -78,7 +78,7 @@ fn local_catalog() -> Vec<ToolSpec> {
         },
         ToolSpec {
             name: "raw_records",
-            description: "Read a bounded indexed projection, or explicitly request an authenticated original record from analyst-authorized local evidence; unavailable originals are not replaced with a projection",
+            description: "Read the indexed record first. It includes the source hash and record index for citation. Request view=original only when the exact original fields are needed. Without analyst authorization for the local original, the result is explicitly labeled as indexed.",
             parameters: json!({"type":"object","properties":{"hash":{"type":"string"},"index":{"type":"integer","minimum":0,"maximum":99999},"view":{"type":"string","enum":["indexed","original"],"default":"indexed"}},"required":["hash","index"],"additionalProperties":false}),
         },
         ToolSpec {

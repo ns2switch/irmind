@@ -1,7 +1,8 @@
+use super::verification::CaseScanner;
 use super::{
     CancellationToken, CaseId, CaseStatus, ConfigChange, CrosstermBackend, Engine, Event,
     HomeAction, HomeState, Instant, KeyCode, KeyModifiers, LlmPort, Mode, ModuleStatus, Result,
-    Terminal, WorkspaceIo, case, event, io, load_rows, mpsc, render_home, update,
+    Terminal, WorkspaceIo, case, event, io, load_rows, render_home, update,
 };
 use crate::{prompt_hidden, workflow::CaseWorkflow};
 use secrecy::ExposeSecret as _;
@@ -19,7 +20,7 @@ pub(super) struct HomeRuntime<'scope, 'env, 'ports> {
     pub shutdown: &'env CancellationToken,
     pub scope: &'scope std::thread::Scope<'scope, 'env>,
     pub state: HomeState,
-    pub statuses: mpsc::Receiver<(CaseId, CaseStatus)>,
+    pub(super) scanner: Option<CaseScanner<'scope>>,
     pub new_analyst_key: bool,
     pub demo_speed: u8,
     pub mouse_capture: bool,
@@ -50,11 +51,7 @@ impl HomeRuntime<'_, '_, '_> {
                 }
             }
             self.poll_tasks()?;
-            while let Ok((id, status)) = self.statuses.try_recv() {
-                if let Some(row) = self.state.rows.iter_mut().find(|row| row.id == id) {
-                    row.status = status;
-                }
-            }
+            self.poll_case_scan();
             render_home(
                 self.terminal,
                 &self.state,
@@ -112,6 +109,19 @@ impl HomeRuntime<'_, '_, '_> {
             }
         }
         Ok(self.outcome)
+    }
+
+    fn poll_case_scan(&mut self) {
+        // A direct case launch returns a pending command after releasing its
+        // lease. Dispatching it first keeps verification from taking that lease.
+        let scanner = self.scanner.get_or_insert_with(|| {
+            CaseScanner::start(self.scope, self.engine, self.shutdown, &self.state.rows)
+        });
+        while let Some((id, status)) = scanner.next() {
+            if let Some(row) = self.state.rows.iter_mut().find(|row| row.id == id) {
+                row.status = status;
+            }
+        }
     }
 
     fn poll_tasks(&mut self) -> Result<()> {
@@ -284,6 +294,10 @@ impl HomeRuntime<'_, '_, '_> {
             HomeAction::SaveModel(draft) => return Ok(self.save_model(&draft)),
         }
         Ok(false)
+    }
+
+    pub(super) fn stop_case_scan(&mut self) -> Result<()> {
+        self.scanner.take().map_or(Ok(()), CaseScanner::stop)
     }
 
     fn delete_case(&mut self, id: &CaseId) -> Result<bool> {

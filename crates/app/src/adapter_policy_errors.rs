@@ -185,6 +185,10 @@ pub enum AdapterPolicyError {
     )]
     OriginalRecordUnavailable,
     #[error(
+        "The original is not authorized in this session. Use /verify <root> to authorize local originals."
+    )]
+    OriginalRecordNotAuthorized,
+    #[error(
         "The original-record read reached its time or concurrency limit. Retry later or use indexed raw_records."
     )]
     OriginalRecordReadLimited,
