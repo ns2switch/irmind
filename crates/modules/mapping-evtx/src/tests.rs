@@ -148,6 +148,7 @@ fn process_creation_keeps_classification_when_optional_text_is_empty() {
     raw["Event"]["EventData"]["CommandLine"] = json!("");
     for (index, parent) in ["synthetic-parent.exe", ""].into_iter().enumerate() {
         raw["Event"]["EventData"]["ParentProcessName"] = json!(parent);
+        raw["Event"]["EventData"]["ProcessId"] = json!("0x0");
         let source = source(index as u64, &raw);
         let output = mapper.map(&source).unwrap();
         let event = &output.record().common;
@@ -158,6 +159,7 @@ fn process_creation_keeps_classification_when_optional_text_is_empty() {
         assert_eq!(event.event().outcome(), EventOutcome::Success);
         assert!(event.context().get(F::ProcessPid).is_some());
         assert!(event.context().get(F::ProcessCommandLine).is_none());
+        assert!(event.context().get(F::ProcessParentPid).is_none());
         assert_eq!(
             event.context().get(F::ProcessParentExecutable).is_none(),
             parent.is_empty()
@@ -498,6 +500,121 @@ fn operations_reject_forged_selectors_and_do_not_infer_missing_outcomes_or_actor
                 .values()
                 .iter()
                 .all(|o| o.role() != EntityRole::Actor)
+        );
+    }
+}
+
+#[test]
+fn optional_windows_placeholders_keep_classification_and_original_in_each_table() {
+    let mut fixtures: Vec<(Box<dyn SourceMapper>, SourceRecordV1)> = SecurityMapping::EVENT_IDS
+        .iter()
+        .copied()
+        .zip(sources("security"))
+        .map(|(id, event)| (Box::new(SecurityMapping::new(id).unwrap()) as Box<_>, event))
+        .collect();
+    fixtures.extend([
+        (
+            Box::new(SystemMapping::new().unwrap()) as Box<dyn SourceMapper>,
+            sources("system").remove(0),
+        ),
+        (
+            Box::new(PowerShellMapping::new().unwrap()),
+            sources("powershell").remove(0),
+        ),
+        (
+            Box::new(SysmonMapping::new().unwrap()),
+            sources("sysmon").remove(0),
+        ),
+        (
+            Box::new(DnsAnalyticalMapping::new().unwrap()),
+            source(
+                256,
+                &json!({
+                    "Event": {"System": {
+                        "Provider": {"#attributes": {"Name": "Microsoft-Windows-DNSServer"}},
+                        "Channel": "Microsoft-Windows-DNSServer/Analytical",
+                        "EventID": 256, "Computer": "synthetic-dns"
+                    }, "EventData": {"Source": "192.0.2.1", "QNAME": "example.test."}}
+                }),
+            ),
+        ),
+    ]);
+    for (mapper, fixture) in fixtures {
+        let baseline = mapper.map(&fixture).unwrap();
+        assert_ne!(baseline.record().common.event().categories().bits(), 0);
+        for marker in ["", "-", "N/A", "%%1793"] {
+            let mut fields = original(&fixture);
+            fields["Event"]["System"]["Computer"] = json!(marker);
+            if fields["Event"]["System"]["Channel"] == "Security" {
+                fields["Event"]["EventData"]["SubjectDomainName"] = json!(marker);
+                fields["Event"]["EventData"]["TargetDomainName"] = json!(marker);
+                fields["Event"]["EventData"]["SubjectUserSid"] = json!("NULL SID");
+                fields["Event"]["EventData"]["TargetUserSid"] = json!("S-1-0-0");
+            }
+            let row = source(0, &fields);
+            let result = mapper.map(&row);
+            assert!(
+                result.is_ok(),
+                "{} with {marker:?}: {:?}",
+                mapper.manifest().identity().id(),
+                result.as_ref().err()
+            );
+            let projected = result.unwrap();
+            assert_eq!(
+                projected.record().common.event(),
+                baseline.record().common.event()
+            );
+            assert!(projected.partition().host().is_empty());
+            assert_eq!(projected.record().common.origin(), row.origin());
+            assert_eq!(
+                serde_json::from_str::<Value>(&projected.record().indexed.record.text).unwrap(),
+                fields
+            );
+            assert!(
+                projected
+                    .record()
+                    .common
+                    .observations()
+                    .values()
+                    .iter()
+                    .all(|item| {
+                        !matches!(
+                            item.entity().value(),
+                            "" | "-" | "N/A" | "%%1793" | "NULL SID" | "S-1-0-0"
+                        )
+                    })
+            );
+        }
+    }
+}
+
+#[test]
+fn operations_keep_classification_when_optional_identifiers_are_unavailable() {
+    let events: Vec<Value> = serde_json::from_str(include_str!(
+        "../../../testkit/fixtures/parser-evtx/proposed-v081/candidate-events.json"
+    ))
+    .unwrap();
+    let mapping = OperationsMapping::new().unwrap();
+    for (index, fixture) in events.iter().enumerate() {
+        let mut raw = json!({"Event": fixture["Event"]});
+        let baseline = mapping.map(&source(index as u64, &raw)).unwrap();
+        raw["Event"]["System"]["Computer"] = json!("N/A");
+        for key in ["UserContext", "UserName", "ModifyingUser"] {
+            if let Some(value) = raw["Event"]["EventData"].get_mut(key) {
+                *value = json!("NULL SID");
+            }
+        }
+        let row = source(index as u64, &raw);
+        let output = mapping.map(&row).unwrap();
+        assert_eq!(
+            output.record().common.event(),
+            baseline.record().common.event()
+        );
+        assert!(output.record().common.observations().values().is_empty());
+        assert_eq!(output.record().common.origin(), row.origin());
+        assert_eq!(
+            serde_json::from_str::<Value>(&output.record().indexed.record.text).unwrap(),
+            raw
         );
     }
 }

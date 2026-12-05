@@ -162,11 +162,11 @@ La fase 0 consolida el [formato de caso 7 y la exportación V11](development/cas
 ## v0.8.1 · Cobertura forense EVTX
 
 - Publicar los nueve mapeos aprobados de SCM, Firewall y Programador de tareas y
-  la corrección de Security 4688 tras la versión estable v0.8.0. Medir cobertura total y
+  las correcciones de Security 4688 y campos opcionales tras la versión estable v0.8.0. Medir cobertura total y
   forense en las cohortes fijas del caso de referencia y dc-real. Se mantienen el caso 8 y
   la exportación V12.
-- La siguiente tanda de mapeos queda pendiente de revisión. La etiqueta de
-  diagnóstico u operativo está aprobada para ese parche.
+- La siguiente tanda de mapeos y la etiqueta de diagnóstico u operativo
+  están aprobadas para un parche separado.
   [Cobertura, resultados y propuesta de mapeos](../development/evtx-v081-mapping-proposal.md).
 
 ## Parche de seguimiento de EVTX

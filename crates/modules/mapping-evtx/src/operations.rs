@@ -275,7 +275,9 @@ fn project_fields(
 }
 
 fn valid_text(value: &str) -> bool {
-    !value.trim().is_empty() && value != "-" && !value.chars().any(char::is_control)
+    !super::optional::missing_identifier(value)
+        && !matches!(value, "S-1-0-0" | "NULL SID")
+        && !value.chars().any(char::is_control)
 }
 fn add_observation(
     context: &mut EventContextV1,

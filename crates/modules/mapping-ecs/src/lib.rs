@@ -89,7 +89,10 @@ impl SourceMapper for EcsMapping {
             observations,
         )
         .map_err(|_| MappingError::UnsupportedSourceValue)?;
-        let host = view.text("host.name")?.unwrap_or("");
+        let host = view
+            .text("host.name")?
+            .filter(|value| !view::missing_projection_text("host.name", value))
+            .unwrap_or("");
         let record = projection::project(source, &view)?;
         if record.text.len() > irmind_domain::SOURCE_MAX_BYTES {
             return Err(MappingError::UnsupportedSourceValue);

@@ -9,7 +9,7 @@ use irmind_mapping_contracts::{
 };
 use irmind_mapping_tables::TableMapping;
 const CLOUD: &str = include_str!("cloud.toml");
-const CLOUD_DIGEST: &str = "9bbdd74600a9b03315e3743dc6c173cadc379f663914dbc1adcbf36ec7ad69d2";
+const CLOUD_DIGEST: &str = "ce9f1f163387f9ad2c99dd4bfa8ca7789ed8ce9e2079116c628f3610bb63fac4";
 pub struct CloudAuditMapping(TableMapping);
 impl CloudAuditMapping {
     pub fn for_capture() -> Result<Self, MappingError> {

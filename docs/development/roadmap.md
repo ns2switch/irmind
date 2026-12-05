@@ -156,10 +156,10 @@ Phase 0 consolidates [case format 7 and export V11](case-7-export-v11-contract.m
 ## v0.8.1 · EVTX forensic coverage
 
 - Ship the nine approved SCM, Windows Firewall and Task Scheduler mappings and
-  the Security 4688 correction after the stable v0.8.0 release. Track total and
+  the Security 4688 and optional-field corrections after the stable v0.8.0 release. Track total and
   forensic coverage on the fixed reference and dc-real cohorts. Keep case format 8 and export V12.
-- The following mappings remain under review. The diagnostic or operational
-  label is approved for the separately versioned patch. [Coverage, results and mapping proposals](evtx-v081-mapping-proposal.md).
+- The next mappings and the diagnostic or operational label are approved
+  for the separately versioned patch. [Coverage, results and mapping proposals](evtx-v081-mapping-proposal.md).
 
 ## EVTX follow-up patch
 

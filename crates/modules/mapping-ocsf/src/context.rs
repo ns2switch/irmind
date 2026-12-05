@@ -1,4 +1,4 @@
-use super::view::View;
+use super::view::{View, missing_projection_text};
 use irmind_domain::{CommonField as F, EventContextV1};
 use irmind_mapping_contracts::source_mapping::{MappingError, SourceValue};
 const FIELDS: &[(F, &str)] = &[
@@ -59,7 +59,7 @@ pub(super) fn project(view: &View<'_>, supported: bool) -> Result<EventContextV1
             continue;
         };
         if matches!(value, SourceValue::Null)
-            || matches!(value,SourceValue::Text(t) if t.is_empty())
+            || matches!(value,SourceValue::Text(t) if missing_projection_text(path, t))
         {
             continue;
         }

@@ -1,6 +1,6 @@
 interpreter = "irmind-mapping-tables-v2"
 id = "guardduty-sdk-fields"
-version = "guardduty-tables-v1"
+version = "guardduty-tables-v2"
 target_schema = "irmind-common-event-v1"
 source_contract = "irmind-source-record-v1"
 parser = "parser-guardduty"
@@ -56,4 +56,5 @@ observation = { kind = "host", role = "subject", scope = { kind = "source_record
 [[fields]]
 source = ["Id"]
 target = "irmind.source_event.id"
+omit_text = [""]
 observation = { kind = "event", role = "subject", scope = { kind = "source_record" } }

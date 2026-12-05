@@ -47,25 +47,25 @@ table_module!(
     SshdMapping,
     "mapping-linux-sshd",
     "sshd.toml",
-    "e351efe72e18a0a3d8bd1e1e5bae3ecedf33c37e94303f8e3295ecf80b2a910a"
+    "5d5d344a20ff41ddc5943e680a448de3fa444dba47b3322fe02641a2950d1f5e"
 );
 table_module!(
     SudoMapping,
     "mapping-linux-sudo",
     "sudo.toml",
-    "1fbe4bd1ea07a66bb6229b2ffad0fea42fa5d500a41240ff9d32c21afd0ac392"
+    "558dd3552762caa1ab76649db8e3adfb750758e23cdc051919f85b722c8c6072"
 );
 table_module!(
     SuMapping,
     "mapping-linux-su",
     "su.toml",
-    "cfb60061af2a0051eda792c14de035bb477368ff0f4ee84b99ad7fb47b1171a4"
+    "93bffdc43ac6f1cdcd78bdafc146cf80ea864a68e995dd660f25e16fa6745759"
 );
 table_module!(
     HttpMapping,
     "mapping-linux-http",
     "http.toml",
-    "e5291149730ad786ff93559ce40c11973178440a3078490dcf984bdf684440f4"
+    "ec4cd6918193f1a21f17f0da7cf44ba6ec034d5a008e9fb959c4da83f7985f6c"
 );
 
 #[cfg(test)]

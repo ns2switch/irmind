@@ -66,3 +66,38 @@ fn shared_source_mapping_contract() {
     )
     .unwrap();
 }
+
+#[test]
+fn placeholder_identities_do_not_create_entities_or_edges() {
+    let raw = br#"{"eventTime":"2026-11-08T00:00:00Z","eventName":"AssumeRole","userIdentity":{"arn":"N/A","userName":"NULL SID"},"sourceIPAddress":"203.0.113.77","requestParameters":{"roleArn":"arn:aws:iam::111122223333:role/synthetic"},"host":"-"}"#;
+    let cancel = CancellationToken::new();
+    let reference = irmind_domain::SourceReferenceV1::file("synthetic.json").unwrap();
+    let mapper = JsonCompatibilityMapping::new().unwrap();
+    let report =
+        irmind_mod_parser_json::JsonSourceDecoder
+            .decode_reader(
+                SourceInput {
+                    metadata: SourceMetadata {
+                        cluster_context: None,
+                        source: &reference,
+                        evidence_hash: irmind_app::sha256(raw),
+                        time_context: None,
+                        cancel: &cancel,
+                    },
+                    reader: &mut raw.as_slice(),
+                },
+                &mut |row| {
+                    row.inspect(|row| {
+                        let output = mapper.map(row).unwrap();
+                        assert!(output.record().indexed.record.relations.is_empty());
+                        assert!(output.record().indexed.record.entities.iter().all(
+                            |(_, value)| { !matches!(value.as_str(), "N/A" | "NULL SID" | "-") }
+                        ));
+                        assert!(output.record().indexed.record.text.contains("NULL SID"));
+                    });
+                    Ok(())
+                },
+            )
+            .unwrap();
+    assert_eq!(report.accepted, 1);
+}
