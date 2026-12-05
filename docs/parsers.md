@@ -124,6 +124,17 @@ A dirty EVTX is a log Windows had open or did not close cleanly. The header's re
 
 `/evidence` distinguishes rejected source attempts from individual rejected records in accepted sources. The folder counters summarize the signed results of folder imports. A failed single-file import appears under source attempts. A folder import continues after individual rejections and prints a final summary. Each admitted path gets a signed source manifest, including byte-identical empty EVTX files at different paths. Rejected paths get signed dispositions. An event-bearing duplicate with the same SHA-256 is recorded as already indexed, so it cannot produce a second set of rows. The CLI exits with status 1 when any file fails or a SHA-256 check disagrees. Sources already committed remain in the case. A rejected single-file import also exits with status 1. File diagnostics distinguish incorrect EVTX magic, a corrupt file header, corrupt chunks in a clean file, lack of any valid chunk, and truncation.
 
+The EVTX semantic mappings also cover selected events in Security,
+TerminalServices, WinRM, Directory Service, Windows Defender,
+WMI-Activity and Bits-Client. A reported process ID remains scoped to
+its source record. Sysmon file and process hashes are emitted only
+from validated algorithms and values. Defender 1117 preserves the
+reported remediation details and uses unknown for the outcome.
+Indexed record views label SystemDataArchiver Diagnostic events 2049 and
+2050 as diagnostic or operational. The graph summary counts them and they
+stay available in searches and citations.
+[Coverage and measurement](development/evtx-v081-mapping-proposal.md#follow-up-patch-measurements).
+
 Linux requires kernel 5.13 or newer, Landlock ABI 1 enabled, and unprivileged seccomp. No Bubblewrap installation is required. Windows requires the BFE and MpsSvc firewall services to remain active. It uses a capability-free AppContainer, an explicit standard-handle list and a kill-on-close Job Object. macOS uses a deny-default sandbox profile. A startup probe verifies denied foreign reads, denied networking and denied child creation. If the probe fails, Preferences reports why EVTX is unavailable; there is no unconfined mode.
 
 Security, System, PowerShell and Sysmon events map to the common schema. Unmapped fields remain in the record. The original FILETIME timestamp retains its 100 ns resolution, and provenance records the actual file offset and record number. The [helper design](development/evtx-helper-design.md) documents limits, mappings and the platform test requirements. Use the matching helper from the same verified release beside the main executable.

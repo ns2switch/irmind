@@ -403,3 +403,42 @@ of 79,997 uncategorized rows (42.6%). After v0.8.1 it is 34,073 of 77,578 (43.9%
 already excludes these IDs. Review the selectors of StorPort, Kernel-IO and
 Shell-Core separately. The label ships with the approved follow-up mappings
 in its own patch after v0.8.1, independently of PCAP.
+
+
+## Follow-up patch measurements
+
+The second EVTX patch uses the approved selectors for Security,
+TerminalServices, WinRM, Directory Service, Windows Defender,
+Sysmon hashes, WMI-Activity and Bits-Client. The fixtures exercise the
+exact channel, provider and ID, check the projected outcome and preserve
+the input row and citation. The Windows Defender 1117 result stays
+unknown. Microsoft documents the action semantics and HRESULT, but the
+numeric action and post-clean status in this XML have no validated crosswalk
+in this patch. Detection ID and other action fields stay available in the
+original. [Microsoft Defender event semantics](https://learn.microsoft.com/en-us/defender-endpoint/troubleshoot-microsoft-defender-antivirus#event-id-1117).
+
+| Cohort | Scope | Rows | Categorized before → after | Known outcome before → after | Entities before → after |
+|---|---|---:|---:|---:|---:|
+| Reference | Total | 83,749 | 6,171 → 7,056 | 4,728 → 5,496 | 6,195 → 7,080 |
+| Reference | Forensic | 11,249 | 6,171 → 7,056 | 4,728 → 5,496 | 6,171 → 7,056 |
+| dc-real | Total | 40,000 | 3,720 → 3,720 | 2,378 → 2,378 | 3,720 → 3,720 |
+| dc-real | Forensic | 5,400 | 3,720 → 3,720 | 2,378 → 2,378 | 3,720 → 3,720 |
+
+The reference gains 885 categorized rows and 768 known outcomes. Category
+coverage increases from 7.37% to 8.42% total and from 54.86% to 62.73%
+forensic. All 83,749 and 40,000 source hashes, row indices, offsets and
+original searchable texts match between arms. The reference and profile
+use the same input sets as for v0.8.1. The profile lacks these selectors
+by construction. The event-specific fixtures independently exercise them.
+
+The operational label derives from the authenticated EVTX source and the
+exact SystemDataArchiver Diagnostic selector for 2049 or 2050 during
+presentation. It appears on indexed record excerpts and the graph summary
+reports its count. The reference contains 34,073 such rows. The total
+denominator, the forensic cohort, search results and citation coordinates
+are unchanged. The label is presentation metadata.
+
+The follow-up mapper and Sysmon hash enrichment have new mapping identities.
+The EVTX Operations mapper shares this native crate and its implementation
+identity therefore also changes. Case format 8 and export V12 retain their
+signed envelopes and no new audit kind or dependency is required.

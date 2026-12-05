@@ -300,7 +300,7 @@ fn add_observation(
         observations.push(observation);
     }
 }
-fn windows_sid(value: &str) -> bool {
+pub(super) fn windows_sid(value: &str) -> bool {
     let Some(value) = value.strip_prefix("S-1-") else {
         return false;
     };

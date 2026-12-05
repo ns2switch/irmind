@@ -8,6 +8,7 @@ use std::time::{Duration, Instant};
 pub(crate) struct QueryStore<'a> {
     store: &'a ParquetStore,
     source_names: &'a std::collections::BTreeMap<String, String>,
+    evtx_sources: Option<&'a std::collections::BTreeSet<String>>,
     source_subset: Option<&'a std::collections::BTreeSet<String>>,
 }
 impl ParquetStore {
@@ -19,6 +20,7 @@ impl ParquetStore {
         QueryStore {
             store: self,
             source_names: names,
+            evtx_sources: None,
             source_subset: Some(sources),
         }
     }
@@ -30,11 +32,20 @@ impl ParquetStore {
         QueryStore {
             store: self,
             source_names: names,
+            evtx_sources: None,
             source_subset: None,
         }
     }
 }
-impl QueryStore<'_> {
+impl<'a> QueryStore<'a> {
+    pub(crate) fn with_evtx_sources(
+        mut self,
+        evtx_sources: &'a std::collections::BTreeSet<String>,
+    ) -> Self {
+        self.evtx_sources = (!evtx_sources.is_empty()).then_some(evtx_sources);
+        self
+    }
+
     fn scan_artifacts(
         &self,
         spec: ScanSpec<'_>,

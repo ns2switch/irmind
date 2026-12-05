@@ -207,6 +207,7 @@ fn subagent_source_view_filters_mixed_files_before_counts_and_top_n() {
     let query = QueryStore {
         store: &fixture.store,
         source_names: &fixture.names,
+        evtx_sources: None,
         source_subset: Some(&fixture.allowed),
     };
     let filter = GraphQueryFilter::default();
@@ -247,6 +248,7 @@ fn subagent_source_view_filters_mixed_files_before_entity_graph_operations() {
     let query = QueryStore {
         store: &fixture.store,
         source_names: &fixture.names,
+        evtx_sources: None,
         source_subset: Some(&fixture.allowed),
     };
     let filter = GraphQueryFilter::default();
@@ -308,6 +310,7 @@ fn subagent_empty_source_view_has_no_unrestricted_fallback() {
     let query = QueryStore {
         store: &fixture.store,
         source_names: &fixture.names,
+        evtx_sources: None,
         source_subset: Some(&sources),
     };
     let filter = GraphQueryFilter::default();
@@ -357,6 +360,7 @@ fn subagent_mixed_source_file_still_requires_the_signed_file_hash() {
     let query = QueryStore {
         store: &fixture.store,
         source_names: &fixture.names,
+        evtx_sources: None,
         source_subset: Some(&fixture.allowed),
     };
     let artifact = fixture
@@ -383,4 +387,73 @@ fn subagent_mixed_source_file_still_requires_the_signed_file_hash() {
         ),
         Err(AppError::EvidenceMismatch(_))
     ));
+}
+
+#[test]
+fn diagnostic_label_leaves_total_search_and_exact_citations_unchanged() {
+    let root = tempfile::tempdir().unwrap();
+    let store = crate::parquet_store::fixtures::store(root.path());
+    let case = CaseId::parse("00000000-0000-0000-0000-000000000033").unwrap();
+    let channel = "Microsoft-Windows-SystemDataArchiver/Diagnostic";
+    let provider = "Microsoft-Windows-SystemDataArchiver";
+    let rows = [2049, 2050, 2051].map(|id| {
+        serde_json::json!({
+            "eventTime": "2026-11-01T00:00:00Z",
+            "eventName": "SyntheticDiagnostic",
+            "Event": {"System": {
+                "Channel": channel, "Provider": {"#attributes": {"Name":provider}},
+                "EventID": id
+            }},
+        })
+    });
+    let text = rows
+        .iter()
+        .map(serde_json::Value::to_string)
+        .collect::<Vec<_>>()
+        .join("\n");
+    std::fs::write(root.path().join("archive.jsonl"), text).unwrap();
+    let cancel = CancellationToken::new();
+    let prepared = crate::parquet_store::fixtures::one_source(
+        &store,
+        &case,
+        root.path(),
+        "archive.jsonl",
+        false,
+        &cancel,
+    )
+    .unwrap();
+    let hash = prepared.manifest.sha256.as_str().to_owned();
+    let names = BTreeMap::from([(hash.clone(), "archive.evtx".into())]);
+    let evtx = BTreeSet::from([hash.clone()]);
+    let unlabelled = store.queries(&names);
+    let query = store.queries(&names).with_evtx_sources(&evtx);
+    let index = &prepared.artifacts;
+    assert!(
+        !unlabelled
+            .summary_native(&case, index, &cancel)
+            .unwrap()
+            .contains("diagnostic or operational")
+    );
+    let summary = query.summary_native(&case, index, &cancel).unwrap();
+    assert!(summary.contains("Parquet records=3;"));
+    assert!(summary.contains("diagnostic or operational EVTX=2"));
+    let hits = query
+        .search_native(
+            &case,
+            index,
+            &GraphQueryFilter::default(),
+            channel,
+            10,
+            &cancel,
+        )
+        .unwrap();
+    for row in 0..3 {
+        assert!(hits.contains(&format!("source={hash}#{row}")));
+        assert_eq!(
+            query.raw_native(&case, index, &hash, row, &cancel).unwrap(),
+            unlabelled
+                .raw_native(&case, index, &hash, row, &cancel)
+                .unwrap()
+        );
+    }
 }
