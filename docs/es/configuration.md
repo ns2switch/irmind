@@ -178,7 +178,8 @@ default** también es una vista previa hasta que guardes. Esc vuelve sin guardar
 La lista cerrada de segmentos incluye: título, severidad y estado de sello del
 caso; modelo y proveedor; tokens usados, presupuesto y porcentaje; tokens leídos
 y escritos en caché; llamadas y su presupuesto; bytes de nube y su presupuesto;
-coste estimado; subagentes activos; aprobaciones pendientes; detecciones; fuentes
+coste estimado; subagentes activos; aprobaciones pendientes; avisos de
+ContentGuard del turno actual (se muestran como `ContentGuard`); fuentes
 ingeridas; perfil de los llaveros de firma y secretos; directorio de datos;
 versión de IRMind; reloj UTC; y actividad. La caché desconocida se indica como
 no disponible y el coste sin precios se omite; nunca se presentan como cero.

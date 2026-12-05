@@ -41,11 +41,19 @@ existing mappings and source offsets.
 
 ## Proposed mapping review for v0.8.1
 
-Scope the first mapping proposal to Service Control Manager events in System
-and Task Scheduler Operational. Record provider and event IDs, explicit
-field-to-entity bindings, unsupported variants and fixtures. Retain the
-existing indexed representation and exact source and row citations.
+Scope the first mapping proposal to Service Control Manager 7036 in System
+and Task Scheduler Operational 106 and 200. The existing System table
+categorizes 7045, which accounts for half of the System rows in this corpus.
+Treat 7036 as an observed service state change. Treat 106 as task registration
+and 200 as an action start. Establish the exact source fields and entity roles
+with fixtures for each event. The current generator uses shared synthetic
+fields for the two System event IDs, so it only measures coverage. Add
+event-specific fixtures before proposing the bindings. Keep the outcome
+unknown where the event does not establish one.
 
-Treat Directory Service and additional Windows channels as separate proposals.
-Measure coverage on the same corpus and report counts by channel and event ID
-before and after each mapping change.
+The Sysmon generator includes a SHA-256 in the original `Hashes` field on
+event 1. The existing mapping leaves it available in the original and the
+corpus has zero mapped file hash observations. Treat hash extraction, Directory
+Service and additional Windows channels as separate proposals. Measure
+coverage on the same corpus and report counts by channel and event ID before
+and after each mapping change. Preserve exact source and row citations.

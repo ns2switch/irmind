@@ -176,7 +176,8 @@ default** also remains a preview until saved. Esc leaves without saving.
 The closed segment list is: case title, severity, seal state, model, provider,
 tokens used, token budget, token percentage, cache tokens read and written, tool
 calls and their budget, cloud bytes and their budget, estimated cost, active
-subagents, pending approvals, detections, ingested sources, signing/secrets
+subagents, pending approvals, ContentGuard alerts from the current turn (shown as
+`ContentGuard`), ingested sources, signing/secrets
 keystore profile, data directory, IRMind version, UTC clock, and activity.
 Unavailable cache counters are labeled unavailable; unpriced cost is omitted,
 never estimated as zero. Cache counters become available only when provider accounting

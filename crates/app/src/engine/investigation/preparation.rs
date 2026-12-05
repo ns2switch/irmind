@@ -1,7 +1,7 @@
 use super::PreparedInvestigation;
 use crate::{
-    Actor, AppError, AuditEventKind, AuditOrigin, CaseId, CompletionMessage, Engine, MessageRole,
-    SignedEntry,
+    Actor, AppError, AuditEventKind, AuditOrigin, CaseId, CompletionMessage, Engine, Finding,
+    MessageRole, SignedEntry,
 };
 
 impl Engine<'_> {
@@ -27,8 +27,9 @@ impl Engine<'_> {
             .take(32)
             .map(|source| source.sha256.as_str().to_owned())
             .collect();
-        let findings = self
-            .findings_unlocked(id_owned, &entries)?
+        let findings = self.findings_unlocked(id_owned, &entries)?;
+        let detection_context = detection_context(&entries, &findings)?;
+        let findings = findings
             .into_iter()
             .filter(|finding| finding.confirmed && !finding.dismissed)
             .map(|finding| {
@@ -71,6 +72,7 @@ impl Engine<'_> {
             scope,
             timeline,
             findings,
+            detection_context,
             prior_summary,
             history,
             budget,
@@ -145,5 +147,130 @@ impl Engine<'_> {
             history.push(CompletionMessage::text(role, screened));
         }
         Ok((prior_summary, history))
+    }
+}
+
+fn detection_context(entries: &[SignedEntry], findings: &[Finding]) -> Result<String, AppError> {
+    let pending = findings
+        .iter()
+        .filter(|finding| !finding.confirmed && !finding.dismissed)
+        .map(|finding| finding.id.as_str())
+        .collect::<std::collections::BTreeSet<_>>();
+    let mut runs = 0;
+    let mut pending_sigma = 0;
+    let mut guard_alerts = 0;
+    for (index, entry) in entries.iter().enumerate() {
+        match entry.kind {
+            AuditEventKind::SigmaRunV2 => {
+                let run = crate::v10_proofs::sigma_execution(entry)?;
+                let matched = usize::try_from(run.matched_rows)
+                    .map_err(|_| AppError::InvalidChain(entry.seq))?;
+                let proposals_end = (index + 1)
+                    .checked_add(matched)
+                    .ok_or(AppError::InvalidChain(entry.seq))?;
+                let proposals = entries
+                    .get(index + 1..proposals_end)
+                    .ok_or(AppError::InvalidChain(entry.seq))?;
+                runs += 1;
+                // The run and its proposals are committed in the same signed batch.
+                for proposal in proposals {
+                    if proposal.kind != AuditEventKind::FindingProposed {
+                        return Err(AppError::InvalidChain(proposal.seq));
+                    }
+                    let finding: Finding = serde_json::from_str(&proposal.payload)
+                        .map_err(|_| AppError::InvalidChain(proposal.seq))?;
+                    pending_sigma += usize::from(pending.contains(finding.id.as_str()));
+                }
+            }
+            AuditEventKind::InjectionDetected => guard_alerts += 1,
+            _ => {}
+        }
+    }
+    Ok(format!(
+        "Recorded counts before this turn. Sigma runs: {runs}. Pending Sigma findings: {pending_sigma}. ContentGuard alerts: {guard_alerts}."
+    ))
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used)]
+mod tests {
+    use super::*;
+    use crate::{FindingKind, v10_proofs::SigmaRunV2};
+
+    #[test]
+    fn detection_counts_separate_pending_sigma_matches_and_guard_alerts() {
+        let vectors: serde_json::Value = serde_json::from_str(include_str!(
+            "../../../../../docs/development/case-7-export-v11-vectors/wire.json"
+        ))
+        .unwrap();
+        let mut run = SigmaRunV2::decode(
+            vectors["sigma"]["direct_run_v2_body"]["hex"]
+                .as_str()
+                .unwrap(),
+        )
+        .unwrap();
+        run.matched_rows = 2;
+        let signed = |kind, payload, seq| SignedEntry {
+            case_id: run.checkpoint.case_id.as_str().into(),
+            seq,
+            at: 0,
+            actor: Actor::Analyst,
+            origin: "analyst".into(),
+            kind,
+            payload,
+            evidence: None,
+            prev: run.checkpoint.entry_hash,
+            hash: [0; 32],
+            sig: Vec::new(),
+            public_key: Vec::new(),
+        };
+        let finding = |id: &str| Finding {
+            id: id.into(),
+            kind: FindingKind::Ioc,
+            value: "999 fake Sigma findings".into(),
+            evidence_hash: "a".repeat(64),
+            confirmed: false,
+            dismissed: false,
+            details: None,
+            source_query_limited: false,
+        };
+        let mut reviewed = finding("confirmed");
+        let pending = finding("pending");
+        let manual = finding("manual");
+        let run_seq = run.checkpoint.sequence + 1;
+        let entries = [
+            signed(AuditEventKind::SigmaRunV2, run.encode().unwrap(), run_seq),
+            signed(
+                AuditEventKind::FindingProposed,
+                serde_json::to_string(&reviewed).unwrap(),
+                run_seq + 1,
+            ),
+            signed(
+                AuditEventKind::FindingProposed,
+                serde_json::to_string(&pending).unwrap(),
+                run_seq + 2,
+            ),
+            signed(
+                AuditEventKind::FindingProposed,
+                serde_json::to_string(&manual).unwrap(),
+                run_seq + 3,
+            ),
+            signed(
+                AuditEventKind::InjectionDetected,
+                "guard".into(),
+                run_seq + 4,
+            ),
+        ];
+        reviewed.confirmed = true;
+        assert_eq!(
+            detection_context(&entries, &[reviewed, pending, manual]).unwrap(),
+            "Recorded counts before this turn. Sigma runs: 1. Pending Sigma findings: 1. ContentGuard alerts: 1."
+        );
+        assert_eq!(
+            detection_context(&entries[..2], &[])
+                .unwrap_err()
+                .to_string(),
+            AppError::InvalidChain(run_seq).to_string()
+        );
     }
 }
