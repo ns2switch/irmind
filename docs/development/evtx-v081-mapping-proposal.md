@@ -186,7 +186,7 @@ alter any of these counts.
 Public availability was checked against a local copy of
 [EVTX-ATTACK-SAMPLES](https://github.com/sbousseaden/EVTX-ATTACK-SAMPLES), with
 278/278 files decoded. Existing PowerShell fixtures are in
-[the mapping test corpus](../../crates/testkit/fixtures/mapping-evtx/source/).
+[the synthetic PowerShell EVTX fixture](../../crates/testkit/fixtures/mapping-evtx/source/powershell.evtx).
 
 ## Operational noise proposal
 
