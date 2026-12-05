@@ -97,11 +97,23 @@ fn tui_descriptor_unlocks_and_quits_without_prompt_or_configuration_write() {
     configure(home.path());
     with_synthetic_descriptor(
         home.path(),
-        r#"printf '%s\r\n' "$3" | "$1" --home "$2" --passphrase-fd 3 3<&0 </dev/tty"#,
+        // Preserve the PTY's original stdin and give the executable its own
+        // descriptor. A shell pipeline can change the terminal lifecycle on Darwin.
+        concat!(
+            r#"exec "$1" --home "$2" --passphrase-fd 3 2>"$2"/descriptor-pty.stderr 3<<EOF"#,
+            "\n$3\r\nEOF\n",
+        ),
         |session| {
             session.expect("Signing key: available").unwrap();
             assert!(!session.screen_text().contains("Unlock the configured"));
-            session.send("\x1b").unwrap();
+            session.send("\x1b").unwrap_or_else(|error| {
+                use std::io::Read as _;
+                let mut diagnostics = String::new();
+                if let Ok(file) = std::fs::File::open(home.path().join("descriptor-pty.stderr")) {
+                    let _ = file.take(2_048).read_to_string(&mut diagnostics);
+                }
+                panic!("unlocked TUI stopped accepting input: {error}; stderr: {diagnostics}");
+            });
             session.expect("Find cases or type").unwrap();
             session.send("/quit\r").unwrap();
             session.expect("Exit IRMind?").unwrap();
