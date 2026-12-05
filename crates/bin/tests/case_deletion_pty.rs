@@ -17,7 +17,7 @@ mod terminal_screen;
 use demo_session::DemoSession;
 const PHRASE: &str = "Synthetic case deletion PTY passphrase";
 const TITLE: &str = "Synthetic deletion PTY";
-fn seed(root: &Path) {
+fn seed(root: &Path) -> String {
     let backend = FileKeystore::open(root, &SecretString::from(PHRASE.to_owned()), true).unwrap();
     let signer = backend.create(Actor::Analyst).unwrap();
     let store = Arc::new(current_sources::open(root));
@@ -37,7 +37,7 @@ fn seed(root: &Path) {
         Arc::new(SystemClock),
     )
     .unwrap();
-    engine.create_case(TITLE, "local only").unwrap();
+    let case = engine.create_case(TITLE, "local only").unwrap();
     let config = root.join("keystore.toml");
     std::fs::write(
         &config,
@@ -48,14 +48,18 @@ fn seed(root: &Path) {
     )
     .unwrap();
     irmind_fs::private_file(&config).unwrap();
+    case.id.as_str().to_owned()
 }
-fn command(root: &Path) -> Command {
+fn command(root: &Path, initial_case: Option<&str>) -> Command {
     #[cfg(unix)]
     let mut cmd = {
         let mut c = Command::new("sh");
-        c.args(["-c", "stty cols 100 rows 32; exec \"$0\" --home \"$1\""])
-            .arg(env!("CARGO_BIN_EXE_irmind"))
-            .arg(root);
+        c.args([
+            "-c",
+            "stty cols 100 rows 32; data=$1; shift; exec \"$0\" --home \"$data\" \"$@\"",
+        ])
+        .arg(env!("CARGO_BIN_EXE_irmind"))
+        .arg(root);
         c
     };
     #[cfg(windows)]
@@ -64,25 +68,27 @@ fn command(root: &Path) -> Command {
         c.args(["/d", "/c", "chcp", "65001", ">nul", "&&"])
             .arg(env!("CARGO_BIN_EXE_irmind"))
             .arg("--home")
-            .arg(root)
-            .args(["<CONIN$", ">CONOUT$", "2>&1"]);
+            .arg(root);
         c
     };
+    if let Some(id) = initial_case {
+        cmd.args(["tui", id]);
+    }
+    #[cfg(windows)]
+    cmd.args(["<CONIN$", ">CONOUT$", "2>&1"]);
     cmd.env("TERM", "xterm-256color").env("NO_COLOR", "1");
     cmd
 }
 #[test]
 fn case_deletion_from_open_tui_releases_session_then_signs_and_lists_tombstone() {
     let root = tempfile::tempdir().unwrap();
-    seed(root.path());
-    let mut session = DemoSession::spawn_sized(&command(root.path()), 100, 32).unwrap();
+    let id = seed(root.path());
+    let mut session = DemoSession::spawn_sized(&command(root.path(), Some(&id)), 100, 32).unwrap();
     session.timeout = std::time::Duration::from_secs(45);
     session.expect("Unlock").unwrap();
     session.send(format!("{PHRASE}\r")).unwrap();
     session.expect("Fingerprint").unwrap();
     session.send("\r").unwrap();
-    session.expect("Find cases or type").unwrap();
-    session.send(format!("/open {TITLE}\r")).unwrap();
     session.expect("Ask about the case").unwrap();
     session.send("/case delete\r").unwrap();
     session.expect("Delete unsealed case").unwrap();
@@ -109,7 +115,7 @@ fn case_deletion_from_open_tui_releases_session_then_signs_and_lists_tombstone()
 fn confirmed_ctrl_c_exits_the_application_from_an_open_case() {
     let root = tempfile::tempdir().unwrap();
     seed(root.path());
-    let mut session = DemoSession::spawn_sized(&command(root.path()), 100, 32).unwrap();
+    let mut session = DemoSession::spawn_sized(&command(root.path(), None), 100, 32).unwrap();
     session.timeout = std::time::Duration::from_secs(45);
     session.expect("Unlock").unwrap();
     session.send(format!("{PHRASE}\r")).unwrap();
