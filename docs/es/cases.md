@@ -21,6 +21,22 @@ los campos indexados. Si se pide un original local sin autorización para esa
 sesión, muestra la vista indexada y la identifica como tal. Usa `/verify <raíz>`
 para autorizar los originales verificados durante la sesión.
 
+## Verificar los originales guardados fuera del caso
+
+Usa `/verify <raíz>` dentro del caso o `irmind verify <id-del-caso> --source-root <raíz>`.
+Selecciona la raíz de la ingesta y conserva las rutas relativas y las fechas de
+modificación de los ficheros. IRMind verifica la cadena de custodia firmada y
+compara los originales con sus manifiestos firmados. Revisa los recuentos de
+ficheros comprobados, ausentes y cambiados. Para una comprobación independiente
+de un paquete portátil, usa `irmind verify-export <paquete> --expected-key <huella-del-analista>`.
+
+Una exportación estándar contiene los manifiestos de fuente firmados, que
+comprometen el hash y el tamaño de cada original. Para cotejar los bytes de un
+original conservado fuera del paquete, guárdalo por separado y verifícalo contra
+el caso. Para incluir los bytes originales en el paquete, sella el caso y usa
+`irmind export <id-del-caso> <paquete> --include-originals --source-root <raíz>`.
+El comando equivalente en la TUI es `/export --with-originals <raíz>`.
+
 ## Casos y exportaciones de una versión anterior
 
 La versión 0.8 usa el marcador de caso 8, artefactos Parquet V3 con mapeo y la
