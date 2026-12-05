@@ -104,8 +104,8 @@ fn tui_descriptor_unlocks_and_quits_without_prompt_or_configuration_write() {
             "\n$3\r\nEOF\n",
         ),
         |session| {
-            session.expect("Signing key: available").unwrap();
-            assert!(!session.screen_text().contains("Unlock the configured"));
+            let output = session.expect("Signing key: available").unwrap();
+            assert!(!String::from_utf8_lossy(&output).contains("Unlock the configured"));
             session
                 .send("\x1b")
                 .map_err(|error| {
