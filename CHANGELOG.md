@@ -4,6 +4,8 @@ This file records user-visible changes. IRMind remains a pre-release for evaluat
 
 ## Unreleased
 
+## 0.8.0 — 2026-12-07
+
 - Recover intact records from dirty or partly truncated EVTX files and accept
   valid empty logs. The signed `evtx-ingest-summary-v1` receipt records file
   flags, header CRC and chunk/record counts. Case marker 8 and export V12 stay
