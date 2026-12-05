@@ -5,6 +5,7 @@ use std::collections::{BTreeMap, BTreeSet};
 struct CatalogContents {
     artifacts: Option<Vec<ParquetArtifact>>,
     source_names: BTreeMap<String, String>,
+    evtx_sources: BTreeSet<String>,
     empty_evtx_sources: BTreeSet<EvidenceHash>,
 }
 
@@ -18,6 +19,7 @@ pub(crate) struct CachedCatalog {
     data_version: u64,
     artifacts: Option<Vec<ParquetArtifact>>,
     source_names: BTreeMap<String, String>,
+    evtx_sources: BTreeSet<String>,
     empty_evtx_sources: BTreeSet<EvidenceHash>,
 }
 
@@ -44,6 +46,7 @@ impl LocalStore {
         Ok(super::QueryCatalog {
             artifacts: contents.artifacts.unwrap_or_default(),
             source_names: contents.source_names,
+            evtx_sources: contents.evtx_sources,
             empty_evtx_sources: contents.empty_evtx_sources,
         })
     }
@@ -55,6 +58,7 @@ impl LocalStore {
         Ok(super::QueryCatalog {
             artifacts: data.artifacts.clone().unwrap_or_default(),
             source_names: data.source_names.clone(),
+            evtx_sources: data.evtx_sources.clone(),
             empty_evtx_sources: data.empty_evtx_sources.clone(),
         })
     }
@@ -107,6 +111,7 @@ impl LocalStore {
         let CatalogContents {
             artifacts: selected,
             source_names,
+            evtx_sources,
             empty_evtx_sources,
         } = {
             let entries = self.entries(id)?;
@@ -123,6 +128,7 @@ impl LocalStore {
                 data_version,
                 artifacts: selected.clone(),
                 source_names,
+                evtx_sources,
                 empty_evtx_sources,
             },
         );
@@ -137,6 +143,7 @@ fn collect_signed_artifacts(
     last: &irmind_app::SignedEntry,
 ) -> Result<CatalogContents, AppError> {
     let mut source_names = BTreeMap::new();
+    let mut evtx_sources = BTreeSet::new();
     let mut previous = [0u8; 32];
     let mut seen = 0u64;
     let mut analyst_key = None;
@@ -153,7 +160,7 @@ fn collect_signed_artifacts(
         previous = entry.hash;
         seen = entry.seq;
         if entry.kind == AuditEventKind::SourceManifestV2 {
-            record_source_name(entry, &mut source_names)?;
+            record_source(entry, &mut source_names, &mut evtx_sources)?;
         }
     }
     if seen != last.seq || previous != last.hash {
@@ -168,6 +175,7 @@ fn collect_signed_artifacts(
         .map(EvidenceHash::as_str)
         .collect::<BTreeSet<_>>();
     source_names.retain(|hash, _| !empty.contains(hash.as_str()));
+    evtx_sources.retain(|hash| !empty.contains(hash.as_str()));
     let covered = selected
         .iter()
         .flat_map(ParquetArtifact::source_hashes)
@@ -182,17 +190,22 @@ fn collect_signed_artifacts(
     Ok(CatalogContents {
         artifacts: (!selected.is_empty()).then_some(selected),
         source_names,
+        evtx_sources,
         empty_evtx_sources: catalog.empty_evtx_sources,
     })
 }
 
-fn record_source_name(
+fn record_source(
     entry: &irmind_app::SignedEntry,
     names: &mut BTreeMap<String, String>,
+    evtx_sources: &mut BTreeSet<String>,
 ) -> Result<(), AppError> {
-    let source = SourceManifestV2::decode(&entry.payload)
-        .map_err(|_| AppError::InvalidChain(entry.seq))?
-        .source;
+    let manifest =
+        SourceManifestV2::decode(&entry.payload).map_err(|_| AppError::InvalidChain(entry.seq))?;
+    let source = manifest.source;
+    if manifest.parser_id == "parser-evtx" {
+        evtx_sources.insert(source.sha256.as_str().into());
+    }
     names
         .entry(source.sha256.as_str().into())
         .and_modify(|current| {

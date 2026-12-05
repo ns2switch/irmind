@@ -8,6 +8,7 @@ pub(crate) struct QueryCatalog {
     pub(crate) artifacts: Vec<ParquetArtifact>,
     pub(crate) empty_evtx_sources: std::collections::BTreeSet<EvidenceHash>,
     pub(crate) source_names: std::collections::BTreeMap<String, String>,
+    evtx_sources: std::collections::BTreeSet<String>,
 }
 impl std::ops::Deref for QueryCatalog {
     type Target = [ParquetArtifact];
@@ -16,6 +17,7 @@ impl std::ops::Deref for QueryCatalog {
     }
 }
 mod catalog;
+pub(crate) mod operational;
 pub(crate) use catalog::CachedCatalog;
 
 impl EvidenceGraph for LocalStore {
@@ -27,6 +29,7 @@ impl EvidenceGraph for LocalStore {
         let artifacts = self.query_artifacts(id, &GraphQueryFilter::default())?;
         self.parquet
             .queries(&artifacts.source_names)
+            .with_evtx_sources(&artifacts.evtx_sources)
             .summary_native(id, &artifacts, &CancellationToken::new())
     }
 
@@ -177,7 +180,9 @@ impl EvidenceGraph for LocalStore {
                 .ok_or(irmind_app::FixedAppError::AdapterPolicy(
                     irmind_app::AdapterPolicyError::RecordPointerIsNotIndexedInThisCase,
                 ))?;
-            return Ok(format_raw(&hash, index, &raw));
+            let diagnostic =
+                operational::is_diagnostic_evtx(artifacts.evtx_sources.contains(&hash), &raw);
+            return Ok(format_raw(&hash, index, &raw, diagnostic));
         }
         Err(AppError::Fixed(irmind_app::FixedAppError::AdapterPolicy(
             irmind_app::AdapterPolicyError::RecordPointerIsNotIndexedInThisCase,
@@ -185,14 +190,19 @@ impl EvidenceGraph for LocalStore {
     }
 }
 
-fn format_raw(hash: &str, index: usize, raw: &str) -> String {
+fn format_raw(hash: &str, index: usize, raw: &str, diagnostic: bool) -> String {
     let excerpt = raw.chars().take(2_000).collect::<String>();
     let suffix = if raw.chars().count() > 2_000 {
         " [truncated]"
     } else {
         ""
     };
-    format!("source={hash}#{index} {excerpt}{suffix}")
+    let label = if diagnostic {
+        "[diagnostic or operational] "
+    } else {
+        ""
+    };
+    format!("source={hash}#{index} {label}{excerpt}{suffix}")
 }
 
 impl LocalStore {

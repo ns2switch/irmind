@@ -126,6 +126,17 @@ Un EVTX marcado como dirty es un log que Windows tenía abierto o que no cerró 
 
 `/evidence` distingue los intentos de ingesta rechazados de los registros individuales rechazados en fuentes aceptadas. Los contadores de carpeta resumen los resultados firmados de las importaciones de carpetas. Los fallos de una importación individual aparecen en los intentos de ingesta. La importación por carpeta continúa tras los rechazos individuales y muestra un resumen final. Cada ruta admitida recibe un manifiesto de fuente firmado, incluidos los EVTX vacíos con bytes idénticos en rutas distintas. Las rutas rechazadas reciben un resultado firmado. Un duplicado con eventos y el mismo SHA-256 se registra como ya indexado para evitar crear un segundo conjunto de filas. La CLI termina con código 1 si falla algún fichero o una comprobación SHA-256 no coincide. Las fuentes ya guardadas permanecen en el caso. Una importación rechazada de un solo fichero también termina con código 1. Los diagnósticos distinguen la firma binaria EVTX incorrecta, la cabecera corrupta, los bloques corruptos de un fichero limpio, la falta de bloques válidos y el truncamiento.
 
+Los mapeos semánticos de EVTX cubren también eventos seleccionados de
+Security, TerminalServices, WinRM, Directory Service, Windows Defender,
+WMI-Activity y Bits-Client. El identificador de proceso declarado se
+limita a su fila de origen. Los hashes de archivo y proceso de Sysmon se
+proyectan tras validar el algoritmo y el valor. Defender 1117 conserva los
+datos de la medida correctiva y mantiene el resultado como desconocido.
+La vista de registros indexados etiqueta los eventos 2049 y 2050 del
+canal Diagnostic de SystemDataArchiver como diagnósticos u operativos.
+El resumen del grafo los cuenta y siguen disponibles en búsquedas y citas.
+[Cobertura y mediciones](../development/evtx-v081-mapping-proposal.md#follow-up-patch-measurements).
+
 Linux requiere kernel 5.13 o posterior, Landlock ABI 1 habilitado y seccomp sin privilegios. Bubblewrap no es obligatorio. Windows requiere que los servicios de firewall BFE y MpsSvc estén activos. Utiliza un AppContainer sin capacidades, una lista explícita de handles y un Job Object que termina los procesos al cerrarse. macOS aplica un perfil restrictivo. Una prueba de arranque comprueba que se deniegan lecturas ajenas, red y creación de procesos. Si falla, Preferencias explica por qué EVTX no está disponible; nunca se ejecuta sin aislamiento.
 
 Security, System, PowerShell y Sysmon se normalizan al esquema común. Se conservan los campos no mapeados, la resolución temporal original de 100 ns y los offsets reales. Consulta el [diseño del auxiliar](../development/evtx-helper-design.md) para conocer los límites y las pruebas. Instala el auxiliar de la misma release verificada junto al ejecutable principal.

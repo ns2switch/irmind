@@ -402,7 +402,7 @@ category = "process_creation"
 parser_id = "parser-evtx"
 parser_version = "evtx-source-v1"
 mapping_id = "mapping-evtx-sysmon"
-mapping_version = "evtx-sysmon-tables-v2"
+mapping_version = "evtx-sysmon-tables-v3"
 channel = "Microsoft-Windows-Sysmon/Operational"
 events = [
   { path = ["Event", "System", "Channel"], equals = "Microsoft-Windows-Sysmon/Operational" },
@@ -442,7 +442,7 @@ category = "network_connection"
 parser_id = "parser-evtx"
 parser_version = "evtx-source-v1"
 mapping_id = "mapping-evtx-sysmon"
-mapping_version = "evtx-sysmon-tables-v2"
+mapping_version = "evtx-sysmon-tables-v3"
 channel = "Microsoft-Windows-Sysmon/Operational"
 events = [
   { path = ["Event", "System", "Channel"], equals = "Microsoft-Windows-Sysmon/Operational" },
@@ -466,7 +466,7 @@ category = "file_event"
 parser_id = "parser-evtx"
 parser_version = "evtx-source-v1"
 mapping_id = "mapping-evtx-sysmon"
-mapping_version = "evtx-sysmon-tables-v2"
+mapping_version = "evtx-sysmon-tables-v3"
 channel = "Microsoft-Windows-Sysmon/Operational"
 events = [
   { path = ["Event", "System", "Channel"], equals = "Microsoft-Windows-Sysmon/Operational" },
@@ -487,7 +487,7 @@ category = "registry_set"
 parser_id = "parser-evtx"
 parser_version = "evtx-source-v1"
 mapping_id = "mapping-evtx-sysmon"
-mapping_version = "evtx-sysmon-tables-v2"
+mapping_version = "evtx-sysmon-tables-v3"
 channel = "Microsoft-Windows-Sysmon/Operational"
 events = [
   { path = ["Event", "System", "Channel"], equals = "Microsoft-Windows-Sysmon/Operational" },
@@ -512,7 +512,7 @@ category = "image_load"
 parser_id = "parser-evtx"
 parser_version = "evtx-source-v1"
 mapping_id = "mapping-evtx-sysmon"
-mapping_version = "evtx-sysmon-tables-v2"
+mapping_version = "evtx-sysmon-tables-v3"
 channel = "Microsoft-Windows-Sysmon/Operational"
 events = [
   { path = ["Event", "System", "Channel"], equals = "Microsoft-Windows-Sysmon/Operational" },
@@ -545,7 +545,7 @@ category = "registry_add"
 parser_id = "parser-evtx"
 parser_version = "evtx-source-v1"
 mapping_id = "mapping-evtx-sysmon"
-mapping_version = "evtx-sysmon-tables-v2"
+mapping_version = "evtx-sysmon-tables-v3"
 channel = "Microsoft-Windows-Sysmon/Operational"
 events = [
   { path = ["Event", "System", "Channel"], equals = "Microsoft-Windows-Sysmon/Operational" },
@@ -571,7 +571,7 @@ category = "registry_delete"
 parser_id = "parser-evtx"
 parser_version = "evtx-source-v1"
 mapping_id = "mapping-evtx-sysmon"
-mapping_version = "evtx-sysmon-tables-v2"
+mapping_version = "evtx-sysmon-tables-v3"
 channel = "Microsoft-Windows-Sysmon/Operational"
 events = [
   { path = ["Event", "System", "Channel"], equals = "Microsoft-Windows-Sysmon/Operational" },
@@ -597,7 +597,7 @@ category = "registry_rename"
 parser_id = "parser-evtx"
 parser_version = "evtx-source-v1"
 mapping_id = "mapping-evtx-sysmon"
-mapping_version = "evtx-sysmon-tables-v2"
+mapping_version = "evtx-sysmon-tables-v3"
 channel = "Microsoft-Windows-Sysmon/Operational"
 events = [
   { path = ["Event", "System", "Channel"], equals = "Microsoft-Windows-Sysmon/Operational" },
@@ -623,7 +623,7 @@ category = "dns_query"
 parser_id = "parser-evtx"
 parser_version = "evtx-source-v1"
 mapping_id = "mapping-evtx-sysmon"
-mapping_version = "evtx-sysmon-tables-v2"
+mapping_version = "evtx-sysmon-tables-v3"
 channel = "Microsoft-Windows-Sysmon/Operational"
 events = [
   { path = ["Event", "System", "Channel"], equals = "Microsoft-Windows-Sysmon/Operational" },
