@@ -221,8 +221,8 @@ fn register_contextual(registry: &mut ModuleRegistry) -> Result<()> {
 #[cfg(feature = "mapping-evtx")]
 fn register_evtx(registry: &mut ModuleRegistry) -> Result<()> {
     use irmind_mod_mapping_evtx::{
-        DnsAnalyticalMapping, OperationsMapping, PowerShellMapping, SecurityMapping, SysmonMapping,
-        SystemMapping,
+        DnsAnalyticalMapping, ForensicMapping, OperationsMapping, PowerShellMapping,
+        SecurityMapping, SysmonMapping, SystemMapping,
     };
     for &event_id in SecurityMapping::EVENT_IDS {
         registry.register(
@@ -232,6 +232,7 @@ fn register_evtx(registry: &mut ModuleRegistry) -> Result<()> {
     }
     registry.register(Box::new(SystemMapping::new()?), &ModuleConfig::new())?;
     registry.register(Box::new(OperationsMapping::new()?), &ModuleConfig::new())?;
+    registry.register(Box::new(ForensicMapping::new()?), &ModuleConfig::new())?;
     registry.register(Box::new(PowerShellMapping::new()?), &ModuleConfig::new())?;
     registry.register(Box::new(SysmonMapping::new()?), &ModuleConfig::new())?;
     registry.register(Box::new(DnsAnalyticalMapping::new()?), &ModuleConfig::new())?;
@@ -500,7 +501,7 @@ mod tests {
                 + usize::from(cfg!(feature = "parser-plaso"))
                 + usize::from(cfg!(feature = "parser-eztools"))
                 + usize::from(cfg!(feature = "mapping-ocsf"))
-                + 22 * usize::from(cfg!(feature = "mapping-evtx"))
+                + 23 * usize::from(cfg!(feature = "mapping-evtx"))
         );
     }
 }

@@ -7,8 +7,8 @@ use irmind_app::{
 };
 use irmind_domain::{EventOutcome, SourceDiscriminator, SourceReferenceV1};
 use irmind_mod_mapping_evtx::{
-    DnsAnalyticalMapping, OperationsMapping, PowerShellMapping, SecurityMapping, SysmonMapping,
-    SystemMapping,
+    DnsAnalyticalMapping, ForensicMapping, OperationsMapping, PowerShellMapping, SecurityMapping,
+    SysmonMapping, SystemMapping,
 };
 use serde_json::json;
 use std::{
@@ -131,7 +131,8 @@ impl Measurement {
         }
         if new_id
             .as_ref()
-            .is_some_and(|v| v.id() == "mapping-evtx-operations")
+            .is_some_and(|v| matches!(v.id(), "mapping-evtx-operations" | "mapping-evtx-forensic"))
+            && old_id != new_id
         {
             self.newly_mapped += 1;
             assert!(old_id.is_none());
@@ -168,6 +169,33 @@ fn open_source(path: &Path) -> (File, [u8; 32]) {
     (file, hash)
 }
 
+fn coverage_catalogs(
+    decoder: &Arc<dyn SourceDecoder>,
+    follow_up: bool,
+) -> (MappingCatalog, MappingCatalog) {
+    let mut modules: Vec<Arc<dyn SourceMapper>> = vec![
+        Arc::new(DnsAnalyticalMapping::new().unwrap()),
+        Arc::new(PowerShellMapping::new().unwrap()),
+        Arc::new(SysmonMapping::new().unwrap()),
+        Arc::new(SystemMapping::new().unwrap()),
+    ];
+    for &id in SecurityMapping::EVENT_IDS {
+        modules.push(Arc::new(SecurityMapping::new(id).unwrap()));
+    }
+    let operations = Arc::new(OperationsMapping::new().unwrap());
+    if follow_up {
+        modules.push(operations.clone());
+    }
+    let before = MappingCatalog::freeze(vec![decoder.clone()], modules.clone()).unwrap();
+    if follow_up {
+        modules.push(Arc::new(ForensicMapping::new().unwrap()));
+    } else {
+        modules.push(operations);
+    }
+    let after = MappingCatalog::freeze(vec![decoder.clone()], modules).unwrap();
+    (before, after)
+}
+
 #[test]
 #[ignore = "aggregate-only report for explicitly supplied, local EVTX files"]
 fn measure_forensic_coverage() {
@@ -178,18 +206,8 @@ fn measure_forensic_coverage() {
         &helper,
         runtime.path(),
     ));
-    let mut modules: Vec<Arc<dyn SourceMapper>> = vec![
-        Arc::new(DnsAnalyticalMapping::new().unwrap()),
-        Arc::new(PowerShellMapping::new().unwrap()),
-        Arc::new(SysmonMapping::new().unwrap()),
-        Arc::new(SystemMapping::new().unwrap()),
-    ];
-    for &id in SecurityMapping::EVENT_IDS {
-        modules.push(Arc::new(SecurityMapping::new(id).unwrap()));
-    }
-    let before = MappingCatalog::freeze(vec![decoder.clone()], modules.clone()).unwrap();
-    modules.push(Arc::new(OperationsMapping::new().unwrap()));
-    let after = MappingCatalog::freeze(vec![decoder.clone()], modules).unwrap();
+    let follow_up = std::env::var_os("IRMIND_EVTX_MEASURE_FOLLOW_UP").is_some();
+    let (before, after) = coverage_catalogs(&decoder, follow_up);
     let mut measurement = Measurement::default();
     let mut failed = 0;
     let mut rejected = 0;

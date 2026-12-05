@@ -133,13 +133,18 @@ impl QueryStore<'_> {
             None::<super::super::time_cell::TimeCell>,
         );
         let (mut common_records, mut classified_records, mut known_outcomes) = (0u64, 0u64, 0u64);
+        let mut operational = 0u64;
+        let mut columns = vec!["event_time", "event_category_bits", "event_outcome"];
+        if self.evtx_sources.is_some() {
+            columns.extend(["text", "source_hash"]);
+        }
         let status = self.scan_artifacts(
             ScanSpec {
                 id,
                 artifacts,
                 filter: &GraphQueryFilter::default(),
                 schema: "irmind-events-v4",
-                columns: &["event_time", "event_category_bits", "event_outcome"],
+                columns: &columns,
                 predicates: &[],
                 deadline: Instant::now() + QUERY_DEADLINE,
                 cancel,
@@ -157,6 +162,9 @@ impl QueryStore<'_> {
                     classified_records +=
                         categories.values().iter().filter(|v| **v != 0).count() as u64;
                     known_outcomes += outcomes.values().iter().filter(|v| **v != 0).count() as u64;
+                }
+                if let Some(sources) = self.evtx_sources {
+                    operational += operational_count(batch, sources)?;
                 }
                 super::extrema::accumulate(
                     batch,
@@ -190,8 +198,29 @@ impl QueryStore<'_> {
             use std::fmt::Write as _;
             write!(summary, "; common records={common_records}/{count}; categorized={classified_records}/{count}; known outcomes={known_outcomes}/{count}; other records remain unclassified").map_err(super::super::storage)?;
         }
+        if operational != 0 {
+            use std::fmt::Write as _;
+            write!(summary, "; diagnostic or operational EVTX={operational}")
+                .map_err(super::super::storage)?;
+        }
         Ok(super::QueryAnswer::scanned(summary, status))
     }
+}
+
+fn operational_count(
+    batch: &arrow_array::RecordBatch,
+    sources: &std::collections::BTreeSet<String>,
+) -> Result<u64, AppError> {
+    let mut count = 0;
+    for row in 0..batch.num_rows() {
+        let hash = text(batch, "source_hash", row)?;
+        if sources.contains(hash)
+            && crate::graph_port::operational::is_diagnostic_evtx(true, text(batch, "text", row)?)
+        {
+            count += 1;
+        }
+    }
+    Ok(count)
 }
 
 fn partition_coverage(artifacts: &[ParquetArtifact]) -> String {

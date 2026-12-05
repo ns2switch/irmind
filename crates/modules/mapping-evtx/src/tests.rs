@@ -618,3 +618,102 @@ fn operations_keep_classification_when_optional_identifiers_are_unavailable() {
         );
     }
 }
+
+#[test]
+fn forensic_follow_up_preserves_exact_references_and_approved_outcomes() {
+    let source_rows: Value = serde_json::from_str(include_str!(
+        "../../../../docs/development/vectors/evtx-follow-up-fixtures.json"
+    ))
+    .unwrap();
+    let follow_up = ForensicMapping::new().unwrap();
+    let sysmon = SysmonMapping::new().unwrap();
+    for (index, fixture) in source_rows["events"].as_array().unwrap().iter().enumerate() {
+        let json = json!({"Event": fixture["Event"]});
+        let row = source(index as u64, &json);
+        let id = fixture["Event"]["System"]["EventID"].as_u64().unwrap();
+        let kind = fixture["proposed_outcome"].as_str();
+        let mapped = match kind {
+            None => {
+                assert!(follow_up.map(&row).is_err());
+                continue;
+            }
+            Some("existing") => sysmon.map(&row).unwrap(),
+            _ => follow_up.map(&row).unwrap(),
+        };
+        let common = &mapped.record().common;
+        let expected = match kind {
+            Some("success") => EventOutcome::Success,
+            Some("failure") => EventOutcome::Failure,
+            _ => EventOutcome::Unknown,
+        };
+        assert_eq!(common.event().outcome(), expected, "event {id}");
+        assert_eq!(common.origin(), row.origin());
+        assert_eq!(mapped.record().indexed.source_offset, row.origin().offset());
+        assert_eq!(
+            serde_json::from_str::<Value>(&mapped.record().indexed.record.text).unwrap(),
+            json
+        );
+        let observations = common.observations().values();
+        if kind == Some("existing") {
+            let hash_count = observations
+                .iter()
+                .filter(|value| value.entity().kind() == irmind_domain::ObservedEntityKind::Hash)
+                .count();
+            let valid = fixture.get("variant").is_none();
+            assert_eq!(hash_count, if valid { 3 } else { 0 });
+        } else {
+            assert_ne!(common.event().categories().bits(), 0, "event {id}");
+            assert!(
+                observations
+                    .iter()
+                    .any(|value| value.field() == F::HostName)
+            );
+            let mut other = json.clone();
+            other["Event"]["System"]["Provider"]["#attributes"]["Name"] = json!("synthetic-other");
+            assert!(follow_up.map(&source(index as u64, &other)).is_err());
+        }
+    }
+}
+
+#[test]
+fn forensic_roles_distinguish_credential_use_objects_logon_and_host_context() {
+    let fixture: Value = serde_json::from_str(include_str!(
+        "../../../../docs/development/vectors/evtx-follow-up-fixtures.json"
+    ))
+    .unwrap();
+    let mapper = ForensicMapping::new().unwrap();
+    for (id, field, role) in [
+        (5379, F::ProcessPid, EntityRole::Subject),
+        (4798, F::UserTargetId, EntityRole::Target),
+        (4799, F::IrmindResourceId, EntityRole::Target),
+        (4662, F::IrmindResourceId, EntityRole::Target),
+        (1102, F::UserId, EntityRole::Actor),
+        (4647, F::UserId, EntityRole::Actor),
+        (4740, F::HostHostname, EntityRole::Source),
+        (21, F::IrmindSessionId, EntityRole::Related),
+        (1149, F::SourceIp, EntityRole::Source),
+        (169, F::UserName, EntityRole::Actor),
+        (1116, F::FilePath, EntityRole::Target),
+        (5858, F::HostHostname, EntityRole::Source),
+        (59, F::FilePath, EntityRole::Target),
+    ] {
+        let raw = fixture["events"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|row| row["Event"]["System"]["EventID"] == id)
+            .unwrap();
+        let source = source(id, &json!({"Event": raw["Event"]}));
+        let projected = mapper.map(&source).unwrap();
+        assert!(
+            projected
+                .record()
+                .common
+                .observations()
+                .values()
+                .iter()
+                .any(|observation| { observation.field() == field && observation.role() == role }),
+            "missing {field:?} {role:?} for {id}",
+        );
+    }
+}
