@@ -1,4 +1,4 @@
-use super::view::View;
+use super::view::{View, missing_projection_text};
 use irmind_domain::{
     CommonField, CommonFieldType, CommonValue, DnsAnswer, DnsAnswers, EventContextV1, EventText,
     IndexedTime,
@@ -11,7 +11,7 @@ pub(super) fn project(view: &View<'_>) -> Result<EventContextV1, MappingError> {
             continue;
         };
         if matches!(value, SourceValue::Null)
-            || matches!(value, SourceValue::Text(text) if text.is_empty())
+            || matches!(value, SourceValue::Text(text) if missing_projection_text(field.as_str(), text))
         {
             continue;
         }

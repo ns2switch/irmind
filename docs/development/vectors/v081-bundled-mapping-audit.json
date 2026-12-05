@@ -1,0 +1,1845 @@
+{
+  "comparison_base": "7cea9d3e",
+  "bundled_definitions": [
+    {
+      "table": "cloud-flow-aws-fields",
+      "definition": "crates/modules/mapping-cloud-flow/src/tables/aws-fields.toml",
+      "fix": "no change",
+      "added_marker_counts": {},
+      "recovered_ref": 0,
+      "recovered_dc_real": 0
+    },
+    {
+      "table": "cloud-flow-aws-outcome",
+      "definition": "crates/modules/mapping-cloud-flow/src/tables/aws-outcome.toml",
+      "fix": "no change",
+      "added_marker_counts": {},
+      "recovered_ref": 0,
+      "recovered_dc_real": 0
+    },
+    {
+      "table": "cloud-flow-azure-nsg-fields",
+      "definition": "crates/modules/mapping-cloud-flow/src/tables/azure-nsg-fields.toml",
+      "fix": "no change",
+      "added_marker_counts": {},
+      "recovered_ref": 0,
+      "recovered_dc_real": 0
+    },
+    {
+      "table": "cloud-flow-azure-nsg-outcome",
+      "definition": "crates/modules/mapping-cloud-flow/src/tables/azure-nsg-outcome.toml",
+      "fix": "no change",
+      "added_marker_counts": {},
+      "recovered_ref": 0,
+      "recovered_dc_real": 0
+    },
+    {
+      "table": "cloud-flow-azure-unknown",
+      "definition": "crates/modules/mapping-cloud-flow/src/tables/azure-unknown.toml",
+      "fix": "no change",
+      "added_marker_counts": {},
+      "recovered_ref": 0,
+      "recovered_dc_real": 0
+    },
+    {
+      "table": "cloud-flow-azure-vnet-fields",
+      "definition": "crates/modules/mapping-cloud-flow/src/tables/azure-vnet-fields.toml",
+      "fix": "no change",
+      "added_marker_counts": {},
+      "recovered_ref": 0,
+      "recovered_dc_real": 0
+    },
+    {
+      "table": "cloud-flow-azure-vnet-outcome",
+      "definition": "crates/modules/mapping-cloud-flow/src/tables/azure-vnet-outcome.toml",
+      "fix": "no change",
+      "added_marker_counts": {},
+      "recovered_ref": 0,
+      "recovered_dc_real": 0
+    },
+    {
+      "table": "cloud-flow-gcp-fields",
+      "definition": "crates/modules/mapping-cloud-flow/src/tables/gcp-fields.toml",
+      "fix": "no change",
+      "added_marker_counts": {},
+      "recovered_ref": 0,
+      "recovered_dc_real": 0
+    },
+    {
+      "table": "cloud-flow-gcp-outcome",
+      "definition": "crates/modules/mapping-cloud-flow/src/tables/gcp-outcome.toml",
+      "fix": "no change",
+      "added_marker_counts": {},
+      "recovered_ref": 0,
+      "recovered_dc_real": 0
+    },
+    {
+      "table": "mapping-cloudtrail",
+      "definition": "crates/modules/mapping-cloudtrail/src/cloudtrail.toml",
+      "fix": "optional-field",
+      "added_marker_counts": {
+        "": 11
+      },
+      "recovered_ref": 0,
+      "recovered_dc_real": 0,
+      "prior_version": "cloudtrail-tables-v1",
+      "current_version": "cloudtrail-tables-v2",
+      "prior_definition_sha256": "a1d8d85bd6d8aee0e9246fde59f46d779532066b9310d0e1c7246e812bec2ab5",
+      "current_definition_sha256": "90b99c7188ef152de586e1b947733608631c7288853b364cdce51ac5d49c7f43"
+    },
+    {
+      "table": "mde-csv-alertevidence",
+      "definition": "crates/modules/mapping-defender/src/tables/csv-alertevidence.toml",
+      "fix": "optional-field",
+      "added_marker_counts": {
+        "%%1793": 1,
+        "N/A": 1
+      },
+      "recovered_ref": 0,
+      "recovered_dc_real": 0,
+      "prior_version": "defender-tables-v1",
+      "current_version": "defender-tables-v2",
+      "prior_definition_sha256": "f67a84fb5df263e2e443697a2c13c2142d792b0a071cfbebe924a9309571ee81",
+      "current_definition_sha256": "c5fe0bf60521d4457e77393e81ce57a6ddfa36cb5d3ed32777505e049aa57f8a"
+    },
+    {
+      "table": "mde-csv-alertinfo",
+      "definition": "crates/modules/mapping-defender/src/tables/csv-alertinfo.toml",
+      "fix": "optional-field",
+      "added_marker_counts": {
+        "%%1793": 1,
+        "N/A": 1
+      },
+      "recovered_ref": 0,
+      "recovered_dc_real": 0,
+      "prior_version": "defender-tables-v1",
+      "current_version": "defender-tables-v2",
+      "prior_definition_sha256": "b5dcbbc1bb6d98c9edecacd42f05352af884842367cc6398b86ddcac989f1cb1",
+      "current_definition_sha256": "7dad2aa5e92b36d95066070f3e2d16db7ff9169547356f20dbfa505a2f8d7371"
+    },
+    {
+      "table": "mde-csv-deviceevents",
+      "definition": "crates/modules/mapping-defender/src/tables/csv-deviceevents.toml",
+      "fix": "optional-field",
+      "added_marker_counts": {
+        "%%1793": 5,
+        "N/A": 5
+      },
+      "recovered_ref": 0,
+      "recovered_dc_real": 0,
+      "prior_version": "defender-tables-v1",
+      "current_version": "defender-tables-v2",
+      "prior_definition_sha256": "060df57922438c58f41d24baf33ff1fb5385072ac085eafeb7a95a9dcc2fc7d0",
+      "current_definition_sha256": "14edff75b4207488f28dc66c4e9585252bdb9107d4156f8c00b731182aa50f09"
+    },
+    {
+      "table": "mde-csv-devicefileevents",
+      "definition": "crates/modules/mapping-defender/src/tables/csv-devicefileevents.toml",
+      "fix": "optional-field",
+      "added_marker_counts": {
+        "%%1793": 9,
+        "N/A": 9
+      },
+      "recovered_ref": 0,
+      "recovered_dc_real": 0,
+      "prior_version": "defender-tables-v1",
+      "current_version": "defender-tables-v2",
+      "prior_definition_sha256": "fc9af720acc7df0a0c4887c770ac2262be90c0af75adfdbcfa7f89fe97edb770",
+      "current_definition_sha256": "db152b5bfb2d118f185eddfd1f2ce518cf583240d234514f51bb99089195a5d5"
+    },
+    {
+      "table": "mde-csv-deviceimageloadevents",
+      "definition": "crates/modules/mapping-defender/src/tables/csv-deviceimageloadevents.toml",
+      "fix": "optional-field",
+      "added_marker_counts": {
+        "%%1793": 9,
+        "N/A": 9
+      },
+      "recovered_ref": 0,
+      "recovered_dc_real": 0,
+      "prior_version": "defender-tables-v1",
+      "current_version": "defender-tables-v2",
+      "prior_definition_sha256": "c66e37b13ae606a0d36f2eeedf6600b686179ced395fbdf44ac62fa952f340ab",
+      "current_definition_sha256": "87e8737e7233107489cd65bab6faf9f1d90e1569b937e9198fcac58d23a5ef50"
+    },
+    {
+      "table": "mde-csv-devicelogonevents",
+      "definition": "crates/modules/mapping-defender/src/tables/csv-devicelogonevents.toml",
+      "fix": "optional-field",
+      "added_marker_counts": {
+        "%%1793": 9,
+        "N/A": 9
+      },
+      "recovered_ref": 0,
+      "recovered_dc_real": 0,
+      "prior_version": "defender-tables-v1",
+      "current_version": "defender-tables-v2",
+      "prior_definition_sha256": "5aa2e0f86d951c79f7f976df02e365c0f99f2082964cbe0a5ed7feb4bc8ccae9",
+      "current_definition_sha256": "587e38b5003ead14afa38eabc86624d2aa135611037615a56c300b612e69615f"
+    },
+    {
+      "table": "mde-csv-devicenetworkevents",
+      "definition": "crates/modules/mapping-defender/src/tables/csv-devicenetworkevents.toml",
+      "fix": "optional-field",
+      "added_marker_counts": {
+        "%%1793": 17,
+        "N/A": 17
+      },
+      "recovered_ref": 0,
+      "recovered_dc_real": 0,
+      "prior_version": "defender-tables-v1",
+      "current_version": "defender-tables-v2",
+      "prior_definition_sha256": "cdab8a78cb8391721fa1ce63151985da73df63843b93b86d7fdea63401bb21a3",
+      "current_definition_sha256": "724660b0ab4d143bdbf3e9afe12d66ca75c982ae5e1420513cf6f360d30ee25b"
+    },
+    {
+      "table": "mde-csv-deviceprocessevents",
+      "definition": "crates/modules/mapping-defender/src/tables/csv-deviceprocessevents.toml",
+      "fix": "optional-field",
+      "added_marker_counts": {
+        "%%1793": 7,
+        "N/A": 7
+      },
+      "recovered_ref": 0,
+      "recovered_dc_real": 0,
+      "prior_version": "defender-tables-v1",
+      "current_version": "defender-tables-v2",
+      "prior_definition_sha256": "fa8fa2c92d50a390d25fa25398016ebe832e73d80dfde524f98a8edcb8b0d113",
+      "current_definition_sha256": "853b7de0b4a540da57027753274deab8cacb67c227cc8845f6a77c0efb1423d1"
+    },
+    {
+      "table": "mde-csv-deviceregistryevents",
+      "definition": "crates/modules/mapping-defender/src/tables/csv-deviceregistryevents.toml",
+      "fix": "optional-field",
+      "added_marker_counts": {
+        "%%1793": 6,
+        "N/A": 6
+      },
+      "recovered_ref": 0,
+      "recovered_dc_real": 0,
+      "prior_version": "defender-tables-v1",
+      "current_version": "defender-tables-v2",
+      "prior_definition_sha256": "402d5cd113d510961fa0629f23ce5a10ce74303d81a0974a47eb50eb112505c0",
+      "current_definition_sha256": "0fccf04291ccf11c8dbd1c60307d8bad9f9fc6fd3884a1bc1e1cd55bb718fb40"
+    },
+    {
+      "table": "mde-csv-unknowndeviceevents",
+      "definition": "crates/modules/mapping-defender/src/tables/csv-unknowndeviceevents.toml",
+      "fix": "optional-field",
+      "added_marker_counts": {
+        "%%1793": 5,
+        "N/A": 5
+      },
+      "recovered_ref": 0,
+      "recovered_dc_real": 0,
+      "prior_version": "defender-tables-v1",
+      "current_version": "defender-tables-v2",
+      "prior_definition_sha256": "238932699ca5b5bd53e84d065a84cfbeeb03ce9d2bdab18bce4896b9bdf26132",
+      "current_definition_sha256": "2c4d412d455f8681e56100e6c66d2f1c7053bcc2ddef03915c6eff1f426a441e"
+    },
+    {
+      "table": "mde-json-alertevidence",
+      "definition": "crates/modules/mapping-defender/src/tables/json-alertevidence.toml",
+      "fix": "optional-field",
+      "added_marker_counts": {
+        "%%1793": 1,
+        "N/A": 1
+      },
+      "recovered_ref": 0,
+      "recovered_dc_real": 0,
+      "prior_version": "defender-tables-v1",
+      "current_version": "defender-tables-v2",
+      "prior_definition_sha256": "77b6fe49b78b11a5fba3ce94ed438a3e9aa5c9a479dc2c6c87a62b811edde7eb",
+      "current_definition_sha256": "f45d4ac153c7d114af36f5d633a15880bc3f6e4a55354f6a0d7e558dc80263a5"
+    },
+    {
+      "table": "mde-json-alertinfo",
+      "definition": "crates/modules/mapping-defender/src/tables/json-alertinfo.toml",
+      "fix": "optional-field",
+      "added_marker_counts": {
+        "%%1793": 1,
+        "N/A": 1
+      },
+      "recovered_ref": 0,
+      "recovered_dc_real": 0,
+      "prior_version": "defender-tables-v1",
+      "current_version": "defender-tables-v2",
+      "prior_definition_sha256": "f00d36e5df640c7d204b9b45890e4864f93fdad6782abdb65e238fb44a4c3f76",
+      "current_definition_sha256": "3a89468e9600c712778b998a0c1b23feee8d82ee56153911d6cb4c3906799955"
+    },
+    {
+      "table": "mde-json-deviceevents",
+      "definition": "crates/modules/mapping-defender/src/tables/json-deviceevents.toml",
+      "fix": "optional-field",
+      "added_marker_counts": {
+        "%%1793": 5,
+        "N/A": 5
+      },
+      "recovered_ref": 0,
+      "recovered_dc_real": 0,
+      "prior_version": "defender-tables-v1",
+      "current_version": "defender-tables-v2",
+      "prior_definition_sha256": "5be12c9e8e187fd7bda1727026466051c73f7583099d44d63a26682219439e45",
+      "current_definition_sha256": "fc32350ade55984517d1fe06d9d92bf8bb800b7719cc6312008b7fdde0bea937"
+    },
+    {
+      "table": "mde-json-devicefileevents",
+      "definition": "crates/modules/mapping-defender/src/tables/json-devicefileevents.toml",
+      "fix": "optional-field",
+      "added_marker_counts": {
+        "%%1793": 9,
+        "N/A": 9
+      },
+      "recovered_ref": 0,
+      "recovered_dc_real": 0,
+      "prior_version": "defender-tables-v1",
+      "current_version": "defender-tables-v2",
+      "prior_definition_sha256": "5dffc0d101852bfc06969867bede903597def92fdca94746eaab4cf94783a2d4",
+      "current_definition_sha256": "27fd6aad622b38052aab20b018f20d7bc2ae7d689c75f4478564054b579b1714"
+    },
+    {
+      "table": "mde-json-deviceimageloadevents",
+      "definition": "crates/modules/mapping-defender/src/tables/json-deviceimageloadevents.toml",
+      "fix": "optional-field",
+      "added_marker_counts": {
+        "%%1793": 9,
+        "N/A": 9
+      },
+      "recovered_ref": 0,
+      "recovered_dc_real": 0,
+      "prior_version": "defender-tables-v1",
+      "current_version": "defender-tables-v2",
+      "prior_definition_sha256": "79136628e1f7c1e13fe63789075ddddf582c26ac28d34b26beaa0d740e69d014",
+      "current_definition_sha256": "a5cbecf3b043d79112b11905839e866947147cce8f5f669796d041d11d44d0ba"
+    },
+    {
+      "table": "mde-json-devicelogonevents",
+      "definition": "crates/modules/mapping-defender/src/tables/json-devicelogonevents.toml",
+      "fix": "optional-field",
+      "added_marker_counts": {
+        "%%1793": 9,
+        "N/A": 9
+      },
+      "recovered_ref": 0,
+      "recovered_dc_real": 0,
+      "prior_version": "defender-tables-v1",
+      "current_version": "defender-tables-v2",
+      "prior_definition_sha256": "dcc6a2ddc793ce07e3a8d9e3d46804eb37cd4f49738a0258c1067f1d7657ccad",
+      "current_definition_sha256": "8a711046b07526a141f5c10c1a9a0c812d8d0e604a4aa5f49abeee3f6bdf0fe4"
+    },
+    {
+      "table": "mde-json-devicenetworkevents",
+      "definition": "crates/modules/mapping-defender/src/tables/json-devicenetworkevents.toml",
+      "fix": "optional-field",
+      "added_marker_counts": {
+        "%%1793": 17,
+        "N/A": 17
+      },
+      "recovered_ref": 0,
+      "recovered_dc_real": 0,
+      "prior_version": "defender-tables-v1",
+      "current_version": "defender-tables-v2",
+      "prior_definition_sha256": "1d5286d1e2f53c7ad8c0d38d74b6805d625f744c4a53bb12e966d016309e4cd6",
+      "current_definition_sha256": "55307b0497e87bc158d3c419b1c53c4ccf570d8b448147c9f7c31ca193c1fcbf"
+    },
+    {
+      "table": "mde-json-deviceprocessevents",
+      "definition": "crates/modules/mapping-defender/src/tables/json-deviceprocessevents.toml",
+      "fix": "optional-field",
+      "added_marker_counts": {
+        "%%1793": 7,
+        "N/A": 7
+      },
+      "recovered_ref": 0,
+      "recovered_dc_real": 0,
+      "prior_version": "defender-tables-v1",
+      "current_version": "defender-tables-v2",
+      "prior_definition_sha256": "6d3cdda5da6157142d515c6cafa31d868eea110acba312acef4a1fdaca870468",
+      "current_definition_sha256": "846f4f7aeebc6e587a25075c28c86c531d44df11279ea1010b831e2286bbc362"
+    },
+    {
+      "table": "mde-json-deviceregistryevents",
+      "definition": "crates/modules/mapping-defender/src/tables/json-deviceregistryevents.toml",
+      "fix": "optional-field",
+      "added_marker_counts": {
+        "%%1793": 6,
+        "N/A": 6
+      },
+      "recovered_ref": 0,
+      "recovered_dc_real": 0,
+      "prior_version": "defender-tables-v1",
+      "current_version": "defender-tables-v2",
+      "prior_definition_sha256": "d5279cdd13864015f4d34555f97fe68c2145276771894070b06b436eebab85d5",
+      "current_definition_sha256": "4b6a13544c0ab5872e4e445fb7d0d47b574333950e1a59971dd47930af4fcb8f"
+    },
+    {
+      "table": "mde-json-unknowndeviceevents",
+      "definition": "crates/modules/mapping-defender/src/tables/json-unknowndeviceevents.toml",
+      "fix": "optional-field",
+      "added_marker_counts": {
+        "%%1793": 5,
+        "N/A": 5
+      },
+      "recovered_ref": 0,
+      "recovered_dc_real": 0,
+      "prior_version": "defender-tables-v1",
+      "current_version": "defender-tables-v2",
+      "prior_definition_sha256": "48928bd3f868f3cbb60c9710936c8709f20c89d34b22f4a60bf277dac4c1a3d0",
+      "current_definition_sha256": "c8937b09b9871f601117c2a8311a116fac90a43365a9d7d218adb72a78a30f75"
+    },
+    {
+      "table": "mde-stream-alertevidence",
+      "definition": "crates/modules/mapping-defender/src/tables/stream-alertevidence.toml",
+      "fix": "optional-field",
+      "added_marker_counts": {
+        "%%1793": 1,
+        "N/A": 1
+      },
+      "recovered_ref": 0,
+      "recovered_dc_real": 0,
+      "prior_version": "defender-tables-v1",
+      "current_version": "defender-tables-v2",
+      "prior_definition_sha256": "7273e99b7e7788dcf52d4d082a188b1446dd5f98d78ab6f5dfb23d65e7c12581",
+      "current_definition_sha256": "df5b70655445365b22bb7dc5e74a6038fb5eff329064b3a1467092762d79a915"
+    },
+    {
+      "table": "mde-stream-alertinfo",
+      "definition": "crates/modules/mapping-defender/src/tables/stream-alertinfo.toml",
+      "fix": "optional-field",
+      "added_marker_counts": {
+        "%%1793": 1,
+        "N/A": 1
+      },
+      "recovered_ref": 0,
+      "recovered_dc_real": 0,
+      "prior_version": "defender-tables-v1",
+      "current_version": "defender-tables-v2",
+      "prior_definition_sha256": "4b6ef982f6cc62a64ea5629aad0d9c0d9e95221f5bc95cdc6c1418eb47f11b1e",
+      "current_definition_sha256": "85dae76e7f8fffba3d3a48eccc32ed2fa8c24c86b579cfe55ac6ea886f3dd5c1"
+    },
+    {
+      "table": "mde-stream-deviceevents",
+      "definition": "crates/modules/mapping-defender/src/tables/stream-deviceevents.toml",
+      "fix": "optional-field",
+      "added_marker_counts": {
+        "%%1793": 5,
+        "N/A": 5
+      },
+      "recovered_ref": 0,
+      "recovered_dc_real": 0,
+      "prior_version": "defender-tables-v1",
+      "current_version": "defender-tables-v2",
+      "prior_definition_sha256": "3e07491dac6618a4ed4bcb303d08b6750ec0a55a1a9b479333249dff10367651",
+      "current_definition_sha256": "825dc04bcf7020a06611f97ce331d72d12507c83005ad3182fc5ef7d6adb4158"
+    },
+    {
+      "table": "mde-stream-devicefileevents",
+      "definition": "crates/modules/mapping-defender/src/tables/stream-devicefileevents.toml",
+      "fix": "optional-field",
+      "added_marker_counts": {
+        "%%1793": 9,
+        "N/A": 9
+      },
+      "recovered_ref": 0,
+      "recovered_dc_real": 0,
+      "prior_version": "defender-tables-v1",
+      "current_version": "defender-tables-v2",
+      "prior_definition_sha256": "7de233f8ee53b226873b9e6e86cdaecc24e76800276661c83e1c96200be4152d",
+      "current_definition_sha256": "bccd0f5575fab3e56c407cdfd3f1bae2c872a86c0df17cf966a04d3069da8c22"
+    },
+    {
+      "table": "mde-stream-deviceimageloadevents",
+      "definition": "crates/modules/mapping-defender/src/tables/stream-deviceimageloadevents.toml",
+      "fix": "optional-field",
+      "added_marker_counts": {
+        "%%1793": 9,
+        "N/A": 9
+      },
+      "recovered_ref": 0,
+      "recovered_dc_real": 0,
+      "prior_version": "defender-tables-v1",
+      "current_version": "defender-tables-v2",
+      "prior_definition_sha256": "dfcffabfa3b70587500b52db8279fbcc6c17924f98ed716db364e814578b9f70",
+      "current_definition_sha256": "67a44872219325716ca7abb05d4f78c07bcbe8864e77ac0e1687a20c38a60aa1"
+    },
+    {
+      "table": "mde-stream-devicelogonevents",
+      "definition": "crates/modules/mapping-defender/src/tables/stream-devicelogonevents.toml",
+      "fix": "optional-field",
+      "added_marker_counts": {
+        "%%1793": 9,
+        "N/A": 9
+      },
+      "recovered_ref": 0,
+      "recovered_dc_real": 0,
+      "prior_version": "defender-tables-v1",
+      "current_version": "defender-tables-v2",
+      "prior_definition_sha256": "0eea94e3e3185f61b4faac1d036b0268921349bb08da3f44806b402bc33f3c78",
+      "current_definition_sha256": "f153dd8addda8526cbb224f7e7f75d46f295b3efd29c54486c85e7f50c23a9fa"
+    },
+    {
+      "table": "mde-stream-devicenetworkevents",
+      "definition": "crates/modules/mapping-defender/src/tables/stream-devicenetworkevents.toml",
+      "fix": "optional-field",
+      "added_marker_counts": {
+        "%%1793": 17,
+        "N/A": 17
+      },
+      "recovered_ref": 0,
+      "recovered_dc_real": 0,
+      "prior_version": "defender-tables-v1",
+      "current_version": "defender-tables-v2",
+      "prior_definition_sha256": "e90feb95230ea74c06962325c65becf1ec869c21e209a23d24908762e70a65af",
+      "current_definition_sha256": "dfd984572ed05b0d9332fac959ba7e0063d31f96d8cbdfc8ff17e0979d72efca"
+    },
+    {
+      "table": "mde-stream-deviceprocessevents",
+      "definition": "crates/modules/mapping-defender/src/tables/stream-deviceprocessevents.toml",
+      "fix": "optional-field",
+      "added_marker_counts": {
+        "%%1793": 7,
+        "N/A": 7
+      },
+      "recovered_ref": 0,
+      "recovered_dc_real": 0,
+      "prior_version": "defender-tables-v1",
+      "current_version": "defender-tables-v2",
+      "prior_definition_sha256": "b1eb7a8b37fba6ca7d56a70cc51b704121dd0d6a4f82ca48c107876163c49c29",
+      "current_definition_sha256": "a60e0d81bfe6b5d1b0cc13e13d74af56adc3eb1f5e53d01e32cad11fd2d9e3f1"
+    },
+    {
+      "table": "mde-stream-deviceregistryevents",
+      "definition": "crates/modules/mapping-defender/src/tables/stream-deviceregistryevents.toml",
+      "fix": "optional-field",
+      "added_marker_counts": {
+        "%%1793": 6,
+        "N/A": 6
+      },
+      "recovered_ref": 0,
+      "recovered_dc_real": 0,
+      "prior_version": "defender-tables-v1",
+      "current_version": "defender-tables-v2",
+      "prior_definition_sha256": "59d26956cd3ed8c029de3d5130d2d5491f6b08b98dc1ddcfbbc5937d3506a10b",
+      "current_definition_sha256": "44de9720bb4227ec49aeadbd820b4b39fa86d4b90ea0d38465bff30c2f9c2927"
+    },
+    {
+      "table": "mde-stream-unknowndeviceevents",
+      "definition": "crates/modules/mapping-defender/src/tables/stream-unknowndeviceevents.toml",
+      "fix": "optional-field",
+      "added_marker_counts": {
+        "%%1793": 5,
+        "N/A": 5
+      },
+      "recovered_ref": 0,
+      "recovered_dc_real": 0,
+      "prior_version": "defender-tables-v1",
+      "current_version": "defender-tables-v2",
+      "prior_definition_sha256": "dc8ade724d6cbd1a7a7b0cc51decea9b5b4317d651e7735a2a8815fdcb82aba2",
+      "current_definition_sha256": "a416125f7771c200fa176b7d12433a512c62bf89644eeb6a54566987d04ffcf7"
+    },
+    {
+      "table": "mapping-elb",
+      "definition": "crates/modules/mapping-elb/src/events.toml",
+      "fix": "optional-field",
+      "added_marker_counts": {
+        "": 14
+      },
+      "recovered_ref": 0,
+      "recovered_dc_real": 0,
+      "prior_version": "elb-tables-v1",
+      "current_version": "elb-tables-v2",
+      "prior_definition_sha256": "b74986585d223a16721bac14d5e0dddcb9faf5a34197427d57633fcf673f6a96",
+      "current_definition_sha256": "68bb5cd64cb4d3cbdfb4fc8bbb39900ddf5f46c425cf05dbb11e89dd8f8ba5ff"
+    },
+    {
+      "table": "email-fields",
+      "definition": "crates/modules/mapping-email/src/tables/email.toml",
+      "fix": "optional-field",
+      "added_marker_counts": {
+        "": 3
+      },
+      "recovered_ref": 0,
+      "recovered_dc_real": 0,
+      "prior_version": "email-tables-v1",
+      "current_version": "email-tables-v2",
+      "prior_definition_sha256": "fce49d362f9efa831035d63350d4512ab6d4091e8aba4823ba292ec67216d2fe",
+      "current_definition_sha256": "02b19e7f1f63e3cf8b4f9370a9b1ce226595caba08e2227266ba034342236e12"
+    },
+    {
+      "table": "mapping-entra-audit-resource-status",
+      "definition": "crates/modules/mapping-entra/src/tables/audit-resource-status.toml",
+      "fix": "no change",
+      "added_marker_counts": {},
+      "recovered_ref": 0,
+      "recovered_dc_real": 0
+    },
+    {
+      "table": "mapping-entra-audit-resource-base",
+      "definition": "crates/modules/mapping-entra/src/tables/audit-resource.toml",
+      "fix": "no change",
+      "added_marker_counts": {},
+      "recovered_ref": 0,
+      "recovered_dc_real": 0
+    },
+    {
+      "table": "mapping-entra-audit-table-status",
+      "definition": "crates/modules/mapping-entra/src/tables/audit-table-status.toml",
+      "fix": "no change",
+      "added_marker_counts": {},
+      "recovered_ref": 0,
+      "recovered_dc_real": 0
+    },
+    {
+      "table": "mapping-entra-audit-table-base",
+      "definition": "crates/modules/mapping-entra/src/tables/audit-table.toml",
+      "fix": "no change",
+      "added_marker_counts": {},
+      "recovered_ref": 0,
+      "recovered_dc_real": 0
+    },
+    {
+      "table": "mapping-azure-activity-table-base",
+      "definition": "crates/modules/mapping-entra/src/tables/azure-activity.toml",
+      "fix": "no change",
+      "added_marker_counts": {},
+      "recovered_ref": 0,
+      "recovered_dc_real": 0
+    },
+    {
+      "table": "mapping-entra-signin-resource-status",
+      "definition": "crates/modules/mapping-entra/src/tables/signin-resource-status.toml",
+      "fix": "no change",
+      "added_marker_counts": {},
+      "recovered_ref": 0,
+      "recovered_dc_real": 0
+    },
+    {
+      "table": "mapping-entra-signin-resource-base",
+      "definition": "crates/modules/mapping-entra/src/tables/signin-resource.toml",
+      "fix": "no change",
+      "added_marker_counts": {},
+      "recovered_ref": 0,
+      "recovered_dc_real": 0
+    },
+    {
+      "table": "mapping-entra-signin-table-base",
+      "definition": "crates/modules/mapping-entra/src/tables/signin-table.toml",
+      "fix": "no change",
+      "added_marker_counts": {},
+      "recovered_ref": 0,
+      "recovered_dc_real": 0
+    },
+    {
+      "table": "mapping-evtx-dns-analytical",
+      "definition": "crates/modules/mapping-evtx/src/tables/dns-analytical.toml",
+      "fix": "optional-field",
+      "added_marker_counts": {
+        "": 1,
+        "%%1793": 38,
+        "N/A": 38
+      },
+      "recovered_ref": 0,
+      "recovered_dc_real": 0,
+      "prior_version": "evtx-dns-analytical-tables-v1",
+      "current_version": "evtx-dns-analytical-tables-v2",
+      "prior_definition_sha256": "e6b1cc00e10b66c8ec352f0bf0a18c2543044a5602345ed8dbdabad1736be3c9",
+      "current_definition_sha256": "3cefd3e56e29899376bec3f8deccb6708715995d29a261704573ffd27a8bd71a"
+    },
+    {
+      "table": "mapping-evtx-powershell",
+      "definition": "crates/modules/mapping-evtx/src/tables/powershell.toml",
+      "fix": "optional-field",
+      "added_marker_counts": {
+        "": 2,
+        "%%1793": 2,
+        "N/A": 2
+      },
+      "recovered_ref": 0,
+      "recovered_dc_real": 0,
+      "prior_version": "evtx-powershell-tables-v1",
+      "current_version": "evtx-powershell-tables-v2",
+      "prior_definition_sha256": "be62964e9d118e0fdb7a9821c2dde0cd019e4302ad281e2c35dd68095f1bd13c",
+      "current_definition_sha256": "136f80f866f783ddf0bbf974efcfd7c46e750c305abeeb4bc4cb190ab523826a"
+    },
+    {
+      "table": "mapping-evtx-security-4624",
+      "definition": "crates/modules/mapping-evtx/src/tables/security-4624.toml",
+      "fix": "optional-field",
+      "added_marker_counts": {
+        "": 9,
+        "%%1793": 9,
+        "N/A": 9,
+        "NULL SID": 2
+      },
+      "recovered_ref": 0,
+      "recovered_dc_real": 0,
+      "prior_version": "evtx-security-4624-tables-v1",
+      "current_version": "evtx-security-4624-tables-v2",
+      "prior_definition_sha256": "20affc8fd4c2b9d508806b45bf36d090552e71aea9470151d38c0415695c5e56",
+      "current_definition_sha256": "b938453d5f9630db581a73afded195081c2fc328487d9896dfea30fb1eca3985"
+    },
+    {
+      "table": "mapping-evtx-security-4625",
+      "definition": "crates/modules/mapping-evtx/src/tables/security-4625.toml",
+      "fix": "optional-field",
+      "added_marker_counts": {
+        "": 9,
+        "%%1793": 9,
+        "N/A": 9,
+        "NULL SID": 2
+      },
+      "recovered_ref": 0,
+      "recovered_dc_real": 0,
+      "prior_version": "evtx-security-4625-tables-v1",
+      "current_version": "evtx-security-4625-tables-v2",
+      "prior_definition_sha256": "d2780c8595d8ccbfe0eacc252cd4e54c02353fc9b803ed1a69423406d3a36a19",
+      "current_definition_sha256": "2624163ce4053108a0922ecd317a69a7212b1de12704e4e91777f7a046f6119a"
+    },
+    {
+      "table": "mapping-evtx-security-4634",
+      "definition": "crates/modules/mapping-evtx/src/tables/security-4634.toml",
+      "fix": "optional-field",
+      "added_marker_counts": {
+        "": 4,
+        "%%1793": 4,
+        "N/A": 4,
+        "NULL SID": 1
+      },
+      "recovered_ref": 0,
+      "recovered_dc_real": 0,
+      "prior_version": "evtx-security-4634-tables-v1",
+      "current_version": "evtx-security-4634-tables-v2",
+      "prior_definition_sha256": "74268bc5639842d527ca910ad3c00988382d0f0e92744ccd855fffe966ba25e3",
+      "current_definition_sha256": "67d92ebd44951be4e1f40b012d2a3a09dd34512296407e2c6f7f2a13bc6b8915"
+    },
+    {
+      "table": "mapping-evtx-security-4648",
+      "definition": "crates/modules/mapping-evtx/src/tables/security-4648.toml",
+      "fix": "optional-field",
+      "added_marker_counts": {
+        "": 9,
+        "%%1793": 9,
+        "N/A": 9,
+        "NULL SID": 2
+      },
+      "recovered_ref": 1,
+      "recovered_dc_real": 0,
+      "prior_version": "evtx-security-4648-tables-v1",
+      "current_version": "evtx-security-4648-tables-v2",
+      "prior_definition_sha256": "4f31007c76887153338df3771d878836dc2a01cb731b2b4419012cba8f46e8f4",
+      "current_definition_sha256": "a2079a4c4d2625cca377a9d5821f7e0e68603b7112f9c4fb28a48d3bc4b0d259"
+    },
+    {
+      "table": "mapping-evtx-security-4672",
+      "definition": "crates/modules/mapping-evtx/src/tables/security-4672.toml",
+      "fix": "optional-field",
+      "added_marker_counts": {
+        "": 7,
+        "%%1793": 7,
+        "N/A": 7,
+        "NULL SID": 2
+      },
+      "recovered_ref": 0,
+      "recovered_dc_real": 0,
+      "prior_version": "evtx-security-4672-tables-v1",
+      "current_version": "evtx-security-4672-tables-v2",
+      "prior_definition_sha256": "84ae726315285456e0e4dfd0274b7f114d6fc74df38a8fb8374affe0176ad477",
+      "current_definition_sha256": "fa4e2054f8f09268d87a0befb1b52f7ab1ae1c17b66cfb59bdb4b47f2814b947"
+    },
+    {
+      "table": "mapping-evtx-security-4688",
+      "definition": "crates/modules/mapping-evtx/src/tables/security-4688.toml",
+      "fix": "optional-field",
+      "added_marker_counts": {
+        "": 10,
+        "%%1793": 11,
+        "0x0": 1,
+        "N/A": 11,
+        "NULL SID": 2
+      },
+      "recovered_ref": 0,
+      "recovered_dc_real": 0,
+      "prior_version": "evtx-security-4688-tables-v2",
+      "current_version": "evtx-security-4688-tables-v3",
+      "prior_definition_sha256": "b84b0224ab1950f55b8286788e7dbe69561bf9797fd543be70e85137f0aa3454",
+      "current_definition_sha256": "386d4c8a11a58c18b52b2721f4c820d2f6307486748b853809edd0addc24a861"
+    },
+    {
+      "table": "mapping-evtx-security-4697",
+      "definition": "crates/modules/mapping-evtx/src/tables/security-4697.toml",
+      "fix": "optional-field",
+      "added_marker_counts": {
+        "": 8,
+        "%%1793": 7,
+        "N/A": 7,
+        "NULL SID": 2
+      },
+      "recovered_ref": 0,
+      "recovered_dc_real": 0,
+      "prior_version": "evtx-security-4697-tables-v1",
+      "current_version": "evtx-security-4697-tables-v2",
+      "prior_definition_sha256": "9ec0d58119538c639f70bc37c1e6135a50765fadb61f71714260cf6ac0b14cf9",
+      "current_definition_sha256": "0d2ac4c6d14879a2058bc654b597bdf1354f9ff4f2e54f4d44ff7422172d9178"
+    },
+    {
+      "table": "mapping-evtx-security-4720",
+      "definition": "crates/modules/mapping-evtx/src/tables/security-4720.toml",
+      "fix": "optional-field",
+      "added_marker_counts": {
+        "": 7,
+        "%%1793": 7,
+        "N/A": 7,
+        "NULL SID": 2
+      },
+      "recovered_ref": 0,
+      "recovered_dc_real": 0,
+      "prior_version": "evtx-security-4720-tables-v1",
+      "current_version": "evtx-security-4720-tables-v2",
+      "prior_definition_sha256": "3a310d62fea4837215875b9b5601adeead11b4735fc14798f420ef074a455d20",
+      "current_definition_sha256": "b5258cdd119062ad10fdbb32e955ee335d28e6c5da1c48a70998dea4f39c7e1d"
+    },
+    {
+      "table": "mapping-evtx-security-4722",
+      "definition": "crates/modules/mapping-evtx/src/tables/security-4722.toml",
+      "fix": "optional-field",
+      "added_marker_counts": {
+        "": 7,
+        "%%1793": 7,
+        "N/A": 7,
+        "NULL SID": 2
+      },
+      "recovered_ref": 0,
+      "recovered_dc_real": 0,
+      "prior_version": "evtx-security-4722-tables-v1",
+      "current_version": "evtx-security-4722-tables-v2",
+      "prior_definition_sha256": "832364944b5c7a1618dab64029dc5ef8c8487b052031c213086c5371fbc8f7ea",
+      "current_definition_sha256": "b5a8fac521dea64cbc017507d66dca10a122d61de45c9fd3c71c9ab004a692c8"
+    },
+    {
+      "table": "mapping-evtx-security-4724",
+      "definition": "crates/modules/mapping-evtx/src/tables/security-4724.toml",
+      "fix": "optional-field",
+      "added_marker_counts": {
+        "": 7,
+        "%%1793": 7,
+        "N/A": 7,
+        "NULL SID": 2
+      },
+      "recovered_ref": 0,
+      "recovered_dc_real": 0,
+      "prior_version": "evtx-security-4724-tables-v1",
+      "current_version": "evtx-security-4724-tables-v2",
+      "prior_definition_sha256": "5f24792310e0873b7c2fa8ad8c052a961bc457b23edcfd889046eefd81a5417d",
+      "current_definition_sha256": "1734bbe9f2362f648e344493c5368b53d291c1d21cce84d6fb05b88d1ee4eda1"
+    },
+    {
+      "table": "mapping-evtx-security-4728",
+      "definition": "crates/modules/mapping-evtx/src/tables/security-4728.toml",
+      "fix": "optional-field",
+      "added_marker_counts": {
+        "": 7,
+        "%%1793": 7,
+        "N/A": 7,
+        "NULL SID": 3
+      },
+      "recovered_ref": 0,
+      "recovered_dc_real": 0,
+      "prior_version": "evtx-security-4728-tables-v1",
+      "current_version": "evtx-security-4728-tables-v2",
+      "prior_definition_sha256": "379539af4d5003733774c4c39a0db8f59a4489d7d50283a8b423f811fda13965",
+      "current_definition_sha256": "f34239fc622a73add5b210a2414db3e9459b5cf215a90756b520384e38ed8b42"
+    },
+    {
+      "table": "mapping-evtx-security-4732",
+      "definition": "crates/modules/mapping-evtx/src/tables/security-4732.toml",
+      "fix": "optional-field",
+      "added_marker_counts": {
+        "": 7,
+        "%%1793": 7,
+        "N/A": 7,
+        "NULL SID": 3
+      },
+      "recovered_ref": 0,
+      "recovered_dc_real": 0,
+      "prior_version": "evtx-security-4732-tables-v1",
+      "current_version": "evtx-security-4732-tables-v2",
+      "prior_definition_sha256": "8d8895210ae7c361fc60b2b66de29371f9e47607a31a565c7dc0b1e134e25908",
+      "current_definition_sha256": "580300ecb68e2e923d2e5583bd80b4fcc92b8ab6ec17d0a5cf8a102fe5e1a2af"
+    },
+    {
+      "table": "mapping-evtx-security-4756",
+      "definition": "crates/modules/mapping-evtx/src/tables/security-4756.toml",
+      "fix": "optional-field",
+      "added_marker_counts": {
+        "": 7,
+        "%%1793": 7,
+        "N/A": 7,
+        "NULL SID": 3
+      },
+      "recovered_ref": 0,
+      "recovered_dc_real": 0,
+      "prior_version": "evtx-security-4756-tables-v1",
+      "current_version": "evtx-security-4756-tables-v2",
+      "prior_definition_sha256": "46f1d36c623989980ce6fded38846f9ddc623d5298906cf7348ce4e88f0228a0",
+      "current_definition_sha256": "92a4f8e55325f18301851b8d4bbed96dbea93744277665609a078f84093711c1"
+    },
+    {
+      "table": "mapping-evtx-security-4768",
+      "definition": "crates/modules/mapping-evtx/src/tables/security-4768.toml",
+      "fix": "optional-field",
+      "added_marker_counts": {
+        "": 9,
+        "%%1793": 9,
+        "N/A": 9,
+        "NULL SID": 2
+      },
+      "recovered_ref": 0,
+      "recovered_dc_real": 0,
+      "prior_version": "evtx-security-4768-tables-v1",
+      "current_version": "evtx-security-4768-tables-v2",
+      "prior_definition_sha256": "211518b5744815f9b166e4c4071db324012d31f5be5f4571fdd59f9c14f7cbdf",
+      "current_definition_sha256": "08928232ff74b6c7a36007c428d8cfcb1b38f2bb586b8c044d3ee27da4171283"
+    },
+    {
+      "table": "mapping-evtx-security-4769",
+      "definition": "crates/modules/mapping-evtx/src/tables/security-4769.toml",
+      "fix": "optional-field",
+      "added_marker_counts": {
+        "": 9,
+        "%%1793": 9,
+        "N/A": 9,
+        "NULL SID": 2
+      },
+      "recovered_ref": 0,
+      "recovered_dc_real": 0,
+      "prior_version": "evtx-security-4769-tables-v1",
+      "current_version": "evtx-security-4769-tables-v2",
+      "prior_definition_sha256": "9314c36d5618662561002fa3f473190a1ace2c972f3f9861b1c89c207b93a6ff",
+      "current_definition_sha256": "fdbe802acaccc29ef030791099a677ee442c475a146657897a372f1e1c62fca5"
+    },
+    {
+      "table": "mapping-evtx-security-4771",
+      "definition": "crates/modules/mapping-evtx/src/tables/security-4771.toml",
+      "fix": "optional-field",
+      "added_marker_counts": {
+        "": 9,
+        "%%1793": 9,
+        "N/A": 9,
+        "NULL SID": 2
+      },
+      "recovered_ref": 0,
+      "recovered_dc_real": 0,
+      "prior_version": "evtx-security-4771-tables-v1",
+      "current_version": "evtx-security-4771-tables-v2",
+      "prior_definition_sha256": "e511dd0e683ed24f95a6078984770de3a78c36bc702c0b0c2d5b05bec7e56ea5",
+      "current_definition_sha256": "c4cd7a426c247330b921b1b8504895c55fb2ec85afcf8e9ec241f0924ddcd4e8"
+    },
+    {
+      "table": "mapping-evtx-security-4776",
+      "definition": "crates/modules/mapping-evtx/src/tables/security-4776.toml",
+      "fix": "optional-field",
+      "added_marker_counts": {
+        "": 7,
+        "%%1793": 7,
+        "N/A": 7,
+        "NULL SID": 2
+      },
+      "recovered_ref": 0,
+      "recovered_dc_real": 0,
+      "prior_version": "evtx-security-4776-tables-v1",
+      "current_version": "evtx-security-4776-tables-v2",
+      "prior_definition_sha256": "218eb380c267b4b15bf6cee0cbff9de59423fcf1118dcf11c51210696a5e9cae",
+      "current_definition_sha256": "84563327a425465800792db5a26dc71e27f276e8407d69f0ae49ce8c19663ed8"
+    },
+    {
+      "table": "mapping-evtx-sysmon",
+      "definition": "crates/modules/mapping-evtx/src/tables/sysmon.toml",
+      "fix": "optional-field",
+      "added_marker_counts": {
+        "": 58,
+        "%%1793": 53,
+        "N/A": 53
+      },
+      "recovered_ref": 0,
+      "recovered_dc_real": 0,
+      "prior_version": "evtx-sysmon-tables-v1",
+      "current_version": "evtx-sysmon-tables-v2",
+      "prior_definition_sha256": "4e3343194df2024e608a085dd4bad682f7ba408ac66b1ee2825ca47d9f835d05",
+      "current_definition_sha256": "3fe145e13492c0e696d3ab17a11319ebf60e5722413df279939f03c254895efb"
+    },
+    {
+      "table": "mapping-evtx-system",
+      "definition": "crates/modules/mapping-evtx/src/tables/system.toml",
+      "fix": "optional-field",
+      "added_marker_counts": {
+        "": 3,
+        "%%1793": 3,
+        "N/A": 3
+      },
+      "recovered_ref": 2,
+      "recovered_dc_real": 0,
+      "prior_version": "evtx-system-tables-v1",
+      "current_version": "evtx-system-tables-v2",
+      "prior_definition_sha256": "46417598368150df1cacefcf813267a6706f57b9e269f833f5b74401ff2d194c",
+      "current_definition_sha256": "a64ea23d7595069b5304a486cb01ad85fa27d5f7e5dc8b07e5c199345423e223"
+    },
+    {
+      "table": "mapping-falco-host",
+      "definition": "crates/modules/mapping-falco/src/host.toml",
+      "fix": "optional-field",
+      "added_marker_counts": {
+        "": 10
+      },
+      "recovered_ref": 0,
+      "recovered_dc_real": 0,
+      "prior_version": "falco-tables-v1",
+      "current_version": "falco-tables-v2",
+      "prior_definition_sha256": "000c426da8641a51750f3a7ebc18e2881d1d3c56c4062e6b9c9deddc62d5ed31",
+      "current_definition_sha256": "a3799688d4a7e9720071c2a58a40dea5eddcc6ae4f51b34a994adb00a4967682"
+    },
+    {
+      "table": "mapping-falco-kubernetes-audit",
+      "definition": "crates/modules/mapping-falco/src/kubernetes-audit.toml",
+      "fix": "no change",
+      "added_marker_counts": {},
+      "recovered_ref": 0,
+      "recovered_dc_real": 0
+    },
+    {
+      "table": "mapping-falco-kubernetes",
+      "definition": "crates/modules/mapping-falco/src/kubernetes.toml",
+      "fix": "optional-field",
+      "added_marker_counts": {
+        "": 14
+      },
+      "recovered_ref": 0,
+      "recovered_dc_real": 0,
+      "prior_version": "falco-tables-v1",
+      "current_version": "falco-tables-v2",
+      "prior_definition_sha256": "cc16f78e9c2ffe4ebf767ef58296d66a7d88ab27ec4472781a38aeb74b0701b7",
+      "current_definition_sha256": "b914098b40a7dba917312e55fefa096887c6862dd11e60a3f2bb28f9dd12246c"
+    },
+    {
+      "table": "fdr-native-events",
+      "definition": "crates/modules/mapping-fdr/src/tables/fdr.toml",
+      "fix": "no change",
+      "added_marker_counts": {},
+      "recovered_ref": 0,
+      "recovered_dc_real": 0
+    },
+    {
+      "table": "mapping-gcp-audit",
+      "definition": "crates/modules/mapping-gcp-audit/src/cloud.toml",
+      "fix": "optional-field",
+      "added_marker_counts": {
+        "": 11
+      },
+      "recovered_ref": 0,
+      "recovered_dc_real": 0,
+      "prior_version": "gcp-audit-tables-v1",
+      "current_version": "gcp-audit-tables-v2",
+      "prior_definition_sha256": "9bbdd74600a9b03315e3743dc6c173cadc379f663914dbc1adcbf36ec7ad69d2",
+      "current_definition_sha256": "ce9f1f163387f9ad2c99dd4bfa8ca7789ed8ce9e2079116c628f3610bb63fac4"
+    },
+    {
+      "table": "mapping-gke-audit-base",
+      "definition": "crates/modules/mapping-gcp-audit/src/gke.toml",
+      "fix": "no change",
+      "added_marker_counts": {},
+      "recovered_ref": 0,
+      "recovered_dc_real": 0
+    },
+    {
+      "table": "mapping-github-audit",
+      "definition": "crates/modules/mapping-github-audit/src/events.toml",
+      "fix": "no change",
+      "added_marker_counts": {},
+      "recovered_ref": 0,
+      "recovered_dc_real": 0
+    },
+    {
+      "table": "google-workspace-native-events",
+      "definition": "crates/modules/mapping-google-workspace/src/events.toml",
+      "fix": "optional-field",
+      "added_marker_counts": {
+        "": 2
+      },
+      "recovered_ref": 0,
+      "recovered_dc_real": 0,
+      "prior_version": "google-workspace-tables-v1",
+      "current_version": "google-workspace-tables-v2",
+      "prior_definition_sha256": "0ae8023b2f6c13647e7165e3b1141dc0a5331a5572d7039a75f322a7d0a9cbf8",
+      "current_definition_sha256": "2044a12dcd28659c86b9255ee0f2f2b4803deaec6f469ce022755b41a3e58969"
+    },
+    {
+      "table": "guardduty-sdk-fields",
+      "definition": "crates/modules/mapping-guardduty/src/tables/sdk.toml",
+      "fix": "optional-field",
+      "added_marker_counts": {
+        "": 1
+      },
+      "recovered_ref": 0,
+      "recovered_dc_real": 0,
+      "prior_version": "guardduty-tables-v1",
+      "current_version": "guardduty-tables-v2",
+      "prior_definition_sha256": "5ac9323a8a467981c1705042f121b0850bfcdc074fd9212fbeeff01cf77bb342",
+      "current_definition_sha256": "275a2bc3515424dd82e39ea8ca102a830e816fdd25050f2deb9aa76bad8bbf7c"
+    },
+    {
+      "table": "guardduty-wire-fields",
+      "definition": "crates/modules/mapping-guardduty/src/tables/wire.toml",
+      "fix": "optional-field",
+      "added_marker_counts": {
+        "": 1
+      },
+      "recovered_ref": 0,
+      "recovered_dc_real": 0,
+      "prior_version": "guardduty-tables-v1",
+      "current_version": "guardduty-tables-v2",
+      "prior_definition_sha256": "41b0c29eb2dc4a6894ec6a08a5cc89e67417569590772afa709bbb6630d6e7b4",
+      "current_definition_sha256": "ed975f82c31347f64aa0761e6c6d6b1b7e5479e8c2e6421d373769b2f287cb01"
+    },
+    {
+      "table": "mapping-m365-base",
+      "definition": "crates/modules/mapping-identity/src/tables/m365-base.toml",
+      "fix": "no change",
+      "added_marker_counts": {},
+      "recovered_ref": 0,
+      "recovered_dc_real": 0
+    },
+    {
+      "table": "mapping-m365-classification",
+      "definition": "crates/modules/mapping-identity/src/tables/m365-classification.toml",
+      "fix": "no change",
+      "added_marker_counts": {},
+      "recovered_ref": 0,
+      "recovered_dc_real": 0
+    },
+    {
+      "table": "mapping-m365-status",
+      "definition": "crates/modules/mapping-identity/src/tables/m365-status.toml",
+      "fix": "no change",
+      "added_marker_counts": {},
+      "recovered_ref": 0,
+      "recovered_dc_real": 0
+    },
+    {
+      "table": "mapping-okta-base",
+      "definition": "crates/modules/mapping-identity/src/tables/okta-base.toml",
+      "fix": "no change",
+      "added_marker_counts": {},
+      "recovered_ref": 0,
+      "recovered_dc_real": 0
+    },
+    {
+      "table": "mapping-okta-classification",
+      "definition": "crates/modules/mapping-identity/src/tables/okta-classification.toml",
+      "fix": "no change",
+      "added_marker_counts": {},
+      "recovered_ref": 0,
+      "recovered_dc_real": 0
+    },
+    {
+      "table": "mapping-okta-status",
+      "definition": "crates/modules/mapping-identity/src/tables/okta-status.toml",
+      "fix": "no change",
+      "added_marker_counts": {},
+      "recovered_ref": 0,
+      "recovered_dc_real": 0
+    },
+    {
+      "table": "mapping-iis-w3c",
+      "definition": "crates/modules/mapping-iis-w3c/src/events.toml",
+      "fix": "optional-field",
+      "added_marker_counts": {
+        "": 14
+      },
+      "recovered_ref": 0,
+      "recovered_dc_real": 0,
+      "prior_version": "iis-w3c-tables-v1",
+      "current_version": "iis-w3c-tables-v2",
+      "prior_definition_sha256": "764bf69931553124534f06833f5761ebcccc9fc9e65e1f546ab7d0e3b1d1637a",
+      "current_definition_sha256": "2a5afe9394c2d1ebfbdccb919a818f1ed72867498ccf03c0a13c3029a42a9218"
+    },
+    {
+      "table": "mapping-aks-audit",
+      "definition": "crates/modules/mapping-kubernetes/src/aks.toml",
+      "fix": "no change",
+      "added_marker_counts": {},
+      "recovered_ref": 0,
+      "recovered_dc_real": 0
+    },
+    {
+      "table": "mapping-eks-audit",
+      "definition": "crates/modules/mapping-kubernetes/src/eks.toml",
+      "fix": "no change",
+      "added_marker_counts": {},
+      "recovered_ref": 0,
+      "recovered_dc_real": 0
+    },
+    {
+      "table": "mapping-kubernetes",
+      "definition": "crates/modules/mapping-kubernetes/src/kubernetes.toml",
+      "fix": "no change",
+      "added_marker_counts": {},
+      "recovered_ref": 0,
+      "recovered_dc_real": 0
+    },
+    {
+      "table": "mapping-linux-http",
+      "definition": "crates/modules/mapping-linux/src/http.toml",
+      "fix": "optional-field",
+      "added_marker_counts": {
+        "": 4
+      },
+      "recovered_ref": 0,
+      "recovered_dc_real": 0,
+      "prior_version": "linux-http-tables-v1",
+      "current_version": "linux-http-tables-v2",
+      "prior_definition_sha256": "e5291149730ad786ff93559ce40c11973178440a3078490dcf984bdf684440f4",
+      "current_definition_sha256": "ec4cd6918193f1a21f17f0da7cf44ba6ec034d5a008e9fb959c4da83f7985f6c"
+    },
+    {
+      "table": "mapping-linux-sshd",
+      "definition": "crates/modules/mapping-linux/src/sshd.toml",
+      "fix": "optional-field",
+      "added_marker_counts": {
+        "": 2
+      },
+      "recovered_ref": 0,
+      "recovered_dc_real": 0,
+      "prior_version": "linux-sshd-tables-v1",
+      "current_version": "linux-sshd-tables-v2",
+      "prior_definition_sha256": "e351efe72e18a0a3d8bd1e1e5bae3ecedf33c37e94303f8e3295ecf80b2a910a",
+      "current_definition_sha256": "5d5d344a20ff41ddc5943e680a448de3fa444dba47b3322fe02641a2950d1f5e"
+    },
+    {
+      "table": "mapping-linux-su",
+      "definition": "crates/modules/mapping-linux/src/su.toml",
+      "fix": "optional-field",
+      "added_marker_counts": {
+        "": 2
+      },
+      "recovered_ref": 0,
+      "recovered_dc_real": 0,
+      "prior_version": "linux-su-tables-v1",
+      "current_version": "linux-su-tables-v2",
+      "prior_definition_sha256": "cfb60061af2a0051eda792c14de035bb477368ff0f4ee84b99ad7fb47b1171a4",
+      "current_definition_sha256": "93bffdc43ac6f1cdcd78bdafc146cf80ea864a68e995dd660f25e16fa6745759"
+    },
+    {
+      "table": "mapping-linux-sudo",
+      "definition": "crates/modules/mapping-linux/src/sudo.toml",
+      "fix": "optional-field",
+      "added_marker_counts": {
+        "": 3
+      },
+      "recovered_ref": 0,
+      "recovered_dc_real": 0,
+      "prior_version": "linux-sudo-tables-v1",
+      "current_version": "linux-sudo-tables-v2",
+      "prior_definition_sha256": "1fbe4bd1ea07a66bb6229b2ffad0fea42fa5d500a41240ff9d32c21afd0ac392",
+      "current_definition_sha256": "558dd3552762caa1ab76649db8e3adfb750758e23cdc051919f85b722c8c6072"
+    },
+    {
+      "table": "mapping-macos-authentication",
+      "definition": "crates/modules/mapping-macos/src/tables/authentication.toml",
+      "fix": "optional-field",
+      "added_marker_counts": {
+        "": 2
+      },
+      "recovered_ref": 0,
+      "recovered_dc_real": 0,
+      "prior_version": "macos-tables-v1",
+      "current_version": "macos-tables-v2",
+      "prior_definition_sha256": "69b8f61739d82fb3391b74753d9678ccfcf6ec230129a03f71ac90124e4ec2d5",
+      "current_definition_sha256": "8f9900089648f873fd8b9ecaedcbb5d342f55cf1ae131bfba34806aee05701f0"
+    },
+    {
+      "table": "mapping-macos-create",
+      "definition": "crates/modules/mapping-macos/src/tables/create.toml",
+      "fix": "optional-field",
+      "added_marker_counts": {
+        "": 2
+      },
+      "recovered_ref": 0,
+      "recovered_dc_real": 0,
+      "prior_version": "macos-tables-v1",
+      "current_version": "macos-tables-v2",
+      "prior_definition_sha256": "ab150be6b7fcbd7fa483b4ea3dc0d03062d2a15f9fc6ef94bfa240962ed30df9",
+      "current_definition_sha256": "432cdc74e30ad763691a45bc7e8ed0970fc8fb66f99926c20bc7db016bec9639"
+    },
+    {
+      "table": "mapping-macos-exec",
+      "definition": "crates/modules/mapping-macos/src/tables/exec.toml",
+      "fix": "optional-field",
+      "added_marker_counts": {
+        "": 2
+      },
+      "recovered_ref": 0,
+      "recovered_dc_real": 0,
+      "prior_version": "macos-tables-v1",
+      "current_version": "macos-tables-v2",
+      "prior_definition_sha256": "3d4f7513c9c971109270ea2e8904ca0d4fdb4572a4b61702071a96c0bcba19f8",
+      "current_definition_sha256": "c3f28954ca37b98d83c21fe5be3ce4085163c1e955756831a857bc00fbb4fc09"
+    },
+    {
+      "table": "mapping-macos-exit",
+      "definition": "crates/modules/mapping-macos/src/tables/exit.toml",
+      "fix": "optional-field",
+      "added_marker_counts": {
+        "": 2
+      },
+      "recovered_ref": 0,
+      "recovered_dc_real": 0,
+      "prior_version": "macos-tables-v1",
+      "current_version": "macos-tables-v2",
+      "prior_definition_sha256": "278d3fcfd96fbfa9a8acd95b4c7eb2f64aa0d52fc303b41662b72863150d431f",
+      "current_definition_sha256": "b66e514cf1c13941828e6c0af4272a0021b49cb800cbaf2e1ff7e06bf947765a"
+    },
+    {
+      "table": "mapping-macos-fork",
+      "definition": "crates/modules/mapping-macos/src/tables/fork.toml",
+      "fix": "optional-field",
+      "added_marker_counts": {
+        "": 2
+      },
+      "recovered_ref": 0,
+      "recovered_dc_real": 0,
+      "prior_version": "macos-tables-v1",
+      "current_version": "macos-tables-v2",
+      "prior_definition_sha256": "1c8b6f42e87d8068117d31d410cdcd20c069c5b6d1a6e9ace57376b96c7ee7c2",
+      "current_definition_sha256": "0591235adb231f42d36a0882be9959822b62358e8749bb56a5bbe18537477778"
+    },
+    {
+      "table": "mapping-macos-gatekeeper-user-override",
+      "definition": "crates/modules/mapping-macos/src/tables/gatekeeper-user-override.toml",
+      "fix": "optional-field",
+      "added_marker_counts": {
+        "": 2
+      },
+      "recovered_ref": 0,
+      "recovered_dc_real": 0,
+      "prior_version": "macos-tables-v1",
+      "current_version": "macos-tables-v2",
+      "prior_definition_sha256": "53ad1274ac6fbca996101c374d16b2fb05972e6a043f024efb25916478cc142b",
+      "current_definition_sha256": "681534ad1ffb770977cdf3244f5fbf2af579a3ede608b2b832ddf550c3949b72"
+    },
+    {
+      "table": "mapping-macos-login-login",
+      "definition": "crates/modules/mapping-macos/src/tables/login-login.toml",
+      "fix": "optional-field",
+      "added_marker_counts": {
+        "": 2
+      },
+      "recovered_ref": 0,
+      "recovered_dc_real": 0,
+      "prior_version": "macos-tables-v1",
+      "current_version": "macos-tables-v2",
+      "prior_definition_sha256": "cfd02682d84336f20581cdf1718ef02e325dd1caccb9b4606c61e76e9fe592ff",
+      "current_definition_sha256": "60ddf471776d50fa17bd185cad8bcb3429e44026863785e7f97617d59e6bdaf4"
+    },
+    {
+      "table": "mapping-macos-login-logout",
+      "definition": "crates/modules/mapping-macos/src/tables/login-logout.toml",
+      "fix": "optional-field",
+      "added_marker_counts": {
+        "": 2
+      },
+      "recovered_ref": 0,
+      "recovered_dc_real": 0,
+      "prior_version": "macos-tables-v1",
+      "current_version": "macos-tables-v2",
+      "prior_definition_sha256": "9a4971a8af50eedb25ec9c89a6ec9a0843bbebcb081bb285777b2d7c0cc5e7b9",
+      "current_definition_sha256": "d813b037e0cd16a4ae164b6b57e4f6d53a9a84f575f1b507f15c68bb2d190248"
+    },
+    {
+      "table": "mapping-macos-mount",
+      "definition": "crates/modules/mapping-macos/src/tables/mount.toml",
+      "fix": "optional-field",
+      "added_marker_counts": {
+        "": 2
+      },
+      "recovered_ref": 0,
+      "recovered_dc_real": 0,
+      "prior_version": "macos-tables-v1",
+      "current_version": "macos-tables-v2",
+      "prior_definition_sha256": "0760b2426088afb589d42c89a9dc0c130d191ce863fa4cf4c4bdede1daf11fd1",
+      "current_definition_sha256": "dc03db8811cea3d322a59b7ef09b7ad5856c44841a46e42f8cdabdecaa5d797c"
+    },
+    {
+      "table": "mapping-macos-open",
+      "definition": "crates/modules/mapping-macos/src/tables/open.toml",
+      "fix": "optional-field",
+      "added_marker_counts": {
+        "": 2
+      },
+      "recovered_ref": 0,
+      "recovered_dc_real": 0,
+      "prior_version": "macos-tables-v1",
+      "current_version": "macos-tables-v2",
+      "prior_definition_sha256": "4331837e712a45bcd30d5c0d15bb100d1b127376681fedd142933b99f3c068fa",
+      "current_definition_sha256": "6d33342a9d6aaa741d814cd189b32f7c8dc34904639f81036c5788d3c9497893"
+    },
+    {
+      "table": "mapping-macos-openssh-login",
+      "definition": "crates/modules/mapping-macos/src/tables/openssh-login.toml",
+      "fix": "optional-field",
+      "added_marker_counts": {
+        "": 3
+      },
+      "recovered_ref": 0,
+      "recovered_dc_real": 0,
+      "prior_version": "macos-tables-v1",
+      "current_version": "macos-tables-v2",
+      "prior_definition_sha256": "0a2bfdde3b1679be0cb3fd1573e53707d35c65bed72ae5e4211e409abd135f2f",
+      "current_definition_sha256": "75f89a447425ee109a00779da4f557fcf664889241fc467d74e5e7aa790905b2"
+    },
+    {
+      "table": "mapping-macos-openssh-logout",
+      "definition": "crates/modules/mapping-macos/src/tables/openssh-logout.toml",
+      "fix": "optional-field",
+      "added_marker_counts": {
+        "": 3
+      },
+      "recovered_ref": 0,
+      "recovered_dc_real": 0,
+      "prior_version": "macos-tables-v1",
+      "current_version": "macos-tables-v2",
+      "prior_definition_sha256": "46191d0a84b8956deda523a902ee9f603d76763baa9a6140c4bcef9b2120c190",
+      "current_definition_sha256": "035b66429cccf57ca690f7ff4ce601df35cb422fc14b70647a3bac3c1ee58665"
+    },
+    {
+      "table": "mapping-macos-remount",
+      "definition": "crates/modules/mapping-macos/src/tables/remount.toml",
+      "fix": "optional-field",
+      "added_marker_counts": {
+        "": 2
+      },
+      "recovered_ref": 0,
+      "recovered_dc_real": 0,
+      "prior_version": "macos-tables-v1",
+      "current_version": "macos-tables-v2",
+      "prior_definition_sha256": "50fbaaedf426e1d3756fb85d509b1f759790a534917a249fca7b320e9d2aae9d",
+      "current_definition_sha256": "4208e83940bce58ca605a048f14f7af0e989d1eb396d3a94b8436b659c77c2b7"
+    },
+    {
+      "table": "mapping-macos-rename",
+      "definition": "crates/modules/mapping-macos/src/tables/rename.toml",
+      "fix": "optional-field",
+      "added_marker_counts": {
+        "": 2
+      },
+      "recovered_ref": 0,
+      "recovered_dc_real": 0,
+      "prior_version": "macos-tables-v1",
+      "current_version": "macos-tables-v2",
+      "prior_definition_sha256": "fcd77521c026eddcbbd1ce8f3e9ff191226ece1137d74b4f03fbe9ce34dfd708",
+      "current_definition_sha256": "c8c38dd2a7bd071c46d42e939a5f2a05d3b800a14098f5249051381a38ce23ba"
+    },
+    {
+      "table": "mapping-macos-su",
+      "definition": "crates/modules/mapping-macos/src/tables/su.toml",
+      "fix": "optional-field",
+      "added_marker_counts": {
+        "": 2
+      },
+      "recovered_ref": 0,
+      "recovered_dc_real": 0,
+      "prior_version": "macos-tables-v1",
+      "current_version": "macos-tables-v2",
+      "prior_definition_sha256": "14a057b2e305275ec78ca3d2f6499487537aa7dce0c75390b1361468e46e7978",
+      "current_definition_sha256": "5df7a0559cbeac6fa483a78e7c682cadd58903ad00999835aacf0807c4f6bf8d"
+    },
+    {
+      "table": "mapping-macos-sudo",
+      "definition": "crates/modules/mapping-macos/src/tables/sudo.toml",
+      "fix": "optional-field",
+      "added_marker_counts": {
+        "": 3
+      },
+      "recovered_ref": 0,
+      "recovered_dc_real": 0,
+      "prior_version": "macos-tables-v1",
+      "current_version": "macos-tables-v2",
+      "prior_definition_sha256": "16ac9d90617ff7d463d3e6588baac29bebf301a6111d615b919a23cbbf0ad0f8",
+      "current_definition_sha256": "532af633feea6ccc62d4eb5140f4146871b0e6f4e0b36bdd1ca25736274460fe"
+    },
+    {
+      "table": "mapping-macos-tcc-modify",
+      "definition": "crates/modules/mapping-macos/src/tables/tcc-modify.toml",
+      "fix": "optional-field",
+      "added_marker_counts": {
+        "": 2
+      },
+      "recovered_ref": 0,
+      "recovered_dc_real": 0,
+      "prior_version": "macos-tables-v1",
+      "current_version": "macos-tables-v2",
+      "prior_definition_sha256": "4e6336be37dfc5d1d9f814952f89af0091b2b1ca2dcb5a66c32c9954f792ab47",
+      "current_definition_sha256": "ba6725ab0a44b54086f28000d605773c2ce5d5ebfd1b105e902cd7888dc2037d"
+    },
+    {
+      "table": "mapping-macos-unified",
+      "definition": "crates/modules/mapping-macos/src/tables/unified.toml",
+      "fix": "optional-field",
+      "added_marker_counts": {
+        "": 1
+      },
+      "recovered_ref": 0,
+      "recovered_dc_real": 0,
+      "prior_version": "macos-tables-v1",
+      "current_version": "macos-tables-v2",
+      "prior_definition_sha256": "17fd653e5fba526889a61b166c74895da003f52724cd395d0916bce759e92bc1",
+      "current_definition_sha256": "d3645031befafe0dacc77d1795e86c9a7efc293e76d01ab90ad6423fa0ae791c"
+    },
+    {
+      "table": "mapping-macos-unlink",
+      "definition": "crates/modules/mapping-macos/src/tables/unlink.toml",
+      "fix": "optional-field",
+      "added_marker_counts": {
+        "": 2
+      },
+      "recovered_ref": 0,
+      "recovered_dc_real": 0,
+      "prior_version": "macos-tables-v1",
+      "current_version": "macos-tables-v2",
+      "prior_definition_sha256": "67b98e9769ec53dd01d48d5e65ee95373de394cb19886762c122c1377937f2f5",
+      "current_definition_sha256": "de84f8caffe1a05ac14b2848e11a956bd36b2f9de063a2ac4c95bd57e3ce9ed1"
+    },
+    {
+      "table": "mapping-macos-unmount",
+      "definition": "crates/modules/mapping-macos/src/tables/unmount.toml",
+      "fix": "optional-field",
+      "added_marker_counts": {
+        "": 2
+      },
+      "recovered_ref": 0,
+      "recovered_dc_real": 0,
+      "prior_version": "macos-tables-v1",
+      "current_version": "macos-tables-v2",
+      "prior_definition_sha256": "e227f3e67974ec0debbfa0252ab4e7a48a80c57eccd2cf3fa9934d6060aaf50a",
+      "current_definition_sha256": "68eb1569bbaee74cd3baba6a09f2f21faeeb828619ff515a1ca276ef6631b38d"
+    },
+    {
+      "table": "mapping-macos-xp-malware-detected",
+      "definition": "crates/modules/mapping-macos/src/tables/xp-malware-detected.toml",
+      "fix": "optional-field",
+      "added_marker_counts": {
+        "": 3
+      },
+      "recovered_ref": 0,
+      "recovered_dc_real": 0,
+      "prior_version": "macos-tables-v1",
+      "current_version": "macos-tables-v2",
+      "prior_definition_sha256": "18618a0ff33e6162e4e7cd290440d53499ca07f3dbc51a75c53b0719562c6d0d",
+      "current_definition_sha256": "d217dc2ee27b12076ec05bee757d3e01683b8d6bbb2fe486afa3657bac02ba78"
+    },
+    {
+      "table": "mapping-macos-xp-malware-remediated",
+      "definition": "crates/modules/mapping-macos/src/tables/xp-malware-remediated.toml",
+      "fix": "optional-field",
+      "added_marker_counts": {
+        "": 3
+      },
+      "recovered_ref": 0,
+      "recovered_dc_real": 0,
+      "prior_version": "macos-tables-v1",
+      "current_version": "macos-tables-v2",
+      "prior_definition_sha256": "9cb1de94114291bb03f4cdb40c8adb6b27997fb2c6a79a7967aeaed9bf39a5d6",
+      "current_definition_sha256": "09673f46e38625bd2ff4bfe41bd755987e03b2ea51be74fbd714944a29eba624"
+    },
+    {
+      "table": "network-header-suricata-json-alert",
+      "definition": "crates/modules/mapping-network/src/tables/suricata-json-alert.toml",
+      "fix": "no change",
+      "added_marker_counts": {},
+      "recovered_ref": 0,
+      "recovered_dc_real": 0
+    },
+    {
+      "table": "network-header-suricata-json-anomaly",
+      "definition": "crates/modules/mapping-network/src/tables/suricata-json-anomaly.toml",
+      "fix": "no change",
+      "added_marker_counts": {},
+      "recovered_ref": 0,
+      "recovered_dc_real": 0
+    },
+    {
+      "table": "network-outcome-suricata-json-dns",
+      "definition": "crates/modules/mapping-network/src/tables/suricata-json-dns-outcome.toml",
+      "fix": "no change",
+      "added_marker_counts": {},
+      "recovered_ref": 0,
+      "recovered_dc_real": 0
+    },
+    {
+      "table": "network-header-suricata-json-dns",
+      "definition": "crates/modules/mapping-network/src/tables/suricata-json-dns.toml",
+      "fix": "no change",
+      "added_marker_counts": {},
+      "recovered_ref": 0,
+      "recovered_dc_real": 0
+    },
+    {
+      "table": "network-header-suricata-json-fileinfo",
+      "definition": "crates/modules/mapping-network/src/tables/suricata-json-fileinfo.toml",
+      "fix": "no change",
+      "added_marker_counts": {},
+      "recovered_ref": 0,
+      "recovered_dc_real": 0
+    },
+    {
+      "table": "network-header-suricata-json-flow",
+      "definition": "crates/modules/mapping-network/src/tables/suricata-json-flow.toml",
+      "fix": "no change",
+      "added_marker_counts": {},
+      "recovered_ref": 0,
+      "recovered_dc_real": 0
+    },
+    {
+      "table": "network-outcome-suricata-json-http",
+      "definition": "crates/modules/mapping-network/src/tables/suricata-json-http-outcome.toml",
+      "fix": "no change",
+      "added_marker_counts": {},
+      "recovered_ref": 0,
+      "recovered_dc_real": 0
+    },
+    {
+      "table": "network-header-suricata-json-http",
+      "definition": "crates/modules/mapping-network/src/tables/suricata-json-http.toml",
+      "fix": "no change",
+      "added_marker_counts": {},
+      "recovered_ref": 0,
+      "recovered_dc_real": 0
+    },
+    {
+      "table": "network-header-suricata-json-tls",
+      "definition": "crates/modules/mapping-network/src/tables/suricata-json-tls.toml",
+      "fix": "no change",
+      "added_marker_counts": {},
+      "recovered_ref": 0,
+      "recovered_dc_real": 0
+    },
+    {
+      "table": "network-outcome-zeek-json-conn",
+      "definition": "crates/modules/mapping-network/src/tables/zeek-json-conn-outcome.toml",
+      "fix": "no change",
+      "added_marker_counts": {},
+      "recovered_ref": 0,
+      "recovered_dc_real": 0
+    },
+    {
+      "table": "network-header-zeek-json-conn",
+      "definition": "crates/modules/mapping-network/src/tables/zeek-json-conn.toml",
+      "fix": "no change",
+      "added_marker_counts": {},
+      "recovered_ref": 0,
+      "recovered_dc_real": 0
+    },
+    {
+      "table": "network-outcome-zeek-json-dns",
+      "definition": "crates/modules/mapping-network/src/tables/zeek-json-dns-outcome.toml",
+      "fix": "no change",
+      "added_marker_counts": {},
+      "recovered_ref": 0,
+      "recovered_dc_real": 0
+    },
+    {
+      "table": "network-header-zeek-json-dns",
+      "definition": "crates/modules/mapping-network/src/tables/zeek-json-dns.toml",
+      "fix": "no change",
+      "added_marker_counts": {},
+      "recovered_ref": 0,
+      "recovered_dc_real": 0
+    },
+    {
+      "table": "network-header-zeek-json-files",
+      "definition": "crates/modules/mapping-network/src/tables/zeek-json-files.toml",
+      "fix": "no change",
+      "added_marker_counts": {},
+      "recovered_ref": 0,
+      "recovered_dc_real": 0
+    },
+    {
+      "table": "network-outcome-zeek-json-http",
+      "definition": "crates/modules/mapping-network/src/tables/zeek-json-http-outcome.toml",
+      "fix": "no change",
+      "added_marker_counts": {},
+      "recovered_ref": 0,
+      "recovered_dc_real": 0
+    },
+    {
+      "table": "network-header-zeek-json-http",
+      "definition": "crates/modules/mapping-network/src/tables/zeek-json-http.toml",
+      "fix": "no change",
+      "added_marker_counts": {},
+      "recovered_ref": 0,
+      "recovered_dc_real": 0
+    },
+    {
+      "table": "network-header-zeek-json-notice",
+      "definition": "crates/modules/mapping-network/src/tables/zeek-json-notice.toml",
+      "fix": "no change",
+      "added_marker_counts": {},
+      "recovered_ref": 0,
+      "recovered_dc_real": 0
+    },
+    {
+      "table": "network-outcome-zeek-json-ssl",
+      "definition": "crates/modules/mapping-network/src/tables/zeek-json-ssl-outcome.toml",
+      "fix": "no change",
+      "added_marker_counts": {},
+      "recovered_ref": 0,
+      "recovered_dc_real": 0
+    },
+    {
+      "table": "network-header-zeek-json-ssl",
+      "definition": "crates/modules/mapping-network/src/tables/zeek-json-ssl.toml",
+      "fix": "no change",
+      "added_marker_counts": {},
+      "recovered_ref": 0,
+      "recovered_dc_real": 0
+    },
+    {
+      "table": "network-header-zeek-json-weird",
+      "definition": "crates/modules/mapping-network/src/tables/zeek-json-weird.toml",
+      "fix": "no change",
+      "added_marker_counts": {},
+      "recovered_ref": 0,
+      "recovered_dc_real": 0
+    },
+    {
+      "table": "network-header-zeek-json-x509",
+      "definition": "crates/modules/mapping-network/src/tables/zeek-json-x509.toml",
+      "fix": "no change",
+      "added_marker_counts": {},
+      "recovered_ref": 0,
+      "recovered_dc_real": 0
+    },
+    {
+      "table": "network-outcome-zeek-tsv-conn",
+      "definition": "crates/modules/mapping-network/src/tables/zeek-tsv-conn-outcome.toml",
+      "fix": "no change",
+      "added_marker_counts": {},
+      "recovered_ref": 0,
+      "recovered_dc_real": 0
+    },
+    {
+      "table": "network-header-zeek-tsv-conn",
+      "definition": "crates/modules/mapping-network/src/tables/zeek-tsv-conn.toml",
+      "fix": "no change",
+      "added_marker_counts": {},
+      "recovered_ref": 0,
+      "recovered_dc_real": 0
+    },
+    {
+      "table": "network-outcome-zeek-tsv-dns",
+      "definition": "crates/modules/mapping-network/src/tables/zeek-tsv-dns-outcome.toml",
+      "fix": "no change",
+      "added_marker_counts": {},
+      "recovered_ref": 0,
+      "recovered_dc_real": 0
+    },
+    {
+      "table": "network-header-zeek-tsv-dns",
+      "definition": "crates/modules/mapping-network/src/tables/zeek-tsv-dns.toml",
+      "fix": "no change",
+      "added_marker_counts": {},
+      "recovered_ref": 0,
+      "recovered_dc_real": 0
+    },
+    {
+      "table": "network-header-zeek-tsv-files",
+      "definition": "crates/modules/mapping-network/src/tables/zeek-tsv-files.toml",
+      "fix": "no change",
+      "added_marker_counts": {},
+      "recovered_ref": 0,
+      "recovered_dc_real": 0
+    },
+    {
+      "table": "network-header-zeek-tsv-http",
+      "definition": "crates/modules/mapping-network/src/tables/zeek-tsv-http.toml",
+      "fix": "no change",
+      "added_marker_counts": {},
+      "recovered_ref": 0,
+      "recovered_dc_real": 0
+    },
+    {
+      "table": "network-header-zeek-tsv-notice",
+      "definition": "crates/modules/mapping-network/src/tables/zeek-tsv-notice.toml",
+      "fix": "no change",
+      "added_marker_counts": {},
+      "recovered_ref": 0,
+      "recovered_dc_real": 0
+    },
+    {
+      "table": "network-outcome-zeek-tsv-ssl",
+      "definition": "crates/modules/mapping-network/src/tables/zeek-tsv-ssl-outcome.toml",
+      "fix": "no change",
+      "added_marker_counts": {},
+      "recovered_ref": 0,
+      "recovered_dc_real": 0
+    },
+    {
+      "table": "network-header-zeek-tsv-ssl",
+      "definition": "crates/modules/mapping-network/src/tables/zeek-tsv-ssl.toml",
+      "fix": "no change",
+      "added_marker_counts": {},
+      "recovered_ref": 0,
+      "recovered_dc_real": 0
+    },
+    {
+      "table": "network-header-zeek-tsv-weird",
+      "definition": "crates/modules/mapping-network/src/tables/zeek-tsv-weird.toml",
+      "fix": "no change",
+      "added_marker_counts": {},
+      "recovered_ref": 0,
+      "recovered_dc_real": 0
+    },
+    {
+      "table": "network-header-zeek-tsv-x509",
+      "definition": "crates/modules/mapping-network/src/tables/zeek-tsv-x509.toml",
+      "fix": "no change",
+      "added_marker_counts": {},
+      "recovered_ref": 0,
+      "recovered_dc_real": 0
+    },
+    {
+      "table": "mapping-route53",
+      "definition": "crates/modules/mapping-route53/src/events.toml",
+      "fix": "optional-field",
+      "added_marker_counts": {
+        "": 9
+      },
+      "recovered_ref": 0,
+      "recovered_dc_real": 0,
+      "prior_version": "route53-tables-v1",
+      "current_version": "route53-tables-v2",
+      "prior_definition_sha256": "1d29fdc7db79dbc5b5fe643298d711948822ada655c66781da36556fa709634d",
+      "current_definition_sha256": "6c6a87dd87223a3334fa9a85485403d75474700a8a585d5ada67087490f81006"
+    },
+    {
+      "table": "mapping-s3-access",
+      "definition": "crates/modules/mapping-s3-access/src/events.toml",
+      "fix": "no change",
+      "added_marker_counts": {},
+      "recovered_ref": 0,
+      "recovered_dc_real": 0
+    },
+    {
+      "table": "mapping-windows-dns",
+      "definition": "crates/modules/mapping-windows-dns/src/events.toml",
+      "fix": "optional-field",
+      "added_marker_counts": {
+        "": 6
+      },
+      "recovered_ref": 0,
+      "recovered_dc_real": 0,
+      "prior_version": "windows-dns-tables-v1",
+      "current_version": "windows-dns-tables-v2",
+      "prior_definition_sha256": "59cd07b5a778fa634142c46d36970f8039740361ea46fab7bf4be7113555a3f2",
+      "current_definition_sha256": "4cb7629b81620c7792856bedbe3cafff1d126b81a8a38f22b59cb70aa6a92c33"
+    }
+  ]
+}

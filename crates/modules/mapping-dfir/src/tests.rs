@@ -140,3 +140,32 @@ fn original_custom_fields_and_numeric_types_do_not_come_from_normalized_text() {
     assert!(fields.field("events").is_some());
     assert!(rows[0].fields().field("attributes").is_none());
 }
+
+#[test]
+fn unavailable_exported_identities_do_not_create_legacy_entities() {
+    for f in fixtures().into_iter().filter(|f| f.name.ends_with("jsonl")) {
+        let raw = std::str::from_utf8(f.bytes)
+            .unwrap()
+            .replace("lab-host", "-")
+            .replace("\"analyst\"", "\"NULL SID\"")
+            .replace("192.0.2.5", "N/A");
+        let (report, rows) = decoded(&f, raw.as_bytes());
+        assert_eq!(report.accepted, 2);
+        let mapper = DfirExtractionMapping::new(f.parser).unwrap();
+        for row in rows {
+            let output = mapper.map(&row).unwrap();
+            assert!(output.partition().host().is_empty());
+            assert!(output.record().indexed.record.text.contains('-'));
+            assert!(
+                output
+                    .record()
+                    .indexed
+                    .record
+                    .entities
+                    .iter()
+                    .all(|(_, v)| { !matches!(v.as_str(), "-" | "NULL SID" | "N/A") })
+            );
+            assert_eq!(output.record().indexed.source_offset, row.origin().offset());
+        }
+    }
+}

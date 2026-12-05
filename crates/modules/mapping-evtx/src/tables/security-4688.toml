@@ -1,6 +1,6 @@
 interpreter = "irmind-mapping-tables-v2"
 id = "mapping-evtx-security-4688"
-version = "evtx-security-4688-tables-v2"
+version = "evtx-security-4688-tables-v3"
 target_schema = "irmind-common-event-v1"
 source_contract = "irmind-source-record-v1"
 parser = "parser-evtx"
@@ -18,52 +18,52 @@ host = ["Event", "System", "Computer"]
 [[fields]]
 source = ["Event", "System", "Computer"]
 target = "host.name"
-omit_text = ["-"]
+omit_text = ["-", "", "N/A", "%%1793"]
 observation = { kind = "host", role = "observer", scope = { kind = "host", path = ["Event", "System", "Computer"] } }
 
 [[fields]]
 source = ["Event", "EventData", "SubjectUserName"]
 target = "user.name"
-omit_text = ["-"]
+omit_text = ["-", "", "N/A", "%%1793"]
 observation = { kind = "user", role = "actor", scope = { kind = "account", path = ["Event", "EventData", "SubjectDomainName"] } }
 
 [[fields]]
 source = ["Event", "EventData", "SubjectUserSid"]
 target = "user.id"
-omit_text = ["-", "S-1-0-0"]
+omit_text = ["-", "S-1-0-0", "", "N/A", "%%1793", "NULL SID"]
 observation = { kind = "user", role = "actor", scope = { kind = "source_record" } }
 
 [[fields]]
 source = ["Event", "EventData", "SubjectDomainName"]
 target = "user.domain"
-omit_text = ["-"]
+omit_text = ["-", "", "N/A", "%%1793"]
 
 [[fields]]
 source = ["Event", "EventData", "TargetUserName"]
 target = "user.target.name"
-omit_text = ["-"]
+omit_text = ["-", "", "N/A", "%%1793"]
 observation = { kind = "user", role = "target", scope = { kind = "account", path = ["Event", "EventData", "TargetDomainName"] } }
 
 [[fields]]
 source = ["Event", "EventData", "TargetUserSid"]
 target = "user.target.id"
-omit_text = ["-", "S-1-0-0"]
+omit_text = ["-", "S-1-0-0", "", "N/A", "%%1793", "NULL SID"]
 observation = { kind = "user", role = "target", scope = { kind = "source_record" } }
 
 [[fields]]
 source = ["Event", "EventData", "TargetDomainName"]
 target = "user.target.domain"
-omit_text = ["-"]
+omit_text = ["-", "", "N/A", "%%1793"]
 
 [[fields]]
 source = ["Event", "EventData", "NewProcessName"]
 target = "process.executable"
-omit_text = ["-"]
+omit_text = ["-", "", "N/A", "%%1793"]
 
 [[fields]]
 source = ["Event", "EventData", "NewProcessId"]
 target = "process.pid"
-omit_text = ["-"]
+omit_text = ["-", "", "N/A", "%%1793"]
 conversion = "hex"
 observation = { kind = "process", role = "subject", scope = { kind = "source_record" } }
 
@@ -75,12 +75,12 @@ omit_text = ["", "-"]
 [[fields]]
 source = ["Event", "EventData", "ParentProcessName"]
 target = "process.parent.executable"
-omit_text = ["", "-"]
+omit_text = ["", "-", "N/A", "%%1793"]
 
 [[fields]]
 source = ["Event", "EventData", "ProcessId"]
 target = "process.parent.pid"
-omit_text = ["-"]
+omit_text = ["-", "", "N/A", "%%1793", "0x0"]
 conversion = "hex"
 observation = { kind = "process", role = "parent", scope = { kind = "source_record" } }
 

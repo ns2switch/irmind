@@ -202,6 +202,11 @@ fn project(
         }
         value => value,
     };
+    if matches!(value, SourceValue::Null)
+        || matches!(value, SourceValue::Text(text) if missing_projection_text(field, text))
+    {
+        return Ok(());
+    }
     let number;
     let value = if matches!(
         field.field,
@@ -250,6 +255,18 @@ fn project(
         .map_err(|_| invalid())
 }
 
+fn missing_projection_text(binding: &Binding, value: &str) -> bool {
+    value.is_empty()
+        || (matches!(value, "-" | "N/A" | "%%1793")
+            && (binding.observation.is_some()
+                || matches!(
+                    binding.field,
+                    F::SourcePort | F::DestinationPort | F::HttpResponseStatusCode
+                )))
+        || (matches!(value, "NULL SID" | "S-1-0-0")
+            && matches!(binding.observation, Some((K::User, _))))
+}
+
 fn projection(
     source: &SourceRecordV1,
     common: &CommonEventV1,
@@ -281,6 +298,9 @@ fn preserve_repeated_ips(
         if let Some(SourceValue::Array(values)) = get(udm, &[noun, "ip"]) {
             for value in values {
                 let value = value.as_text().ok_or_else(invalid)?;
+                if matches!(value, "" | "-" | "N/A" | "%%1793") {
+                    continue;
+                }
                 let address = value.parse::<std::net::IpAddr>().map_err(|_| invalid())?;
                 entities.push(("ip".into(), address.to_string()));
             }

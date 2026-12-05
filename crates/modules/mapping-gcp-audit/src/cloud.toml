@@ -1,6 +1,6 @@
 interpreter = "irmind-mapping-tables-v2"
 id = "mapping-gcp-audit"
-version = "gcp-audit-tables-v1"
+version = "gcp-audit-tables-v2"
 target_schema = "irmind-common-event-v1"
 source_contract = "irmind-source-record-v1"
 parser = "parser-gcp-audit"
@@ -16,6 +16,7 @@ region = ["resource", "labels", "location"]
 [[fields]]
 source = ["protoPayload", "authenticationInfo", "principalEmail"]
 target = "user.name"
+omit_text = [""]
 observation = { kind = "user", role = "actor", scope = { kind = "account", path = ["resource", "labels", "project_id"] } }
 [[fields.when]]
 path = ["resource", "labels", "project_id"]
@@ -24,6 +25,7 @@ predicate = { op = "present" }
 [[fields]]
 source = ["protoPayload", "authenticationInfo", "principalSubject"]
 target = "user.id"
+omit_text = [""]
 observation = { kind = "user", role = "actor", scope = { kind = "account", path = ["resource", "labels", "project_id"] } }
 [[fields.when]]
 path = ["resource", "labels", "project_id"]
@@ -32,30 +34,35 @@ predicate = { op = "present" }
 [[fields]]
 source = ["resource", "labels", "project_id"]
 target = "cloud.project.id"
+omit_text = [""]
 observation = { kind = "project", role = "subject", scope = { kind = "account", path = ["resource", "labels", "project_id"] } }
 
 [[fields]]
 source = ["resource", "labels", "location"]
 target = "cloud.region"
+omit_text = [""]
 
 [[fields]]
 source = ["protoPayload", "serviceName"]
 target = "cloud.service.name"
+omit_text = [""]
 
 [[fields]]
 source = ["protoPayload", "requestMetadata", "callerIp"]
 target = "source.ip"
 conversion = "ip"
-omit_text = ["private", "gce-internal-ip"]
+omit_text = ["private", "gce-internal-ip", ""]
 observation = { kind = "ip", role = "source", scope = { kind = "global" } }
 
 [[fields]]
 source = ["protoPayload", "requestMetadata", "callerSuppliedUserAgent"]
 target = "user_agent.original"
+omit_text = [""]
 
 [[fields]]
 source = ["protoPayload", "resourceName"]
 target = "irmind.resource.id"
+omit_text = [""]
 observation = { kind = "resource", role = "target", scope = { kind = "account", path = ["resource", "labels", "project_id"] } }
 [[fields.when]]
 path = ["resource", "labels", "project_id"]
@@ -64,6 +71,7 @@ predicate = { op = "present" }
 [[fields]]
 source = ["protoPayload", "authenticationInfo", "serviceAccountKeyName"]
 target = "irmind.key.id"
+omit_text = [""]
 observation = { kind = "key", role = "subject", scope = { kind = "account", path = ["resource", "labels", "project_id"] } }
 [[fields.when]]
 path = ["resource", "labels", "project_id"]
@@ -72,12 +80,14 @@ predicate = { op = "present" }
 [[fields]]
 source = ["protoPayload", "requestMetadata", "destinationAttributes", "ip"]
 target = "destination.ip"
+omit_text = [""]
 conversion = "ip"
 observation = { kind = "ip", role = "destination", scope = { kind = "global" } }
 
 [[fields]]
 source = ["protoPayload", "requestMetadata", "destinationAttributes", "port"]
 target = "destination.port"
+omit_text = [""]
 conversion = "decimal"
 
 [[rules]]

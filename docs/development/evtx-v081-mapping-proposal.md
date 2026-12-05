@@ -1,6 +1,6 @@
 # EVTX mapping candidates for v0.8.1
 
-The nine reviewed selectors and the Security 4688 correction are approved for v0.8.1. The operational label is approved for the separately versioned follow-up. The other mappings remain proposals.
+The nine reviewed selectors, the Security 4688 correction and the optional-field audit fixes are approved for v0.8.1. The next mapping batch and the operational label are approved for a separate follow-up patch.
 
 ## Scope
 
@@ -117,8 +117,8 @@ failed files and zero rejected records.
 
 | Corpus | Scope | Accepted | Categorized | Known outcome | Rows with entities |
 |---|---|---:|---|---|---|
-| reference | total | 83,749 | 3,752 → 6,168 (4.48% → 7.37%) | 3,355 → 4,726 (4.01% → 5.64%) | 3,776 → 6,192 (4.51% → 7.39%) |
-| reference | forensic | 11,249 | 3,752 → 6,168 (33.35% → 54.83%) | 3,355 → 4,726 (29.82% → 42.01%) | 3,752 → 6,168 (33.35% → 54.83%) |
+| reference | total | 83,749 | 3,752 → 6,171 (4.48% → 7.37%) | 3,355 → 4,728 (4.01% → 5.65%) | 3,776 → 6,195 (4.51% → 7.40%) |
+| reference | forensic | 11,249 | 3,752 → 6,171 (33.35% → 54.86%) | 3,355 → 4,728 (29.82% → 42.03%) | 3,752 → 6,171 (33.35% → 54.86%) |
 | dc-real | total | 40,000 | 2,384 → 3,720 (6.0% → 9.3%) | 1,458 → 2,378 (3.6% → 5.9%) | 2,384 → 3,720 (6.0% → 9.3%) |
 | dc-real | forensic | 5,400 | 2,384 → 3,720 (44.1% → 68.9%) | 1,458 → 2,378 (27.0% → 44.0%) | 2,384 → 3,720 (44.1% → 68.9%) |
 
@@ -126,15 +126,16 @@ The new operations identity handled 2,353 reference rows and 1,336 synthetic
 rows. The corrected 4688 table recovered 63 more reference rows and had zero
 effect on dc-real.
 Source digest, record index, source offset and original searchable text
-matched 83,749/83,749 and 40,000/40,000, respectively. Rows outside the nine
-new selectors and Security 4688 retained their previous identity and mapping
-output. The case and export formats remain 8 and V12.
+matched 83,749/83,749 and 40,000/40,000, respectively. The audit added one
+classified 4648 and two classified 7045 rows. The 7045 rows also recovered
+their known outcomes. The case and export formats remain 8 and V12.
 
 ### Security coverage in the reference case
 
 The 15 highest-volume IDs are listed by count. The result columns show the
 rc.2 baseline. The 4688 correction takes its three metrics from 2,058 to
-2,121. The other IDs retain their counts.
+2,121. The optional-field correction takes 4648 to 63 categorized rows
+and 63 rows with entities. Its known-outcome count stays at zero.
 
 | Event ID | Records | Categorized | Known outcome | Rows with entities |
 |---|---:|---:|---:|---:|
@@ -171,21 +172,65 @@ projection categorizes all 2,121 reference rows and supplies the same known
 process-creation outcome and entity roles as the prior successful cases.
 Reconstruct a historical case with the binary that supplies its exact signed
 4688 identity. The signed formats stay at case 8 and export V12. Existing
-case bytes and the 19 native release closures are unaffected. The candidate
-binary verifies the portable export of the rc.2 reference case. See [Microsoft 4688](https://learn.microsoft.com/windows/security/threat-protection/auditing/event-4688).
+case bytes are unaffected. The reference export was verified before the
+optional-field audit. Repeat portable verification with the exact distribution
+candidate. See [Microsoft 4688](https://learn.microsoft.com/windows/security/threat-protection/auditing/event-4688).
 
 Security 4648 records an attempt with explicit credentials. Its
 `authentication/info` rule deliberately keeps the logon outcome unknown,
 including when the audit header has the success bit. Correlate a separate
 session outcome before asserting that authentication succeeded. The reference
-contains 63 rows, with 62 classified and zero with a known logon outcome.
-The one uncategorized row has an empty `TargetDomainName` and the existing
-4648 table stays as-is in this patch. [Microsoft 4648](https://learn.microsoft.com/en-us/previous-versions/windows/it-pro/windows-10/security/threat-protection/auditing/event-4648).
+contains 63 rows, with 62 previously classified and zero with a known logon
+outcome. An empty `TargetDomainName` previously prevented one row from mapping.
+That row now retains its category and the available observations. The target
+account name remains in the original evidence with its exact citation. [Microsoft 4648](https://learn.microsoft.com/en-us/previous-versions/windows/it-pro/windows-10/security/threat-protection/auditing/event-4648).
 
-## Proposed follow-up patch
+## Optional-field audit
 
-Only the 4688 correction and the previously approved nine events are in
-v0.8.1. The selectors and outcomes below require review before implementation.
+The [per-definition inventory](vectors/v081-bundled-mapping-audit.json)
+records which bundled tables needed a correction, the exact marker additions
+by table, the recovered rows in both corpora and the before/after declaration
+fingerprints. The regression test exercises each declaration's omission
+bindings with synthetic input. EVTX fixtures also run the complete per-channel
+projection with its real selector, role definitions and scope. Non-EVTX
+definitions recovered zero rows in both EVTX corpora.
+
+- Strict declarative tables use a closed list of omitted optional text. An
+  empty value skips a binding before conversion. Windows identifiers also
+  recognize the field-specific stand-ins `-`, `N/A` and `%%1793`. SID
+  bindings omit `NULL SID` and `S-1-0-0`; 4688 omits the `0x0` creator
+  process pointer. A reported zero used as an audit status remains a status.
+- EVTX marks unavailable account and host scopes before projecting their
+  dependent bindings. The original searchable fields, source offset and
+  provenance remain exact. The operational mapper omits Windows placeholder
+  identities without losing the event category or outcome.
+- The ECS, OCSF and UDM native projections had the same failure or could
+  create a placeholder entity. Their new regression fixtures exercise both
+  typed and legacy searchable entities. DFIR, generic JSON and journald
+  extraction also had paths that converted a placeholder into an index
+  entity. Their fixtures check the original text, fallback and relations.
+  The previous invalid-value tests
+  still reject unrelated malformed addresses and incompatible types.
+- Kubernetes, AKS, EKS and the GKE cluster projection already skip invalid
+  optional derivations while retaining the authenticated row. The mandatory
+  FDR provider process identity still requires the actual tenant, host and
+  process identifier.
+
+The signed release input inventory for rc.2 projects the following affected
+native roots on each of its five destinations based on the changed production
+input paths: Defender, DFIR, ECS (including Elastic ECS), email, GCP Audit,
+Google Workspace, GuardDuty, journald compatibility, JSON compatibility,
+Linux, macOS, OCSF and UDM. EVTX Operations adds its own new native root.
+The other six previous native roots are outside the changed
+input paths. Confirm this exact allow-list against the verified native manifest
+artifacts of both distribution builds before publishing v0.8.1. The
+CloudTrail and Cloud Audit Logs capture aliases also inherit the revised
+declarative identities. Case format 8 and export V12 still use the same
+envelopes.
+
+## Approved follow-up patch
+
+The selectors and outcomes below are approved for the patch after v0.8.1.
 Every proposed selector uses the exact channel, provider and ID. A valid
 `Event.System.Computer` is the observing host. Missing optional fields omit
 only the corresponding observation. Keep names and numeric IDs scoped to the
@@ -336,8 +381,8 @@ new fixtures to measure new coverage without shifting the baseline.
 | WMI-Activity | 150 | +0.18 pp | +1.33 pp |
 | Bits-Client | 59 | +0.07 pp | +0.52 pp |
 
-The 885-row categorical ceiling would take the reference from 6,168 to 7,053
-categorized rows, or from 7.37% to 8.42% total and from 54.83% to 62.70%
+The 885-row categorical ceiling would take the reference from 6,171 to 7,056
+categorized rows, or from 7.37% to 8.42% total and from 54.86% to 62.73%
 forensic. These are selection counts and upper bounds. The proposal does not
 measure outcomes or entity projection that has not been implemented.
 
@@ -352,7 +397,7 @@ informational annotation, with no filter or suppression. The proposed
 [synthetic fixtures](vectors/evtx-follow-up-fixtures.json) cover both selected IDs and adjacent ID 2051 as a negative case. Search and citation
 results must remain equal with the label on and off. No signed record,
 mapping category, or denominator changes. The original rc.2 count is 34,073
-of 79,997 uncategorized rows (42.6%). After v0.8.1 it is 34,073 of 77,581 (43.9%). The fixed forensic cohort
+of 79,997 uncategorized rows (42.6%). After v0.8.1 it is 34,073 of 77,578 (43.9%). The fixed forensic cohort
 already excludes these IDs. Review the selectors of StorPort, Kernel-IO and
 Shell-Core separately. The label ships with the approved follow-up mappings
 in its own patch after v0.8.1, independently of PCAP.

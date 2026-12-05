@@ -1,6 +1,6 @@
 interpreter = "irmind-mapping-tables-v2"
 id = "mapping-evtx-dns-analytical"
-version = "evtx-dns-analytical-tables-v1"
+version = "evtx-dns-analytical-tables-v2"
 target_schema = "irmind-common-event-v1"
 source_contract = "irmind-source-record-v1"
 parser = "parser-evtx"
@@ -16,13 +16,13 @@ host = ["Event", "System", "Computer"]
 [[fields]]
 source = ["Event", "System", "Computer"]
 target = "host.name"
-omit_text = ["-"]
+omit_text = ["-", "", "N/A", "%%1793"]
 observation = { kind = "host", role = "observer", scope = { kind = "host", path = ["Event", "System", "Computer"] } }
 
 [[fields]]
 source = ["Event", "EventData", "QNAME"]
 target = "dns.question.name"
-omit_text = ["", "-", "."]
+omit_text = ["", "-", ".", "N/A", "%%1793"]
 observation = { kind = "domain", role = "subject", scope = { kind = "global" } }
 
 [[rules]]
@@ -38,21 +38,21 @@ predicate = { op = "number", value = "256" }
 source = ["Event", "EventData", "Source"]
 target = "source.ip"
 conversion = "ip"
-omit_text = ["", "-"]
+omit_text = ["", "-", "N/A", "%%1793"]
 observation = { kind = "ip", role = "source", scope = { kind = "global" } }
 
 [[rules.fields]]
 source = ["Event", "EventData", "InterfaceIP"]
 target = "destination.ip"
 conversion = "ip"
-omit_text = ["", "-"]
+omit_text = ["", "-", "N/A", "%%1793"]
 observation = { kind = "ip", role = "destination", scope = { kind = "global" } }
 
 [[rules.fields]]
 source = ["Event", "EventData", "Port"]
 target = "source.port"
 conversion = "decimal"
-omit_text = ["", "-"]
+omit_text = ["", "-", "N/A", "%%1793"]
 
 [[rules]]
 categories = ["network"]
@@ -67,21 +67,21 @@ predicate = { op = "text", value = "256" }
 source = ["Event", "EventData", "Source"]
 target = "source.ip"
 conversion = "ip"
-omit_text = ["", "-"]
+omit_text = ["", "-", "N/A", "%%1793"]
 observation = { kind = "ip", role = "source", scope = { kind = "global" } }
 
 [[rules.fields]]
 source = ["Event", "EventData", "InterfaceIP"]
 target = "destination.ip"
 conversion = "ip"
-omit_text = ["", "-"]
+omit_text = ["", "-", "N/A", "%%1793"]
 observation = { kind = "ip", role = "destination", scope = { kind = "global" } }
 
 [[rules.fields]]
 source = ["Event", "EventData", "Port"]
 target = "source.port"
 conversion = "decimal"
-omit_text = ["", "-"]
+omit_text = ["", "-", "N/A", "%%1793"]
 
 [[rules]]
 categories = ["network"]
@@ -96,21 +96,21 @@ predicate = { op = "number", value = "256" }
 source = ["Event", "EventData", "Source"]
 target = "source.ip"
 conversion = "ip"
-omit_text = ["", "-"]
+omit_text = ["", "-", "N/A", "%%1793"]
 observation = { kind = "ip", role = "source", scope = { kind = "global" } }
 
 [[rules.fields]]
 source = ["Event", "EventData", "InterfaceIP"]
 target = "destination.ip"
 conversion = "ip"
-omit_text = ["", "-"]
+omit_text = ["", "-", "N/A", "%%1793"]
 observation = { kind = "ip", role = "destination", scope = { kind = "global" } }
 
 [[rules.fields]]
 source = ["Event", "EventData", "Port"]
 target = "source.port"
 conversion = "decimal"
-omit_text = ["", "-"]
+omit_text = ["", "-", "N/A", "%%1793"]
 
 [[rules]]
 categories = ["network"]
@@ -125,21 +125,21 @@ predicate = { op = "text", value = "256" }
 source = ["Event", "EventData", "Source"]
 target = "source.ip"
 conversion = "ip"
-omit_text = ["", "-"]
+omit_text = ["", "-", "N/A", "%%1793"]
 observation = { kind = "ip", role = "source", scope = { kind = "global" } }
 
 [[rules.fields]]
 source = ["Event", "EventData", "InterfaceIP"]
 target = "destination.ip"
 conversion = "ip"
-omit_text = ["", "-"]
+omit_text = ["", "-", "N/A", "%%1793"]
 observation = { kind = "ip", role = "destination", scope = { kind = "global" } }
 
 [[rules.fields]]
 source = ["Event", "EventData", "Port"]
 target = "source.port"
 conversion = "decimal"
-omit_text = ["", "-"]
+omit_text = ["", "-", "N/A", "%%1793"]
 
 [[rules]]
 categories = ["network"]
@@ -154,21 +154,21 @@ predicate = { op = "number", value = "257" }
 source = ["Event", "EventData", "Destination"]
 target = "destination.ip"
 conversion = "ip"
-omit_text = ["", "-"]
+omit_text = ["", "-", "N/A", "%%1793"]
 observation = { kind = "ip", role = "destination", scope = { kind = "global" } }
 
 [[rules.fields]]
 source = ["Event", "EventData", "InterfaceIP"]
 target = "source.ip"
 conversion = "ip"
-omit_text = ["", "-"]
+omit_text = ["", "-", "N/A", "%%1793"]
 observation = { kind = "ip", role = "source", scope = { kind = "global" } }
 
 [[rules.fields]]
 source = ["Event", "EventData", "Port"]
 target = "destination.port"
 conversion = "decimal"
-omit_text = ["", "-"]
+omit_text = ["", "-", "N/A", "%%1793"]
 
 [[rules]]
 categories = ["network"]
@@ -183,21 +183,21 @@ predicate = { op = "text", value = "257" }
 source = ["Event", "EventData", "Destination"]
 target = "destination.ip"
 conversion = "ip"
-omit_text = ["", "-"]
+omit_text = ["", "-", "N/A", "%%1793"]
 observation = { kind = "ip", role = "destination", scope = { kind = "global" } }
 
 [[rules.fields]]
 source = ["Event", "EventData", "InterfaceIP"]
 target = "source.ip"
 conversion = "ip"
-omit_text = ["", "-"]
+omit_text = ["", "-", "N/A", "%%1793"]
 observation = { kind = "ip", role = "source", scope = { kind = "global" } }
 
 [[rules.fields]]
 source = ["Event", "EventData", "Port"]
 target = "destination.port"
 conversion = "decimal"
-omit_text = ["", "-"]
+omit_text = ["", "-", "N/A", "%%1793"]
 
 [[rules]]
 categories = ["network"]
@@ -212,21 +212,21 @@ predicate = { op = "number", value = "257" }
 source = ["Event", "EventData", "Destination"]
 target = "destination.ip"
 conversion = "ip"
-omit_text = ["", "-"]
+omit_text = ["", "-", "N/A", "%%1793"]
 observation = { kind = "ip", role = "destination", scope = { kind = "global" } }
 
 [[rules.fields]]
 source = ["Event", "EventData", "InterfaceIP"]
 target = "source.ip"
 conversion = "ip"
-omit_text = ["", "-"]
+omit_text = ["", "-", "N/A", "%%1793"]
 observation = { kind = "ip", role = "source", scope = { kind = "global" } }
 
 [[rules.fields]]
 source = ["Event", "EventData", "Port"]
 target = "destination.port"
 conversion = "decimal"
-omit_text = ["", "-"]
+omit_text = ["", "-", "N/A", "%%1793"]
 
 [[rules]]
 categories = ["network"]
@@ -241,21 +241,21 @@ predicate = { op = "text", value = "257" }
 source = ["Event", "EventData", "Destination"]
 target = "destination.ip"
 conversion = "ip"
-omit_text = ["", "-"]
+omit_text = ["", "-", "N/A", "%%1793"]
 observation = { kind = "ip", role = "destination", scope = { kind = "global" } }
 
 [[rules.fields]]
 source = ["Event", "EventData", "InterfaceIP"]
 target = "source.ip"
 conversion = "ip"
-omit_text = ["", "-"]
+omit_text = ["", "-", "N/A", "%%1793"]
 observation = { kind = "ip", role = "source", scope = { kind = "global" } }
 
 [[rules.fields]]
 source = ["Event", "EventData", "Port"]
 target = "destination.port"
 conversion = "decimal"
-omit_text = ["", "-"]
+omit_text = ["", "-", "N/A", "%%1793"]
 
 [[rules]]
 categories = ["network"]
@@ -270,21 +270,21 @@ predicate = { op = "number", value = "258" }
 source = ["Event", "EventData", "Destination"]
 target = "destination.ip"
 conversion = "ip"
-omit_text = ["", "-"]
+omit_text = ["", "-", "N/A", "%%1793"]
 observation = { kind = "ip", role = "destination", scope = { kind = "global" } }
 
 [[rules.fields]]
 source = ["Event", "EventData", "InterfaceIP"]
 target = "source.ip"
 conversion = "ip"
-omit_text = ["", "-"]
+omit_text = ["", "-", "N/A", "%%1793"]
 observation = { kind = "ip", role = "source", scope = { kind = "global" } }
 
 [[rules.fields]]
 source = ["Event", "EventData", "Port"]
 target = "destination.port"
 conversion = "decimal"
-omit_text = ["", "-"]
+omit_text = ["", "-", "N/A", "%%1793"]
 
 [[rules]]
 categories = ["network"]
@@ -299,21 +299,21 @@ predicate = { op = "text", value = "258" }
 source = ["Event", "EventData", "Destination"]
 target = "destination.ip"
 conversion = "ip"
-omit_text = ["", "-"]
+omit_text = ["", "-", "N/A", "%%1793"]
 observation = { kind = "ip", role = "destination", scope = { kind = "global" } }
 
 [[rules.fields]]
 source = ["Event", "EventData", "InterfaceIP"]
 target = "source.ip"
 conversion = "ip"
-omit_text = ["", "-"]
+omit_text = ["", "-", "N/A", "%%1793"]
 observation = { kind = "ip", role = "source", scope = { kind = "global" } }
 
 [[rules.fields]]
 source = ["Event", "EventData", "Port"]
 target = "destination.port"
 conversion = "decimal"
-omit_text = ["", "-"]
+omit_text = ["", "-", "N/A", "%%1793"]
 
 [[rules]]
 categories = ["network"]
@@ -328,21 +328,21 @@ predicate = { op = "number", value = "258" }
 source = ["Event", "EventData", "Destination"]
 target = "destination.ip"
 conversion = "ip"
-omit_text = ["", "-"]
+omit_text = ["", "-", "N/A", "%%1793"]
 observation = { kind = "ip", role = "destination", scope = { kind = "global" } }
 
 [[rules.fields]]
 source = ["Event", "EventData", "InterfaceIP"]
 target = "source.ip"
 conversion = "ip"
-omit_text = ["", "-"]
+omit_text = ["", "-", "N/A", "%%1793"]
 observation = { kind = "ip", role = "source", scope = { kind = "global" } }
 
 [[rules.fields]]
 source = ["Event", "EventData", "Port"]
 target = "destination.port"
 conversion = "decimal"
-omit_text = ["", "-"]
+omit_text = ["", "-", "N/A", "%%1793"]
 
 [[rules]]
 categories = ["network"]
@@ -357,18 +357,18 @@ predicate = { op = "text", value = "258" }
 source = ["Event", "EventData", "Destination"]
 target = "destination.ip"
 conversion = "ip"
-omit_text = ["", "-"]
+omit_text = ["", "-", "N/A", "%%1793"]
 observation = { kind = "ip", role = "destination", scope = { kind = "global" } }
 
 [[rules.fields]]
 source = ["Event", "EventData", "InterfaceIP"]
 target = "source.ip"
 conversion = "ip"
-omit_text = ["", "-"]
+omit_text = ["", "-", "N/A", "%%1793"]
 observation = { kind = "ip", role = "source", scope = { kind = "global" } }
 
 [[rules.fields]]
 source = ["Event", "EventData", "Port"]
 target = "destination.port"
 conversion = "decimal"
-omit_text = ["", "-"]
+omit_text = ["", "-", "N/A", "%%1793"]
