@@ -3320,6 +3320,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "irmind-mod-parser-pcap"
+version = "0.1.0"
+
+[[package]]
 name = "irmind-mod-parser-plaso"
 version = "0.1.0"
 dependencies = [
