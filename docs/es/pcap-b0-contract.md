@@ -2,135 +2,338 @@
 
 [English](../development/pcap-b0-contract.md)
 
-PCAP y PCAPNG de fichero se proponen para una versión de parche. El caso
-8 y la exportación V12 conservan sus formatos firmados. B0 contiene el
-diseño, las medidas de un prototipo local y vectores sintéticos.
+Este contrato propone ingerir PCAP y PCAPNG de fichero en una versión de
+parche. El caso 8 y la exportación V12 conservan sus sobres y su validación.
+B0 contiene documentación y vectores sintéticos. No cambia dependencias,
+decodificadores, mapeos, formatos firmados ni comportamiento en ejecución.
 
-## Admisión, límites y procedencia
+## Entradas y límites
 
-- PCAP clásico 2.4 con las dos endianidades y resolución de microsegundos
-  o nanosegundos. PCAPNG con SHB, IDB, EPB y SPB. Cada sección aporta
-  endianidad y sus propias interfaces. El SPB usa la interfaz cero y
-  carece de tiempo. Bloques desconocidos completos se cuentan y se
-  omiten. Los secretos de descifrado, el contenido de opciones y los
-  bloques de resolución no participan en el análisis.
-- Detección por magia, incluida la magia del formato en una muestra
-  descomprimida de hasta 64 KiB. La pasada previa de gzip recorre y
-  verifica todos los miembros, CRC y longitud, cuenta los bytes y
-  conserva el techo de 50 GiB y los límites más estrictos de la
-  instancia. Reserva de disco previa, límite de la segunda pasada
-  igual a lo medido y nueva comprobación de la identidad y del hash.
-  B1 medirá la reserva para paquetes pequeños. Un cambio de cuota o
-  reserva requiere aprobación. Un miembro gzip cortado o con CRC
-  incorrecto falla, aunque tenga un prefijo decodificable.
-- Hasta 1 MiB por bloque o paquete capturado, 256 interfaces por sección,
-  256 opciones por descripción, 10 millones de paquetes completos y
-  un millón de bloques auxiliares por fichero. Validar todas las
-  longitudes antes de leer o reservar. Memoria acotada, una envolvente
-  por vez, cancelación y presupuesto existentes. Resolución de
-  timestamp decimal o binaria, desplazamiento temporal con signo y aritmética entera
-  comprobada. Un tiempo fuera del rango queda ausente y marcado.
-  Los timestamps en retroceso se marcan sin reordenar el fichero.
-- Un EOF a mitad del último paquete o bloque conserva todos los
-  paquetes completos y registra un rechazo de cola. Un encabezado
-  inicial incompleto, una longitud interna imposible, un cierre
-  contradictorio o una interfaz inexistente son errores estructurales.
-  Los errores de E/S, cuotas y cancelación fallan en cerrado. No se
-  busca otra cabecera dentro del contenido. Una captura gzip íntegra
-  con una cola incompleta en el flujo decodificado sigue la regla
-  normal de EOF.
-- Una fila por paquete completo, numerada desde cero en orden de
-  fichero. El hash abarca el fichero entero, incluidos bloques
-  desconocidos y la cola. La cita incluye hash, ordinal y offset de
-  la cabecera de paquete o del bloque en capturas sin comprimir. En
-  gzip, el offset físico se omite y la vista incluye posición en el
-  flujo descomprimido. El cotejo parte del original comprimido.
-- La vista de registros muestra interfaz, sección, tiempo y precisión,
-  longitudes y metadatos de red que se pudieron validar. Los campos
-  ausentes y los motivos de truncamiento son visibles. El payload
-  queda en el original, sujeto a la política de evidencia. Sin
-  captura en vivo, interfaces de red, privilegios adicionales,
-  descifrado ni reensamblado.
-- La API actual de registros rechaza ordinales a partir de 100.000.
-  Se pide aprobar la lectura de un registro exacto para una fuente PCAP
-  o PCAPNG autenticada, limitada a su recuento comprometido y el techo
-  del decodificador. Se conservan el alcance del caso, la política y los
-  plazos. B1 prueba 99.999, 100.000, el último ordinal y el siguiente.
-  Sin esta aprobación, B1 requiere acordar un límite de fuente menor
-  o llevar el cambio a un contrato posterior.
+Se admite PCAP clásico 2.4 en los dos órdenes de bytes, con tiempos en
+microsegundos o nanosegundos. La detección usa los cuatro valores mágicos.
+Se usan la longitud de captura y el tipo de enlace del fichero. PCAPNG
+requiere un bloque Section Header válido. Cada sección determina su
+orden de bytes y reinicia la numeración de interfaces. Se admiten los
+bloques Interface Description, Enhanced Packet y Simple Packet. Simple
+Packet usa la interfaz cero y carece de tiempo. La detección no deduce
+el formato del nombre del fichero ni de los ficheros adyacentes.
 
+Se reconoce gzip por su propia magia seguida de la de PCAP o PCAPNG en
+una muestra descomprimida de hasta 64 KiB. La pasada previa sigue el
+procedimiento de CloudTrail. Recorre todos los miembros en streaming,
+verifica el CRC y la longitud, y cuenta los bytes decodificados antes
+de normalizar. Tras la normalización vuelve a comprobar identidad y
+hash de la fuente. La segunda pasada se detiene si supera el recuento
+de bytes de la primera. Se conserva el máximo de 50 GiB descomprimidos
+y los límites anteriores de fuente y disco que sean más estrictos.
+Antes de la segunda pasada se reserva el espacio que requiere el spool
+existente. B1 medirá una reserva conservadora para la proyección acotada
+del paquete, incluido el tamaño mínimo de su envolvente. Un cambio
+del presupuesto del spool requiere aprobación propia. Un miembro
+gzip truncado falla en la pasada previa aunque su prefijo decodificado
+contenga paquetes completos. Un gzip íntegro cuyo contenido termina
+en medio de un paquete sigue la misma regla de cola que una captura
+sin comprimir.
 
-## Red y vistas derivadas
+Se valida la envolvente completa del registro o bloque antes de usar
+los bytes del paquete. En PCAPNG, las longitudes deben estar alineadas,
+cumplir los mínimos de su tipo y coincidir con la longitud final.
+Se comprueban la longitud capturada, la original declarada y el relleno
+dentro del bloque. Los IDs de interfaz se resuelven solo contra las
+descripciones comprometidas de la sección actual. Los bloques de
+control no admitidos cuya envolvente está completa se omiten. Los
+bloques de secretos de descifrado y de resolución de nombres, los
+comentarios opcionales, los datos de fabricante desconocidos y el
+payload de aplicación no afectan a la proyección. El diseño no incluye
+captura en vivo, descifrado, resolución de nombres, reensamblado,
+subprocesos del parser ni acceso a red. Los bloques de control desconocidos
+se cuentan localmente.
 
-- Ethernet con hasta dos etiquetas VLAN, Linux SLL/SLL2, raw
-  IPv4/IPv6 y loopback/null. IPv6 admite hasta ocho cabeceras de
-  extensión, con avance comprobado. TCP, UDP, ICMP e ICMPv6.
-  Identificar fragmentos y sus offsets. Leer puertos solo cuando
-  están en el primer fragmento. Los paquetes completos conservan su
-  posición y sus metadatos aunque el protocolo no se decodifique.
-- El decodificador y el mapeo son independientes. Reutilizar la
-  proyección de red y los campos ECS de CommonEvent que usan Zeek y
-  Suricata. Los registros siguen en búsqueda, cronología y vecinos,
-  con el filtro temporal y el presupuesto de trabajadores existentes.
-  Sigma no incluye la nueva clase PCAP en este parche. Se añade la
-  detección por magia y una identidad de mapeo propia. La clasificación
-  de formatos retirados conserva caso 8 y V12. Si la reutilización
-  exige cambiar un binding privado de red, se comparan los cierres
-  nativos V2 de los cinco destinos y el mantenedor revisa el cambio
-  antes de B1.
-- La vista local de flujos agrupa la 5-tupla bidireccional y la pila
-  VLAN en una misma fuente, sección e interfaz. El primer sentido
-  observado define el sentido de ida. Cierra tras 60 s de inactividad
-  o 15 min de duración. Hasta 65.536 flujos activos con tope de 32 MiB.
-  Desalojo por último ordinal y clave canónica, con recuento visible.
-  Acumula paquetes y bytes originales por sentido, flags TCP y estado
-  observado. Los tiempos fuera de orden se marcan. La vista remite a
-  sus paquetes originales.
-- Metadatos de un único paquete, opcionales y acotados. DNS con
-  hasta 16 saltos de compresión, nombres de 253 bytes y 16 respuestas.
-  TLS ClientHello completo dentro de un registro y paquete, con
-  SNI, hasta ocho ALPN, 64 extensiones y 16 KiB examinados. HTTP/1.x
-  en claro y con cabecera completa, hasta 8 KiB examinados y URI de
-  hasta 2 KiB. Los metadatos ausentes no eliminan la fila. Todos se
-  tratan como contenido no fiable y pasan por ContentGuard.
-- El manifiesto de fuente firma el recuento de colas incompletas
-  rechazadas. Las filas comprometidas permiten verificar los
-  recuentos de paquetes completos, no decodificados, truncados y
-  fragmentados. Bloques desconocidos, flujos y desalojos se muestran
-  en contadores locales. Si hacen falta como contadores firmados
-  separados, el cambio de formato se propone para v0.9.
+El máximo por bloque o paquete capturado es 1 MiB, con 256 interfaces
+por sección y 256 opciones por descripción. Cada fichero admite hasta
+10 millones de paquetes completos y 1 millón de bloques auxiliares.
+Se aplican los límites de lectura y salida y los puntos de cancelación
+existentes. Los límites anteriores siguen aplicándose cuando sean más
+estrictos. Se comprueba la aritmética de incrementos y desplazamientos
+antes de reservar, convertir o avanzar. Se omiten los cuerpos de bloques
+desconocidos con envolvente válida sin retenerlos. Se mantiene en memoria
+como máximo un registro acotado.
 
-## Dependencias y medidas
+La opción 9 (if_tsresol) toma por defecto microsegundos decimales.
+Se respeta su codificación decimal o binaria y el desplazamiento
+if_tsoffset con signo. La aritmética entera es comprobada. Una resolución
+no admitida o un tiempo fuera del rango del índice deja el tiempo
+marcado como no disponible. Una envolvente de opción mal formada
+sigue siendo un error estructural. Los retrocesos de tiempo se marcan
+en el orden del fichero. La cronología puede ordenar por tiempo y clave
+de cita existentes. Si falta el tiempo, se conserva su ausencia.
+Una precisión mayor se reduce a nanosegundos redondeando hacia abajo
+la fracción de segundo. Se retienen el tick y la escala originales en
+la vista del registro. Una fracción fuera de rango en PCAP clásico
+deja el tiempo marcado como no disponible.
 
-Se propone un lector en Rust seguro, acotado y sin dependencias de
-producción nuevas. Limita la gramática y permite conservar los
-diagnósticos y la procedencia de la captura. El análisis compara
-pcap-parser 0.17.0, pcap-file 2.0.0 y etherparse 0.21.1. Las licencias,
-MSRV, cierres, código unsafe y el aviso corregido de etherparse se
-detallan en el contrato inglés. [Comparación y fuentes](../development/pcap-b0-contract.md#dependency-decision).
+Una captura cortada en el EOF físico conserva todos los paquetes
+completos hasta el último límite verificado. Un bloque o registro
+terminal incompleto y no vacío cuenta como un rechazo, con un aviso
+de cola incompleta acotado. Un EOF limpio en un límite de registro
+no genera ese aviso. Una cabecera global o un primer Section Header
+Block truncados son inadmisibles. Una longitud completa inválida,
+una longitud final distinta, una interfaz desconocida o un encuadre
+contradictorio son errores estructurales. Si el límite entre elementos
+no es fiable, se rechaza la fuente. Una envolvente autenticada con
+semántica de paquete no admitida queda como registro legible sin
+categoría. Nunca se buscan valores mágicos ni puntos de resincronización
+dentro del payload. Un error de E/S, un límite de recursos superado o
+la cancelación se distinguen de una cola corta y no autorizan conservar
+una fuente parcial.
 
-| Prueba release Linux x86-64 | Binario recortado | Mediana de tres |
-|---|---:|---:|
-| Lector acotado y sonda Ethernet/IPv4/UDP | 349.072 bytes | 0,0752 s |
-| pcap-parser con la misma sonda | 356.856 bytes | 0,0488 s |
-| pcap-file con la misma sonda | 358.104 bytes | 0,0434 s |
-| Lector acotado y etherparse estricto | 376.048 bytes | 0,1726 s |
+El hash ordinario de la fuente y la verificación existente abarcan toda
+la entrada, incluidos la cola cortada y los bloques auxiliares. Las
+capturas independientes e importadas pasan por la admisión de ficheros
+y el pipeline de evidencia aislado cuando procede. Se conservan la
+política de rutas y las restricciones del entorno.
 
-Los cuatro prototipos produjeron el mismo recuento de 4.653.056
-paquetes y suma de puertos sobre 269.877.272 bytes sintéticos.
-Rust 1.97.1, ThinLTO y una unidad de generación. La medida cubre el
-contenedor PCAP clásico y la lectura de un puerto. B1 medirá el
-binario IRMind, RSS máximo y rendimiento de ingesta con gzip,
-proyección y Parquet.
+## Vista de registro y cita
 
-## Validación
+Cada paquete completo es un registro de fuente en el orden del fichero.
+El índice cuenta desde cero los registros y bloques de paquete de toda
+la entrada. Los bloques de control y la cola cortada no consumen
+índices. La referencia incluye el SHA-256 de la fuente original,
+el índice de paquete y el offset físico de su cabecera de registro o
+de bloque. Se mide desde el comienzo de la fuente admitida **sin
+comprimir**, antes de la cabecera del paquete. En gzip se omite el
+offset físico del original. La vista acotada lleva por separado el
+offset en el flujo decodificado y el ordinal. La verificación usa el
+hash del original comprimido y una decodificación acotada para recuperar
+la posición. El ID de interfaz, el ordinal de sección, el tiempo y su
+precisión, el tipo de enlace y las longitudes original y capturada son
+legibles aunque el transporte quede sin categoría.
 
-El [generador](../development/vectors/pcap-b0.py) de biblioteca
-estándar reproduce los [vectores](../development/vectors/pcap-b0.json)
-de endianidad, tiempo, múltiples interfaces, VLAN, IPv6, DNS, TLS,
-HTTP, longitudes no válidas, timestamps fuera de orden y colas
-cortadas de captura o de gzip. B1 incorpora fuzzing con
-AddressSanitizer al workflow existente y prueba ingesta, citas,
-registros en bruto, sello, export V12 y reconstrucción. B2 ensaya y
-verifica la distribución antes de solicitar el tag. B3 propone
-un caso de estudio sintético.
+El índice ordinario de registros originales conserva un objeto JSON
+acotado con metadatos de paquete y observaciones de validación. Usa
+los campos de source-record y CommonEvent existentes. Un identificador
+y versión nativos, por ejemplo `parser-pcap` / `pcap-source-v1`,
+identifican la clase de fuente y conservan la codificación de caso,
+registro y exportación. Un mapeo identificado por separado proyecta
+las categorías de red existentes, las IP de origen y destino, el
+transporte y los puertos cuando se observan. Se distinguen los roles
+de emisor y receptor. Una IP o puerto por sí solos no establecen
+resultado, proceso, usuario, propietario del host ni servicio.
+
+Se admiten Ethernet con una pila VLAN acotada, raw IPv4/IPv6, Linux
+cooked v1/v2 y loopback/null. Para IP validado, se recorren las
+cabeceras IPv4 o IPv6 con límites y se registra su versión literal y
+el transporte final cuando está presente. Los puertos TCP o UDP se
+leen solo del primer fragmento cuando están disponibles, incluido el
+caso de la cabecera de fragmentación IPv6. Se recorren hasta ocho
+cabeceras de extensión IPv6 y dos etiquetas VLAN con longitudes
+comprobadas. Solo se registran tipo y código de ICMP e ICMPv6 con la
+cabecera completa. Se señala cada fragmento y su offset, sin
+reensamblarlo. Los tipos de enlace no admitidos y las capturas
+truncadas por snaplen se conservan como paquetes sin categoría con
+sus longitudes observadas. Una longitud original mayor que la capturada
+indica un recorte al capturar el paquete. En rutas o túneles se examina
+solo la capa externa validada. Se usa el registro versionado de tipos
+de enlace de IANA.
+
+`raw records` muestra los mismos metadatos acotados del paquete
+exacto citado, con su offset y los motivos de capas ausentes o de
+recorte por snaplen. La vista es legible sin volcado hexadecimal.
+La vista que recibe el modelo excluye por defecto payload, comentarios
+opcionales, material de claves y texto de usuario decodificado. B1
+depende del arreglo general de v0.8.1 para raw records. Las dos vistas
+y las consultas delegadas comprueban el ordinal contra el recuento
+comprometido de la fuente autenticada y resuelven la fila exacta.
+Se mantienen la lectura de un solo registro, la política de adquisición,
+el alcance del caso y los plazos. B1 prueba 99.999, 100.000, el último
+ordinal admitido y el primero fuera de rango con la regla común para
+las restantes fuentes de fichero.
+
+Los bytes originales siguen sujetos a la política normal de evidencia.
+El registro del decodificador y la muestra de bytes mágicos son los
+cambios necesarios en detección. El clasificador de formatos retirados
+conserva caso 8 y V12. PCAP tiene identidad de mapeo propia. Si para
+reutilizar código hay que cambiar un binding privado de red, se comparan
+los cierres nativos V2 afectados de los cinco destinos y el mantenedor
+revisa el cambio de identidad antes de B1. Reusar el contrato público
+de red conserva el esquema CommonEvent.
+
+Búsqueda, cronología, sello, reconstrucción y exportación V12 conservan
+la trazabilidad por hash de fuente e índice. Un receptor sin soporte
+recibe el error explícito de capacidad de decodificador o mapeo exacto
+que se usa para cualquier fuente nueva.
+
+## Vistas de flujos y aplicación
+
+Se reutilizan la proyección de red y los campos ECS de CommonEvent
+que usan Zeek y Suricata. El binding de PCAP es una clase de fuente
+propia de esa familia de mapeo. Sigma no incorpora PCAP en este parche.
+Los registros siguen disponibles en las herramientas de evidencia con
+los filtros temporales y presupuestos de trabajadores existentes.
+
+Una vista de flujos local, opcional y determinista agrupa las filas
+admitidas por protocolo, par ordenado de endpoints (IP y puerto) y
+pila VLAN. Opera en una fuente, sección e interfaz. El primer sentido
+observado fija ida y vuelta. Un flujo cierra a los 60 segundos de
+inactividad o 15 minutos de duración. La tabla admite hasta 65.536
+flujos activos, acotados a 32 MiB antes de la ejecución. Al agotarse
+se desaloja la entrada activa más antigua por último ordinal observado
+y, después, por la clave canónica. Se cuentan y muestran los desalojos.
+Solo entran tuplas completas con tiempo. Un retroceso mantiene el
+orden del fichero y marca la fila. El tiempo de última observación
+del flujo es monótono. Los contadores usan los tamaños originales
+observados y distinguen FIN, RST y estado TCP incompleto o desconocido.
+La vista, calculada a petición sobre filas autenticadas, remite a
+sus paquetes de origen.
+
+Los campos de aplicación son opcionales, acotados y de un solo paquete.
+DNS admite hasta 16 saltos de compresión, nombres de 253 bytes y 16
+respuestas. Expone nombre de consulta, tipo, rcode y respuestas
+acotadas. Un ClientHello TLS completo dentro de un registro y paquete
+permite exponer SNI y hasta ocho valores ALPN, con 64 extensiones y
+16 KiB examinados como máximo. Una petición HTTP/1.x completa en
+claro dentro de un paquete permite exponer Host, método y URI, con
+8 KiB examinados y una URI de hasta 2 KiB. Ante longitudes mal
+formadas o mensajes de aplicación incompletos se omiten esos campos
+y el paquete sigue accesible. Todos los valores se tratan como
+contenido no fiable y pasan por ContentGuard. B1 puede omitir familias
+de estos metadatos que no cumplan los límites y pruebas acordados.
+
+El resultado por fichero conserva su sobre firmado. SourceManifestV2
+compromete los rechazos de registros incompletos y sus diagnósticos
+acotados. El conjunto de registros existente compromete el número de
+paquetes completos y sus indicadores de decodificación, truncamiento
+y fragmentación. La verificación puede recalcular esos contadores
+sobre los datos admitidos. El resumen local también cuenta bloques
+de control desconocidos, flujos y desalojos. Esos tres recuentos se
+derivan localmente sin nuevos campos escalares firmados. Para contar
+los bloques desconocidos de forma independiente, inspecciona el
+original. Si se necesitan recuentos por fichero firmados adicionales
+a los derivados de los registros V12, se propone un contrato de
+formato para v0.9.
+
+## Resumen de ingesta y recuperación
+
+El resumen que ve el analista muestra todos los paquetes completos,
+los decodificados y no decodificados, los truncados y los registros
+incompletos descartados, con motivos acotados. Un paquete no decodificado
+conserva ordinal, metadatos y cita. El resumen distingue los paquetes
+recortados en la captura de un registro incompleto descartado al
+final del fichero. Los bloques de control desconocidos y los desalojos
+de flujo tienen contadores propios. Si un daño estructural, un fallo
+de integridad o un límite de recursos impiden admitir la fuente, el
+resultado por fichero indica el motivo. Ningún descarte es silencioso.
+
+Se admiten hasta 10 millones de paquetes. Un paquete completo adicional
+produce un error fijo con instrucciones.
+
+> La captura supera los 10.000.000 de paquetes. Usa editcap -c 10000000
+> para dividirla en derivados e ingiere las partes. La captura original
+> queda intacta.
+
+Conserva el original adquirido y su SHA-256. En un directorio de
+salida separado, ejecuta `editcap -c 10000000 original.pcapng parts.pcapng`
+para generar ficheros numerados. Para un gzip que supere la comprobación
+de integridad, descomprime un derivado de trabajo antes de dividirlo.
+Registra en las notas de adquisición el SHA-256 de cada parte y del
+original, el comando y el orden de las partes. Ingiere cada parte
+como fuente y anota el hash del original y de cada parte admitida
+en la metodología firmada por el analista, con el texto existente
+del informe. Las citas identifican el hash de la parte y el ordinal
+del paquete. Conserva las notas con el original para que quien verifica
+pueda repetir la división. [Manual de editcap](https://www.wireshark.org/docs/man-pages/editcap.html).
+
+Si la pasada previa de gzip rechaza un miembro truncado, conserva el
+gzip original y su hash. Para recuperar un prefijo fuera de IRMind,
+guarda en un directorio separado la salida de
+`gzip -dc -- original.pcapng.gz > recovered.pcapng`. Registra el código
+de salida distinto de cero y el aviso del descompresor como constancia
+del daño. Comprueba el encuadre de la captura recuperada. Ingiere
+solo un derivado con cabecera válida y paquetes completos hasta un
+límite verificado. Un último paquete cortado sigue la regla de cola
+de la captura sin comprimir. Los datos emitidos antes del error no
+tienen garantía de CRC de extremo a extremo para el miembro dañado.
+Calcula el hash del derivado y documenta su relación con el original
+y el comando de recuperación en las notas de adquisición y en la
+metodología firmada por el analista. [Manual de GNU gzip](https://www.gnu.org/software/gzip/manual/gzip.html).
+
+## Decisión de dependencias
+
+Se recomienda un decodificador local en Rust con la E/S comprobada,
+los límites de fuente, el hashing y las conversiones de bytes
+estándar que ya se usan. B1 no añade dependencias de producción.
+El subconjunto de bloques y capas de enlace es finito y admite
+validación estructural antes de inspeccionarlo. El encuadre se
+separa de la proyección de enlace y transporte, con vectores
+independientes. La comparación sirve si B1 necesita admitir un
+subconjunto más amplio.
+
+| Opción | Dependencias e implicaciones de la revisión |
+|---|---|
+| Lector pequeño y acotado en el pipeline Rust existente | Sin dependencias nuevas. Presupuestos fijos de bloques y paquetes y distinción entre EOF limpio, envolvente terminal incompleta y error estructural. IRMind mantiene la gramática limitada y prueba las fronteras de longitud, orden de bytes y tiempos. |
+| [pcap-parser 0.17.0](https://docs.rs/crate/pcap-parser/0.17.0/source/Cargo.toml) | MIT OR Apache-2.0. API en streaming sin features predeterminadas y Rust 1.65. El prototipo resuelve circular, nom, memchr y rusticata-macros. El crate y circular usan código unsafe. Sigue requiriendo los límites de IRMind, la clasificación de EOF, la proyección de enlace y transporte, y una revisión de dependencias y avisos antes de adoptar. |
+| [pcap-file 2.0.0](https://docs.rs/crate/pcap-file/2.0.0/source/Cargo.toml) | MIT. El manifiesto examinado no declara MSRV. El prototipo incluye byteorder_slice, byteorder, thiserror y dos generaciones de syn vía macros procedimentales. El búfer de lectura usa código unsafe. Sigue requiriendo los límites comprobados, las reglas de evidencia original y la revisión de dependencias de distribución. |
+| [etherparse 0.21.1](https://docs.rs/crate/etherparse/0.21.1/source/Cargo.toml) con el lector propuesto | MIT OR Apache-2.0, Rust 1.83 y solo arrayvec con las features predeterminadas deshabilitadas. Usa unsafe internamente y no interpreta el contenedor. La versión 0.21.1 corrige [RUSTSEC-2026-0596](https://rustsec.org/advisories/RUSTSEC-2026-0596.html). |
+| Binding de captura en vivo libpcap/Npcap | Queda fuera del alcance de ficheros y cambia los requisitos nativos de despliegue. |
+
+El 2026-12-05 estaban disponibles las fuentes de las versiones
+fijadas de pcap-parser y pcap-file. pcap-file tiene una línea 3.x.
+Esta comparación mide solo 2.0.0. etherparse publicó 0.21.1 por su
+aviso de IPv6. Adoptar una dependencia exigiría comprobar los avisos
+y licencias del cierre que resuelva el workspace, incluidas las
+dependencias transitivas con código unsafe. La propuesta usa Rust
+seguro. Este bloque conserva las dependencias actuales.
+
+| Microbenchmark release, mediana de 3 con caché caliente | Sonda recortada | Delta frente al lector acotado | Segundos |
+|---|---:|---:|---:|
+| Lector acotado y sonda Ethernet/IPv4/UDP fija | 349.072 | 0 | 0,0752 |
+| pcap-parser con la misma sonda | 356.856 | +7.784 | 0,0488 |
+| pcap-file con la misma sonda | 358.104 | +9.032 | 0,0434 |
+| Lector acotado y slicer estricto de etherparse | 376.048 | +26.976 | 0,1726 |
+
+Linux x86-64, Rust 1.97.1, ThinLTO y una unidad de generación.
+Cada sonda contó 4.653.056 registros completos y sumó los mismos
+57.441.976.320 valores de puertos de origen sobre 269.877.272 bytes
+(SHA-256 0a61b998fe5be458bbc2b5621068b0f348fdedf20cd1d4285766dd6c9b40d8b5).
+El fichero repite el paquete Ethernet/IPv4/UDP sintético del generador
+71 veces en lotes de 65.536. Se mide solo el encuadre fijo de PCAP
+clásico y la lectura del puerto. Los tamaños corresponden a esos
+binarios recortados. B1 medirá el tiempo y RSS máximo del binario
+completo IRMind de release con sus features reales, incluidas E/S,
+gzip, proyección y escritura Parquet, sobre una captura sintética
+de al menos 2 GB. Las alternativas más rápidas en la sonda de
+encuadre no cubren la procedencia, los metadatos retenidos ni la
+semántica de fallos exigidas. Para el alcance acordado se recomienda
+el lector sin dependencias.
+
+Las referencias de formato son borradores del IETF con revisiones
+fijadas. [PCAP clásico](https://datatracker.ietf.org/doc/html/draft-ietf-opsawg-pcap-09),
+[PCAPNG](https://datatracker.ietf.org/doc/html/draft-ietf-opsawg-pcapng-06)
+y [tipos de enlace](https://datatracker.ietf.org/doc/html/draft-ietf-opsawg-pcaplinktype-18).
+
+## Comprobaciones de aceptación de B1
+
+- Ejecutar los [vectores sintéticos](../development/vectors/pcap-b0.json)
+  con un decodificador en streaming acotado, incluidas lecturas
+  divididas, tiempos precisos, registros no admitidos, capturas
+  cortadas y con corrupción estructural. Validar el contrato del
+  decodificador y la semántica cuando falla la propia lectura.
+- Comprobar que se emite cada paquete completo una sola vez y en el
+  orden de origen. Comparar el índice, las vistas de metadatos y
+  las citas en los cinco destinos. Un resultado temporal recuperable
+  no debe ocultar un fallo de infraestructura o estructural.
+- Probar captura admitida, consulta, raw records legible, sello,
+  exportación V12 verificada y reconstrucción exacta. Conservar los
+  vectores de formato de fuente y exportación V12 y comparar los
+  cinco manifiestos de distribución. Probar el nuevo mapeo separado
+  de las identidades nativas existentes.
+- Usar el workflow de fuzzing existente con AddressSanitizer sobre el
+  contenedor y las capas, incluidos bloques desconocidos, cortes y
+  descompresión.
+- En B2, ensayar y verificar instaladores, publicación, reproducibilidad
+  y procedencia antes del tag. B3 propone un caso de estudio sintético
+  después de B2.
+
+Regenera los vectores con `python3 -B docs/development/vectors/pcap-b0.py`.
+El generador produce entradas de prueba y observaciones esperadas.
+La decodificación y la ingesta corresponden a B1.

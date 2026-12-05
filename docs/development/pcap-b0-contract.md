@@ -120,14 +120,12 @@ validated outer layer is in scope. Use the versioned IANA link-type registry.
 packet, including the offset and any missing-layer or cut-snapshot reason.
 It is legible without a hex dump. No packet payload, optional comments, key
 material or decoded user text appears in a model-facing raw record by default.
-The current raw-record API rejects ordinals at or above 100,000. Approve an
-exact-record exception limited to an authenticated PCAP or PCAPNG source,
-checked against its committed record count and the decoder's 10 million
-packet ceiling. Keep the existing single-record read, acquisition policy,
-case scope and query deadlines. B1 tests 99,999, 100,000, the last admitted
-ordinal and the first out-of-range ordinal. If the exception is declined,
-the patch needs an explicit smaller per-source limit or a later format
-contract before B1.
+B1 depends on the general v0.8.1 raw-record fix. Both views and delegated
+queries check the ordinal against the authenticated source's committed record
+count and resolve the exact row. Keep the existing single-record read,
+acquisition policy, case scope and query deadlines. B1 tests 99,999,
+100,000, the last admitted ordinal and the first out-of-range ordinal
+with the same rule used for the other file sources.
 
 Original capture bytes remain under normal evidence access policy.
 A new decoder registration and the magic sample are the only required
@@ -187,6 +185,46 @@ original capture when an independent recount of unknown blocks is needed.
 If exact signed file-level counters beyond those derived from existing V12
 records become a requirement, take a format contract to v0.9.
 
+## Ingestion summary and recovery
+
+The analyst's ingestion summary shows all complete packets, decoded
+and undecoded packets, truncated packets, and discarded incomplete
+records, with bounded reasons. An undecoded packet retains its ordinal,
+metadata and citation. The report distinguishes a snapshot truncated at
+capture time from an incomplete record discarded at EOF. Unknown control
+blocks and flow evictions have separate counters. When structural damage,
+integrity failure or a resource limit rejects the source, the per-file
+outcome reports the reason. No discard is silent.
+
+The 10 million packet limit is inclusive. Attempting to admit another
+complete packet yields a fixed error with actionable guidance.
+
+> The capture exceeds 10,000,000 packets. Use editcap -c 10000000 to split
+> it into derivatives and ingest the parts. The original capture is unchanged.
+
+Keep the acquired original and its SHA-256. In a separate output directory,
+run `editcap -c 10000000 original.pcapng parts.pcapng` to produce numbered
+files. For a gzip input that passes integrity validation, decompress a
+working derivative before splitting it. Record the SHA-256 of every part
+and the original in the acquisition notes, together with the command and
+part order. Ingest the parts as separate sources. Record the original
+digest and each admitted part's digest in the case's signed analyst
+methodology, using the existing report text. Citations resolve to the
+part's hash and packet ordinal. Keep the acquisition notes with the
+original so a verifier can repeat the split. [Wireshark editcap manual](https://www.wireshark.org/docs/man-pages/editcap.html).
+
+When gzip preflight rejects a truncated member, retain the original gzip
+and its hash. To recover a prefix outside IRMind, write the output from
+`gzip -dc -- original.pcapng.gz > recovered.pcapng` in a separate directory.
+Record the nonzero exit status and the decompressor's warning as evidence
+of the damaged stream. Inspect the recovered capture against its framing.
+Only ingest a derivative with a valid capture header and complete packets
+up to a verified boundary. A cut final packet follows the plain capture
+tail rule. Data emitted before the gzip error has no end-to-end CRC
+guarantee for the damaged member. Hash the derivative and record its
+relationship to the original and the recovery command in the acquisition
+notes and signed analyst methodology. [GNU gzip manual](https://www.gnu.org/software/gzip/manual/gzip.html).
+
 ## Dependency decision
 
 Recommend an offline Rust decoder using existing checked I/O, source
@@ -225,8 +263,9 @@ Linux x86-64, Rust 1.97.1, ThinLTO, one codegen unit. Each probe counted
 The file repeats the generator's synthetic Ethernet/IPv4/UDP packet 71
 times in batches of 65,536. The method measures fixed classic PCAP framing
 and port extraction only. The sizes describe those stripped executables.
-B1 will measure the full parser, peak RSS and IRMind binary with its actual
-features, including capture I/O, gzip, projection, and Parquet writing. The
+B1 will measure elapsed time and peak RSS with the full IRMind release
+binary and its actual features, including capture I/O, gzip, projection
+and Parquet writing, on a synthetic capture of at least 2 GB. The
 faster framing-only results do not address provenance, retained metadata
 or the failure semantics required in this contract. For that scoped
 grammar, prefer the zero-dependency reader.
