@@ -12,25 +12,29 @@ use std::{collections::BTreeMap, sync::Arc};
 
 fn setup(root: &Path, _legacy: bool) -> (Arc<LocalStore>, Engine<'static>) {
     let store = Arc::new(open(root).unwrap());
-    let backend = FileKeystore::ephemeral(root).unwrap();
-    let signer = backend.create(Actor::Analyst).unwrap();
     let engine = Engine::new(
-        EnginePorts::new(
-            store.clone(),
-            store.clone(),
-            store.clone(),
-            store.clone(),
-            CryptoPorts::new(
-                signer.clone(),
-                Arc::new(LocalVerifier::from_signer(signer.as_ref())),
-            ),
-            Arc::new(MandatoryGuard::new().unwrap()),
-        ),
+        test_ports(root, &store),
         ExecutionMode::Attended,
         Arc::new(SystemClock),
     )
     .unwrap();
     (store, engine)
+}
+
+fn test_ports(root: &Path, store: &Arc<LocalStore>) -> EnginePorts {
+    let backend = FileKeystore::ephemeral(root).unwrap();
+    let signer = backend.create(Actor::Analyst).unwrap();
+    EnginePorts::new(
+        store.clone(),
+        store.clone(),
+        store.clone(),
+        store.clone(),
+        CryptoPorts::new(
+            signer.clone(),
+            Arc::new(LocalVerifier::from_signer(signer.as_ref())),
+        ),
+        Arc::new(MandatoryGuard::new().unwrap()),
+    )
 }
 
 #[cfg(all(feature = "mapping-json-compat", feature = "mapping-journald-compat"))]

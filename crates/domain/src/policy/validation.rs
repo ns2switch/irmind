@@ -206,10 +206,9 @@ fn valid_local(proposal: &ProposedCall) -> bool {
                 && proposal.args.get("hash").is_some_and(|hash| {
                     hash.len() == 64 && hash.chars().all(|c| c.is_ascii_hexdigit())
                 })
-                && proposal
-                    .args
-                    .get("index")
-                    .is_some_and(|index| index.parse::<usize>().is_ok_and(|index| index < 100_000))
+                && proposal.args.get("index").is_some_and(|index| {
+                    index.bytes().all(|byte| byte.is_ascii_digit()) && index.parse::<u64>().is_ok()
+                })
         }
         Tool::CaseAddFinding => valid_finding(&proposal.args),
         _ => false,
