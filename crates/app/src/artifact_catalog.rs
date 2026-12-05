@@ -6,6 +6,7 @@ pub use inventory::{SealInventoryBuilder, verify_seal_inventory_snapshot};
 pub struct ArtifactCatalog {
     pub all: Vec<irmind_domain::ParquetArtifact>,
     pub active: Vec<irmind_domain::ParquetArtifact>,
+    pub empty_evtx_sources: std::collections::BTreeSet<irmind_domain::EvidenceHash>,
 }
 
 #[derive(Default)]
@@ -13,10 +14,16 @@ pub struct ArtifactCatalogBuilder {
     mapped: irmind_domain::MappingLineageV1,
     names: std::collections::BTreeSet<String>,
     artifact_order: Vec<String>,
+    evtx_manifests:
+        std::collections::BTreeMap<irmind_domain::EvidenceHash, irmind_domain::SourceManifestV2>,
+    evtx_receipts:
+        std::collections::BTreeMap<irmind_domain::EvidenceHash, irmind_domain::EvtxIngestSummaryV1>,
+    evtx_sets:
+        std::collections::BTreeMap<irmind_domain::EvidenceHash, irmind_domain::SourceRecordSetV1>,
 }
 impl ArtifactCatalogBuilder {
     pub fn accept(&mut self, entry: &SignedEntry) -> Result<(), AppError> {
-        use irmind_domain::{AuditEventKind, SourceManifestV2};
+        use irmind_domain::{AuditEventKind, EvtxIngestSummaryV1, SourceManifestV2};
         let invalid = || AppError::InvalidChain(entry.seq);
         if self.mapped.has_pending()
             && !matches!(
@@ -31,6 +38,20 @@ impl ArtifactCatalogBuilder {
         if entry.kind.is_mapped_custody() {
             return self.accept_mapped(entry);
         }
+        if entry.kind == AuditEventKind::EvtxIngestSummaryV1 {
+            if entry.evidence.is_some() {
+                return Err(invalid());
+            }
+            let receipt = EvtxIngestSummaryV1::decode(&entry.payload).map_err(|_| invalid())?;
+            if self
+                .evtx_receipts
+                .insert(receipt.manifest.clone(), receipt)
+                .is_some()
+            {
+                return Err(invalid());
+            }
+            return Ok(());
+        }
         if entry.kind == AuditEventKind::SourceManifestV2 {
             if entry.evidence.is_some() {
                 return Err(invalid());
@@ -38,6 +59,12 @@ impl ArtifactCatalogBuilder {
             let source = SourceManifestV2::decode(&entry.payload).map_err(|_| invalid())?;
             if !self.names.insert(source.source.source.clone()) {
                 return Err(invalid());
+            }
+            if source.parser_id == "parser-evtx" {
+                let id = source.identity().map_err(|_| invalid())?;
+                if self.evtx_manifests.insert(id, source.clone()).is_some() {
+                    return Err(invalid());
+                }
             }
             self.mapped.source(source).map_err(|_| invalid())?;
         }
@@ -49,9 +76,33 @@ impl ArtifactCatalogBuilder {
     pub fn finish(&self) -> Result<ArtifactCatalog, AppError> {
         use irmind_domain::ParquetArtifact;
         let bad = || AppError::InvalidChain(0);
+        if self.evtx_manifests.len() != self.evtx_receipts.len() {
+            return Err(bad());
+        }
+        let mut empty_evtx_sources = std::collections::BTreeSet::new();
+        for (id, receipt) in &self.evtx_receipts {
+            let manifest = self.evtx_manifests.get(id).ok_or_else(bad)?;
+            let set = self.evtx_sets.get(id);
+            if receipt.retained_records > 0 && set.is_none() {
+                return Err(bad());
+            }
+            receipt
+                .validate_manifest(manifest, set)
+                .map_err(|_| bad())?;
+            if receipt.retained_records == 0 {
+                empty_evtx_sources.insert(manifest.source.sha256.clone());
+            }
+        }
         let mapped = self.mapped.all().map_err(|_| bad())?;
         let mut by_path = std::collections::BTreeMap::new();
         for artifact in mapped.into_iter().cloned().map(ParquetArtifact::V3) {
+            if artifact
+                .source_hashes()
+                .iter()
+                .any(|hash| empty_evtx_sources.contains(hash))
+            {
+                return Err(bad());
+            }
             if by_path
                 .insert(artifact.path().to_owned(), artifact)
                 .is_some()
@@ -78,7 +129,11 @@ impl ArtifactCatalogBuilder {
             .filter(|a| active_paths.contains(a.path()))
             .cloned()
             .collect();
-        Ok(ArtifactCatalog { all, active })
+        Ok(ArtifactCatalog {
+            all,
+            active,
+            empty_evtx_sources,
+        })
     }
 }
 
@@ -95,10 +150,12 @@ pub fn seal_inventory(
     evidence: &[String],
 ) -> Result<Vec<String>, AppError> {
     use irmind_domain::AuditEventKind;
-    if !entries
-        .iter()
-        .any(|entry| entry.kind == AuditEventKind::ParquetArtifactV3)
-    {
+    if !entries.iter().any(|entry| {
+        matches!(
+            entry.kind,
+            AuditEventKind::ParquetArtifactV3 | AuditEventKind::EvtxIngestSummaryV1
+        )
+    }) {
         return Ok(evidence.to_vec());
     }
     let mut catalog = ArtifactCatalogBuilder::default();

@@ -11,6 +11,7 @@ pub struct VerifiedCaseNotices {
     pub release_mappings: usize,
     pub sigma_runs: Vec<crate::v10_proofs::SigmaV3Notice>,
     pub folder_outcomes: crate::ingest_outcome::FileOutcomeReview,
+    pub evtx: Vec<(String, irmind_domain::EvtxIngestSummaryV1)>,
 }
 
 impl Engine<'_> {
@@ -174,6 +175,7 @@ impl Engine<'_> {
             release_mappings,
             sigma_runs,
             folder_outcomes: crate::ingest_outcome::FileOutcomeReview::read(&entries)?,
+            evtx: crate::engine::evidence_status::evtx_notices(&entries)?,
         })
     }
 

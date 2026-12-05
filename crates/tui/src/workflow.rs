@@ -176,6 +176,7 @@ impl CaseWorkflow<'_, '_> {
                 );
             }
         }
+        Self::append_evtx_verify_notices(&mut message, notices);
         if notices.provisional_mappings != 0 {
             let _ = write!(
                 message,
@@ -235,6 +236,38 @@ impl CaseWorkflow<'_, '_> {
             );
         }
         self.with_orphan_cleanup_notice(id, message)
+    }
+
+    fn append_evtx_verify_notices(message: &mut String, notices: &irmind_app::VerifiedCaseNotices) {
+        use std::fmt::Write as _;
+        for (path, summary) in notices.evtx.iter().take(50) {
+            let _ = write!(
+                message,
+                "\nEVTX {}: {} · header CRC {} · records {} accepted / {} rejected · chunks {} valid / {} unallocated / {} rejected / {} truncated tail{}",
+                crate::case::escape_display(path),
+                if summary.flags & 1 != 0 {
+                    "dirty"
+                } else {
+                    "clean"
+                },
+                if summary.header_crc_valid {
+                    "valid"
+                } else {
+                    "invalid"
+                },
+                summary.retained_records,
+                summary.rejected_records,
+                summary.valid_chunks,
+                summary.unallocated_chunks,
+                summary.rejected_chunks,
+                u8::from(summary.truncated_tail),
+                if summary.rejected_chunks != 0 || summary.truncated_tail {
+                    " · WARNING: recovery may contain gaps"
+                } else {
+                    ""
+                }
+            );
+        }
     }
 
     pub(crate) fn verify_with_source_root(

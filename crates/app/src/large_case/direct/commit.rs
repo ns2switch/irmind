@@ -4,11 +4,12 @@ use super::{
 };
 use crate::PreparedMappedGroup;
 use crate::PreparedMappedIngest;
-use irmind_domain::{MappingProfileRecordV1, SourceManifestV2};
+use irmind_domain::{EvtxIngestSummaryV1, MappingProfileRecordV1, SourceManifestV2};
 pub(super) struct CommitContext<'a> {
     pub(super) id: &'a crate::CaseId,
     pub(super) selections: &'a std::collections::BTreeMap<String, crate::ParserSelection>,
     pub(super) known_artifacts: &'a std::collections::BTreeMap<String, ParquetArtifact>,
+    pub(super) empty_evtx_sources: &'a std::collections::BTreeSet<EvidenceHash>,
     pub(super) cancel: &'a crate::CancellationToken,
 }
 
@@ -66,8 +67,10 @@ impl LargeCaseUseCases<'_, '_> {
             return Err(invalid_manifest());
         }
 
+        reject_conflicting_source_hashes(request, metadata)?;
         let mut sources = Vec::new();
         let mut events = rejection_events(rejected)?;
+        let mut receipts = Vec::new();
         for source in &metadata.sources {
             if request
                 .selections
@@ -81,10 +84,81 @@ impl LargeCaseUseCases<'_, '_> {
             }
             let (kind, payload) =
                 self.source_event(source, request.selections.get(&source.manifest.source))?;
-            sources.push(SourceManifestV2::decode(&payload).map_err(|_| invalid_manifest())?);
+            let manifest = SourceManifestV2::decode(&payload).map_err(|_| invalid_manifest())?;
+            if let Some(summary) = source.report.evtx {
+                let receipt = EvtxIngestSummaryV1::from_manifest(
+                    &manifest,
+                    summary,
+                    source.report.accepted as u64,
+                )
+                .map_err(|_| invalid_manifest())?;
+                receipts.push(receipt);
+            }
+            sources.push(manifest);
             events.push((AuditOrigin::System, kind, payload));
         }
-        let bound = metadata.bind(&sources)?;
+        for receipt in &receipts {
+            events.push((
+                AuditOrigin::System,
+                AuditEventKind::EvtxIngestSummaryV1,
+                receipt.encode().map_err(|_| invalid_manifest())?,
+            ));
+        }
+        let nonempty = metadata
+            .sources
+            .iter()
+            .zip(&sources)
+            .filter(|(source, _)| source.report.accepted != 0)
+            .map(|(source, manifest)| (source.clone(), manifest.clone()))
+            .collect::<Vec<_>>();
+        if nonempty.is_empty() {
+            if !metadata.projections.is_empty() || receipts.len() != sources.len() {
+                return Err(invalid_manifest());
+            }
+            return Ok((sources, events, Vec::new()));
+        }
+        let mapped = PreparedMappedGroup {
+            sources: nonempty.iter().map(|(source, _)| source.clone()).collect(),
+            snapshots: metadata.snapshots.clone(),
+            projections: metadata.projections.clone(),
+        };
+        let mapped_manifests = nonempty
+            .iter()
+            .map(|(_, manifest)| manifest.clone())
+            .collect::<Vec<_>>();
+        let bound = mapped.bind(&mapped_manifests)?;
+        let outputs = self.bound_events(request, &sources, &receipts, bound, &mut events)?;
+        Ok((sources, events, outputs))
+    }
+
+    fn bound_events(
+        &self,
+        request: &CommitContext<'_>,
+        sources: &[SourceManifestV2],
+        receipts: &[EvtxIngestSummaryV1],
+        bound: crate::mapped_ingest::BoundMappedGroup,
+        events: &mut Vec<(AuditOrigin, AuditEventKind, String)>,
+    ) -> Result<Vec<ParquetArtifact>, AppError> {
+        for receipt in receipts {
+            let mut manifest = None;
+            for source in sources {
+                if source.identity().map_err(|_| invalid_manifest())? == receipt.manifest {
+                    manifest = Some(source);
+                    break;
+                }
+            }
+            let manifest = manifest.ok_or_else(invalid_manifest)?;
+            let row_set = bound
+                .inputs
+                .iter()
+                .find(|input| input.manifest_identity() == &receipt.manifest);
+            if receipt.retained_records > 0 && row_set.is_none() {
+                return Err(invalid_manifest());
+            }
+            receipt
+                .validate_manifest(manifest, row_set)
+                .map_err(|_| invalid_manifest())?;
+        }
         for input in &bound.inputs {
             events.push((
                 AuditOrigin::System,
@@ -127,8 +201,34 @@ impl LargeCaseUseCases<'_, '_> {
             AuditEventKind::MappingRunV1,
             bound.receipt.encode().map_err(|_| invalid_manifest())?,
         ));
-        Ok((sources, events, outputs))
+        Ok(outputs)
     }
+}
+
+/// Duplicate empty logs have independent path receipts. A hash that already
+/// identifies indexed records cannot also identify a zero-record manifest.
+fn reject_conflicting_source_hashes(
+    request: &CommitContext<'_>,
+    metadata: &PreparedMappedGroup,
+) -> Result<(), AppError> {
+    let mut group = std::collections::BTreeMap::new();
+    for source in &metadata.sources {
+        let hash = &source.manifest.sha256;
+        let empty = source.report.accepted == 0;
+        if group
+            .insert(hash, empty)
+            .is_some_and(|earlier| !earlier || !empty)
+            || (empty
+                && request
+                    .known_artifacts
+                    .values()
+                    .any(|artifact| artifact.source_hashes().contains(hash)))
+            || (!empty && request.empty_evtx_sources.contains(hash))
+        {
+            return Err(crate::FixedAppError::PolicyMappedSourceAlreadyIndexed.into());
+        }
+    }
+    Ok(())
 }
 
 pub(super) fn publish_mapped_files(

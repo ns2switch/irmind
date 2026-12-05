@@ -145,7 +145,7 @@ fn rejected_source_card(entry: &SignedEntry, engine: &Engine<'_>) -> Result<Opti
     let summary = format!(
         "Rejected source: {} · {}",
         source.source(),
-        source.reason().description()
+        source.display_reason()
     );
     let mut body = engine.guard.screen(&summary)?.text;
     for sample in source.samples() {

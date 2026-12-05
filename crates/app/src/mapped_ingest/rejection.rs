@@ -66,6 +66,17 @@ impl RejectedSource {
     pub fn samples(&self) -> &[String] {
         &self.samples
     }
+    pub fn display_reason(&self) -> String {
+        let detail = self
+            .samples
+            .first()
+            .filter(|_| self.reason == SourceFailureReason::Format)
+            .and_then(|sample| crate::EvtxSourceFormatError::from_rejection_sample(sample));
+        detail.map_or_else(
+            || self.reason.description().to_owned(),
+            |error| error.to_string(),
+        )
+    }
 }
 impl std::fmt::Debug for RejectedSource {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {

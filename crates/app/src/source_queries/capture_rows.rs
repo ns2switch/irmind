@@ -35,6 +35,7 @@ pub fn decode_query_capture(
             accepted: 0,
             rejected: 0,
             samples: Vec::new(),
+            evtx: None,
         },
         emit,
     };

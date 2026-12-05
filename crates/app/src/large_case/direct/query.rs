@@ -116,6 +116,7 @@ impl Engine<'_> {
                 id: case,
                 selections: &BTreeMap::new(),
                 known_artifacts: &artifacts,
+                empty_evtx_sources: &index.empty_evtx_sources,
                 cancel,
             },
             std::slice::from_ref(&logical),

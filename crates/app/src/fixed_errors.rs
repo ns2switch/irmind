@@ -6,6 +6,47 @@ use crate::AdapterStorageError;
 use thiserror::Error;
 
 #[derive(Clone, Copy, Debug, Eq, Error, PartialEq)]
+pub enum EvtxSourceFormatError {
+    #[error("not an EVTX file (incorrect magic)")]
+    NotEvtx,
+    #[error("invalid EVTX file header")]
+    InvalidHeader,
+    #[error("invalid EVTX chunk in a clean file")]
+    InvalidChunk,
+    #[error("no valid EVTX chunks")]
+    NoValidChunks,
+    #[error("truncated EVTX file")]
+    Truncated,
+}
+
+impl EvtxSourceFormatError {
+    pub const fn code(self) -> &'static str {
+        match self {
+            Self::NotEvtx => "not-evtx",
+            Self::InvalidHeader => "invalid-header",
+            Self::InvalidChunk => "invalid-chunk",
+            Self::NoValidChunks => "no-valid-chunks",
+            Self::Truncated => "truncated",
+        }
+    }
+
+    pub fn from_code(code: &str) -> Option<Self> {
+        match code {
+            "not-evtx" => Some(Self::NotEvtx),
+            "invalid-header" => Some(Self::InvalidHeader),
+            "invalid-chunk" => Some(Self::InvalidChunk),
+            "no-valid-chunks" => Some(Self::NoValidChunks),
+            "truncated" => Some(Self::Truncated),
+            _ => None,
+        }
+    }
+
+    pub fn from_rejection_sample(sample: &str) -> Option<Self> {
+        Self::from_code(sample.strip_prefix("evtx:")?)
+    }
+}
+
+#[derive(Clone, Copy, Debug, Eq, Error, PartialEq)]
 pub enum FixedAppError {
     #[error("configured analyst signing key is unavailable; restore it or migrate explicitly")]
     ConfiguredAnalystSignerUnavailable,
@@ -17,6 +58,8 @@ pub enum FixedAppError {
     CaseFormat(crate::case_format::CaseFormatError),
     #[error("invalid bounded source format")]
     SourceFormat,
+    #[error(transparent)]
+    EvtxSourceFormat(EvtxSourceFormatError),
     #[error("source record limit exceeded")]
     SourceLimit,
     #[error("policy denied: common event projection is invalid or inconsistent with its source")]

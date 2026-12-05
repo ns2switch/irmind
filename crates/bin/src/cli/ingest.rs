@@ -89,6 +89,11 @@ impl AutomationContext<'_, '_> {
                         },
                     )?;
                     println!("{}", result.summary());
+                    if result.has_failures() {
+                        return Err(anyhow!(
+                            "folder ingestion completed with failures; review the summary and signed dispositions"
+                        ));
+                    }
                     return Ok(false);
                 }
                 let files = input_files_large(&path)?;
@@ -213,13 +218,15 @@ fn report_rejected_sources(engine: &Engine<'_>, id: &CaseId, start_seq: u64) -> 
             eprintln!(
                 "rejected {}: {}",
                 terminal_safe_path(Path::new(&safe)),
-                rejected.reason().description()
+                rejected.display_reason()
             );
             count += 1;
         }
     }
     if count > 0 {
-        eprintln!("{count} sources rejected; their reasons are recorded in the signed audit log");
+        return Err(anyhow!(
+            "{count} sources rejected; their reasons are recorded in the signed audit log"
+        ));
     }
     Ok(())
 }

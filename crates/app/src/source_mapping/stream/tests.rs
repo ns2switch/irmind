@@ -85,6 +85,7 @@ fn report(n: usize) -> ParseReport {
         accepted: n,
         rejected: 0,
         samples: vec![],
+        evtx: None,
     }
 }
 

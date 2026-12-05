@@ -26,8 +26,8 @@ impl SourceDecoder for EvtxParser {
             SourceParallelism::Concurrent
         }
     }
-    fn needs_random_access(&self, _: &str, sample: &[u8]) -> bool {
-        codec::detect(sample)
+    fn needs_random_access(&self, _: &str, _: &[u8]) -> bool {
+        true
     }
     fn decode_reader(
         &self,

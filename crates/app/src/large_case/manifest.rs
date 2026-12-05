@@ -2,7 +2,7 @@ use super::{
     AppError, AuditEventKind, BTreeMap, BTreeSet, EvidenceHash, ManifestIndex, ParquetArtifact,
     SourceCheckMode, SourceManifestV1, sha256,
 };
-use irmind_domain::SourceManifestV2;
+use irmind_domain::{EvtxIngestSummaryV1, SourceManifestV2};
 
 pub(crate) fn read_manifest_index(
     entries: &[crate::SignedEntry],
@@ -46,8 +46,13 @@ pub(crate) fn read_manifest_index(
             _ => {}
         }
     }
-    validate_manifest_links(entries, &sources, &artifacts, parser_selections)?;
-    Ok(ManifestIndex { sources, artifacts })
+    let empty_evtx_sources =
+        validate_manifest_links(entries, &sources, &artifacts, parser_selections)?;
+    Ok(ManifestIndex {
+        sources,
+        artifacts,
+        empty_evtx_sources,
+    })
 }
 
 fn validate_manifest_links(
@@ -55,14 +60,46 @@ fn validate_manifest_links(
     sources: &[SourceManifestV1],
     artifacts: &[ParquetArtifact],
     parser_selections: BTreeMap<String, (SourceManifestV2, u64)>,
-) -> Result<(), AppError> {
+) -> Result<BTreeSet<EvidenceHash>, AppError> {
     let indexed: BTreeSet<_> = artifacts
         .iter()
         .flat_map(|artifact| artifact.source_hashes().iter())
         .cloned()
         .collect();
+    let empty_manifests = entries
+        .iter()
+        .filter(|entry| entry.kind == AuditEventKind::EvtxIngestSummaryV1)
+        .map(|entry| {
+            EvtxIngestSummaryV1::decode(&entry.payload)
+                .map_err(|_| AppError::InvalidChain(entry.seq))
+        })
+        .collect::<Result<Vec<_>, _>>()?
+        .into_iter()
+        .filter(|receipt| receipt.retained_records == 0)
+        .map(|receipt| receipt.manifest)
+        .collect::<BTreeSet<_>>();
+    let mut empty_source_hashes = BTreeSet::new();
+    for (selection, seq) in parser_selections.values() {
+        let id = selection
+            .identity()
+            .map_err(|_| AppError::InvalidChain(*seq))?;
+        if empty_manifests.contains(&id) {
+            empty_source_hashes.insert(selection.source.sha256.clone());
+        }
+    }
+    if artifacts.iter().any(|artifact| {
+        artifact
+            .source_hashes()
+            .iter()
+            .any(|hash| empty_source_hashes.contains(hash))
+    }) {
+        return Err(AppError::InvalidChain(
+            entries.last().map_or(0, |entry| entry.seq),
+        ));
+    }
     let manifest_hashes = sources
         .iter()
+        .filter(|source| !empty_source_hashes.contains(&source.sha256))
         .map(|source| source.sha256.clone())
         .collect::<BTreeSet<_>>();
     if !manifest_hashes.is_subset(&indexed) {
@@ -71,6 +108,12 @@ fn validate_manifest_links(
         ));
     }
     for (_, (selection, seq)) in parser_selections {
+        let id = selection
+            .identity()
+            .map_err(|_| AppError::InvalidChain(seq))?;
+        if empty_manifests.contains(&id) {
+            continue;
+        }
         if !artifacts.iter().any(|artifact| {
             (artifact.source_hashes().len() == 1
                 || matches!(artifact, ParquetArtifact::V3(mapped)
@@ -81,7 +124,7 @@ fn validate_manifest_links(
             return Err(AppError::InvalidChain(seq));
         }
     }
-    Ok(())
+    Ok(empty_source_hashes)
 }
 
 fn record_parser_manifest(

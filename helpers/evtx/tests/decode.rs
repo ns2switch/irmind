@@ -21,10 +21,11 @@ fn synthetic_records_keep_real_offsets_counts_and_100ns_timestamps() {
             .filter(|l| !l.is_empty())
             .map(|l| serde_json::from_slice::<serde_json::Value>(l).unwrap())
             .collect::<Vec<_>>();
-        assert_eq!(lines.len(), count + 2, "{name}: {lines:?}");
+        assert_eq!(lines.len(), count + 3, "{name}: {lines:?}");
         assert_eq!(lines.last().unwrap()["accepted"], count);
         assert_eq!(lines.last().unwrap()["rejected"], 0);
-        for row in &lines[1..lines.len() - 1] {
+        assert_eq!(lines[lines.len() - 2]["kind"], "source_diagnostic");
+        for row in &lines[1..lines.len() - 2] {
             let offset = usize::try_from(row["offset"].as_u64().unwrap()).unwrap();
             assert_eq!(&bytes[offset..offset + 4], b"\x2a\x2a\0\0");
             assert_eq!(
@@ -46,6 +47,110 @@ fn invalid_headers_chunks_and_partial_files_are_rejected() {
             .to_vec();
     bytes[6000] ^= 1;
     assert!(irmind_evtx::decode(Cursor::new(bytes), &mut Vec::new()).is_err());
+}
+
+#[test]
+fn recovers_complete_dirty_chunks_without_trusting_file_header_counts() {
+    for (bytes, accepted, bad_chunks, truncated, header_crc) in [
+        (
+            include_bytes!("../fuzz/seeds/recovery/dirty-stale-header.evtx").as_slice(),
+            4,
+            0,
+            0,
+            false,
+        ),
+        (
+            include_bytes!("../fuzz/seeds/recovery/dirty-corrupt-chunk.evtx").as_slice(),
+            2,
+            1,
+            0,
+            true,
+        ),
+        (
+            include_bytes!("../fuzz/seeds/recovery/dirty-truncated-tail.evtx").as_slice(),
+            2,
+            0,
+            1,
+            true,
+        ),
+    ] {
+        let mut output = Vec::new();
+        irmind_evtx::decode(Cursor::new(bytes), &mut output).unwrap();
+        let rows = frames(&output);
+        assert_eq!(rows.last().unwrap()["accepted"], accepted);
+        assert_eq!(rows.last().unwrap()["rejected"], 0);
+        let diagnostics = &rows[rows.len() - 2];
+        assert_eq!(diagnostics["kind"], "source_diagnostic");
+        assert_eq!(diagnostics["dirty"], true);
+        assert_eq!(diagnostics["header_checksum_valid"], header_crc);
+        assert_eq!(diagnostics["chunks_invalid"], bad_chunks);
+        assert_eq!(diagnostics["chunks_truncated"], truncated);
+        let mut parallel = Vec::new();
+        irmind_evtx::decode_with_workers(Cursor::new(bytes), &mut parallel, 4).unwrap();
+        assert_eq!(parallel, output);
+    }
+}
+
+#[test]
+fn empty_files_complete_and_source_errors_use_fixed_codes() {
+    for bytes in [
+        include_bytes!("../fuzz/seeds/recovery/empty-allocated.evtx"),
+        include_bytes!("../fuzz/seeds/recovery/empty-unallocated.evtx"),
+    ] {
+        for dirty in [false, true] {
+            let mut input = bytes.to_vec();
+            if dirty {
+                input[120] |= 1;
+            }
+            let mut output = Vec::new();
+            irmind_evtx::decode(Cursor::new(input), &mut output).unwrap();
+            let rows = frames(&output);
+            assert_eq!(rows[rows.len() - 2]["dirty"], dirty);
+            assert_eq!(
+                rows.last().unwrap(),
+                &serde_json::json!({"kind":"complete","accepted":0,"rejected":0})
+            );
+        }
+    }
+    let clean = include_bytes!("../../../crates/testkit/fixtures/parser-evtx/source/Security.evtx");
+    let mut invalid_header = clean.to_vec();
+    invalid_header[124] ^= 1;
+    let mut no_valid_chunks = clean.to_vec();
+    no_valid_chunks[6000] ^= 1;
+    let wrong_magic = [0; 128];
+    for (bytes, code) in [
+        (wrong_magic.as_slice(), "not-evtx"),
+        (invalid_header.as_slice(), "invalid-header"),
+        (no_valid_chunks.as_slice(), "no-valid-chunks"),
+        (&clean[..1024], "truncated"),
+    ] {
+        let mut output = Vec::new();
+        irmind_evtx::decode_protocol(Cursor::new(bytes), &mut output, 1).unwrap();
+        assert_eq!(
+            frames(&output).last().unwrap(),
+            &serde_json::json!({"kind":"source_error","code":code})
+        );
+    }
+}
+
+#[test]
+fn malformed_last_record_does_not_remove_an_earlier_authenticated_record() {
+    let bytes = include_bytes!("../fuzz/seeds/recovery/dirty-truncated-record.evtx");
+    let mut output = Vec::new();
+    irmind_evtx::decode(Cursor::new(bytes), &mut output).unwrap();
+    let rows = frames(&output);
+    assert_eq!(rows[1]["record_id"], 1);
+    assert_eq!(rows[2]["code"], "invalid-record");
+    assert_eq!(rows.last().unwrap()["accepted"], 1);
+    assert_eq!(rows.last().unwrap()["rejected"], 1);
+}
+
+fn frames(output: &[u8]) -> Vec<serde_json::Value> {
+    output
+        .split(|byte| *byte == b'\n')
+        .filter(|line| !line.is_empty())
+        .map(|line| serde_json::from_slice(line).unwrap())
+        .collect()
 }
 
 fn many_chunks() -> Vec<u8> {

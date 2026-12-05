@@ -11,10 +11,10 @@ impl Write for Bounded {
     fn flush(&mut self) -> io::Result<()> { Ok(()) }
 }
 fuzz_target!(|input: &[u8]| {
-    if input.len() > 131_072 { return; }
+    if input.len() > 135_168 { return; }
     let mut bytes=input.to_vec();
     // Keep a CRC-correct mutation route so checksums do not hide BinXML coverage.
-    if bytes.last().is_some_and(|byte| byte & 1 == 0) && bytes.len() >= 4096 {
+    if input.first().zip(input.last()).is_some_and(|(first, last)| (first ^ last) & 1 == 0) && bytes.len() >= 4096 {
         let checksum=evtx::checksum_ieee(&bytes[..120]);
         bytes[124..128].copy_from_slice(&checksum.to_le_bytes());
         for chunk in bytes[4096..].chunks_mut(65_536) {

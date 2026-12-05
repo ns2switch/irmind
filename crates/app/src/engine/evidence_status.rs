@@ -1,5 +1,6 @@
 use crate::{AppError, AuditEventKind, CancellationToken, CaseId, Engine, RejectedSource};
-use irmind_domain::SourceManifestV2;
+use irmind_domain::{EvidenceHash, EvtxIngestSummaryV1, SourceManifestV2};
+use std::collections::BTreeMap;
 use std::fmt::Write as _;
 
 const DISPLAYED_FILES: usize = 50;
@@ -22,6 +23,7 @@ impl Engine<'_> {
                     .map_err(|_| AppError::InvalidChain(entry.seq))
             })
             .collect::<Result<Vec<_>, _>>()?;
+        let evtx = evtx_notices(&entries)?;
         let failures = entries
             .iter()
             .filter(|entry| entry.origin == "system")
@@ -35,32 +37,26 @@ impl Engine<'_> {
         let totals = self.graph.graph_summary(id).unwrap_or_else(|_| {
             "Indexed event count and time range unavailable; use /verify for details.".to_owned()
         });
+        let rejected_records = sources.iter().try_fold(0u64, |total, source| {
+            total
+                .checked_add(source.rejected_records)
+                .ok_or(AppError::InvalidChain(
+                    entries.last().map_or(0, |entry| entry.seq),
+                ))
+        })?;
         let mut report = format!(
-            "Case evidence\nSources: {} · Local evidence blobs: {local_blobs} · Decoder rejections: {}\n{totals}\nFolder outcomes: {}",
+            "Case evidence\nSources: {} · Local evidence blobs: {local_blobs}\nRejected source attempts: {} · Rejected records in accepted sources: {rejected_records}\n{totals}\nFolder outcomes (folder imports only): {}",
             sources.len(),
             failures.len(),
             folder.summary()
         );
         for manifest in sources.iter().take(DISPLAYED_FILES) {
-            let name = self.guard.screen(&manifest.source.source)?.text;
-            let name = visible_source(&name);
-            let _ = write!(
-                report,
-                "\n{} · {} bytes · SHA-256 {} · {}",
-                name,
-                manifest.source.size,
-                manifest.source.sha256.as_str(),
-                manifest.parser_id
-            );
+            self.append_source_status(&mut report, manifest, &evtx)?;
         }
         for failed in failures.iter().take(DISPLAYED_FILES) {
             let name = self.guard.screen(failed.source())?.text;
             let name = visible_source(&name);
-            let _ = write!(
-                report,
-                "\nFailed {name} · {}",
-                failed.reason().description()
-            );
+            let _ = write!(report, "\nFailed {name} · {}", failed.display_reason());
         }
         for notice in folder.limitations.iter().take(DISPLAYED_FILES) {
             let (path, reason) = notice.description();
@@ -83,6 +79,86 @@ impl Engine<'_> {
         }
         Ok(report)
     }
+
+    fn append_source_status(
+        &self,
+        report: &mut String,
+        manifest: &SourceManifestV2,
+        evtx: &[(String, EvtxIngestSummaryV1)],
+    ) -> Result<(), AppError> {
+        let name = visible_source(&self.guard.screen(&manifest.source.source)?.text);
+        let _ = write!(
+            report,
+            "\n{} · {} bytes · SHA-256 {} · {}",
+            name,
+            manifest.source.size,
+            manifest.source.sha256.as_str(),
+            manifest.parser_id
+        );
+        if let Some((_, summary)) = evtx
+            .iter()
+            .find(|(path, _)| path == &manifest.source.source)
+        {
+            let _ = write!(
+                report,
+                " · EVTX {} · header CRC {} · records {} accepted / {} rejected · chunks {} valid / {} unallocated / {} rejected / {} truncated tail",
+                if summary.flags & 1 != 0 {
+                    "dirty"
+                } else {
+                    "clean"
+                },
+                if summary.header_crc_valid {
+                    "valid"
+                } else {
+                    "invalid"
+                },
+                summary.retained_records,
+                summary.rejected_records,
+                summary.valid_chunks,
+                summary.unallocated_chunks,
+                summary.rejected_chunks,
+                u8::from(summary.truncated_tail)
+            );
+            if summary.rejected_chunks != 0 || summary.truncated_tail {
+                report.push_str(" · WARNING: recovered source may contain gaps");
+            }
+        }
+        Ok(())
+    }
+}
+
+/// A bounded view of authenticated EVTX receipts, keyed by signed source name.
+pub(crate) fn evtx_notices(
+    entries: &[crate::SignedEntry],
+) -> Result<Vec<(String, EvtxIngestSummaryV1)>, AppError> {
+    let mut manifests: BTreeMap<EvidenceHash, String> = BTreeMap::new();
+    for entry in entries
+        .iter()
+        .filter(|entry| entry.kind == AuditEventKind::SourceManifestV2)
+    {
+        let source = SourceManifestV2::decode(&entry.payload)
+            .map_err(|_| AppError::InvalidChain(entry.seq))?;
+        if source.parser_id == "parser-evtx" {
+            manifests.insert(
+                source
+                    .identity()
+                    .map_err(|_| AppError::InvalidChain(entry.seq))?,
+                source.source.source,
+            );
+        }
+    }
+    entries
+        .iter()
+        .filter(|entry| entry.kind == AuditEventKind::EvtxIngestSummaryV1)
+        .map(|entry| {
+            let receipt = EvtxIngestSummaryV1::decode(&entry.payload)
+                .map_err(|_| AppError::InvalidChain(entry.seq))?;
+            let path = manifests
+                .get(&receipt.manifest)
+                .ok_or(AppError::InvalidChain(entry.seq))?;
+            Ok((path.clone(), receipt))
+        })
+        .collect()
 }
 
 fn visible_source(value: &str) -> String {

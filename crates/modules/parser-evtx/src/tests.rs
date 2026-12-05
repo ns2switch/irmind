@@ -32,8 +32,39 @@ fn detection_is_content_based_and_bounded() {
     assert!(codec::detect(include_bytes!(
         "../../../testkit/fixtures/parser-evtx/source/Security.evtx"
     )));
-    assert!(!codec::detect(b"ElfFile\0"));
+    // The isolated decoder supplies the more specific structural error.
+    assert!(codec::detect(b"ElfFile\0"));
+    assert!(!codec::detect(b"ElfFile"));
     assert!(!codec::detect(b"{\"event\":\"evtx\"}"));
+}
+
+#[test]
+fn source_error_codes_are_closed_and_never_repeat_helper_text() {
+    let mut state = codec::State::new(1024);
+    state
+        .project_frame(
+            br#"{"kind":"source_error","code":"truncated"}"#,
+            &mut |_| Ok(true),
+        )
+        .unwrap();
+    assert!(matches!(
+        state.finish(),
+        Err(AppError::Fixed(
+            irmind_app::FixedAppError::EvtxSourceFormat(
+                irmind_app::EvtxSourceFormatError::Truncated
+            )
+        ))
+    ));
+
+    let mut state = codec::State::new(1024);
+    let error = state
+        .project_frame(
+            br#"{"kind":"source_error","code":"private synthetic source text"}"#,
+            &mut |_| Ok(true),
+        )
+        .unwrap_err();
+    assert!(!error.to_string().contains("private synthetic"));
+    assert!(state.finish().is_err());
 }
 
 #[test]

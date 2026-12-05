@@ -48,6 +48,7 @@ impl<'a> SourceFrameEmitter<'a> {
                 accepted: 0,
                 rejected: 0,
                 samples: Vec::new(),
+                evtx: None,
             },
         }
     }

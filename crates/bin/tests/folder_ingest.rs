@@ -16,7 +16,7 @@ use std::{
     fs,
     io::Write as _,
     path::Path,
-    process::{Command, Stdio},
+    process::{Command, Output, Stdio},
 };
 
 #[cfg(unix)]
@@ -32,7 +32,7 @@ use std::time::Instant;
 const PHRASE: &str = "synthetic folder ingestion test only";
 const EVENT: &str = include_str!("../../testkit/fixtures/common/cloudtrail-console-login.jsonl");
 
-fn cli(home: &Path, args: &[&str]) -> String {
+fn run_cli(home: &Path, args: &[&str]) -> Output {
     let mut child = Command::new(env!("CARGO_BIN_EXE_irmind"))
         .args(["--home", home.to_str().unwrap(), "--passphrase-fd", "0"])
         .args(args)
@@ -44,7 +44,11 @@ fn cli(home: &Path, args: &[&str]) -> String {
         .spawn()
         .unwrap();
     writeln!(child.stdin.take().unwrap(), "{PHRASE}").unwrap();
-    let out = child.wait_with_output().unwrap();
+    child.wait_with_output().unwrap()
+}
+
+fn cli(home: &Path, args: &[&str]) -> String {
+    let out = run_cli(home, args);
     assert!(
         out.status.success(),
         "{args:?}: {}",
@@ -130,7 +134,9 @@ fn mixed_folder_custody_with_unicode_and_malicious_checksum_paths() {
     );
     let case = case.trim();
     let root = evidence.to_str().unwrap();
-    let result = cli(&home, &["ingest", case, root]);
+    let output = run_cli(&home, &["ingest", case, root]);
+    assert_eq!(output.status.code(), Some(1));
+    let result = String::from_utf8(output.stdout).unwrap();
     assert!(result.contains("Ingested 2 files"), "{result}");
     assert!(
         result.contains("1 SHA-256 matches · 1 SHA-256 mismatches"),
@@ -186,6 +192,149 @@ fn mixed_folder_custody_with_unicode_and_malicious_checksum_paths() {
     let package = scratch.path().join("mixed.v10");
     cli(&home, &["export", case, package.to_str().unwrap()]);
     irmind_app::verify_export(&irmind_infra::LocalExportVerifier, &package, Some(&key)).unwrap();
+}
+
+#[cfg(feature = "parser-evtx")]
+#[test]
+fn large_evtx_folder_keeps_a_signed_result_for_every_member() {
+    use std::path::PathBuf;
+
+    let helper = PathBuf::from(env!("CARGO_BIN_EXE_irmind")).with_file_name(if cfg!(windows) {
+        "irmind-evtx.exe"
+    } else {
+        "irmind-evtx"
+    });
+    if !helper.is_file() {
+        assert!(
+            std::env::var_os("IRMIND_EVTX_HELPER_TEST").is_none(),
+            "Native folder custody test requires the packaged EVTX helper"
+        );
+        eprintln!("Build the EVTX helper beside the CLI to run native folder custody");
+        return;
+    }
+    let scratch = tempfile::tempdir().unwrap();
+    let home = scratch.path().join("vault");
+    let fingerprint = setup(&home);
+    let evidence = scratch.path().join("delivery");
+    write_large_evtx_folder(&evidence);
+    let case = cli(
+        &home,
+        &["case", "new", "Synthetic EVTX folder", "--scope", "local"],
+    );
+    let case = case.trim();
+    let root = evidence.to_str().unwrap();
+    let result = run_cli(&home, &["ingest", case, root]);
+    assert_eq!(result.status.code(), Some(1));
+    let stdout = String::from_utf8(result.stdout).unwrap();
+    assert!(
+        stdout
+            .lines()
+            .any(|line| line.starts_with("Ingested 698 files · 0 skipped · 2 failed")),
+        "{}",
+        String::from_utf8_lossy(&result.stderr)
+    );
+    assert!(stdout.contains("already have a mapped generation"));
+    assert!(stdout.contains("truncated EVTX file"));
+
+    assert_evtx_folder_inventory(&home, case);
+    cli(&home, &["verify", case, "--source-root", root]);
+    cli(&home, &["seal", case]);
+    let package = scratch.path().join("evtx-folder.irmind");
+    cli(&home, &["export", case, package.to_str().unwrap()]);
+    irmind_app::verify_export(
+        &irmind_infra::LocalExportVerifier,
+        &package,
+        Some(&fingerprint),
+    )
+    .unwrap();
+
+    let single = cli(
+        &home,
+        &["case", "new", "Rejected synthetic EVTX", "--scope", "local"],
+    );
+    let source = evidence.join("equipo-ñ-0699/Security.evtx");
+    let result = run_cli(&home, &["ingest", single.trim(), source.to_str().unwrap()]);
+    assert_eq!(result.status.code(), Some(1));
+    assert!(String::from_utf8_lossy(&result.stderr).contains("truncated EVTX file"));
+}
+
+#[cfg(feature = "parser-evtx")]
+fn write_large_evtx_folder(evidence: &Path) {
+    const EMPTY: &[u8] =
+        include_bytes!("../../../helpers/evtx/fuzz/seeds/recovery/empty-unallocated.evtx");
+    const CIRCULAR: &[u8] =
+        include_bytes!("../../../helpers/evtx/fuzz/seeds/recovery/dirty-circular.evtx");
+    const ONE_CORRUPT_CHUNK: &[u8] =
+        include_bytes!("../../../helpers/evtx/fuzz/seeds/recovery/dirty-corrupt-chunk.evtx");
+    const PARTIAL_TAIL: &[u8] =
+        include_bytes!("../../../helpers/evtx/fuzz/seeds/recovery/dirty-truncated-tail.evtx");
+    const SECURITY: &[u8] =
+        include_bytes!("../../testkit/fixtures/parser-evtx/source/Security.evtx");
+
+    for i in 0..700 {
+        let directory = evidence.join(format!("equipo-ñ-{i:04}"));
+        fs::create_dir_all(&directory).unwrap();
+        let data = match i {
+            0 | 698 => SECURITY,
+            1..=694 => EMPTY,
+            695 => CIRCULAR,
+            696 => ONE_CORRUPT_CHUNK,
+            697 => PARTIAL_TAIL,
+            699 => &CIRCULAR[..4100],
+            _ => unreachable!(),
+        };
+        fs::write(directory.join("Security.evtx"), data).unwrap();
+    }
+}
+
+#[cfg(feature = "parser-evtx")]
+fn assert_evtx_folder_inventory(home: &Path, case: &str) {
+    use irmind_domain::{AuditEventKind, EvtxIngestSummaryV1, SourceManifestV2};
+    use std::collections::BTreeMap;
+
+    let store = LocalStore::open(home).unwrap();
+    let entries = store.entries(&CaseId::parse(case).unwrap()).unwrap();
+    let mut resolved = BTreeMap::new();
+    let mut receipts = BTreeMap::new();
+    for entry in &entries {
+        if entry.kind == AuditEventKind::SourceManifestV2 {
+            let manifest = SourceManifestV2::decode(&entry.payload).unwrap();
+            let id = manifest.identity().unwrap();
+            assert!(resolved.insert(manifest.source.source, Some(id)).is_none());
+        } else if entry.kind == AuditEventKind::EvtxIngestSummaryV1 {
+            let receipt = EvtxIngestSummaryV1::decode(&entry.payload).unwrap();
+            assert!(receipts.insert(receipt.manifest.clone(), receipt).is_none());
+        } else if let Some(IngestFileOutcome::Disposition { path, reason, .. }) =
+            IngestFileOutcome::from_audit(entry).unwrap()
+        {
+            assert_eq!(
+                reason,
+                if path.contains("0699") {
+                    FileReason::InvalidFormat
+                } else {
+                    FileReason::PipelineUnavailable
+                }
+            );
+            assert!(resolved.insert(path, None).is_none());
+        }
+    }
+    assert_eq!(resolved.len(), 700);
+    assert_eq!(receipts.len(), 698);
+    assert_eq!(
+        receipts
+            .values()
+            .filter(|receipt| receipt.retained_records == 0)
+            .count(),
+        694
+    );
+    for i in 0..700 {
+        let id = &resolved[&format!("equipo-ñ-{i:04}/Security.evtx")];
+        if i >= 698 {
+            assert!(id.is_none());
+        } else {
+            assert!(receipts.contains_key(id.as_ref().unwrap()));
+        }
+    }
 }
 
 #[cfg(unix)]

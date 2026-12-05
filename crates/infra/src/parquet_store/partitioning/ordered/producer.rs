@@ -97,7 +97,9 @@ impl ParquetStore {
                     stopped_for_restart = true;
                 }
                 finished?;
-                if report.accepted == 0 || report.accepted != rows.accepted {
+                if (report.accepted == 0 && report.evtx.is_none())
+                    || report.accepted != rows.accepted
+                {
                     return Err(invalid_source());
                 }
                 verify_source_unchanged(&input.file, &metadata, &value)?;

@@ -1,0 +1,3 @@
+{"kind":"ready","protocol":"irmind-evtx-ndjson-v1","decoder":"0.15.1"}
+{"kind":"source_diagnostic","dirty":true,"header_checksum_valid":false,"chunks_valid":1,"chunks_empty":0,"chunks_invalid":0,"chunks_truncated":0}
+{"kind":"complete","accepted":0,"rejected":0}

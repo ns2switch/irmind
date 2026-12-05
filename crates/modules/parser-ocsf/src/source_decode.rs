@@ -82,6 +82,7 @@ impl<'a> State<'a> {
                 accepted: 0,
                 rejected: 0,
                 samples: vec![],
+                evtx: None,
             },
             seen: 0,
             encoding,

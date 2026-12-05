@@ -14,6 +14,9 @@ use std::collections::BTreeMap;
 #[derive(Default)]
 struct Inputs {
     sources: BTreeMap<EvidenceHash, SourceManifestV2>,
+    ordered_sources: Vec<(u64, SourceManifestV2)>,
+    artifact_sequences: BTreeMap<String, u64>,
+    empty_evtx: std::collections::BTreeSet<EvidenceHash>,
     sets: BTreeMap<EvidenceHash, SourceRecordSetV1>,
     profiles: BTreeMap<EvidenceHash, MappingProfileV1>,
     runs: BTreeMap<EvidenceHash, irmind_domain::MappingRunV1>,
@@ -26,7 +29,15 @@ impl Inputs {
             match entry.kind {
                 AuditEventKind::SourceManifestV2 => {
                     let source = SourceManifestV2::decode(&entry.payload).map_err(|_| bad())?;
+                    value.ordered_sources.push((entry.seq, source.clone()));
                     value.sources.insert(source.source.sha256.clone(), source);
+                }
+                AuditEventKind::EvtxIngestSummaryV1 => {
+                    let receipt = irmind_domain::EvtxIngestSummaryV1::decode(&entry.payload)
+                        .map_err(|_| bad())?;
+                    if receipt.retained_records == 0 {
+                        value.empty_evtx.insert(receipt.manifest);
+                    }
                 }
                 AuditEventKind::SourceRecordSetV1 => {
                     let input = SourceRecordSetV1::decode(&entry.payload).map_err(|_| bad())?;
@@ -47,6 +58,12 @@ impl Inputs {
                     let run =
                         irmind_domain::MappingRunV1::decode(&entry.payload).map_err(|_| bad())?;
                     value.runs.insert(run.profile().clone(), run);
+                }
+                AuditEventKind::ParquetArtifactV3 => {
+                    let artifact = ParquetArtifactV3::decode(&entry.payload).map_err(|_| bad())?;
+                    value
+                        .artifact_sequences
+                        .insert(artifact.core().path.clone(), entry.seq);
                 }
                 _ => {}
             }

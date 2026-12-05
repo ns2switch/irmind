@@ -4,6 +4,14 @@ This file records user-visible changes. IRMind remains a pre-release for evaluat
 
 ## Unreleased
 
+- Recover intact records from dirty or partly truncated EVTX files and accept
+  valid empty logs. The signed `evtx-ingest-summary-v1` receipt records file
+  flags, header CRC and chunk/record counts. Case marker 8 and export V12 stay
+  unchanged; older binaries can reject cases containing the new audit kind.
+- Finish mixed folder ingestion when individual files are rejected. The CLI
+  reports signed results and returns a failing exit status after processing
+  the folder. Rejected single-file imports also return a failing exit status.
+
 - Case format 8 and export V12. Use the exact `v0.8.0-alpha.1` binary for
   cases created by that alpha, which uses case 7 and export V11.
 - Cloud subagents can query adopted sources with an explicit assignment and

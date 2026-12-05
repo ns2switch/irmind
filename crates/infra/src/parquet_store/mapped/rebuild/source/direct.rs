@@ -4,7 +4,7 @@ use super::{
     ParquetArtifactV3, ParquetStore, Path, SourceManifestV2, invalid_source, original_location,
 };
 use irmind_app::{LogParser, MappedIngestRequest};
-use irmind_domain::{MappingProfileV1, SourceRecordSetV1};
+use irmind_domain::{EvidenceHash, MappingProfileV1, SourceDecoderIdentityV1, SourceRecordSetV1};
 use std::sync::Arc;
 
 impl ParquetStore {
@@ -23,6 +23,7 @@ impl ParquetStore {
             .ok_or_else(invalid_source)?;
         let sources = group_sources(profile, inputs)?;
         let first = sources.first().ok_or_else(invalid_source)?;
+        let all_sources = source_group_for_artifact(artifact, inputs, first.0.decoder())?;
         let active = self.mapping_catalog.as_ref().ok_or_else(invalid_source)?;
         let decoder = first.0.decoder();
         if first.0.reference().kind() == irmind_domain::SourceKind::ToolResult
@@ -48,7 +49,7 @@ impl ParquetStore {
         }
         let mut prepared = self.prepare_direct_history(
             location,
-            &sources,
+            (&sources, &all_sources),
             catalog,
             selection.as_ref(),
             seed,
@@ -58,7 +59,18 @@ impl ParquetStore {
             .iter()
             .map(|(_, s)| (*s).clone())
             .collect::<Vec<_>>();
-        let bound = prepared.metadata().bind(&manifests)?;
+        let mapped = irmind_app::PreparedMappedGroup {
+            sources: prepared
+                .metadata()
+                .sources
+                .iter()
+                .filter(|source| source.report.accepted != 0)
+                .cloned()
+                .collect(),
+            snapshots: prepared.metadata().snapshots.clone(),
+            projections: prepared.metadata().projections.clone(),
+        };
+        let bound = mapped.bind(&manifests)?;
         for set in &bound.inputs {
             if inputs
                 .sets
@@ -79,15 +91,19 @@ impl ParquetStore {
     fn prepare_direct_history(
         &self,
         location: (&CaseId, &Path, &Path),
-        sources: &[(&SourceRecordSetV1, &SourceManifestV2)],
+        source_groups: (
+            &[(&SourceRecordSetV1, &SourceManifestV2)],
+            &[&SourceManifestV2],
+        ),
         catalog: irmind_app::source_mapping::MappingCatalog,
         selection: &dyn LogParser,
         seed: &[ParquetArtifact],
         cancel: &CancellationToken,
     ) -> Result<Box<dyn irmind_app::PreparedMappedIngest>, AppError> {
         let (case, root, workspace) = location;
+        let (sources, all_sources) = source_groups;
         let alias = crate::parquet_store::TempWorkspace::new(&self.spool_dir(case)?)?;
-        let remote = sources.iter().any(|(_, s)| s.source.source.contains("://"));
+        let remote = all_sources.iter().any(|s| s.source.source.contains("://"));
         let fresh = Self::open_mapped(workspace, Arc::new(catalog))?;
         let (source_root, paths, capture_origin) = if let [(set, source)] = sources
             && set.reference().kind() == irmind_domain::SourceKind::ToolResult
@@ -109,15 +125,15 @@ impl ParquetStore {
             let (source_root, paths) = original_location(self, case, root, source)?;
             (source_root, paths, None)
         } else {
-            let original = if sources.iter().all(|(_, s)| !s.source.copied) {
+            let original = if all_sources.iter().all(|s| !s.source.copied) {
                 root.to_owned()
             } else {
-                self.prepare_direct_originals(case, root, &alias.path, sources, cancel)?;
+                self.prepare_direct_originals(case, root, &alias.path, all_sources, cancel)?;
                 alias.path.clone()
             };
-            let paths = sources
+            let paths = all_sources
                 .iter()
-                .map(|(_, s)| s.source.source.clone())
+                .map(|s| s.source.source.clone())
                 .collect();
             (original, paths, None)
         };
@@ -151,13 +167,13 @@ impl ParquetStore {
         case: &CaseId,
         root: &Path,
         destination: &Path,
-        sources: &[(&SourceRecordSetV1, &SourceManifestV2)],
+        sources: &[&SourceManifestV2],
         cancel: &CancellationToken,
     ) -> Result<(), AppError> {
         use std::io::{Read as _, Write as _};
         let required = sources
             .iter()
-            .try_fold(64 * 1024 * 1024u64, |total, (_, source)| {
+            .try_fold(64 * 1024 * 1024u64, |total, source| {
                 total
                     .checked_add(source.source.size)
                     .and_then(|bytes| bytes.checked_add(source.source.size / 20))
@@ -168,7 +184,7 @@ impl ParquetStore {
                 "not enough free case storage to reconstruct the direct source group".into(),
             ));
         }
-        for (_, source) in sources {
+        for source in sources {
             irmind_domain::SourceReferenceV1::file(&source.source.source)
                 .map_err(|_| invalid_source())?;
             let (originals, paths) = original_location(self, case, root, source)?;
@@ -232,4 +248,71 @@ fn group_sources<'a>(
         return Err(invalid_source());
     }
     Ok(sources)
+}
+
+fn source_group_for_artifact<'a>(
+    artifact: &ParquetArtifactV3,
+    inputs: &'a Inputs,
+    decoder: &SourceDecoderIdentityV1,
+) -> Result<Vec<&'a SourceManifestV2>, AppError> {
+    let sequence = *inputs
+        .artifact_sequences
+        .get(&artifact.core().path)
+        .ok_or_else(invalid_source)?;
+    let name = artifact
+        .core()
+        .path
+        .rsplit('/')
+        .next()
+        .ok_or_else(invalid_source)?;
+    let expected = name.split('.').next().ok_or_else(invalid_source)?;
+    let before = inputs
+        .ordered_sources
+        .iter()
+        .take_while(|(seq, _)| *seq < sequence)
+        .map(|(_, manifest)| manifest)
+        .collect::<Vec<_>>();
+    let last = before.len();
+    for first in (last.saturating_sub(128)..last).rev() {
+        let candidate = &before[first..last];
+        if candidate.iter().any(|source| {
+            source.parser_id != decoder.id() || source.parser_version != decoder.version()
+        }) {
+            continue;
+        }
+        let mut bytes = b"irmind-direct-source-group-v1\0".to_vec();
+        for source in candidate {
+            let path = source.source.source.as_bytes();
+            bytes.extend_from_slice(&(path.len() as u64).to_be_bytes());
+            bytes.extend_from_slice(path);
+        }
+        bytes.extend_from_slice(decoder.id().as_bytes());
+        bytes.push(0);
+        bytes.extend_from_slice(decoder.version().as_bytes());
+        let id = EvidenceHash::from_bytes(irmind_app::sha256(&bytes));
+        if id.as_str() == expected {
+            let mut includes_empty = false;
+            for source in candidate {
+                if inputs
+                    .empty_evtx
+                    .contains(&source.identity().map_err(|_| invalid_source())?)
+                {
+                    includes_empty = true;
+                }
+            }
+            if includes_empty {
+                return Ok(candidate.to_vec());
+            }
+            break;
+        }
+    }
+    // All ordinary groups already have their exact source list in the profile.
+    let profile = artifact
+        .bindings()
+        .first()
+        .ok_or_else(invalid_source)?
+        .profile();
+    let sets = inputs.profiles.get(profile).ok_or_else(invalid_source)?;
+    group_sources(sets, inputs)
+        .map(|sources| sources.into_iter().map(|(_, manifest)| manifest).collect())
 }

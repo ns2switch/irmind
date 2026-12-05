@@ -11,6 +11,8 @@ mod versioned_artifact;
 pub use versioned_artifact::ParquetArtifact;
 mod mapping;
 pub use mapping::*;
+mod evtx_summary;
+pub use evtx_summary::{EvtxIngestSummaryV1, EvtxRecoveryCounts};
 
 const SOURCE_TAG: &[u8] = b"irmind-source-manifest-v1\0";
 const SOURCE_V2_TAG: &[u8] = b"irmind-source-manifest-v2\0";
@@ -65,6 +67,10 @@ impl std::fmt::Debug for SourceManifestV2 {
 }
 
 impl SourceManifestV2 {
+    /// Identity committed by `SourceRecordSetV1` and EVTX ingestion receipts.
+    pub fn identity(&self) -> Result<EvidenceHash, DomainError> {
+        mapping::hash_payload(&self.encode()?, SOURCE_V2_TAG)
+    }
     pub fn encode(&self) -> Result<String, DomainError> {
         self.validate()?;
         let mut bytes = SOURCE_V2_TAG.to_vec();

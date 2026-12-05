@@ -47,6 +47,7 @@ impl SourceDecoder for ElasticSourceDecoder {
                     accepted: 0,
                     rejected: 0,
                     samples: vec![],
+                    evtx: None,
                 });
             }
             return Err(invalid());
@@ -58,6 +59,7 @@ impl SourceDecoder for ElasticSourceDecoder {
             accepted: 0,
             rejected: 0,
             samples: vec![],
+            evtx: None,
         };
         let frames = SourceFrameEmitter::new(input.metadata, self.identity());
         for (ordinal, hit) in hits.iter().enumerate() {

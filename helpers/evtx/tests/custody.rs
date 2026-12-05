@@ -7,11 +7,11 @@ use ed25519_dalek::{Signer as _, SigningKey};
 use irmind_app::modules::{ModuleConfig, ModuleRegistry, ParserChoice};
 use irmind_app::{
     AuditLog, CancellationToken, CryptoPorts, Engine, EnginePorts, LargeCaseUseCases,
-    ParserSelection, Signer, Verifier as _, sha256,
+    ParserSelection, Signer, SourceCheckMode, Verifier as _, sha256,
 };
 use irmind_app::{SourceDecoder as _, source_mapping::SourceDecoderSelection};
 use irmind_domain::{Actor, ExecutionMode};
-use irmind_infra::{LocalStore, LocalVerifier, SystemClock};
+use irmind_infra::{LocalExportVerifier, LocalStore, LocalVerifier, SystemClock};
 use irmind_mod_parser_evtx::EvtxParser;
 use irmind_security::MandatoryGuard;
 use std::{path::Path, sync::Arc};
@@ -86,6 +86,205 @@ fn mapping_modules() -> Vec<Arc<dyn irmind_app::SourceMapper>> {
     mappings.push(Arc::new(PowerShellMapping::new().unwrap()));
     mappings.push(Arc::new(SysmonMapping::new().unwrap()));
     mappings
+}
+
+#[test]
+fn empty_evtx_is_signed_without_fabricated_rows_and_exports_in_v12() {
+    use irmind_app::ExportVerifier as _;
+    let root = tempfile::tempdir().unwrap();
+    let inputs = root.path().join("inputs");
+    std::fs::create_dir(&inputs).unwrap();
+    for (name, fixture) in [
+        (
+            "empty-unallocated.evtx",
+            &include_bytes!("../fuzz/seeds/recovery/empty-unallocated.evtx")[..],
+        ),
+        (
+            "empty-allocated.evtx",
+            &include_bytes!("../fuzz/seeds/recovery/empty-allocated.evtx")[..],
+        ),
+    ] {
+        std::fs::write(inputs.join(name), fixture).unwrap();
+    }
+    let (engine, store, parser) = setup(root.path());
+    let case = engine
+        .create_case("Synthetic empty EVTX", "no records")
+        .unwrap();
+    let selected = SourceDecoderSelection::new(parser.clone());
+    let use_cases = LargeCaseUseCases {
+        engine: &engine,
+        store: store.as_ref(),
+        parser: &selected,
+    };
+    let accepted = use_cases
+        .ingest_local_batch(
+            &case.id,
+            &inputs,
+            &[
+                "empty-unallocated.evtx".into(),
+                "empty-allocated.evtx".into(),
+            ],
+            false,
+            &CancellationToken::new(),
+        )
+        .unwrap();
+    assert_eq!(accepted.len(), 2);
+    let entries = store.entries(&case.id).unwrap();
+    assert_eq!(
+        entries
+            .iter()
+            .filter(|e| e.kind == irmind_app::AuditEventKind::EvtxIngestSummaryV1)
+            .count(),
+        2
+    );
+    assert_eq!(
+        entries
+            .iter()
+            .filter(|e| e.kind == irmind_app::AuditEventKind::SourceRecordSetV1)
+            .count(),
+        0
+    );
+    assert_eq!(irmind_app::artifact_catalog(&entries).unwrap().all.len(), 0);
+    engine.verify(&case.id).unwrap();
+    let status = engine
+        .case_evidence_status(&case.id, &CancellationToken::new())
+        .unwrap();
+    assert!(status.contains("records 0 accepted / 0 rejected"));
+    assert!(status.contains("0 valid / 1 unallocated / 0 rejected"));
+    assert!(status.contains("1 valid / 0 unallocated / 0 rejected"));
+    assert_eq!(
+        engine
+            .verify_with_mapping_and_query_notices(&case.id, &CancellationToken::new())
+            .unwrap()
+            .evtx
+            .len(),
+        2
+    );
+    let checked = use_cases
+        .verify_sources(
+            &case.id,
+            &inputs,
+            SourceCheckMode::Full,
+            &CancellationToken::new(),
+        )
+        .unwrap();
+    assert_eq!((checked.checked, checked.missing_or_changed.len()), (2, 0));
+    assert_eq!(
+        use_cases
+            .verify_parquet_rebuild(&case.id, &inputs, &CancellationToken::new())
+            .unwrap(),
+        0
+    );
+    engine.seal(&case.id).unwrap();
+    let package = root.path().join("empty.irmind");
+    let expected = irmind_app::export_case_with_originals(
+        &engine,
+        store.as_ref(),
+        &case.id,
+        &package,
+        None,
+        false,
+        &CancellationToken::new(),
+    )
+    .unwrap();
+    let details = LocalExportVerifier
+        .verify_export_details(&package, Some(&expected))
+        .unwrap();
+    assert_eq!(details.format_version, 12);
+    assert_eq!(details.source_manifests, 2);
+}
+
+#[test]
+fn mixed_empty_and_nonempty_evtx_rebuilds_without_empty_rowset() {
+    let root = tempfile::tempdir().unwrap();
+    let inputs = root.path().join("inputs");
+    std::fs::create_dir(&inputs).unwrap();
+    std::fs::write(
+        inputs.join("a-empty.evtx"),
+        include_bytes!("../fuzz/seeds/recovery/empty-unallocated.evtx"),
+    )
+    .unwrap();
+    std::fs::write(
+        inputs.join("b-security.evtx"),
+        include_bytes!("../../../crates/testkit/fixtures/parser-evtx/source/Security.evtx"),
+    )
+    .unwrap();
+    let (engine, store, parser) = setup(root.path());
+    let case = engine
+        .create_case("Synthetic mixed EVTX", "no real records")
+        .unwrap();
+    let selected = SourceDecoderSelection::new(parser.clone());
+    let use_cases = LargeCaseUseCases {
+        engine: &engine,
+        store: store.as_ref(),
+        parser: &selected,
+    };
+    let accepted = use_cases
+        .ingest_local_batch(
+            &case.id,
+            &inputs,
+            &["a-empty.evtx".into(), "b-security.evtx".into()],
+            false,
+            &CancellationToken::new(),
+        )
+        .unwrap();
+    assert_eq!(accepted.len(), 2);
+    let entries = store.entries(&case.id).unwrap();
+    assert_eq!(
+        entries
+            .iter()
+            .filter(|e| e.kind == irmind_app::AuditEventKind::EvtxIngestSummaryV1)
+            .count(),
+        2
+    );
+    assert_eq!(
+        entries
+            .iter()
+            .filter(|e| e.kind == irmind_app::AuditEventKind::SourceRecordSetV1)
+            .count(),
+        1
+    );
+    assert_eq!(
+        use_cases
+            .verify_parquet_rebuild(&case.id, &inputs, &CancellationToken::new())
+            .unwrap(),
+        1
+    );
+    let engine = engine.with_large_case_pipeline(store.clone(), Arc::new(selected));
+    verify_evtx_report_export(&engine, &store, &case.id, root.path());
+}
+
+fn verify_evtx_report_export(
+    engine: &Engine<'_>,
+    store: &LocalStore,
+    case: &irmind_app::CaseId,
+    output_root: &Path,
+) {
+    use irmind_app::{ExportVerifier as _, ReportDocumentFormat, ReportDocumentLanguage};
+    let cancel = CancellationToken::new();
+    for format in [ReportDocumentFormat::Markdown, ReportDocumentFormat::Pdf] {
+        let plan = store
+            .plan_cited_report(
+                engine,
+                case,
+                ReportDocumentLanguage::English,
+                format,
+                &cancel,
+            )
+            .unwrap();
+        engine.publish_cited_report(case, plan, &cancel).unwrap();
+    }
+    engine.verify(case).unwrap();
+    engine.seal(case).unwrap();
+    let package = output_root.join("mixed-evtx-reports.irmind");
+    let expected =
+        irmind_app::export_case_with_originals(engine, store, case, &package, None, false, &cancel)
+            .unwrap();
+    let details = LocalExportVerifier
+        .verify_export_details(&package, Some(&expected))
+        .unwrap();
+    assert_eq!(details.format_version, 12);
+    assert_eq!(details.source_manifests, 2);
 }
 
 #[test]
@@ -294,7 +493,7 @@ fn invalid_later_chunk_rolls_back_every_partial_row_and_manifest() {
         store: store.as_ref(),
         parser: &selected,
     };
-    let error = use_cases
+    let ingested = use_cases
         .ingest_local_batch_selected(
             &case.id,
             root.path(),
@@ -303,11 +502,18 @@ fn invalid_later_chunk_rolls_back_every_partial_row_and_manifest() {
             &std::collections::BTreeMap::from([("synthetic-corrupt.evtx".into(), selection)]),
             &CancellationToken::new(),
         )
-        .unwrap_err();
-    assert!(
-        matches!(&error, irmind_app::AppError::Policy(message) if message.starts_with("EVTX helper exited unsuccessfully") && message.contains("entire file rejected; no partial ingestion")),
-        "unexpected corrupt-source rejection: {error:?}"
+        .unwrap();
+    assert!(ingested.is_empty());
+    let entries = store.entries(&case.id).unwrap();
+    let rejected = entries
+        .iter()
+        .find_map(|entry| irmind_app::RejectedSource::from_audit(entry).unwrap())
+        .unwrap();
+    assert_eq!(
+        rejected.display_reason(),
+        "invalid EVTX chunk in a clean file"
     );
+    assert_eq!(rejected.samples(), &["evtx:invalid-chunk"]);
     assert!(
         !store
             .entries(&case.id)
@@ -326,6 +532,64 @@ fn invalid_later_chunk_rolls_back_every_partial_row_and_manifest() {
         0
     );
     engine.verify(&case.id).unwrap();
+}
+
+#[test]
+fn corrupt_clean_member_does_not_discard_verified_dirty_members_of_the_batch() {
+    let root = tempfile::tempdir().unwrap();
+    let (engine, store, parser) = setup(root.path());
+    let case = engine
+        .create_case("Synthetic mixed EVTX", "local evidence only")
+        .unwrap();
+    let stale = include_bytes!("../fuzz/seeds/recovery/dirty-stale-header.evtx");
+    let partial = include_bytes!("../fuzz/seeds/recovery/dirty-truncated-record.evtx");
+    let mut invalid = partial.to_vec();
+    invalid[24] ^= 1;
+    invalid[120] = 0;
+    let mut selections = std::collections::BTreeMap::new();
+    for (name, bytes) in [
+        ("bad-header.evtx", invalid.as_slice()),
+        ("dirty-partial.evtx", partial.as_slice()),
+        ("dirty-stale.evtx", stale.as_slice()),
+    ] {
+        std::fs::write(root.path().join(name), bytes).unwrap();
+        selections.insert(
+            name.to_owned(),
+            ParserSelection {
+                parser_id: "parser-evtx".into(),
+                parser_version: parser.identity().version.into(),
+                confidence: 95,
+                mode: irmind_app::ParserSelectionMode::Automatic,
+                timestamp_context: None,
+                cluster_context: None,
+                format_sample_sha256: sha256(&bytes[..65536]),
+            },
+        );
+    }
+    let selected = SourceDecoderSelection::new(parser);
+    let use_cases = LargeCaseUseCases {
+        engine: &engine,
+        store: store.as_ref(),
+        parser: &selected,
+    };
+    let cancel = CancellationToken::new();
+    let sources = use_cases
+        .ingest_local_batch_selected(
+            &case.id,
+            root.path(),
+            &selections.keys().cloned().collect::<Vec<_>>(),
+            false,
+            &selections,
+            &cancel,
+        )
+        .unwrap();
+    assert_eq!(sources.len(), 2);
+    let summary = engine.case_evidence_status(&case.id, &cancel).unwrap();
+    assert!(summary.contains("Rejected source attempts: 1"));
+    assert!(summary.contains("Rejected records in accepted sources: 1"));
+    assert!(summary.contains("Failed bad-header.evtx · invalid EVTX file header"));
+    assert!(summary.contains("Folder outcomes (folder imports only): 0 skipped · 0 failed"));
+    assert!(summary.contains("Parquet records=5"));
 }
 
 fn store_source_has_records(store: &LocalStore, case: &irmind_app::CaseId, name: &str) -> bool {

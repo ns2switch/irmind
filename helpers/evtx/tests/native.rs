@@ -122,6 +122,54 @@ fn parser_module_passes_seekable_contract_and_preserves_100ns_provenance() {
 }
 
 #[test]
+fn contained_parser_validates_recovery_frames_and_preserves_record_offsets() {
+    let root = tempfile::tempdir().unwrap();
+    let parser = irmind_mod_parser_evtx::EvtxParser::new(&support::helper_path(), root.path());
+    assert_eq!(parser.unavailable_reason(), None);
+    for (bytes, expected_minimum, accepted, rejected) in [
+        (
+            include_bytes!("../fuzz/seeds/recovery/dirty-stale-header.evtx").as_slice(),
+            4608,
+            4,
+            0,
+        ),
+        (
+            include_bytes!("../fuzz/seeds/recovery/dirty-corrupt-chunk.evtx").as_slice(),
+            70_144,
+            2,
+            0,
+        ),
+        (
+            include_bytes!("../fuzz/seeds/recovery/dirty-truncated-record.evtx").as_slice(),
+            4608,
+            1,
+            1,
+        ),
+        (
+            include_bytes!("../fuzz/seeds/recovery/empty-allocated.evtx").as_slice(),
+            0,
+            0,
+            0,
+        ),
+    ] {
+        let path = root.path().join("synthetic-recovery.evtx");
+        std::fs::write(&path, bytes).unwrap();
+        let report = decode_file(
+            &parser,
+            "synthetic-recovery.evtx",
+            &mut File::open(path).unwrap(),
+            &irmind_app::CancellationToken::new(),
+            &mut |record| {
+                record.inspect(|row| assert!(row.origin().offset().unwrap() >= expected_minimum));
+                Ok(())
+            },
+        )
+        .unwrap();
+        assert_eq!((report.accepted, report.rejected), (accepted, rejected));
+    }
+}
+
+#[test]
 fn termination_reaps_a_decoder_blocked_on_its_output_and_removes_runtime() {
     let root = tempfile::tempdir().unwrap();
     let program = Program::new(&support::helper_path(), root.path()).unwrap();

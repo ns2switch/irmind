@@ -2,10 +2,11 @@ use crate::{
     AppError, AuditLog, CaseId, EvidenceGraph, LocalStore, Repository, TimelineEvent, storage,
 };
 use irmind_app::CancellationToken;
-use irmind_domain::{CaseScope, GraphQueryFilter, ParquetArtifact};
+use irmind_domain::{CaseScope, EvidenceHash, GraphQueryFilter, ParquetArtifact};
 
 pub(crate) struct QueryCatalog {
     pub(crate) artifacts: Vec<ParquetArtifact>,
+    pub(crate) empty_evtx_sources: std::collections::BTreeSet<EvidenceHash>,
     pub(crate) source_names: std::collections::BTreeMap<String, String>,
 }
 impl std::ops::Deref for QueryCatalog {

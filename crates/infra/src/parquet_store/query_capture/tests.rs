@@ -196,6 +196,7 @@ impl SourceDecoder for TestDecoder {
             accepted: 2,
             rejected: 0,
             samples: vec![],
+            evtx: None,
         })
     }
 }

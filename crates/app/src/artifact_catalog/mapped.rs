@@ -11,10 +11,19 @@ impl ArtifactCatalogBuilder {
             return Err(bad());
         }
         let result = match entry.kind {
-            K::SourceRecordSetV1 => self.mapped.input(
-                SourceRecordSetV1::decode(&entry.payload)
-                    .map_err(|e| decode_error(&e, entry.seq))?,
-            ),
+            K::SourceRecordSetV1 => {
+                let set = SourceRecordSetV1::decode(&entry.payload)
+                    .map_err(|e| decode_error(&e, entry.seq))?;
+                if self.evtx_manifests.contains_key(set.manifest_identity())
+                    && self
+                        .evtx_sets
+                        .insert(set.manifest_identity().clone(), set.clone())
+                        .is_some()
+                {
+                    return Err(bad());
+                }
+                self.mapped.input(set)
+            }
             K::MappingProfileV1 => {
                 match MappingProfileRecordV1::decode(&entry.payload)
                     .map_err(|e| decode_error(&e, entry.seq))?

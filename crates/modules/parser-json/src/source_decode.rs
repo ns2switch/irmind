@@ -138,6 +138,7 @@ fn decode_frames(
         accepted: 0,
         rejected: 0,
         samples: Vec::new(),
+        evtx: None,
     };
     decode_ordered(
         budget,

@@ -105,15 +105,26 @@ impl OriginalReader {
             .iter()
             .flat_map(irmind_domain::ParquetArtifact::source_hashes)
             .collect::<BTreeSet<_>>();
-        if hashes.iter().any(|h| !known.contains(h)) {
+        if hashes
+            .iter()
+            .any(|h| !known.contains(h) && !catalog.empty_evtx_sources.contains(h))
+        {
             return Err(unavailable(
                 "Original source is not in this case's signed active inventory",
             ));
         }
-        self.authority
-            .lock()
-            .map_err(crate::storage)?
-            .authorize(case, root, hashes)
+        // A verified empty log has no original record to resolve.
+        let indexed = hashes
+            .iter()
+            .filter(|hash| known.contains(hash))
+            .cloned()
+            .collect::<Vec<_>>();
+        let mut authority = self.authority.lock().map_err(crate::storage)?;
+        if indexed.is_empty() {
+            authority.activate(case);
+            return Ok(());
+        }
+        authority.authorize(case, root, &indexed)
     }
 }
 

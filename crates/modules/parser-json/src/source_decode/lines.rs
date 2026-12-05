@@ -18,6 +18,7 @@ pub(super) fn decode(
         accepted: 0,
         rejected: 0,
         samples: Vec::new(),
+        evtx: None,
     };
     let mut offset = 0;
     decode_ordered(

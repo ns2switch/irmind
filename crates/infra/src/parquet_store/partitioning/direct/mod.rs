@@ -166,11 +166,13 @@ impl ParquetStore {
     ) -> Result<(), AppError> {
         let mut unique = BTreeSet::new();
         for source in sources {
-            if !unique.insert(source.manifest.sha256.clone())
-                || request
-                    .committed_artifacts
-                    .iter()
-                    .any(|a| a.source_hashes().contains(&source.manifest.sha256))
+            // Empty EVTX files have a receipt per path and no indexed rows.
+            if source.report.accepted != 0
+                && (!unique.insert(source.manifest.sha256.clone())
+                    || request
+                        .committed_artifacts
+                        .iter()
+                        .any(|a| a.source_hashes().contains(&source.manifest.sha256)))
             {
                 return Err(AppError::Fixed(
                     irmind_app::FixedAppError::PolicyMappedSourceAlreadyIndexed,

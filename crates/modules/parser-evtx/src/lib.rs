@@ -106,9 +106,9 @@ impl EvtxParser {
             .metadata()
             .map_err(|_| bad("cannot inspect EVTX source"))?
             .len();
-        if !(4096..=4 * 1024 * 1024 * 1024).contains(&size) {
+        if size > 4 * 1024 * 1024 * 1024 {
             return Err(bad(
-                "EVTX source size limit reached (4096 to 4294967296 bytes); entire file rejected; no partial ingestion",
+                "EVTX source size limit reached (4294967296 bytes); entire file rejected; no partial ingestion",
             ));
         }
         let child = program

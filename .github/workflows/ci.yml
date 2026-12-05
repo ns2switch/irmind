@@ -240,6 +240,7 @@ jobs:
         if: needs.dco.outputs.docs_only != 'true'
         env:
           IRMIND_CROSS_VERIFY: ${{ needs.dco.outputs.cross_verify }}
+          IRMIND_EVTX_HELPER_TEST: ${{ github.workspace }}/target/ci/irmind-evtx
         run: |
           if [ "$IRMIND_CROSS_VERIFY" = true ]; then
             export IRMIND_PORTABLE_EXPORT_DIR="$GITHUB_WORKSPACE/portable-export"
@@ -518,6 +519,8 @@ jobs:
         if: failure()
         run: /usr/bin/log show --last 2m --style compact --predicate '(process == "kernel" OR process == "sandboxd") AND eventMessage CONTAINS "irmind-evtx"'
       - run: cargo nextest run --workspace --all-features --cargo-profile ci --locked --test-threads 4
+        env:
+          IRMIND_EVTX_HELPER_TEST: ${{ github.workspace }}/target/${{ matrix.target }}/ci/irmind-evtx
       - name: Stage CLI test executable for cross-platform verification
         if: needs.dco.outputs.cross_verify == 'true' && matrix.arch == 'arm64'
         run: mkdir -p verify-bin && cp target/${{ matrix.target }}/ci/irmind verify-bin/irmind

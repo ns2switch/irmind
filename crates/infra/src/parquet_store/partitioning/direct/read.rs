@@ -114,10 +114,12 @@ pub(super) fn replay(
     cancel: &CancellationToken,
 ) -> Result<(), AppError> {
     let mut file = source.spool.reopen().map_err(storage)?;
-    writing.register_source(
-        &source.manifest.sha256,
-        request.parser.logical_source(&source.manifest.source),
-    )?;
+    if source.report.accepted != 0 {
+        writing.register_source(
+            &source.manifest.sha256,
+            request.parser.logical_source(&source.manifest.source),
+        )?;
+    }
     file.rewind().map_err(storage)?;
     let mut reader = std::io::BufReader::new(crate::parquet_store::HashingReader::new(file));
     loop {

@@ -51,12 +51,12 @@ class Xml:
         self.data += b"\x04"
 
 
-def make(channel, ids, *, provider=None, fields=None):
+def make(channel, ids, *, provider=None, fields=None, xml_builder=Xml, first_record=1, tick_offset=0):
     file = bytearray(4096 + 65536)
     def put(at, fmt, value):
         struct.pack_into(fmt, file, at, value)
     file[:8] = b"ElfFile\0"
-    for at, fmt, value in [(24,"<Q",len(ids)+1),(32,"<I",128),(36,"<H",1),(38,"<H",3),(40,"<H",4096),(42,"<H",1)]:
+    for at, fmt, value in [(24,"<Q",first_record+len(ids)),(32,"<I",128),(36,"<H",1),(38,"<H",3),(40,"<H",4096),(42,"<H",1)]:
         put(at,fmt,value)
     put(124,"<I",zlib.crc32(file[:120]))
     file[4096:4104] = b"ElfChnk\0"
@@ -64,10 +64,10 @@ def make(channel, ids, *, provider=None, fields=None):
     ticks = (int(datetime.datetime(2026,11,1,12,tzinfo=datetime.timezone.utc).timestamp()) + 11644473600)*10_000_000
     for index,event in enumerate(ids):
         last=cursor
-        xml=Xml(cursor+24)
+        xml=xml_builder(cursor+24)
         xml.start("Event");xml.start("System")
         if provider is not None: xml.provider(provider)
-        for name,value in [("EventID",event),("Channel",channel),("Computer","synthetic-endpoint"),("EventRecordID",index+1)]:
+        for name,value in [("EventID",event),("Channel",channel),("Computer","synthetic-endpoint"),("EventRecordID",first_record+index)]:
             xml.text(name,value)
         xml.end();xml.start("EventData")
         for name,value in (fields(event) if fields is not None else [("TargetUserName","synthetic-user"),("User","synthetic-user"),("Image",r"C:\Windows\System32\cmd.exe"),("CommandLine","cmd.exe /c synthetic"),("IpAddress","203.0.113.77"),("SourceIp","203.0.113.77"),("DestinationIp","198.51.100.42"),("SourcePort",49152),("DestinationPort",443),("LogonType",3),("ProcessId",1234),("ServiceName","SyntheticService"),("TaskName","SyntheticTask"),("TargetObject",r"HKCU\Software\Synthetic"),("ScriptBlockText","Write-Output synthetic")]):
@@ -77,11 +77,12 @@ def make(channel, ids, *, provider=None, fields=None):
         assert cursor+size<=65536
         at=4096+cursor
         file[at:at+4]=b"\x2a\x2a\0\0"
-        put(at+4,"<I",size);put(at+8,"<Q",index+1);put(at+16,"<Q",ticks+index*10+7)
+        put(at+4,"<I",size);put(at+8,"<Q",first_record+index);put(at+16,"<Q",ticks+tick_offset+index*10+7)
         file[at+24:at+size-4]=xml.data
         put(at+size-4,"<I",size)
         cursor+=size
-    for at,value in [(8,1),(16,len(ids)),(24,1),(32,len(ids))]:put(4096+at,"<Q",value)
+    last_record=first_record+len(ids)-1
+    for at,value in [(8,first_record),(16,last_record),(24,first_record),(32,last_record)]:put(4096+at,"<Q",value)
     for at,value in [(40,128),(44,last),(48,cursor)]:put(4096+at,"<I",value)
     put(4096+52,"<I",zlib.crc32(file[4096+512:4096+cursor]))
     put(4096+124,"<I",zlib.crc32(file[4096:4096+120]+file[4096+128:4096+512]))

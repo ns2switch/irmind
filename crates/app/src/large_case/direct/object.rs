@@ -59,6 +59,7 @@ impl LargeCaseUseCases<'_, '_> {
                 id,
                 selections: &selections,
                 known_artifacts: &artifacts,
+                empty_evtx_sources: &index.empty_evtx_sources,
                 cancel,
             },
             &[path],

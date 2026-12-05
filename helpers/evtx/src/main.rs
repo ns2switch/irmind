@@ -66,7 +66,7 @@ fn run() -> io::Result<()> {
         println!("{{\"kind\":\"probe\",\"protocol\":\"irmind-evtx-ndjson-v1\",\"isolated\":true}}");
         return Ok(());
     }
-    irmind_evtx::decode_with_workers(file, &mut io::stdout().lock(), workers.unwrap_or(1))
+    irmind_evtx::decode_protocol(file, &mut io::stdout().lock(), workers.unwrap_or(1))
 }
 fn probe(file: &mut File, executable: &std::path::Path) -> io::Result<()> {
     std::thread::scope(|scope| {
