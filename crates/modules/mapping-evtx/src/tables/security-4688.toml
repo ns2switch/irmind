@@ -1,6 +1,6 @@
 interpreter = "irmind-mapping-tables-v2"
 id = "mapping-evtx-security-4688"
-version = "evtx-security-4688-tables-v1"
+version = "evtx-security-4688-tables-v2"
 target_schema = "irmind-common-event-v1"
 source_contract = "irmind-source-record-v1"
 parser = "parser-evtx"
@@ -70,12 +70,12 @@ observation = { kind = "process", role = "subject", scope = { kind = "source_rec
 [[fields]]
 source = ["Event", "EventData", "CommandLine"]
 target = "process.command_line"
-omit_text = ["-"]
+omit_text = ["", "-"]
 
 [[fields]]
 source = ["Event", "EventData", "ParentProcessName"]
 target = "process.parent.executable"
-omit_text = ["-"]
+omit_text = ["", "-"]
 
 [[fields]]
 source = ["Event", "EventData", "ProcessId"]

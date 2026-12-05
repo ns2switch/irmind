@@ -155,16 +155,23 @@ Phase 0 consolidates [case format 7 and export V11](case-7-export-v11-contract.m
 
 ## v0.8.1 · EVTX forensic coverage
 
-- Ship the nine approved SCM, Windows Firewall and Task Scheduler mappings
-  after the stable v0.8.0 release. Track total and forensic coverage on the
-  fixed reference and dc-real cohorts. Keep case format 8 and export V12.
-- Keep the remaining provider mappings and operational-noise label under
-  review. [Coverage, results and mapping proposals](evtx-v081-mapping-proposal.md).
+- Ship the nine approved SCM, Windows Firewall and Task Scheduler mappings and
+  the Security 4688 correction after the stable v0.8.0 release. Track total and
+  forensic coverage on the fixed reference and dc-real cohorts. Keep case format 8 and export V12.
+- The following mappings remain under review. The diagnostic or operational
+  label is approved for the separately versioned patch. [Coverage, results and mapping proposals](evtx-v081-mapping-proposal.md).
 
-## v0.8.2 · PCAP
+## EVTX follow-up patch
 
-- Move the PCAP work here with the existing B0–B3 scope and gates. Case
-  format 8 and export V12 stay in effect.
+- Ship the next approved mappings and the informational SystemDataArchiver
+  2049/2050 label together, in a separate patch after v0.8.1. PCAP is independent.
+- Assign the next unused patch number when the release is ready.
+  [EVTX follow-up milestone](https://github.com/ns2switch/irmind/milestone/18).
+
+## PCAP · provisional v0.8.2
+
+- Keep B0–B3, case format 8, and export V12. If the EVTX follow-up is ready
+  first, assign PCAP the next available patch number.
 
 ## v0.9: Native Windows evidence, detection and interchange
 

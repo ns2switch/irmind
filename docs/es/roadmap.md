@@ -161,17 +161,25 @@ La fase 0 consolida el [formato de caso 7 y la exportación V11](development/cas
 
 ## v0.8.1 · Cobertura forense EVTX
 
-- Publicar los nueve mapeos aprobados de SCM, Firewall y Programador de tareas
-  tras la versión estable v0.8.0. Medir cobertura total y forense en las
-  cohortes fijas del caso de referencia y dc-real. Se mantienen el caso 8 y
+- Publicar los nueve mapeos aprobados de SCM, Firewall y Programador de tareas y
+  la corrección de Security 4688 tras la versión estable v0.8.0. Medir cobertura total y
+  forense en las cohortes fijas del caso de referencia y dc-real. Se mantienen el caso 8 y
   la exportación V12.
-- Los demás mapeos y la etiqueta de ruido operativo quedan para revisión.
+- La siguiente tanda de mapeos queda pendiente de revisión. La etiqueta de
+  diagnóstico u operativo está aprobada para ese parche.
   [Cobertura, resultados y propuesta de mapeos](../development/evtx-v081-mapping-proposal.md).
 
-## v0.8.2 · PCAP
+## Parche de seguimiento de EVTX
 
-- Trasladar PCAP a esta versión con el mismo alcance y criterios B0–B3. Se
-  mantienen el formato de caso 8 y la exportación V12.
+- Publicar por separado la siguiente tanda aprobada y la etiqueta informativa
+  para SystemDataArchiver 2049 y 2050 después de v0.8.1. No depende de PCAP.
+- Asignar el siguiente número de parche disponible cuando esté listo.
+  [Milestone de seguimiento EVTX](https://github.com/ns2switch/irmind/milestone/18).
+
+## PCAP · v0.8.2 provisional
+
+- Mantener B0–B3, el formato de caso 8 y la exportación V12. Si el seguimiento
+  de EVTX está listo primero, PCAP recibirá el siguiente número disponible.
 
 ## v0.9: evidencia nativa de Windows, detección e intercambio
 
