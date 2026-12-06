@@ -278,7 +278,7 @@ fn clock_fields(time: CaptureTime) -> Result<Option<SourceValue>, AppError> {
     ]))))
 }
 
-fn packet_time(time: CaptureTime) -> Result<Option<IndexedTime>, AppError> {
+pub(super) fn packet_time(time: CaptureTime) -> Result<Option<IndexedTime>, AppError> {
     let CaptureTime::Observed { unix_ns, scale, .. } = time else {
         return Ok(None);
     };

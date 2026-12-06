@@ -31,6 +31,7 @@ mod query_capture;
 pub(crate) use profile::ParquetProfile;
 use profile::PartitionPhase;
 mod query;
+pub(crate) use query::NetworkView;
 pub(crate) use query::QueryStore;
 mod scan;
 mod spool;

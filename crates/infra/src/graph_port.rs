@@ -148,6 +148,17 @@ impl EvidenceGraph for LocalStore {
         query: &str,
         limit: usize,
     ) -> Result<String, AppError> {
+        self.text_search_cancelable(id, filter, query, limit, &CancellationToken::new())
+    }
+
+    fn text_search_cancelable(
+        &self,
+        id: &CaseId,
+        filter: &GraphQueryFilter,
+        query: &str,
+        limit: usize,
+        cancel: &CancellationToken,
+    ) -> Result<String, AppError> {
         self.get_case(id)?;
         if query.trim().is_empty() || query.len() > 128 || !(1..=20).contains(&limit) {
             return Err(AppError::Fixed(irmind_app::FixedAppError::AdapterPolicy(
@@ -155,16 +166,12 @@ impl EvidenceGraph for LocalStore {
             )));
         }
         let artifacts = self.query_artifacts(id, filter)?;
-        self.parquet
-            .queries(&artifacts.source_names)
-            .search_native(
-                id,
-                &artifacts,
-                filter,
-                query,
-                limit,
-                &CancellationToken::new(),
-            )
+        let queries = self.parquet.queries(&artifacts.source_names);
+        if let Some(view) = crate::parquet_store::NetworkView::parse(query) {
+            return queries.network_summary(id, &artifacts, filter, view, limit, cancel);
+        }
+        queries
+            .search_native(id, &artifacts, filter, query, limit, cancel)
             .map(|output| with_coverage(filter, output))
     }
 

@@ -100,6 +100,8 @@ mod entity;
 mod events;
 mod extrema;
 mod neighbors;
+mod network;
+pub(crate) use network::NetworkView;
 mod packets;
 mod path;
 mod retained;

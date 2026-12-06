@@ -328,6 +328,31 @@ fn pcap_ingest_counts_application_packets_and_resolves_readable_citations() {
         assert_eq!(fields["application"], protocol);
         assert!(fields.get("payload").is_none());
     }
+    for (query, expected_index) in [
+        ("@pcap:dns-names", 0),
+        ("@pcap:tls-sni", 1),
+        ("@pcap:http-hosts", 2),
+    ] {
+        let output = run(&home, &["text-search", id, query, "--limit", "1"]);
+        let result: serde_json::Value =
+            serde_json::from_str(&output[output.find('{').unwrap()..]).unwrap();
+        assert_eq!(result["partial"], false);
+        assert_eq!(result["rows"][0]["packets"], 1);
+        assert_eq!(
+            result["rows"][0]["first"],
+            format!("{hash}#{expected_index}@0x{:x}", offsets[expected_index])
+        );
+    }
+    let output = run(
+        &home,
+        &["text-search", id, "@pcap:tcp-bytes", "--limit", "2"],
+    );
+    let result: serde_json::Value =
+        serde_json::from_str(&output[output.find('{').unwrap()..]).unwrap();
+    assert_eq!(result["partial"], false);
+    assert_eq!(result["evictions"], 0);
+    assert_eq!(result["rows"][0]["protocol"], "tcp");
+    assert_eq!(result["rows"][0]["forward"]["packets"], 1);
     let evidence = run(&home, &["case", "show", id]);
     assert!(evidence.contains("Synthetic packet capture"));
     let rebuilt = run(

@@ -26,7 +26,9 @@ fn gzip_packet_citations_retain_only_the_decoded_offset() {
         budget.profile(),
         NormalizedExpansionProfile::PcapPackets {
             packets: 1,
-            application_packets: 0
+            row_bytes: 2624,
+            date_partitions: 1,
+            needs_sort: false
         }
     );
     assert!(

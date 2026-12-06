@@ -21,6 +21,7 @@ const PARSER: &str = "parser-pcap";
 const VERSION: &str = "pcap-source-v1";
 const FORMAT: &str = "pcap-capture";
 const CUT_NOTICE: &str = "pcap:incomplete-tail";
+const MAX_TRACKED_DATES: usize = 4096;
 
 pub struct PcapParser;
 pub struct PcapSourceDecoder;
@@ -224,17 +225,69 @@ fn decode(
 
 fn measure_capture(read: impl Read) -> Result<NormalizedSourceBudget, AppError> {
     let mut capture = CaptureReader::new(read).map_err(capture_error)?;
-    let mut application_packets = 0;
+    let mut row_bytes = 0_u64;
+    let mut previous = None;
+    let mut needs_sort = false;
+    let mut days = std::collections::BTreeSet::new();
     while let Some(packet) = capture.next_packet().map_err(capture_error)? {
-        application_packets += u64::from(packet.projection().application.is_some());
+        let instant =
+            record::packet_time(packet.header.time)?.map(irmind_app::IndexedTime::instant);
+        let order = (instant.is_none(), instant);
+        needs_sort |= previous.is_some_and(|last| last > order);
+        previous = Some(order);
+        if days.len() <= MAX_TRACKED_DATES {
+            days.insert(instant.map(|value| value.unix_micros().div_euclid(86_400_000_000)));
+        }
+        row_bytes += packet_row_allowance(&packet);
     }
+    let packets = capture.stats().packets;
+    let date_partitions = if days.len() <= MAX_TRACKED_DATES {
+        days.len() as u64
+    } else {
+        packets
+    };
     NormalizedSourceBudget::try_new(
         capture.bytes_read(),
         NormalizedExpansionProfile::PcapPackets {
-            packets: capture.stats().packets,
-            application_packets,
+            packets,
+            row_bytes,
+            date_partitions,
+            needs_sort,
         },
     )
+}
+
+fn packet_row_allowance(packet: &crate::Packet<'_>) -> u64 {
+    // Fixed bounded row metadata, IP projections and counters. The selected
+    // application fields depend on the complete bytes in this packet. DNS
+    // uses the expanded names, as compression pointers can repeat a name.
+    let app = match packet.projection().application {
+        None => 0,
+        Some(crate::ApplicationMetadata::Http(identity)) => {
+            256 + 8
+                * (identity.uri.len() + identity.method.len() + identity.host.map_or(0, str::len))
+        }
+        Some(crate::ApplicationMetadata::Tls(identity)) => {
+            256 + 4
+                * (identity.sni.map_or(0, str::len)
+                    + identity
+                        .alpn
+                        .iter()
+                        .map(|name| name.len() + 8)
+                        .sum::<usize>())
+        }
+        Some(crate::ApplicationMetadata::Dns(message)) => {
+            256 + 4 * message.name.len()
+                + message
+                    .answers
+                    .iter()
+                    .map(|answer| {
+                        96 + 4 * (answer.name.len() + answer.value.as_ref().map_or(0, String::len))
+                    })
+                    .sum::<usize>()
+        }
+    };
+    2624 + app as u64
 }
 
 fn capture_error(error: CaptureError) -> AppError {

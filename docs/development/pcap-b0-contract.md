@@ -335,29 +335,28 @@ decode a capture or implement ingestion.
 
 ## B1 disk qualification
 
-Admission reads the capture without creating a row spool. It hashes the
-original stream, counts completed packets and counts the packets with a
-bounded application projection. It also measures the decoded byte count,
-checking every gzip trailer. The second pass checks the original hash before
-writing and checks the hash again from the bytes used to build the index.
-Both packet count and decoded bytes have the ceilings measured in admission.
+Admission streams the capture without creating a row spool. It hashes the
+original stream, verifies all gzip trailers, and measures decoded bytes,
+complete packets, UTC date partitions and whether the rows need sorting. The
+second pass checks that it has the same source, enforces both measured ceilings,
+and verifies the hash from the bytes used to build the index.
 
-Let `B` be the number of packets without an application projection and `A`
-the number with one. The normalized allowance uses `R = B × 4 KiB + A × 48
-KiB`. The ceilings include structured fields, JSON escaping, entities, and
-common-field projection. The application class accounts for up to 16 DNS
-answers, the bounded HTTP URI and headers selected for display, or TLS SNI
-and ALPN. ARP belongs to the base class. Only PCAP uses these counts.
+The row allowance `R` sums 2,624 bytes of bounded metadata per packet plus
+allowances for the application fields actually decoded from its captured
+bytes. HTTP charges up to eight times the retained method, Host and URI
+lengths. TLS charges four times the SNI and ALPN lengths with a per-entry
+allowance. DNS charges for expanded names and each retained answer, including
+those represented by compression pointers. A short packet without application
+fields contributes only the base allowance. ARP fits in that allowance.
 
-For one source the preflight checks `5R + 49(A+B) + 512 MiB`, plus the
-original size if copying was requested. This includes `2R` for provisional
-Parquet artifacts and output overhead, `R` for the normalized spool, and
-`2R` for external sorting input and merged output. The tuple spool accounts
-for 49 bytes per packet. The group margin is 320 MiB, with up to 192 MiB
-additional headroom for the spool and two copies of sort runs. In a group,
-concurrent spool and sort reservations use the largest active sources, with
-the existing worker limits. A low-space error includes the required and
-available bytes before creating a row spool or provisional Parquet artifact.
+For one source with `N` packets and `D` date partitions, admission reserves
+`R + 49N + 64 KiB × D + 64 MiB`. A source that needs sorting also reserves
+`3R` for normalized rows and the input and output runs. A requested original
+copy adds the original file length. In a group, provisional outputs are
+summed, and the staging and sorting allowances use the largest active inputs
+under the existing worker limits. A low-space error includes required and
+available bytes before writing a row spool or provisional Parquet artifact.
+Only PCAP uses this calculation.
 
 `python3 scripts/generate_pcap_b1_benchmark.py --bytes 500000000 --frame-bytes 60 minimal.pcap`
 generates the dense Ethernet case. Use `--bytes 2000000000 --frame-bytes 1514`
