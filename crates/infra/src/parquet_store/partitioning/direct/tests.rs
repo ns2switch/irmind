@@ -311,7 +311,9 @@ fn packet_capture_checks_group_capacity_before_any_spool_write() {
                 80,
                 NormalizedExpansionProfile::PcapPackets {
                     packets: 3,
-                    application_packets: 1,
+                    row_bytes: 8000,
+                    date_partitions: 1,
+                    needs_sort: true,
                 },
             )
         }
@@ -342,7 +344,7 @@ fn packet_capture_checks_group_capacity_before_any_spool_write() {
         limits: irmind_app::PartitionLimits::default(),
     };
     let cancel = CancellationToken::new();
-    let required = 5 * (2 * 4096 + 48 * 1024) + 3 * 49 + 512 * 1024 * 1024 + 3;
+    let required = 4 * 8000 + 3 * 49 + 64 * 1024 * 1024 + 64 * 1024 + 3;
     assert!(matches!(
         store.preflight_direct_group_with_space(&request, 1, &cancel, || Ok(required - 1)),
         Err(AppError::Fixed(FixedAppError::StorageCaseStagingCapacity { required: reported, available }))

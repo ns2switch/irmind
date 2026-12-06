@@ -230,6 +230,7 @@ impl ParquetStore {
         let mut spool_sizes = Vec::new();
         let mut sort_sizes = Vec::new();
         let mut total = 0u64;
+        let mut packet_sources = 0;
         for source in request.relative_paths {
             let mut file = open_group_source(request.source_root, source)?;
             let (physical, reservation) =
@@ -240,25 +241,31 @@ impl ParquetStore {
                 .normalized_bytes
                 .checked_sub(super::staging::MAX_STAGED_ROW)
                 .ok_or_else(invalid_source)?;
-            let published = match reservation.packets {
-                Some(count) => expanded
-                    .checked_mul(2)
-                    .and_then(|n| n.checked_add(count.checked_mul(49)?))
-                    .ok_or_else(invalid_source)?,
-                None => expanded,
-            };
+            let provisional =
+                if let Some((date_partitions, needs_sort)) = reservation.packet_staging {
+                    packet_sources += 1;
+                    if needs_sort {
+                        spool_sizes.push(expanded);
+                        sort_sizes.push(expanded);
+                    }
+                    let packets = reservation.packets.ok_or_else(invalid_source)?;
+                    expanded
+                        .checked_add(49 * packets)
+                        .and_then(|bytes| bytes.checked_add(64 * 1024 * date_partitions))
+                        .ok_or_else(invalid_source)?
+                } else {
+                    if request.parser.identity_for_source(source)?.name == "parser-azure-flow" {
+                        spool_sizes.push(reservation.normalized_bytes);
+                        sort_sizes.push(reservation.normalized_bytes);
+                    } else {
+                        spool_sizes.push(expanded);
+                    }
+                    expanded
+                };
             total = total
-                .checked_add(published)
+                .checked_add(provisional)
                 .and_then(|n| n.checked_add(if request.copy_original { physical } else { 0 }))
                 .ok_or_else(invalid_source)?;
-            if reservation.packets.is_some()
-                || request.parser.identity_for_source(source)?.name == "parser-azure-flow"
-            {
-                spool_sizes.push(reservation.normalized_bytes);
-                sort_sizes.push(reservation.normalized_bytes);
-            } else {
-                spool_sizes.push(expanded);
-            }
             budgets.insert(source.clone(), reservation);
         }
         // All active workers may stage a source. Only sort workers can also
@@ -267,10 +274,15 @@ impl ParquetStore {
         let scratch = sum_largest(&mut sort_sizes, super::sorting::sort_workers(workers))?
             .checked_mul(super::sorting::SORT_SCRATCH_COPIES)
             .ok_or_else(invalid_source)?;
+        let margin = if packet_sources == request.relative_paths.len() {
+            64 * 1024 * 1024
+        } else {
+            5 * 64 * 1024 * 1024
+        };
         let required = total
             .checked_add(spools)
             .and_then(|n| n.checked_add(scratch))
-            .and_then(|n| n.checked_add(5 * 64 * 1024 * 1024))
+            .and_then(|n| n.checked_add(margin))
             .ok_or_else(invalid_source)?;
         super::staging::check_space(available()?, required)?;
         Ok(budgets)

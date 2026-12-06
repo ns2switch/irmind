@@ -133,7 +133,7 @@ impl Engine<'_> {
                 .into_bytes(),
             Tool::TextSearch => self
                 .graph
-                .text_search_filtered(
+                .text_search_cancelable(
                     call.case_id(),
                     &filter,
                     call.arg("query")
@@ -141,6 +141,7 @@ impl Engine<'_> {
                     call.arg("limit")
                         .and_then(|value| value.parse().ok())
                         .unwrap_or(10),
+                    cancel,
                 )?
                 .into_bytes(),
             Tool::RawRecords => self.execute_raw_record_tool(call, cancel)?,

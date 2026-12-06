@@ -379,32 +379,30 @@ La decodificación y la ingesta corresponden a B1.
 
 ## Verificación de espacio de B1
 
-La admisión lee la captura sin crear un spool de filas. Calcula el hash del
-flujo original, cuenta los paquetes completos y cuenta cuántos tienen una
-proyección de aplicación acotada. También mide los bytes descomprimidos y
-verifica todos los tráileres de gzip. La segunda pasada comprueba el hash del
-original antes de escribir y vuelve a comprobarlo con los bytes usados para
-construir el índice. El recuento de paquetes y los bytes descomprimidos tienen
-los techos medidos en la admisión.
+La admisión lee la captura en streaming sin crear un spool de filas. Calcula
+el hash del flujo original, verifica todos los tráileres de gzip y mide los
+bytes descomprimidos, los paquetes completos, las particiones por fecha UTC
+y si hace falta ordenar las filas. La segunda pasada comprueba que la fuente
+es la misma, aplica los dos techos medidos y verifica el hash de los bytes
+usados para construir el índice.
 
-Si `B` es el número de paquetes sin proyección de aplicación y `A` el número
-con esa proyección, el límite de normalización usa `R = B × 4 KiB + A × 48
-KiB`. Los techos incluyen los campos estructurados, el escapado JSON, las
-entidades y los campos comunes. La clase de aplicación cubre hasta 16
-respuestas DNS, la URI HTTP acotada y las cabeceras seleccionadas para
-mostrar, o los campos TLS SNI y ALPN. ARP pertenece a la clase base. Solo
-PCAP usa estos recuentos.
+La cota de filas `R` suma 2.624 bytes de metadatos acotados por paquete más
+una cota para los campos de aplicación realmente decodificados de sus bytes
+capturados. HTTP cuenta hasta ocho veces la longitud del método, Host y URI
+retenidos. TLS cuenta cuatro veces las longitudes de SNI y ALPN con un margen
+por entrada. DNS cuenta los nombres expandidos y cada respuesta retenida,
+incluidas las representadas mediante punteros de compresión. Un paquete corto
+sin campos de aplicación solo aporta la cota base. ARP cabe en esa cota.
 
-Para una fuente se comprueba `5R + 49(A+B) + 512 MiB`, más el tamaño del
-original si se pide copiarlo. Incluye `2R` para artefactos Parquet
-provisionales y su sobrecarga, `R` para el spool normalizado y `2R` para la
-entrada y la salida de la fusión en la ordenación externa. El spool de
-tuplas cuenta 49 bytes por paquete. El margen del grupo es de 320 MiB y se
-prevén hasta 192 MiB adicionales para el spool y dos copias de tramos de
-ordenación. En grupo, las reservas simultáneas de spool y ordenación usan
-las fuentes activas mayores con los límites de trabajadores existentes. Si
-falta espacio, el error indica los bytes necesarios y disponibles antes de
-crear un spool de filas o un artefacto Parquet provisional.
+Para una fuente con `N` paquetes y `D` particiones por fecha, se reservan
+`R + 49N + 64 KiB × D + 64 MiB`. Si hace falta ordenar, se añaden `3R`
+para las filas normalizadas y los tramos de entrada y salida. Si se pide
+copiar el original, se añade su tamaño. En un grupo se suman los artefactos
+provisionales y se usan las fuentes activas mayores para el spool y la
+ordenación, dentro de los límites de trabajadores existentes. Si falta
+espacio, el error indica los bytes necesarios y disponibles antes de escribir
+un spool de filas o un artefacto Parquet provisional. Este cálculo solo se
+usa para PCAP.
 
 `python3 scripts/generate_pcap_b1_benchmark.py --bytes 500000000 --frame-bytes 60 minimal.pcap`
 genera la captura densa de Ethernet. Usa `--bytes 2000000000 --frame-bytes 1514`

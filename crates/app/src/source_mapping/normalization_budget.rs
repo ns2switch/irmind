@@ -6,7 +6,9 @@ pub enum NormalizedExpansionProfile {
     DecodedJson16,
     PcapPackets {
         packets: u64,
-        application_packets: u64,
+        row_bytes: u64,
+        date_partitions: u64,
+        needs_sort: bool,
     },
 }
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -42,14 +44,17 @@ impl NormalizedSourceBudget {
             NormalizedExpansionProfile::DecodedJson16 => self.decoded_bytes.checked_mul(16),
             NormalizedExpansionProfile::PcapPackets {
                 packets,
-                application_packets,
+                row_bytes,
+                date_partitions,
+                ..
             } => {
-                // Class ceilings include the bounded text, its JSON escaping,
-                // the mapped fields, and the remaining serialized row fields.
-                if packets > Self::MAX_PCAP_PACKETS || application_packets > packets {
+                if packets > Self::MAX_PCAP_PACKETS
+                    || date_partitions > packets
+                    || row_bytes > packets * (48 * 1024)
+                {
                     return Err(AppError::Fixed(FixedAppError::PcapPacketLimit));
                 }
-                Some((packets - application_packets) * 4096 + application_packets * (48 * 1024))
+                Some(row_bytes)
             }
         };
         rows.and_then(|n| n.checked_add(64 * 1024 * 1024))

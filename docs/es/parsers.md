@@ -138,6 +138,78 @@ Al compilar desde el código, compila el ejecutable principal y fija `CARGO_TARG
 
 Zeek y Suricata son módulos experimentales compilados por defecto. La ingesta V3 actual conserva la precisión temporal y usan el perfil de partición por host. En Zeek, `sensor_host` identifica explícitamente el sensor; `host` de HTTP es un dominio. No se deduce el host de la IP ni del nombre del fichero. Ambos lectores cuentan las líneas sobredimensionadas y continúan con los registros posteriores. Consulta los [módulos](modules.md) para sus límites.
 
+### Consultas de capturas de paquetes
+
+Para preguntas de volumen o frecuencia, consulta primero los metadatos
+agregados. En `text_search`, usa `@pcap:tcp-bytes`, `@pcap:flows-bytes`,
+`@pcap:flows-packets`, `@pcap:endpoints`, `@pcap:protocols` o `@pcap:ports`.
+Usa `@pcap:http-hosts`, `@pcap:dns-names` o `@pcap:tls-sni` para los campos de
+aplicación acotados. `@pcap:arp-changes` agrupa los pares IP–MAC observados
+por emisor o destino e identifica cambios con citas anteriores y posteriores.
+Un cambio observado por sí solo no demuestra suplantación ni propiedad de un
+equipo.
+
+Lee paquetes representativos con `raw_records` usando el hash y el índice
+que empieza en cero, y cítalos con sus offsets. Los flujos TCP y UDP se
+acotan a una captura, sección, interfaz y pila de VLAN. El primer paquete
+observado fija el sentido. Un flujo se cierra tras 60 segundos de
+inactividad o 15 minutos. Una respuesta parcial indica que los límites o
+los desalojos afectaron a la cobertura. Acota el filtro de tiempo o fuente
+y repite antes de extraer conclusiones sobre actividad fuera del resultado.
+La proyección indexada expone metadatos acotados y excluye el payload de los
+paquetes.
+
+### Capturas grandes con Zeek o Suricata
+
+Usa Zeek para obtener logs compactos de conexiones y protocolos, o Suricata
+para flujos, eventos de protocolo y alertas en EVE. En una captura grande esto
+puede reducir el volumen que IRMind debe indexar. Conserva el PCAP original y
+usa el lector nativo cuando la investigación necesite offsets de paquetes o
+protocolos ausentes de los logs. Si ingieres ambos, conserva los recuentos por
+fuente. El analista ejecuta Zeek y Suricata fuera de IRMind, en modo offline.
+Los logs son derivados sin firma hasta la ingesta. IRMind firma su adquisición
+y las alertas de Suricata siguen sin confirmar hasta que el analista las revise.
+
+Desde la carpeta de la captura, usa una ruta absoluta para el original y un
+directorio de salida por herramienta. El ejemplo usa comandos de Linux.
+
+```sh
+capture="$(realpath capture.pcap)"
+sha256sum -- "$capture"
+mkdir -p zeek-output suricata-output
+zeek --version
+(cd zeek-output && zeek -r "$capture" LogAscii::use_json=T)
+suricata -V
+suricata -r "$capture" -c /etc/suricata/suricata.yaml -l suricata-output
+```
+
+Ingiere los ficheros que generen los scripts de Zeek, como `conn.log`,
+`dns.log`, `http.log`, `ssl.log`, `files.log` y `notice.log`. En Suricata,
+ingiere `eve.json` con EVE y los tipos de evento pertinentes activados.
+Conserva las reglas de Suricata, el hash de la configuración y las versiones
+que indiquen ambas herramientas en las notas del caso. Evita los volcados de
+payload y paquetes en EVE. La validación de checksums, los huecos de captura,
+la detección de protocolos, el reensamblado y las reglas afectan a los
+recuentos. Los datos de aplicación TLS siguen cifrados salvo que una
+adquisición independiente aporte su texto plano.
+
+Calcula el SHA-256 de cada derivado. Anota en la metodología firmada su hash,
+el hash de la captura original, el comando exacto y la versión de la
+herramienta. Ingiere el derivado con su propio hash. Para verificar una cita,
+lee la fila del derivado, localiza paquetes candidatos por tiempo, sentido,
+protocolo y extremos en la captura con el hash original y cita el paquete
+correspondiente por hash, índice desde cero y offset. Un UID de Zeek o
+identificador de flujo de Suricata identifica una observación externa. Un
+registro puede abarcar varios paquetes. Usa cualquier contador externo de
+paquetes como pista y comprueba su alineación antes de citarlo.
+
+La ruta nativa de IRMind se ha probado con fixtures sintéticos de Zeek y
+Suricata. Los comandos externos siguen la documentación de Zeek 9.0.2 y el
+manual de Suricata 9.0.0-dev. Queda pendiente ejecutar los comandos externos
+y registrar las versiones locales. [Reproducción offline con Zeek](https://docs.zeek.org/en/lts/quickstart.html)
+· [Línea de comandos de Suricata](https://docs.suricata.io/en/latest/command-line-options.html).
+
+
 ### Interpretación de Kubernetes y Falco
 
 Las tablas incluidas de `mapping-kubernetes` clasifican el resultado de la API

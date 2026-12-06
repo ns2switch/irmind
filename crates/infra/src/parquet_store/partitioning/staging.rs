@@ -20,6 +20,7 @@ pub(super) struct SourceReservation {
     pub(super) normalized_bytes: u64,
     pub(super) decoded_byte_ceiling: Option<u64>,
     pub(super) packets: Option<u64>,
+    pub(super) packet_staging: Option<(u64, bool)>,
     pub(super) preflight_hash: Option<[u8; 32]>,
 }
 
@@ -74,16 +75,23 @@ impl ParquetStore {
                     normalized_bytes: standard_allowance(physical)?,
                     decoded_byte_ceiling: None,
                     packets: None,
+                    packet_staging: None,
                     preflight_hash: None,
                 },
             };
-            required = required
-                .checked_add(reservation.normalized_bytes)
-                .ok_or_else(no_space)?;
+            let row_ceiling = if reservation.packets.is_some() {
+                reservation
+                    .normalized_bytes
+                    .checked_sub(MAX_STAGED_ROW)
+                    .ok_or_else(no_space)?
+            } else {
+                reservation.normalized_bytes
+            };
+            required = required.checked_add(row_ceiling).ok_or_else(no_space)?;
             inputs.push(Input {
                 file,
                 path: path.clone(),
-                budget: reservation.normalized_bytes,
+                budget: row_ceiling,
                 decode_budget: DecodeBudget::sequential()
                     .with_decoded_byte_ceiling(reservation.decoded_byte_ceiling)
                     .with_packet_ceiling(reservation.packets),
@@ -164,6 +172,7 @@ impl ParquetStore {
                 )
                 .then_some(physical),
                 packets: None,
+                packet_staging: None,
                 preflight_hash: None,
             },
         };
@@ -304,27 +313,35 @@ fn reserve_profile(
     id: irmind_app::ParserIdentity<'_>,
     budget: NormalizedSourceBudget,
 ) -> Result<SourceReservation, AppError> {
-    let (decoded_byte_ceiling, packets) = match budget.profile() {
-        NormalizedExpansionProfile::CompactFlow32 if id.name == "parser-vpc-flow" => (None, None),
+    let (decoded_byte_ceiling, packets, packet_staging) = match budget.profile() {
+        NormalizedExpansionProfile::CompactFlow32 if id.name == "parser-vpc-flow" => {
+            (None, None, None)
+        }
         NormalizedExpansionProfile::DecodedJson16
             if matches!(
                 (id.name, id.version),
                 ("parser-fdr", "fdr-source-v1") | ("parser-json", "json-source-v1")
             ) =>
         {
-            (Some(budget.decoded_bytes()), None)
+            (Some(budget.decoded_bytes()), None, None)
         }
-        NormalizedExpansionProfile::PcapPackets { packets, .. }
-            if (id.name, id.version) == ("parser-pcap", "pcap-source-v1") =>
-        {
-            (Some(budget.decoded_bytes()), Some(packets))
-        }
+        NormalizedExpansionProfile::PcapPackets {
+            packets,
+            date_partitions,
+            needs_sort,
+            ..
+        } if (id.name, id.version) == ("parser-pcap", "pcap-source-v1") => (
+            Some(budget.decoded_bytes()),
+            Some(packets),
+            Some((date_partitions, needs_sort)),
+        ),
         _ => return Err(invalid_source()),
     };
     Ok(SourceReservation {
         normalized_bytes: budget.allowance()?,
         decoded_byte_ceiling,
         packets,
+        packet_staging,
         preflight_hash: None,
     })
 }

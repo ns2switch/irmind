@@ -73,7 +73,7 @@ fn local_catalog() -> Vec<ToolSpec> {
         },
         ToolSpec {
             name: "text_search",
-            description: "Search indexed JSON record fields by words; all query words must match",
+            description: "Search indexed JSON records by words. For packet volume or frequency use one exact PCAP aggregation query first: @pcap:tcp-bytes, @pcap:flows-bytes, @pcap:flows-packets, @pcap:endpoints, @pcap:protocols, @pcap:ports, @pcap:http-hosts, @pcap:dns-names, @pcap:tls-sni or @pcap:arp-changes. Use the returned hash#packet index to read representative raw_records and cite exact packets. Treat ARP changes as observations rather than proof of ownership or spoofing. State any partial coverage.",
             parameters: json!({"type":"object","properties":{"query":{"type":"string"},"limit":{"type":"integer","minimum":1,"maximum":20}},"required":["query"],"additionalProperties":false}),
         },
         ToolSpec {

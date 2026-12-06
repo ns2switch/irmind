@@ -136,6 +136,74 @@ For a source build, build the main executable normally, set `CARGO_TARGET_DIR` t
 
 Zeek and Suricata are experimental modules compiled by default. Current V3 ingestion preserves subsecond time and uses the endpoint-host partition profile. Zeek's explicit `sensor_host` supplies the collector host; its HTTP `host` remains a domain. A missing sensor host is never inferred from an IP or filename. Correlation IDs are source observations, not confirmed attack paths. See [Zeek](modules.md#zeek-parser) and [Suricata](modules.md#suricata-eve-parser) for supported records and limits. Both readers count oversized lines, retain bounded rejected samples and continue with subsequent well-framed records.
 
+### Packet capture queries
+
+For questions about volume or frequency, query the aggregated metadata first.
+In `text_search`, use `@pcap:tcp-bytes`, `@pcap:flows-bytes`,
+`@pcap:flows-packets`, `@pcap:endpoints`, `@pcap:protocols`, or `@pcap:ports`.
+Use `@pcap:http-hosts`, `@pcap:dns-names`, or `@pcap:tls-sni` for the
+bounded application fields. `@pcap:arp-changes` groups observed IP–MAC
+pairs by sender or target and identifies changes with before and after citations.
+An observed change by itself does not establish spoofing or device ownership.
+
+Read representative packets with `raw_records` using the result's hash and
+zero-based index, and cite those packets with their offsets. TCP and UDP flows
+are scoped to one capture, section, interface and VLAN stack. The first
+observed packet defines direction. A flow closes after 60 seconds of
+inactivity or 15 minutes. A partial response means limits or evictions
+affected coverage. Narrow the time or source filter and repeat before drawing
+conclusions about activity outside the result. The indexed projection exposes
+bounded metadata and excludes packet payloads.
+
+### Large captures with Zeek or Suricata
+
+Use Zeek for compact connection and protocol logs or Suricata for EVE flows,
+protocol events and alerts. For a large capture, this can reduce how much data
+IRMind has to index. Retain the original PCAP and use the native reader when
+an investigation needs packet-level offsets or protocols absent from the logs.
+If you ingest both, keep counts from each source separate. Zeek and Suricata
+execute offline outside IRMind under the analyst's control. The logs are
+unsigned derivatives until ingested. IRMind signs their acquisition, and
+Suricata alerts remain unconfirmed until the analyst reviews them.
+
+From the capture directory, use an absolute path for the original and a
+separate directory for each tool's output. The example uses Linux commands.
+
+```sh
+capture="$(realpath capture.pcap)"
+sha256sum -- "$capture"
+mkdir -p zeek-output suricata-output
+zeek --version
+(cd zeek-output && zeek -r "$capture" LogAscii::use_json=T)
+suricata -V
+suricata -r "$capture" -c /etc/suricata/suricata.yaml -l suricata-output
+```
+
+Ingest the Zeek files produced by the configured scripts, such as `conn.log`,
+`dns.log`, `http.log`, `ssl.log`, `files.log`, and `notice.log`. For Suricata,
+ingest `eve.json` with EVE enabled and the relevant event types configured.
+Keep the Suricata ruleset, the configuration digest, and the versions reported
+by both tools with the case notes. Avoid payload and packet dumps in EVE.
+Checksum validation, capture gaps, protocol detection, reassembly and ruleset
+coverage affect event counts. TLS application data remains encrypted unless
+an independent acquisition supplies its plaintext.
+
+Hash each derivative and record its SHA-256, the original capture SHA-256,
+the exact command and the tool version in signed analyst methodology. Ingest
+the derivative under its own hash. To check a citation, read the derivative
+row, locate candidate packets by time, direction, protocol and endpoints in
+the capture with that original hash, and cite the matching packet by hash,
+zero-based index and offset. A Zeek UID or Suricata flow ID identifies an
+external observation. A log record may span multiple packets. Treat any
+external packet counter as a hint and verify its alignment before citing it.
+
+The native IRMind path was exercised with the synthetic Zeek and Suricata
+fixtures. The external replay commands follow the Zeek 9.0.2 documentation and
+the Suricata 9.0.0-dev manual. Local validation of the external commands and
+version recording is pending. [Zeek offline replay](https://docs.zeek.org/en/lts/quickstart.html)
+· [Suricata command line](https://docs.suricata.io/en/latest/command-line-options.html).
+
+
 ### Kubernetes and Falco interpretation
 
 Bundled `mapping-kubernetes` tables classify audit API results from explicit HTTP

@@ -130,6 +130,20 @@ pub trait EvidenceGraph: Send + Sync {
         query: &str,
         limit: usize,
     ) -> Result<String, AppError>;
+    fn text_search_cancelable(
+        &self,
+        id: &CaseId,
+        filter: &GraphQueryFilter,
+        query: &str,
+        limit: usize,
+        cancel: &crate::CancellationToken,
+    ) -> Result<String, AppError> {
+        if cancel.is_cancelled() {
+            return Err(AppError::Cancelled);
+        }
+        self.text_search_filtered(id, filter, query, limit)
+    }
+
     fn raw_record(&self, id: &CaseId, hash: &str, index: usize) -> Result<String, AppError>;
 }
 
