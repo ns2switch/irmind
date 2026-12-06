@@ -180,6 +180,14 @@ fn source_result(
                 vec![format!("evtx:{}", reason.code())],
             )?);
         }
+        Err(AppError::Fixed(irmind_app::FixedAppError::PcapPacketLimit)) if !callback_failed => {
+            return Err(rejected(
+                relative_path,
+                sample,
+                irmind_app::SourceFailureReason::Limit,
+                vec!["pcap:packet-count".into()],
+            )?);
+        }
         Err(AppError::Fixed(irmind_app::FixedAppError::SourceLimit)) if !callback_failed => {
             return Err(rejected(
                 relative_path,

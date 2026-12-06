@@ -212,6 +212,15 @@ fn register_enabled_parsers(
     data_root: &std::path::Path,
 ) -> Result<()> {
     let _ = (&registry, &issues, data_root);
+    #[cfg(feature = "parser-pcap")]
+    {
+        let empty = irmind_app::modules::ModuleConfig::new();
+        registry.register(Box::new(irmind_mod_parser_pcap::PcapParser), &empty)?;
+        registry.register(
+            Box::new(irmind_mod_mapping_pcap::PcapMapping::new()?),
+            &empty,
+        )?;
+    }
     #[cfg(any(
         feature = "parser-evtx",
         feature = "parser-json",

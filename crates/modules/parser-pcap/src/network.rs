@@ -1,6 +1,6 @@
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
 
-use crate::{ByteOrder, Packet};
+use crate::{ApplicationMetadata, ByteOrder, Packet, application};
 
 const VLAN_TAGS: usize = 2;
 const IPV6_EXTENSION_HEADERS: usize = 8;
@@ -63,17 +63,50 @@ pub enum Transport {
     },
 }
 
-impl Packet<'_> {
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct PacketProjection<'a> {
+    pub network: NetworkMetadata,
+    pub application: Option<ApplicationMetadata<'a>>,
+}
+
+impl<'a> Packet<'a> {
     /// Decode bounded network metadata. No payload or decoder scratch storage
     /// leaves this projection.
     pub fn network(&self) -> NetworkMetadata {
+        self.inspect().0
+    }
+
+    /// Retain only the selected protocol metadata of one complete packet.
+    pub fn projection(&self) -> PacketProjection<'a> {
+        let (network, payload) = self.inspect();
+        let application = network.ip.and_then(|ip| {
+            if ip.fragment.is_some() {
+                return None;
+            }
+            application::inspect(ip.transport?, payload?)
+        });
+        PacketProjection {
+            network,
+            application,
+        }
+    }
+
+    fn inspect(&self) -> (NetworkMetadata, Option<&'a [u8]>) {
         let mut metadata = NetworkMetadata::default();
-        metadata.notice = inspect(self, &mut metadata).err();
-        metadata
+        match inspect(self, &mut metadata) {
+            Ok(payload) => (metadata, payload),
+            Err(notice) => {
+                metadata.notice = Some(notice);
+                (metadata, None)
+            }
+        }
     }
 }
 
-fn inspect(packet: &Packet<'_>, output: &mut NetworkMetadata) -> Result<(), NetworkNotice> {
+fn inspect<'a>(
+    packet: &Packet<'a>,
+    output: &mut NetworkMetadata,
+) -> Result<Option<&'a [u8]>, NetworkNotice> {
     if packet.header.snapshot_truncated() {
         return Err(NetworkNotice::SnapshotTruncated);
     }
@@ -98,7 +131,7 @@ fn inspect(packet: &Packet<'_>, output: &mut NetworkMetadata) -> Result<(), Netw
         .fragment
         .is_some_and(|fragment| fragment.offset_bytes != 0)
     {
-        Ok(())
+        Ok(None)
     } else {
         transport(&mut ip, payload)
     };
@@ -260,7 +293,11 @@ fn extension(protocol: u8, data: &[u8]) -> Result<Extension<'_>, NetworkNotice> 
     })
 }
 
-fn transport(ip: &mut IpMetadata, payload: &[u8]) -> Result<(), NetworkNotice> {
+fn transport<'a>(
+    ip: &mut IpMetadata,
+    payload: &'a [u8],
+) -> Result<Option<&'a [u8]>, NetworkNotice> {
+    let mut application = None;
     ip.transport = Some(match ip.protocol {
         Some(6) => {
             let header = payload
@@ -270,7 +307,7 @@ fn transport(ip: &mut IpMetadata, payload: &[u8]) -> Result<(), NetworkNotice> {
             if length < 20 {
                 return Err(NetworkNotice::InvalidHeader);
             }
-            from(payload, length)?;
+            application = Some(from(payload, length)?);
             Transport::Tcp {
                 source_port: be16(header)?,
                 destination_port: be16(&header[2..])?,
@@ -288,6 +325,7 @@ fn transport(ip: &mut IpMetadata, payload: &[u8]) -> Result<(), NetworkNotice> {
             if length > payload.len() && !ip.fragment.is_some_and(|fragment| fragment.more) {
                 return Err(NetworkNotice::IncompleteHeader);
             }
+            application = payload.get(8..length);
             Transport::Udp {
                 source_port: be16(header)?,
                 destination_port: be16(&header[2..])?,
@@ -303,7 +341,7 @@ fn transport(ip: &mut IpMetadata, payload: &[u8]) -> Result<(), NetworkNotice> {
         }
         _ => return Err(NetworkNotice::UnsupportedTransport),
     });
-    Ok(())
+    Ok(application)
 }
 
 fn from(data: &[u8], start: usize) -> Result<&[u8], NetworkNotice> {

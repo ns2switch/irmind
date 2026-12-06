@@ -558,10 +558,18 @@ impl<'env, 'ports> CaseRuntime<'_, 'env, 'ports> {
                     } else {
                         format!(" · {rejected} rejected; expand the rejection cards for details")
                     };
-                    Ok(format!(
+                    let mut message = format!(
                         "Ingested {count} {}{integrity}{rejected}",
                         if count == 1 { "file" } else { "files" }
-                    ))
+                    );
+                    for line in workflow
+                        .engine
+                        .packet_ingest_notices_since(id, first_seq, &cancel)?
+                    {
+                        message.push('\n');
+                        message.push_str(&line);
+                    }
+                    Ok(message)
                 })
         });
     }

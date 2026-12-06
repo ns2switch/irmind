@@ -1,0 +1,61 @@
+interpreter = "irmind-mapping-tables-v2"
+id = "mapping-pcap"
+version = "pcap-packet-v1"
+target_schema = "irmind-common-event-v1"
+source_contract = "irmind-source-record-v1"
+parser = "parser-pcap"
+parser_versions = ["pcap-source-v1"]
+format = "pcap-capture"
+format_version = "pcap-source-v1"
+action = ["record_kind"]
+
+[[fields]]
+source = ["source_ip"]
+target = "source.ip"
+conversion = "ip"
+observation = { kind = "ip", role = "source", scope = { kind = "global" } }
+
+[[fields]]
+source = ["destination_ip"]
+target = "destination.ip"
+conversion = "ip"
+observation = { kind = "ip", role = "destination", scope = { kind = "global" } }
+
+[[fields]]
+source = ["source_port"]
+target = "source.port"
+
+[[fields]]
+source = ["destination_port"]
+target = "destination.port"
+
+[[fields]]
+source = ["transport"]
+target = "network.transport"
+
+[[fields]]
+source = ["original_length"]
+target = "network.bytes"
+
+[[fields]]
+source = ["application"]
+target = "network.protocol"
+
+[[fields]]
+source = ["dns", "name"]
+target = "dns.question.name"
+
+[[fields]]
+source = ["http", "method"]
+target = "http.request.method"
+
+[[fields]]
+source = ["http", "uri"]
+target = "url.original"
+
+[[rules]]
+categories = ["network"]
+types = ["protocol"]
+[[rules.when]]
+path = ["transport"]
+predicate = { op = "present" }

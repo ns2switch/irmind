@@ -22,7 +22,7 @@ default = [
     "parser-fdr", "mapping-fdr",
     "parser-defender", "mapping-defender",
     "parser-email", "mapping-email",
-    "parser-vpc-flow", "parser-azure-flow", "parser-gcp-flow", "mapping-cloud-flow",
+    "parser-vpc-flow", "parser-azure-flow", "parser-gcp-flow", "mapping-cloud-flow", "parser-pcap",
     "parser-guardduty", "mapping-guardduty",
     "parser-m365", "parser-okta", "mapping-identity",
     "parser-gcp-audit", "mapping-gcp-audit",
@@ -116,6 +116,7 @@ parser-guardduty = ["dep:irmind-mod-parser-guardduty", "mapping-guardduty"]
 mapping-guardduty = ["dep:irmind-mod-mapping-guardduty"]
 
 parser-vpc-flow = ["dep:irmind-mod-parser-vpc-flow", "mapping-cloud-flow"]
+parser-pcap = ["dep:irmind-mod-parser-pcap", "dep:irmind-mod-mapping-pcap"]
 parser-azure-flow = ["dep:irmind-mod-parser-azure-flow", "mapping-cloud-flow"]
 parser-gcp-flow = ["dep:irmind-mod-parser-gcp-flow", "mapping-cloud-flow"]
 mapping-cloud-flow = ["dep:irmind-mod-mapping-cloud-flow"]
@@ -153,6 +154,8 @@ irmind-mod-mapping-defender = { path = "../modules/mapping-defender", version = 
 irmind-mod-parser-email = { path = "../modules/parser-email", version = "0.1.0", optional = true }
 irmind-mod-mapping-email = { path = "../modules/mapping-email", version = "0.1.0", optional = true }
 irmind-mod-parser-vpc-flow = { path = "../modules/parser-vpc-flow", version = "0.1.0", optional = true }
+irmind-mod-parser-pcap = { path = "../modules/parser-pcap", version = "0.1.0", optional = true, features = ["ingest"] }
+irmind-mod-mapping-pcap = { path = "../modules/mapping-pcap", version = "0.1.0", optional = true }
 irmind-mod-parser-azure-flow = { path = "../modules/parser-azure-flow", version = "0.1.0", optional = true }
 irmind-mod-parser-gcp-flow = { path = "../modules/parser-gcp-flow", version = "0.1.0", optional = true }
 irmind-mod-mapping-cloud-flow = { path = "../modules/mapping-cloud-flow", version = "0.1.0", optional = true }

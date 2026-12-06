@@ -67,6 +67,14 @@ impl RejectedSource {
         &self.samples
     }
     pub fn display_reason(&self) -> String {
+        if self.reason == SourceFailureReason::Limit
+            && self
+                .samples
+                .first()
+                .is_some_and(|sample| sample == "pcap:packet-count")
+        {
+            return crate::FixedAppError::PcapPacketLimit.to_string();
+        }
         let detail = self
             .samples
             .first()

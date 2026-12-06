@@ -67,6 +67,7 @@ const PARSER_STATUSES: &[(&str, bool)] = &[
     ("parser-defender", cfg!(feature = "parser-defender")),
     ("parser-email", cfg!(feature = "parser-email")),
     ("parser-vpc-flow", cfg!(feature = "parser-vpc-flow")),
+    ("parser-pcap", cfg!(feature = "parser-pcap")),
     ("parser-azure-flow", cfg!(feature = "parser-azure-flow")),
     ("parser-gcp-flow", cfg!(feature = "parser-gcp-flow")),
     ("parser-m365", cfg!(feature = "parser-m365")),

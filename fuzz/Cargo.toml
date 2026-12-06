@@ -14,6 +14,7 @@ hook-worker = ["dep:wasmi"]
 cargo-fuzz = true
 
 [dependencies]
+irmind-mod-parser-pcap = { path = "../crates/modules/parser-pcap", version = "0.1.0" }
 irmind-sigma = { path = "../crates/modules/sigma", version = "0.1.0" }
 irmind-mod-query-azure-log-analytics = { path = "../crates/modules/query-azure-log-analytics", version = "0.1.0" }
 irmind-mod-query-bigquery = { path = "../crates/modules/query-bigquery", version = "0.1.0" }
@@ -426,6 +427,13 @@ required-features = ["hook-worker"]
 [[bin]]
 name = "hook_response"
 path = "fuzz_targets/hook_response.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "parser_pcap"
+path = "fuzz_targets/parser_pcap.rs"
 test = false
 doc = false
 bench = false

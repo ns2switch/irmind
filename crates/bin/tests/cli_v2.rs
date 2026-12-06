@@ -252,3 +252,85 @@ fn automation_ingests_mapped_artifacts_and_reopens_without_writing() {
         after.iter().map(|e| e.hash).collect::<Vec<_>>()
     );
 }
+
+#[cfg(feature = "parser-pcap")]
+#[test]
+fn pcap_ingest_counts_application_packets_and_resolves_readable_citations() {
+    let root = tempfile::tempdir().unwrap();
+    let home = root.path().join("data");
+    std::fs::create_dir(&home).unwrap();
+    configure(&home);
+    let id = run(
+        &home,
+        &[
+            "case",
+            "new",
+            "Synthetic packet capture",
+            "--scope",
+            "local only",
+        ],
+    );
+    let id = id.trim();
+
+    // The test consumes the published synthetic vectors. The suffix is
+    // deliberately unrelated to PCAP.
+    let vectors: serde_json::Value = serde_json::from_str(include_str!(
+        "../../../docs/development/vectors/pcap-b0.json"
+    ))
+    .unwrap();
+    let vectors = vectors["vectors"].as_array().unwrap();
+    let names = [
+        "dns-single-query",
+        "tls-single-client-hello",
+        "http-single-request",
+    ];
+    let mut capture = Vec::new();
+    let mut offsets = Vec::new();
+    for name in names {
+        let vector = vectors
+            .iter()
+            .find(|vector| vector["name"] == name)
+            .unwrap();
+        let data = vector["bytes_hex"]
+            .as_str()
+            .unwrap()
+            .as_bytes()
+            .chunks_exact(2)
+            .map(|pair| u8::from_str_radix(std::str::from_utf8(pair).unwrap(), 16).unwrap())
+            .collect::<Vec<_>>();
+        if capture.is_empty() {
+            capture.extend(&data[..24]);
+        }
+        offsets.push(capture.len());
+        capture.extend(&data[24..]);
+    }
+    let source = root.path().join("packets.unrelated");
+    std::fs::write(&source, &capture).unwrap();
+    let outcome = run(&home, &["ingest", id, source.to_str().unwrap()]);
+    assert!(outcome.contains("PCAP 3 packets"), "{outcome}");
+    assert!(
+        outcome.contains("DNS 1 · TLS ClientHello 1 · HTTP requests 1"),
+        "{outcome}"
+    );
+    let hash = hex(&sha256(&capture));
+    for (index, protocol) in ["dns", "tls-client-hello", "http"].into_iter().enumerate() {
+        let raw = run(&home, &["raw-records", id, &hash, &index.to_string()]);
+        let fields: serde_json::Value = serde_json::from_str(&raw).unwrap();
+        assert_eq!(fields["packet_index"], index);
+        assert_eq!(fields["decoded_offset"], offsets[index]);
+        assert_eq!(fields["application"], protocol);
+        assert!(fields.get("payload").is_none());
+    }
+    let evidence = run(&home, &["case", "show", id]);
+    assert!(evidence.contains("Synthetic packet capture"));
+    let rebuilt = run(
+        &home,
+        &[
+            "verify-graph",
+            id,
+            "--source-root",
+            root.path().to_str().unwrap(),
+        ],
+    );
+    assert!(rebuilt.contains("rebuilt and compared 1 Parquet sources"));
+}

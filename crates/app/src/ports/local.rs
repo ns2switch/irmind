@@ -29,7 +29,27 @@ pub trait EvidenceStore: Send + Sync {
     ) -> Result<Vec<String>, AppError>;
 }
 
+/// Counters derived from authenticated PCAP packet records.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub struct PacketFileStats {
+    pub packets: u64,
+    pub unclassified: u64,
+    pub snapshot_truncated: u64,
+    pub fragmented: u64,
+    pub dns: u64,
+    pub tls_client_hello: u64,
+    pub http_requests: u64,
+}
+
 pub trait EvidenceGraph: Send + Sync {
+    fn packet_file_stats(
+        &self,
+        _id: &CaseId,
+        _sources: &std::collections::BTreeSet<String>,
+        _cancel: &CancellationToken,
+    ) -> Result<std::collections::BTreeMap<String, PacketFileStats>, AppError> {
+        Err(AppError::Storage("capture counters are unavailable".into()))
+    }
     fn graph_version(&self) -> &'static str;
     fn graph_summary(&self, id: &CaseId) -> Result<String, AppError>;
     fn timeline(&self, id: &CaseId, limit: usize) -> Result<Vec<TimelineEvent>, AppError> {
