@@ -3,6 +3,7 @@ mod compact;
 mod fallback;
 mod prepared;
 mod read;
+pub(super) use read::source_changed;
 #[cfg(test)]
 mod tests;
 use super::super::{AppError, CancellationToken, ParquetStore, invalid_source};
@@ -153,7 +154,8 @@ impl ParquetStore {
                 slots,
                 slots.get() * (64 * 1024 * 1024),
             )
-            .with_decoded_byte_ceiling(input.decode_budget.decoded_byte_ceiling());
+            .with_decoded_byte_ceiling(input.decode_budget.decoded_byte_ceiling())
+            .with_packet_ceiling(input.decode_budget.packet_ceiling());
         }
         Ok(inputs)
     }
@@ -238,11 +240,20 @@ impl ParquetStore {
                 .normalized_bytes
                 .checked_sub(super::staging::MAX_STAGED_ROW)
                 .ok_or_else(invalid_source)?;
+            let published = match reservation.packets {
+                Some(count) => expanded
+                    .checked_mul(2)
+                    .and_then(|n| n.checked_add(count.checked_mul(49)?))
+                    .ok_or_else(invalid_source)?,
+                None => expanded,
+            };
             total = total
-                .checked_add(expanded)
+                .checked_add(published)
                 .and_then(|n| n.checked_add(if request.copy_original { physical } else { 0 }))
                 .ok_or_else(invalid_source)?;
-            if request.parser.identity_for_source(source)?.name == "parser-azure-flow" {
+            if reservation.packets.is_some()
+                || request.parser.identity_for_source(source)?.name == "parser-azure-flow"
+            {
                 spool_sizes.push(reservation.normalized_bytes);
                 sort_sizes.push(reservation.normalized_bytes);
             } else {

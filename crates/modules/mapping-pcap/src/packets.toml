@@ -38,7 +38,7 @@ source = ["original_length"]
 target = "network.bytes"
 
 [[fields]]
-source = ["application"]
+source = ["network_protocol"]
 target = "network.protocol"
 
 [[fields]]
@@ -59,3 +59,13 @@ types = ["protocol"]
 [[rules.when]]
 path = ["transport"]
 predicate = { op = "present" }
+
+[[rules]]
+categories = ["network"]
+types = ["protocol"]
+[[rules.when]]
+path = ["arp", "operation"]
+predicate = { op = "present" }
+[[rules.when]]
+path = ["transport"]
+predicate = { op = "missing" }

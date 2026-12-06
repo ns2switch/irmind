@@ -1,7 +1,7 @@
 use super::super::local::{stream, verify_source_unchanged};
 use super::super::{
-    AppError, CancellationToken, CaseId, File, ParquetStore, ParseReport, Path, RecordRow,
-    SourceManifestV1, StreamingEventParser, invalid_source, storage,
+    AppError, CancellationToken, CaseId, File, HashingReader, ParquetStore, ParseReport, Path,
+    RecordRow, SourceManifestV1, StreamingEventParser, invalid_source, storage,
 };
 use super::temporary::DiskLease;
 use irmind_app::source_mapping::{
@@ -19,6 +19,8 @@ pub(super) const MAX_STAGED_ROW: u64 = 64 * 1024 * 1024;
 pub(super) struct SourceReservation {
     pub(super) normalized_bytes: u64,
     pub(super) decoded_byte_ceiling: Option<u64>,
+    pub(super) packets: Option<u64>,
+    pub(super) preflight_hash: Option<[u8; 32]>,
 }
 
 pub(super) struct Input {
@@ -26,6 +28,7 @@ pub(super) struct Input {
     pub path: String,
     pub budget: u64,
     pub(super) decode_budget: irmind_app::source_mapping::DecodeBudget,
+    pub(super) preflight_hash: Option<[u8; 32]>,
 }
 
 pub(super) struct StagedSource {
@@ -70,6 +73,8 @@ impl ParquetStore {
                 None => SourceReservation {
                     normalized_bytes: standard_allowance(physical)?,
                     decoded_byte_ceiling: None,
+                    packets: None,
+                    preflight_hash: None,
                 },
             };
             required = required
@@ -80,7 +85,9 @@ impl ParquetStore {
                 path: path.clone(),
                 budget: reservation.normalized_bytes,
                 decode_budget: DecodeBudget::sequential()
-                    .with_decoded_byte_ceiling(reservation.decoded_byte_ceiling),
+                    .with_decoded_byte_ceiling(reservation.decoded_byte_ceiling)
+                    .with_packet_ceiling(reservation.packets),
+                preflight_hash: reservation.preflight_hash,
             });
         }
         let dir = self.spool_dir(case)?;
@@ -106,7 +113,36 @@ impl ParquetStore {
             .decoder(id.name, id.version)
             .map_err(AppError::from)?;
         file.rewind().map_err(storage)?;
-        let result = decoder.normalized_source_budget(file, cancel);
+        let (result, preflight_hash) = match (id.name, id.version) {
+            ("parser-pcap", "pcap-source-v1")
+                if physical > NormalizedSourceBudget::MAX_DECODED_BYTES =>
+            {
+                (
+                    Err(AppError::Fixed(irmind_app::FixedAppError::SourceLimit)),
+                    None,
+                )
+            }
+            ("parser-pcap", "pcap-source-v1") => {
+                let mut reader = HashingReader::new(&mut *file);
+                let measured =
+                    decoder
+                        .packet_source_budget(&mut reader, cancel)
+                        .and_then(|budget| {
+                            reader.drain(cancel)?;
+                            if reader.bytes != physical {
+                                return Err(super::direct::source_changed(path.to_owned())?);
+                            }
+                            Ok(budget)
+                        });
+                let measured = if reader.io_failed {
+                    Err(storage("source read failed"))
+                } else {
+                    measured
+                };
+                (measured.map(Some), Some(reader.finish()))
+            }
+            _ => (decoder.normalized_source_budget(file, cancel), None),
+        };
         let rewind = file.rewind().map_err(storage);
         let declared = source_preflight_result(result, path)?;
         rewind?;
@@ -114,7 +150,10 @@ impl ParquetStore {
             return Err(AppError::Cancelled);
         }
         let reservation = match declared {
-            Some(budget) => reserve_profile(id, budget)?,
+            Some(budget) => SourceReservation {
+                preflight_hash,
+                ..reserve_profile(id, budget)?
+            },
             None => SourceReservation {
                 normalized_bytes: standard_allowance(physical)?,
                 // An encoding change after reservation cannot expand a plain
@@ -124,6 +163,8 @@ impl ParquetStore {
                     ("parser-json", "json-source-v1")
                 )
                 .then_some(physical),
+                packets: None,
+                preflight_hash: None,
             },
         };
         Ok((physical, reservation))
@@ -153,6 +194,7 @@ impl ParquetStore {
         initial: (std::fs::Metadata, [u8; 32], u64),
     ) -> Result<StagedSource, AppError> {
         let (metadata, hash, size) = initial;
+        input.check_preflight_hash(&hash)?;
         let _stage = self
             .profile
             .as_ref()
@@ -246,25 +288,44 @@ pub(super) fn standard_allowance(physical: u64) -> Result<u64, AppError> {
 #[path = "staging/budget_tests.rs"]
 mod budget_tests;
 
+impl Input {
+    pub(super) fn check_preflight_hash(&self, hash: &[u8; 32]) -> Result<(), AppError> {
+        if self
+            .preflight_hash
+            .is_some_and(|expected| &expected != hash)
+        {
+            return Err(super::direct::source_changed(self.path.clone())?);
+        }
+        Ok(())
+    }
+}
+
 fn reserve_profile(
     id: irmind_app::ParserIdentity<'_>,
     budget: NormalizedSourceBudget,
 ) -> Result<SourceReservation, AppError> {
-    let decoded_byte_ceiling = match budget.profile() {
-        NormalizedExpansionProfile::CompactFlow32 if id.name == "parser-vpc-flow" => None,
+    let (decoded_byte_ceiling, packets) = match budget.profile() {
+        NormalizedExpansionProfile::CompactFlow32 if id.name == "parser-vpc-flow" => (None, None),
         NormalizedExpansionProfile::DecodedJson16
             if matches!(
                 (id.name, id.version),
                 ("parser-fdr", "fdr-source-v1") | ("parser-json", "json-source-v1")
             ) =>
         {
-            Some(budget.decoded_bytes())
+            (Some(budget.decoded_bytes()), None)
+        }
+        NormalizedExpansionProfile::PcapPackets { packets, .. }
+            if (id.name, id.version) == ("parser-pcap", "pcap-source-v1") =>
+        {
+            (Some(budget.decoded_bytes()), Some(packets))
         }
         _ => return Err(invalid_source()),
     };
     Ok(SourceReservation {
         normalized_bytes: budget.allowance()?,
         decoded_byte_ceiling,
+        packets,
+        preflight_hash: None,
     })
 }
 
@@ -273,14 +334,19 @@ fn source_preflight_result(
     path: &str,
 ) -> Result<Option<NormalizedSourceBudget>, AppError> {
     use irmind_app::{FixedAppError, RejectedSource, SourceFailureReason};
+    let mut samples = Vec::new();
     let reason = match result {
         Err(AppError::Fixed(FixedAppError::SourceFormat)) => SourceFailureReason::Format,
+        Err(AppError::Fixed(FixedAppError::PcapPacketLimit)) => {
+            samples.push("pcap:packet-count".into());
+            SourceFailureReason::Limit
+        }
         Err(AppError::Fixed(FixedAppError::SourceLimit)) => SourceFailureReason::Limit,
         other => return other,
     };
     Err(AppError::SourceFailure(RejectedSource::try_new(
         path.into(),
         reason,
-        vec![],
+        samples,
     )?))
 }

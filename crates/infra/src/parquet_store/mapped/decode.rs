@@ -40,8 +40,9 @@ impl ParquetStore {
         let mut tuples = self.create_private_object_spool(
             case,
             input
-                .size
-                .min(10_000_000)
+                .decode_budget
+                .packet_ceiling()
+                .unwrap_or_else(|| input.size.min(10_000_000))
                 .checked_mul(49)
                 .ok_or_else(invalid_source)?,
         )?;

@@ -4,6 +4,7 @@ use crate::{ApplicationMetadata, ByteOrder, Packet, application};
 
 const VLAN_TAGS: usize = 2;
 const IPV6_EXTENSION_HEADERS: usize = 8;
+const ARP: u16 = 0x0806;
 const IPV4: u16 = 0x0800;
 const IPV6: u16 = 0x86dd;
 
@@ -18,13 +19,45 @@ pub enum NetworkNotice {
     InvalidHeader,
     VlanLimit,
     ExtensionLimit,
+    ArpUnsupportedLinkType,
+    ArpUnsupportedHardware,
+    ArpUnsupportedProtocol,
+    ArpUnsupportedOperation,
+    ArpInvalidLength,
 }
 
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub struct NetworkMetadata {
     pub vlan_ids: [Option<u16>; VLAN_TAGS],
     pub ip: Option<IpMetadata>,
+    pub arp: Option<ArpMetadata>,
     pub notice: Option<NetworkNotice>,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum ArpOperation {
+    Request,
+    Reply,
+}
+
+impl ArpOperation {
+    pub const fn name(self) -> &'static str {
+        match self {
+            Self::Request => "request",
+            Self::Reply => "reply",
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct ArpMetadata {
+    pub operation: ArpOperation,
+    pub sender_ip: Ipv4Addr,
+    pub sender_mac: [u8; 6],
+    pub target_ip: Ipv4Addr,
+    pub target_mac: [u8; 6],
+    pub probe: bool,
+    pub gratuitous_reply: bool,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -122,6 +155,10 @@ fn inspect<'a>(
     if is_vlan(protocol) {
         return Err(NetworkNotice::VlanLimit);
     }
+    if protocol == ARP {
+        output.arp = Some(arp(packet, data)?);
+        return Ok(None);
+    }
     let (mut ip, payload) = match protocol {
         IPV4 => ipv4(data)?,
         IPV6 => ipv6(data, &mut output.ip)?,
@@ -137,6 +174,47 @@ fn inspect<'a>(
     };
     output.ip = Some(ip);
     result
+}
+
+fn arp(packet: &Packet<'_>, data: &[u8]) -> Result<ArpMetadata, NetworkNotice> {
+    if packet.header.link_type != 1 {
+        return Err(NetworkNotice::ArpUnsupportedLinkType);
+    }
+    let message = data
+        .first_chunk::<28>()
+        .ok_or(NetworkNotice::ArpInvalidLength)?;
+    if be16(message)? != 1 {
+        return Err(NetworkNotice::ArpUnsupportedHardware);
+    }
+    if be16(&message[2..])? != IPV4 {
+        return Err(NetworkNotice::ArpUnsupportedProtocol);
+    }
+    if message[4..6] != [6, 4] {
+        return Err(NetworkNotice::ArpInvalidLength);
+    }
+    let operation = match be16(&message[6..])? {
+        1 => ArpOperation::Request,
+        2 => ArpOperation::Reply,
+        _ => return Err(NetworkNotice::ArpUnsupportedOperation),
+    };
+    let sender_ip = Ipv4Addr::from(prefix(&message[14..])?);
+    let target_ip = Ipv4Addr::from(prefix(&message[24..])?);
+    let broadcast = packet.data.starts_with(&[0xff; 6]);
+    Ok(ArpMetadata {
+        operation,
+        sender_ip,
+        sender_mac: prefix(&message[8..])?,
+        target_ip,
+        target_mac: prefix(&message[18..])?,
+        probe: broadcast
+            && operation == ArpOperation::Request
+            && sender_ip.is_unspecified()
+            && !target_ip.is_unspecified(),
+        gratuitous_reply: broadcast
+            && operation == ArpOperation::Reply
+            && !sender_ip.is_unspecified()
+            && sender_ip == target_ip,
+    })
 }
 
 fn is_vlan(protocol: u16) -> bool {

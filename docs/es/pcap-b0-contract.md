@@ -170,7 +170,7 @@ la trazabilidad por hash de fuente e índice. Un receptor sin soporte
 recibe el error explícito de capacidad de decodificador o mapeo exacto
 que se usa para cualquier fuente nueva.
 
-### Enmienda propuesta para revisión · ARP sobre Ethernet
+### Enmienda aprobada · ARP sobre Ethernet
 
 El EtherType `0x0806` sobre Ethernet (incluidas las etiquetas VLAN
 admitidas) se clasifica como ARP solo si el tipo de hardware es 1, el
@@ -199,8 +199,7 @@ El paquete sin clasificar conserva su ordinal, offset y longitudes observadas.
 Estos avisos no invalidan la estructura de la captura. LLDP e IGMP quedan
 fuera de alcance. Las observaciones se codifican con el registro de fuente,
 el caso 8 y la exportación V12 existentes, sin campos firmados nuevos.
-La implementación queda pendiente de aprobar esta enmienda y sus vectores
-sintéticos. [RFC 826](https://www.rfc-editor.org/rfc/rfc826.html)
+B1 prueba la enmienda aprobada con sus seis vectores sintéticos. [RFC 826](https://www.rfc-editor.org/rfc/rfc826.html)
 · [RFC 5227](https://www.rfc-editor.org/rfc/rfc5227.html).
 
 ## Vistas de flujos y aplicación
@@ -377,3 +376,46 @@ y [tipos de enlace](https://datatracker.ietf.org/doc/html/draft-ietf-opsawg-pcap
 Regenera los vectores con `python3 -B docs/development/vectors/pcap-b0.py`.
 El generador produce entradas de prueba y observaciones esperadas.
 La decodificación y la ingesta corresponden a B1.
+
+## Verificación de espacio de B1
+
+La admisión lee la captura sin crear un spool de filas. Calcula el hash del
+flujo original, cuenta los paquetes completos y cuenta cuántos tienen una
+proyección de aplicación acotada. También mide los bytes descomprimidos y
+verifica todos los tráileres de gzip. La segunda pasada comprueba el hash del
+original antes de escribir y vuelve a comprobarlo con los bytes usados para
+construir el índice. El recuento de paquetes y los bytes descomprimidos tienen
+los techos medidos en la admisión.
+
+Si `B` es el número de paquetes sin proyección de aplicación y `A` el número
+con esa proyección, el límite de normalización usa `R = B × 4 KiB + A × 48
+KiB`. Los techos incluyen los campos estructurados, el escapado JSON, las
+entidades y los campos comunes. La clase de aplicación cubre hasta 16
+respuestas DNS, la URI HTTP acotada y las cabeceras seleccionadas para
+mostrar, o los campos TLS SNI y ALPN. ARP pertenece a la clase base. Solo
+PCAP usa estos recuentos.
+
+Para una fuente se comprueba `5R + 49(A+B) + 512 MiB`, más el tamaño del
+original si se pide copiarlo. Incluye `2R` para artefactos Parquet
+provisionales y su sobrecarga, `R` para el spool normalizado y `2R` para la
+entrada y la salida de la fusión en la ordenación externa. El spool de
+tuplas cuenta 49 bytes por paquete. El margen del grupo es de 320 MiB y se
+prevén hasta 192 MiB adicionales para el spool y dos copias de tramos de
+ordenación. En grupo, las reservas simultáneas de spool y ordenación usan
+las fuentes activas mayores con los límites de trabajadores existentes. Si
+falta espacio, el error indica los bytes necesarios y disponibles antes de
+crear un spool de filas o un artefacto Parquet provisional.
+
+`python3 scripts/generate_pcap_b1_benchmark.py --bytes 500000000 --frame-bytes 60 minimal.pcap`
+genera la captura densa de Ethernet. Usa `--bytes 2000000000 --frame-bytes 1514`
+para el corpus mayor y repite con `--gzip`. Las tramas solo contienen
+cabeceras IPv4/UDP sintéticas y relleno. Ejecuta el binario de release
+completo en un caso aislado. Mide el tiempo, el pico de RSS del proceso y el
+máximo espacio simultáneo del caso, incluidos los temporales sin firma.
+Informa de la reserva y el pico observado por separado. El tamaño de trama
+cambia el número de filas por byte y forma parte de cada resultado. Usa
+`--bytes 160000024 --frame-bytes 0` para el registro mínimo de 16 bytes.
+Las capturas de longitud cero conservan 60 bytes como longitud original y
+prueban el máximo número de filas por byte que admite el lector. Una captura
+más grande con esa densidad superaría los diez millones de paquetes y debe
+dividirse.

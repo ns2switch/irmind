@@ -18,7 +18,22 @@ fn gzip_packet_citations_retain_only_the_decoded_offset() {
     let cancel = CancellationToken::new();
     let source = SourceReferenceV1::file("capture.without-extension").unwrap();
     let hash = sha256(TWO_MEMBERS);
-    let ceiling = gzip::decoded_length(TWO_MEMBERS, &cancel).unwrap();
+    let budget = PcapSourceDecoder
+        .packet_source_budget(&mut &TWO_MEMBERS[..], &cancel)
+        .unwrap();
+    let ceiling = budget.decoded_bytes();
+    assert_eq!(
+        budget.profile(),
+        NormalizedExpansionProfile::PcapPackets {
+            packets: 1,
+            application_packets: 0
+        }
+    );
+    assert!(
+        PcapParser
+            .detect("capture.without-extension", TWO_MEMBERS)
+            .is_some()
+    );
     assert_eq!(ceiling, 82);
     let meta = SourceMetadata {
         source: &source,
@@ -76,14 +91,46 @@ fn gzip_crc_and_trailer_are_verified_in_the_streaming_preflight() {
     let cancel = CancellationToken::new();
     let cut = &TWO_MEMBERS[..TWO_MEMBERS.len() - 3];
     assert!(matches!(
-        gzip::decoded_length(cut, &cancel),
+        PcapSourceDecoder.packet_source_budget(&mut &cut[..], &cancel),
         Err(AppError::Fixed(FixedAppError::SourceFormat))
     ));
     let mut wrong_crc = TWO_MEMBERS.to_vec();
     let crc = wrong_crc.len() - 8;
     wrong_crc[crc] ^= 1;
     assert!(matches!(
-        gzip::decoded_length(&wrong_crc[..], &cancel),
+        PcapSourceDecoder.packet_source_budget(&mut &wrong_crc[..], &cancel),
         Err(AppError::Fixed(FixedAppError::SourceFormat))
     ));
+}
+
+#[test]
+fn a_changed_packet_count_stops_before_emitting_the_extra_packet() {
+    let cancel = CancellationToken::new();
+    let source = SourceReferenceV1::file("capture").unwrap();
+    let meta = SourceMetadata {
+        source: &source,
+        evidence_hash: sha256(TWO_MEMBERS),
+        time_context: None,
+        cluster_context: None,
+        cancel: &cancel,
+    };
+    let budget = DecodeBudget::sequential()
+        .with_decoded_byte_ceiling(Some(82))
+        .with_packet_ceiling(Some(0));
+    let mut emitted = false;
+    assert!(matches!(
+        PcapSourceDecoder.decode_with_budget(
+            DecodeInput::Reader(SourceInput {
+                metadata: meta,
+                reader: &mut &TWO_MEMBERS[..]
+            }),
+            budget,
+            &mut |_| {
+                emitted = true;
+                Ok(())
+            },
+        ),
+        Err(AppError::Fixed(FixedAppError::SourceLimit))
+    ));
+    assert!(!emitted);
 }

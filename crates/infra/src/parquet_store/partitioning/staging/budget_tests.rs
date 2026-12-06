@@ -135,3 +135,38 @@ fn decoded_json_reservation_is_restricted_to_the_current_fdr_and_json_decoders()
         .is_err()
     );
 }
+
+#[test]
+fn packet_reservation_uses_each_row_class_and_rejects_a_changed_source() {
+    let profile = NormalizedExpansionProfile::PcapPackets {
+        packets: 9,
+        application_packets: 2,
+    };
+    let budget = NormalizedSourceBudget::try_new(600, profile).unwrap();
+    let identity = irmind_app::ParserIdentity {
+        name: "parser-pcap",
+        version: "pcap-source-v1",
+    };
+    let reservation = reserve_profile(identity, budget).unwrap();
+    let maximum_rows = 7 * 4096 + 2 * 48 * 1024;
+    assert_eq!(reservation.normalized_bytes, MAX_STAGED_ROW + maximum_rows);
+    assert_eq!(reservation.decoded_byte_ceiling, Some(600));
+    assert_eq!(reservation.packets, Some(9));
+    assert!(matches!(
+        check_space(reservation.normalized_bytes - 1, reservation.normalized_bytes),
+        Err(AppError::Fixed(irmind_app::FixedAppError::StorageCaseStagingCapacity { required, available }))
+            if required == MAX_STAGED_ROW + maximum_rows && available == required - 1
+    ));
+    let input = Input {
+        file: tempfile::tempfile().unwrap(),
+        path: "capture.pcap".into(),
+        budget: reservation.normalized_bytes,
+        decode_budget: DecodeBudget::sequential(),
+        preflight_hash: Some([1; 32]),
+    };
+    input.check_preflight_hash(&[1; 32]).unwrap();
+    assert!(matches!(
+        input.check_preflight_hash(&[2; 32]),
+        Err(AppError::SourceFailure(rejected)) if rejected.reason() == irmind_app::SourceFailureReason::Hash
+    ));
+}

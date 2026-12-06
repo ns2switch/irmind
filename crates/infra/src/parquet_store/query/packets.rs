@@ -9,6 +9,7 @@ use std::collections::BTreeMap;
 struct PacketProjection<'a> {
     record_kind: &'a str,
     transport: Option<&'a str>,
+    arp: Option<serde::de::IgnoredAny>,
     application: Option<&'a str>,
     snapshot_truncated: bool,
     fragment: Option<serde::de::IgnoredAny>,
@@ -44,7 +45,8 @@ impl QueryStore<'_> {
                     }
                     let sum = files.entry(source.to_owned()).or_default();
                     sum.packets += 1;
-                    sum.unclassified += u64::from(projection.transport.is_none());
+                    sum.unclassified +=
+                        u64::from(projection.transport.is_none() && projection.arp.is_none());
                     sum.snapshot_truncated += u64::from(projection.snapshot_truncated);
                     sum.fragmented += u64::from(projection.fragment.is_some());
                     match projection.application {

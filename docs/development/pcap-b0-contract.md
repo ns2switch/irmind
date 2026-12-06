@@ -146,7 +146,7 @@ Search, timeline, seal, rebuild and V12 export retain existing traceability
 through the source digest and record index. Unsupported receivers should see
 the same explicit exact-decoder/mapping capability error as any new source.
 
-### Proposed amendment for review · Ethernet ARP
+### Approved amendment · Ethernet ARP
 
 Classify EtherType `0x0806` on Ethernet (including admitted VLAN tags)
 as ARP only for hardware type 1, protocol type `0x0800`, hardware
@@ -172,8 +172,8 @@ address lengths produce `arp-invalid-length`. The unclassified packet
 keeps its ordinal, offset and observed lengths. These notices do not
 invalidate the capture framing. LLDP and IGMP remain out of scope.
 The existing source record, case 8 and export V12 encode these observations
-without new signed fields. Implementation awaits approval of this amendment
-and its synthetic vectors. [RFC 826](https://www.rfc-editor.org/rfc/rfc826.html)
+without new signed fields. B1 tests the approved amendment using its six
+synthetic vectors. [RFC 826](https://www.rfc-editor.org/rfc/rfc826.html)
 · [RFC 5227](https://www.rfc-editor.org/rfc/rfc5227.html).
 
 ## Flow and application views
@@ -332,3 +332,42 @@ and [link types](https://datatracker.ietf.org/doc/html/draft-ietf-opsawg-pcaplin
 Regenerate the vectors with `python3 -B docs/development/vectors/pcap-b0.py`.
 The generator produces test inputs and expected observations. It does not
 decode a capture or implement ingestion.
+
+## B1 disk qualification
+
+Admission reads the capture without creating a row spool. It hashes the
+original stream, counts completed packets and counts the packets with a
+bounded application projection. It also measures the decoded byte count,
+checking every gzip trailer. The second pass checks the original hash before
+writing and checks the hash again from the bytes used to build the index.
+Both packet count and decoded bytes have the ceilings measured in admission.
+
+Let `B` be the number of packets without an application projection and `A`
+the number with one. The normalized allowance uses `R = B × 4 KiB + A × 48
+KiB`. The ceilings include structured fields, JSON escaping, entities, and
+common-field projection. The application class accounts for up to 16 DNS
+answers, the bounded HTTP URI and headers selected for display, or TLS SNI
+and ALPN. ARP belongs to the base class. Only PCAP uses these counts.
+
+For one source the preflight checks `5R + 49(A+B) + 512 MiB`, plus the
+original size if copying was requested. This includes `2R` for provisional
+Parquet artifacts and output overhead, `R` for the normalized spool, and
+`2R` for external sorting input and merged output. The tuple spool accounts
+for 49 bytes per packet. The group margin is 320 MiB, with up to 192 MiB
+additional headroom for the spool and two copies of sort runs. In a group,
+concurrent spool and sort reservations use the largest active sources, with
+the existing worker limits. A low-space error includes the required and
+available bytes before creating a row spool or provisional Parquet artifact.
+
+`python3 scripts/generate_pcap_b1_benchmark.py --bytes 500000000 --frame-bytes 60 minimal.pcap`
+generates the dense Ethernet case. Use `--bytes 2000000000 --frame-bytes 1514`
+for the larger corpus and repeat with `--gzip`. These frames have only
+synthetic IPv4/UDP headers and padding. Run with the complete release binary
+in an isolated case. Measure elapsed time, process peak RSS and the greatest
+simultaneous disk use of the case, including unsigned temporary files. Report
+the reservation and observed high-water mark separately. The frame size
+changes the number of rows per input byte and is part of each result. Use
+`--bytes 160000024 --frame-bytes 0` for the minimum 16-byte packet record.
+The zero-length snapshots retain a 60-byte original length and exercise the
+maximum number of rows per byte permitted by the reader. A larger capture
+at that density would exceed the 10-million-packet cap and must be split.

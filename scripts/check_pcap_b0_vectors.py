@@ -64,12 +64,31 @@ def packet_checks(row: dict) -> list[str]:
         slots = [f"Some({value})" for value in row["vlan_ids"]]
         slots.extend(["None"] * (2 - len(slots)))
         checks.append(f"assert_eq!(network.vlan_ids, [{', '.join(slots)}]);")
+    if arp := row.get("arp"):
+        checks.extend([
+            "let arp = network.arp.unwrap();",
+            f"assert_eq!(arp.operation.name(), {json.dumps(arp['operation'])});",
+            "assert!(network.notice.is_none());",
+        ])
+        for role in ("sender", "target"):
+            address = arp[f"{role}_ip"]
+            mac = [int(byte, 16) for byte in arp[f"{role}_mac"].split(":")]
+            checks.append(f"assert_eq!(arp.{role}_ip.to_string(), {json.dumps(address)});")
+            checks.append(f"assert_eq!(arp.{role}_mac, {mac});")
+        for field in ("probe", "gratuitous_reply"):
+            checks.append(f"assert_eq!(arp.{field}, {str(arp[field]).lower()});")
+    else:
+        checks.append("assert!(network.arp.is_none());")
     match row.get("notice"):
         case "unsupported-ethertype":
             checks.extend([
                 "assert_eq!(network.notice, Some(NetworkNotice::UnsupportedEtherType));",
                 "assert!(network.ip.is_none());",
             ])
+        case "arp-invalid-length":
+            checks.append("assert_eq!(network.notice, Some(NetworkNotice::ArpInvalidLength));")
+        case "arp-unsupported-hardware":
+            checks.append("assert_eq!(network.notice, Some(NetworkNotice::ArpUnsupportedHardware));")
         case "extension-limit":
             checks.append("assert_eq!(network.notice, Some(NetworkNotice::ExtensionLimit));")
         case "invalid-timestamp":
