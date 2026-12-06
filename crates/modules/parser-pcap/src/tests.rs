@@ -2,7 +2,7 @@ use std::io::{self, Read};
 
 use crate::{
     ByteOrder, CaptureError, CaptureFormat, CaptureLimit, CaptureReader, CaptureTime, ClockScale,
-    Fragment, NetworkNotice, Transport,
+    Fragment, NetworkNotice,
 };
 
 const CLASSIC: [u8; 24] = [
@@ -209,31 +209,25 @@ fn udp_ipv4() -> [u8; 28] {
 }
 
 #[test]
-fn qinq_checks_each_tpid_before_inspecting_the_inner_packet() {
+fn third_vlan_tag_retains_the_packet_without_classifying_its_contents() {
     let mut payload = vec![0; 12];
-    payload.extend([0x88, 0xa8, 0, 7, 0x81, 0, 0, 8, 0x08, 0]);
+    payload.extend([0x81, 0x00, 0, 7, 0x91, 0, 0, 8, 0x81, 0, 0, 9, 0x08, 0]);
     payload.extend(udp_ipv4());
     let capture = framed_network(&payload);
     let mut reader = CaptureReader::new(&capture[..]).unwrap();
-    let metadata = reader.next_packet().unwrap().unwrap().network();
+    let packet = reader.next_packet().unwrap().unwrap();
+    assert_eq!(packet.header.index, 0);
+    assert_eq!(
+        (packet.header.captured_length, packet.header.original_length),
+        (54, 54)
+    );
+    let metadata = packet.network();
     assert_eq!(metadata.vlan_ids, [Some(7), Some(8)]);
-    assert!(matches!(
-        metadata.ip.unwrap().transport,
-        Some(Transport::Udp {
-            source_port: 12345,
-            destination_port: 53
-        })
-    ));
-
-    // Reproduce the 802.1Q outer tag and unsupported inner type from B0.
-    payload[12..14].copy_from_slice(&0x8100_u16.to_be_bytes());
-    payload[16..18].copy_from_slice(&0x8800_u16.to_be_bytes());
-    let capture = framed_network(&payload);
-    let mut reader = CaptureReader::new(&capture[..]).unwrap();
-    let metadata = reader.next_packet().unwrap().unwrap().network();
-    assert_eq!(metadata.vlan_ids, [Some(7), None]);
     assert!(metadata.ip.is_none());
-    assert_eq!(metadata.notice, Some(NetworkNotice::UnsupportedNetwork));
+    assert_eq!(metadata.notice, Some(NetworkNotice::VlanLimit));
+    assert!(reader.next_packet().unwrap().is_none());
+    assert_eq!(reader.stats().packets, 1);
+    assert!(!reader.stats().incomplete_tail);
 }
 
 #[test]

@@ -12,6 +12,7 @@ pub enum NetworkNotice {
     SnapshotTruncated,
     UnsupportedLinkType,
     UnsupportedNetwork,
+    UnsupportedEtherType,
     UnsupportedTransport,
     IncompleteHeader,
     InvalidHeader,
@@ -91,7 +92,7 @@ fn inspect(packet: &Packet<'_>, output: &mut NetworkMetadata) -> Result<(), Netw
     let (mut ip, payload) = match protocol {
         IPV4 => ipv4(data)?,
         IPV6 => ipv6(data, &mut output.ip)?,
-        _ => return Err(NetworkNotice::UnsupportedNetwork),
+        _ => return Err(NetworkNotice::UnsupportedEtherType),
     };
     let result = if ip
         .fragment
@@ -106,7 +107,7 @@ fn inspect(packet: &Packet<'_>, output: &mut NetworkMetadata) -> Result<(), Netw
 }
 
 fn is_vlan(protocol: u16) -> bool {
-    matches!(protocol, 0x8100 | 0x88a8)
+    matches!(protocol, 0x8100 | 0x88a8 | 0x9100)
 }
 
 fn link<'a>(packet: &Packet<'a>) -> Result<(u16, &'a [u8]), NetworkNotice> {
