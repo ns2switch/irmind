@@ -8,6 +8,13 @@ use irmind_app::source_mapping::{
 };
 use std::io::{Seek, SeekFrom, Write};
 
+#[derive(Clone, Copy)]
+enum TupleStorage {
+    Checked,
+    Reserved,
+    Discard,
+}
+
 impl ParquetStore {
     pub(in crate::parquet_store) fn decode_mapped(
         &self,
@@ -15,6 +22,37 @@ impl ParquetStore {
         input: &mut VerifiedInput<'_>,
         emit: &mut dyn FnMut(RecordRow) -> Result<(), AppError>,
     ) -> Result<(irmind_app::ParseReport, DecodedSourceCommitmentV1), AppError> {
+        self.decode_mapped_with_spool(case, input, emit, TupleStorage::Checked)
+            .and_then(require_commitment)
+    }
+
+    pub(in crate::parquet_store) fn decode_mapped_reserved(
+        &self,
+        case: &CaseId,
+        input: &mut VerifiedInput<'_>,
+        emit: &mut dyn FnMut(RecordRow) -> Result<(), AppError>,
+    ) -> Result<(irmind_app::ParseReport, DecodedSourceCommitmentV1), AppError> {
+        self.decode_mapped_with_spool(case, input, emit, TupleStorage::Reserved)
+            .and_then(require_commitment)
+    }
+
+    pub(in crate::parquet_store) fn measure_mapped(
+        &self,
+        case: &CaseId,
+        input: &mut VerifiedInput<'_>,
+        emit: &mut dyn FnMut(RecordRow) -> Result<(), AppError>,
+    ) -> Result<irmind_app::ParseReport, AppError> {
+        self.decode_mapped_with_spool(case, input, emit, TupleStorage::Discard)
+            .map(|(report, _)| report)
+    }
+
+    fn decode_mapped_with_spool(
+        &self,
+        case: &CaseId,
+        input: &mut VerifiedInput<'_>,
+        emit: &mut dyn FnMut(RecordRow) -> Result<(), AppError>,
+        mode: TupleStorage,
+    ) -> Result<(irmind_app::ParseReport, Option<DecodedSourceCommitmentV1>), AppError> {
         let catalog = self.mapping_catalog.as_deref().ok_or_else(invalid_source)?;
         let parser = input.parser;
         let logical = parser.logical_source(input.relative_path);
@@ -35,20 +73,38 @@ impl ParquetStore {
         let decoder = catalog
             .decoder(id.name, id.version)
             .map_err(AppError::from)?;
-        let mut tuple_disk =
-            crate::parquet_store::partitioning::temporary::DiskLease::new(self.profile.clone());
-        let mut tuples = self.create_private_object_spool(
-            case,
-            input
-                .decode_budget
-                .packet_ceiling()
-                .unwrap_or_else(|| input.size.min(10_000_000))
-                .checked_mul(49)
-                .ok_or_else(invalid_source)?,
-        )?;
+        let mut tuple_disk = crate::parquet_store::partitioning::temporary::DiskLease::new(
+            if matches!(mode, TupleStorage::Discard) {
+                None
+            } else {
+                self.profile.clone()
+            },
+        );
+        let mut tuples = match mode {
+            TupleStorage::Checked => Some(
+                self.create_private_object_spool(
+                    case,
+                    input
+                        .decode_budget
+                        .packet_ceiling()
+                        .unwrap_or_else(|| input.size.min(10_000_000))
+                        .checked_mul(49)
+                        .ok_or_else(invalid_source)?,
+                )?,
+            ),
+            TupleStorage::Reserved => Some(self.create_reserved_object_spool(case)?),
+            TupleStorage::Discard => None,
+        };
         let routes = projection_routes(&catalog)?;
         let mut acc = SourceRecordAccumulator::new(metadata, id, input.size, &catalog)?;
-        let mut tuple_writer = std::io::BufWriter::new(tuples.as_file_mut());
+        let mut discard = std::io::sink();
+        let mut file = tuples
+            .as_mut()
+            .map(|f| std::io::BufWriter::new(f.as_file_mut()));
+        let spool = match &mut file {
+            Some(writer) => writer as &mut dyn Write,
+            None => &mut discard,
+        };
         let report = super::prepare::decode_projected(
             self,
             input,
@@ -57,21 +113,30 @@ impl ParquetStore {
             &routes,
             super::prepare::OrderedOutput {
                 acc: &mut acc,
-                spool: &mut tuple_writer,
+                spool,
                 disk: &mut tuple_disk,
                 emit,
             },
         )?;
-        tuple_writer.flush().map_err(storage)?;
-        drop(tuple_writer);
+        spool.flush().map_err(storage)?;
+        drop(file);
+        let Some(mut tuples) = tuples else {
+            return Ok((report, None));
+        };
         let _timer = self
             .profile
             .as_ref()
             .map(|p| p.mapping_timer(super::super::profile::MappingPhase::InputCommit));
         let commitment = acc.finish(tuples.as_file_mut(), &report)?;
-        Ok((report, commitment))
+        Ok((report, Some(commitment)))
     }
 }
+fn require_commitment(
+    (report, commitment): (irmind_app::ParseReport, Option<DecodedSourceCommitmentV1>),
+) -> Result<(irmind_app::ParseReport, DecodedSourceCommitmentV1), AppError> {
+    Ok((report, commitment.ok_or_else(invalid_source)?))
+}
+
 pub(super) fn decode_source(
     input: &mut VerifiedInput<'_>,
     decoder: &dyn irmind_app::SourceDecoder,

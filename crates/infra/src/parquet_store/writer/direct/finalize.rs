@@ -7,6 +7,11 @@ use super::{
 use crate::parquet_store::storage;
 use irmind_app::ParserIdentity;
 
+pub(super) struct Finished {
+    pub artifact: Option<StagedArtifact>,
+    pub counted: Option<u64>,
+}
+
 impl DirectWriting {
     pub(super) fn finish_partitions(
         &mut self,
@@ -45,7 +50,7 @@ fn finish_group(
     hash: &EvidenceHash,
     parser: ParserIdentity<'_>,
     cancel: &CancellationToken,
-) -> Result<Vec<Option<StagedArtifact>>, AppError> {
+) -> Result<Vec<Finished>, AppError> {
     std::thread::scope(|scope| {
         let mut jobs = Vec::with_capacity(group.len());
         for partition in group {
@@ -83,12 +88,21 @@ pub(super) fn finish_live(
     hash: &EvidenceHash,
     parser: ParserIdentity<'_>,
     cancel: &CancellationToken,
-) -> Result<Option<StagedArtifact>, AppError> {
+) -> Result<Finished, AppError> {
     if cancel.is_cancelled() {
         return Err(AppError::Cancelled);
+    }
+    if live.sink.temporary.is_none() {
+        return Ok(Finished {
+            artifact: None,
+            counted: Some(live.sink.count()?),
+        });
     }
     let mut output = live.sink.finish_cancelable(hash, parser, cancel)?;
     let core = &mut output.manifest;
     core.source_hashes = live.sources.into_iter().collect();
-    Ok(output.rows.is_some_and(|rows| rows > 0).then_some(output))
+    Ok(Finished {
+        artifact: output.rows.is_some_and(|rows| rows > 0).then_some(output),
+        counted: None,
+    })
 }

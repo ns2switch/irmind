@@ -349,7 +349,14 @@ allowance. DNS charges for expanded names and each retained answer, including
 those represented by compression pointers. A short packet without application
 fields contributes only the base allowance. ARP fits in that allowance.
 
-For one source with `N` packets and `D` date partitions, admission reserves
+For a group of ordered captures, a dry pass runs the same Parquet writer
+with a discard sink. It counts headers, encoded pages, indexes and footers
+without opening an output file. Admission adds filesystem allocation and
+metadata allowances, the source tuple spool and any original copies. It
+validates the input hashes against the streaming preflight before using that
+count. The writing pass checks those hashes again.
+
+For one disordered source with `N` packets and `D` date partitions, admission reserves
 `R + 49N + 64 KiB × D + 64 MiB`. A source that needs sorting also reserves
 `3R` for normalized rows and the input and output runs. A requested original
 copy adds the original file length. In a group, provisional outputs are

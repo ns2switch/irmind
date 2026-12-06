@@ -105,8 +105,20 @@ impl ArtifactSink {
         batch: &RecordBatch,
         kind: ArtifactKind,
         profile: Option<Arc<super::ParquetProfile>>,
+        count_only: bool,
     ) -> Result<Self, AppError> {
         let (part, name) = Self::location(&partition, hash, kind)?;
+        let relative_path = format!("{part}/{name}");
+        if count_only {
+            return Ok(Self {
+                temporary: None,
+                relative_path,
+                partition,
+                writer: Some(Self::open_writer(ProfiledFile::discard(), batch, kind)?),
+                kind,
+                profile: None,
+            });
+        }
         let dir = case_dir.join(&part);
         fs::create_dir_all(&dir).map_err(storage)?;
         irmind_fs::private_dir(&dir).map_err(storage)?;
@@ -121,24 +133,10 @@ impl ArtifactSink {
         let result = (|| {
             let file = options.open(&temporary).map_err(storage)?;
             irmind_fs::private_file(&temporary).map_err(storage)?;
-            let mut properties = WriterProperties::builder()
-                .set_compression(Compression::SNAPPY)
-                .set_max_row_group_row_count(Some(8192));
-            if matches!(kind, ArtifactKind::Entities | ArtifactKind::Coobservations) {
-                properties = properties
-                    .set_column_bloom_filter_enabled(ColumnPath::from("entity_value"), true)
-                    .set_column_bloom_filter_fpp(ColumnPath::from("entity_value"), 0.01);
-            }
-            let properties = properties.build();
-            let writer = ArrowWriter::try_new(
-                ProfiledFile::new(file, profile.clone()),
-                batch.schema(),
-                Some(properties),
-            )
-            .map_err(storage)?;
+            let writer = Self::open_writer(ProfiledFile::new(file, profile.clone()), batch, kind)?;
             Ok(Self {
                 temporary: Some(temporary.clone()),
-                relative_path: format!("{part}/{name}"),
+                relative_path,
                 partition,
                 writer: Some(writer),
                 kind,
@@ -149,6 +147,28 @@ impl ArtifactSink {
             let _ = fs::remove_file(&temporary);
         }
         result
+    }
+
+    fn open_writer(
+        file: ProfiledFile,
+        batch: &RecordBatch,
+        kind: ArtifactKind,
+    ) -> Result<ArrowWriter<ProfiledFile>, AppError> {
+        let mut properties = WriterProperties::builder()
+            .set_compression(Compression::SNAPPY)
+            .set_max_row_group_row_count(Some(8192));
+        if matches!(kind, ArtifactKind::Entities | ArtifactKind::Coobservations) {
+            properties = properties
+                .set_column_bloom_filter_enabled(ColumnPath::from("entity_value"), true)
+                .set_column_bloom_filter_fpp(ColumnPath::from("entity_value"), 0.01);
+        }
+        ArrowWriter::try_new(file, batch.schema(), Some(properties.build())).map_err(storage)
+    }
+
+    fn count(mut self) -> Result<u64, AppError> {
+        let mut writer = self.writer.take().ok_or_else(invalid_source)?;
+        writer.finish().map_err(storage)?;
+        u64::try_from(writer.bytes_written()).map_err(storage)
     }
 
     fn location(
@@ -251,4 +271,44 @@ fn table_batches(rows: &[RecordRow]) -> Result<(RecordBatch, RecordBatch, Record
         common::entities(rows, false)?,
         common::entities(rows, true)?,
     ))
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used)]
+mod counting_tests {
+    use super::*;
+
+    #[test]
+    fn discard_writer_counts_headers_pages_bloom_filters_and_footer() {
+        let values =
+            StringArray::from_iter_values((0..10_000).map(|i| format!("host-{i}.example")));
+        let batch =
+            RecordBatch::try_from_iter([("entity_value", Arc::new(values) as ArrayRef)]).unwrap();
+        for kind in [
+            ArtifactKind::Events,
+            ArtifactKind::Entities,
+            ArtifactKind::Coobservations,
+        ] {
+            let file = tempfile::tempfile().unwrap();
+            let mut actual = ArtifactSink::open_writer(
+                ProfiledFile::new(file.try_clone().unwrap(), None),
+                &batch,
+                kind,
+            )
+            .unwrap();
+            let mut counted =
+                ArtifactSink::open_writer(ProfiledFile::discard(), &batch, kind).unwrap();
+            for writer in [&mut actual, &mut counted] {
+                writer.write(&batch.slice(0, 1000)).unwrap();
+                writer.flush().unwrap();
+                writer.write(&batch.slice(1000, 9000)).unwrap();
+                writer.finish().unwrap();
+            }
+            assert_eq!(counted.bytes_written(), actual.bytes_written());
+            assert_eq!(
+                counted.bytes_written() as u64,
+                file.metadata().unwrap().len()
+            );
+        }
+    }
 }

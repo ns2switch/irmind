@@ -40,9 +40,20 @@ impl ParquetStore {
                 "not enough free space in case spool; need {required} bytes including safety margin"
             )));
         }
+        Self::open_object_spool(&dir)
+    }
+
+    pub(super) fn create_reserved_object_spool(
+        &self,
+        case_id: &CaseId,
+    ) -> Result<tempfile::NamedTempFile, AppError> {
+        Self::open_object_spool(&self.spool_dir(case_id)?)
+    }
+
+    fn open_object_spool(dir: &Path) -> Result<tempfile::NamedTempFile, AppError> {
         let spool = tempfile::Builder::new()
             .prefix(SPOOL_PREFIX)
-            .tempfile_in(&dir)
+            .tempfile_in(dir)
             .map_err(storage)?;
         irmind_fs::private_file(spool.path()).map_err(storage)?;
         Ok(spool)

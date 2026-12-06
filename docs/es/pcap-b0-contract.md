@@ -394,7 +394,15 @@ por entrada. DNS cuenta los nombres expandidos y cada respuesta retenida,
 incluidas las representadas mediante punteros de compresión. Un paquete corto
 sin campos de aplicación solo aporta la cota base. ARP cabe en esa cota.
 
-Para una fuente con `N` paquetes y `D` particiones por fecha, se reservan
+Para un grupo de capturas ordenadas, una pasada en seco ejecuta el mismo
+escritor Parquet con una salida que descarta los bytes. Cuenta las cabeceras,
+páginas codificadas, índices y pies sin abrir un fichero de salida. La
+admisión añade las cotas de asignación y metadatos del sistema de ficheros,
+el spool de tuplas y las copias solicitadas del original. Antes de usar el
+recuento, comprueba los hashes de entrada frente a la admisión en streaming.
+La pasada de escritura vuelve a comprobar esos hashes.
+
+Para una fuente desordenada con `N` paquetes y `D` particiones por fecha, se reservan
 `R + 49N + 64 KiB × D + 64 MiB`. Si hace falta ordenar, se añaden `3R`
 para las filas normalizadas y los tramos de entrada y salida. Si se pide
 copiar el original, se añade su tamaño. En un grupo se suman los artefactos
