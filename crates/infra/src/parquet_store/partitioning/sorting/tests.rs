@@ -187,13 +187,9 @@ fn natural_runs_and_external_sort_produce_identical_normalized_bytes() {
         let actual = natural
             .unwrap_or_else(|| external_sort(&store, &case(), &mut source, &cancel).unwrap());
         let external = external_sort(&reference, &case(), &mut expected, &cancel).unwrap();
-        let hash = run::copy_final(
-            &actual,
-            source.spool.as_file_mut(),
-            &mut source.disk,
-            &cancel,
-        )
-        .unwrap();
+        let previous_path = source.spool.path().to_owned();
+        actual.replace_spool(&mut source).unwrap();
+        assert!(!previous_path.exists());
         let expected_hash = run::copy_final(
             &external,
             expected.spool.as_file_mut(),
@@ -201,12 +197,12 @@ fn natural_runs_and_external_sort_produce_identical_normalized_bytes() {
             &cancel,
         )
         .unwrap();
-        assert_eq!(hash, expected_hash);
+        assert_eq!(source.normalized_hash, expected_hash);
         assert_eq!(
             std::fs::read(source.spool.path()).unwrap(),
             std::fs::read(expected.spool.path()).unwrap()
         );
-        drop((actual, external, source, expected));
+        drop((external, source, expected));
         for store in [&store, &reference] {
             assert_eq!(
                 std::fs::read_dir(store.spool_dir(&case()).unwrap())
@@ -294,7 +290,7 @@ fn independent_source_sorts_keep_identical_bytes_and_clean_runs_across_worker_ca
             .collect::<Vec<_>>();
         store
             .parquet
-            .sort_staged_sources(&case(), &mut sources, &cancel)
+            .sort_staged_sources(&case(), &mut sources, false, &cancel)
             .unwrap();
         let actual = sources
             .iter()

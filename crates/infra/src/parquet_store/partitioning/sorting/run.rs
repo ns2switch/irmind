@@ -13,7 +13,7 @@ pub(super) struct Run {
     pub(super) depth: u64,
     pub(super) max_frame: u64,
     rows: usize,
-    _disk: DiskLease,
+    disk: DiskLease,
 }
 
 pub(super) struct RunReader {
@@ -111,14 +111,26 @@ impl RunReader {
     }
 }
 impl Run {
-    pub(super) fn reader(&self) -> Result<RunReader, AppError> {
+    fn open(&self) -> Result<File, AppError> {
         let root = self.path.parent().ok_or_else(invalid_source)?;
         let name = self.path.file_name().ok_or_else(invalid_source)?;
-        let file =
-            irmind_fs::open_regular_no_follow(root, std::path::Path::new(name)).map_err(storage)?;
-        let mut reader = RunReader::new(file, self.hash, self.bytes, self.rows);
+        irmind_fs::open_regular_no_follow(root, std::path::Path::new(name)).map_err(storage)
+    }
+
+    pub(super) fn reader(&self) -> Result<RunReader, AppError> {
+        let mut reader = RunReader::new(self.open()?, self.hash, self.bytes, self.rows);
         reader.max_frame = Some(self.max_frame);
         Ok(reader)
+    }
+
+    pub(super) fn replace_spool(self, source: &mut super::StagedSource) -> Result<(), AppError> {
+        if self.rows != source.report.accepted {
+            return Err(invalid_source());
+        }
+        source.spool = tempfile::NamedTempFile::from_parts(self.open()?, self.path);
+        source.disk = self.disk;
+        source.normalized_hash = self.hash;
+        Ok(())
     }
 }
 
@@ -198,7 +210,7 @@ impl RunWriter {
             depth: 0,
             max_frame: self.max_frame,
             rows: self.rows,
-            _disk: self.disk,
+            disk: self.disk,
         })
     }
 }
@@ -214,12 +226,7 @@ pub(super) fn copy_final(
     file.seek(SeekFrom::Start(0)).map_err(storage)?;
     disk.clear();
     let mut writer = std::io::BufWriter::new(file);
-    let root = run.path.parent().ok_or_else(invalid_source)?;
-    let mut input = irmind_fs::open_regular_no_follow(
-        root,
-        std::path::Path::new(run.path.file_name().ok_or_else(invalid_source)?),
-    )
-    .map_err(storage)?;
+    let mut input = run.open()?;
     let mut hash = Sha256::new();
     let mut bytes = 0u64;
     let mut buffer = vec![0u8; 64 * 1024];

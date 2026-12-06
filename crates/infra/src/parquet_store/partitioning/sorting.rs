@@ -28,6 +28,7 @@ impl ParquetStore {
         &self,
         case: &CaseId,
         staged: &mut [StagedSource],
+        consume_run: bool,
         cancel: &CancellationToken,
     ) -> Result<(), AppError> {
         let mut sources = staged
@@ -57,7 +58,7 @@ impl ParquetStore {
                     .map(|source| {
                         let operation = &operation;
                         scope.spawn(move || {
-                            let result = sort_source(self, case, source, operation);
+                            let result = sort_source(self, case, source, consume_run, operation);
                             if result.is_err() {
                                 operation.cancel();
                             }
@@ -145,6 +146,7 @@ fn sort_source(
     store: &ParquetStore,
     case: &CaseId,
     source: &mut StagedSource,
+    consume_run: bool,
     cancel: &CancellationToken,
 ) -> Result<(), AppError> {
     let _sort = store
@@ -155,6 +157,12 @@ fn sort_source(
         Some(run) => run,
         None => external_sort(store, case, source, cancel)?,
     };
+    if consume_run {
+        // Replay authenticates the complete final run before it can publish artifacts.
+        final_run.replace_spool(source)?;
+        source.needs_sort = false;
+        return Ok(());
+    }
     source.normalized_hash = run::copy_final(
         &final_run,
         source.spool.as_file_mut(),

@@ -1,5 +1,6 @@
 //! Preparation holds unsigned final files until the application commits a group.
 mod compact;
+mod count;
 mod fallback;
 mod prepared;
 mod read;
@@ -120,6 +121,12 @@ impl ParquetStore {
                     hash,
                     ordered,
                 } => {
+                    if budgets
+                        .values()
+                        .any(|source| source.ordered_parquet_measured)
+                    {
+                        return Err(read::source_changed(path)?);
+                    }
                     sources.extend(ordered);
                     disorder = Some((path, hash));
                     break;
@@ -214,8 +221,7 @@ impl ParquetStore {
         cancel: &CancellationToken,
     ) -> Result<BTreeMap<String, SourceReservation>, AppError> {
         self.preflight_direct_group_with_space(request, workers, cancel, || {
-            fs4::available_space(self.spool_dir(request.case_id)?)
-                .map_err(crate::parquet_store::storage)
+            fs4::available_space(&self.root).map_err(crate::parquet_store::storage)
         })
     }
 
@@ -267,6 +273,20 @@ impl ParquetStore {
                 .and_then(|n| n.checked_add(if request.copy_original { physical } else { 0 }))
                 .ok_or_else(invalid_source)?;
             budgets.insert(source.clone(), reservation);
+        }
+        if packet_sources == request.relative_paths.len()
+            && budgets.values().all(|budget| {
+                budget
+                    .packet_staging
+                    .is_some_and(|(_, needs_sort)| !needs_sort)
+            })
+        {
+            let required = self.measure_ordered_packets(request, &budgets, cancel)?;
+            super::staging::check_space(available()?, required)?;
+            for budget in budgets.values_mut() {
+                budget.ordered_parquet_measured = true;
+            }
+            return Ok(budgets);
         }
         // All active workers may stage a source. Only sort workers can also
         // have pending input runs and a replacement open at the same time.

@@ -33,10 +33,16 @@ pub(in crate::parquet_store) struct DirectWriting {
     segments: BTreeMap<Key, u32>,
     clock: u64,
     staged: Vec<StagedArtifact>,
+    counting: Option<Counting>,
     hash: EvidenceHash,
     parser: (String, String),
     routes: BTreeMap<String, Option<irmind_domain::MappingIdentityV1>>,
     sources: BTreeMap<String, String>,
+}
+struct Counting {
+    block: u64,
+    allocated: u64,
+    files: usize,
 }
 impl DirectWriting {
     pub(in crate::parquet_store) fn new(
@@ -54,11 +60,21 @@ impl DirectWriting {
             segments: BTreeMap::new(),
             clock: 0,
             staged: Vec::new(),
+            counting: None,
             hash,
             parser: (parser.name.into(), parser.version.into()),
             routes,
             sources: BTreeMap::new(),
         }
+    }
+
+    pub(in crate::parquet_store) fn count_only(mut self, block: u64) -> Self {
+        self.counting = Some(Counting {
+            block,
+            allocated: 0,
+            files: 0,
+        });
+        self
     }
     pub(in crate::parquet_store) fn register_source(
         &mut self,
@@ -264,6 +280,7 @@ impl DirectWriting {
             batch,
             key.1,
             self.profile.clone(),
+            self.counting.is_some(),
         )?;
         self.open.insert(
             key.clone(),
@@ -337,9 +354,20 @@ impl DirectWriting {
         }
     }
 
-    fn record_finished(&mut self, output: Option<StagedArtifact>) -> Result<(), AppError> {
-        if let Some(output) = output {
+    fn record_finished(&mut self, output: finalize::Finished) -> Result<(), AppError> {
+        if let Some(output) = output.artifact {
             self.staged.push(output);
+        }
+        if let Some(bytes) = output.counted {
+            let count = self.counting.as_mut().ok_or_else(invalid_source)?;
+            count.allocated = count
+                .allocated
+                .checked_add(allocation_bound(bytes, count.block)?)
+                .ok_or_else(invalid_source)?;
+            count.files += 1;
+            if count.files > 8192 {
+                return Err(invalid_source());
+            }
         }
         if self.staged.len() > 8192 {
             return Err(invalid_source());
@@ -353,6 +381,9 @@ impl DirectWriting {
         workers: usize,
         cancel: &CancellationToken,
     ) -> Result<Vec<StagedArtifact>, AppError> {
+        if self.counting.is_some() {
+            return Err(invalid_source());
+        }
         self.flush(dir, cancel)?;
         let started = Instant::now();
         self.finish_partitions(workers, cancel)?;
@@ -366,4 +397,25 @@ impl DirectWriting {
         }
         Ok(self.staged)
     }
+
+    pub(in crate::parquet_store) fn finish_count(
+        mut self,
+        dir: &Path,
+        cancel: &CancellationToken,
+    ) -> Result<u64, AppError> {
+        self.flush(dir, cancel)?;
+        self.finish_partitions(1, cancel)?;
+        Ok(self.counting.ok_or_else(invalid_source)?.allocated)
+    }
+}
+
+pub(in crate::parquet_store) fn allocation_bound(bytes: u64, block: u64) -> Result<u64, AppError> {
+    if block == 0 {
+        return Err(invalid_source());
+    }
+    bytes
+        .div_ceil(block)
+        .checked_add(2)
+        .and_then(|n| n.checked_mul(block))
+        .ok_or_else(invalid_source)
 }

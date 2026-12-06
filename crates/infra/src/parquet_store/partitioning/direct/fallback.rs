@@ -93,6 +93,11 @@ impl Replay<'_, '_> {
                     self.store.sort_staged_sources(
                         self.request.case_id,
                         &mut group,
+                        self.request
+                            .parser
+                            .identity_for_source(&self.request.relative_paths[0])?
+                            .name
+                            == "parser-pcap",
                         self.cancel,
                     )?;
                     for source in group {
