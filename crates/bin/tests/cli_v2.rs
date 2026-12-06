@@ -291,7 +291,7 @@ fn pcap_ingest_counts_application_packets_and_resolves_readable_citations() {
             .iter()
             .find(|vector| vector["name"] == name)
             .unwrap();
-        let data = vector["bytes_hex"]
+        let mut data = vector["bytes_hex"]
             .as_str()
             .unwrap()
             .as_bytes()
@@ -301,6 +301,7 @@ fn pcap_ingest_counts_application_packets_and_resolves_readable_citations() {
         if capture.is_empty() {
             capture.extend(&data[..24]);
         }
+        data[24..28].copy_from_slice(&1_780_000_000_u32.to_le_bytes());
         offsets.push(capture.len());
         capture.extend(&data[24..]);
     }
@@ -315,9 +316,15 @@ fn pcap_ingest_counts_application_packets_and_resolves_readable_citations() {
     let hash = hex(&sha256(&capture));
     for (index, protocol) in ["dns", "tls-client-hello", "http"].into_iter().enumerate() {
         let raw = run(&home, &["raw-records", id, &hash, &index.to_string()]);
-        let fields: serde_json::Value = serde_json::from_str(&raw).unwrap();
+        let fields: serde_json::Value =
+            serde_json::from_str(&raw[raw.find('{').unwrap()..]).unwrap();
         assert_eq!(fields["packet_index"], index);
-        assert_eq!(fields["decoded_offset"], offsets[index]);
+        let offset = fields["decoded_offset"].as_str().unwrap().replace('_', "");
+        assert_eq!(
+            u64::from_str_radix(&offset[2..], 16).unwrap(),
+            offsets[index] as u64
+        );
+        assert_eq!(fields["capture_clock"]["ticks"].as_str().unwrap().len(), 19);
         assert_eq!(fields["application"], protocol);
         assert!(fields.get("payload").is_none());
     }

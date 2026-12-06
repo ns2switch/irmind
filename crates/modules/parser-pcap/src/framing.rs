@@ -30,7 +30,7 @@ pub enum CaptureLimit {
     Offset,
 }
 
-#[derive(Debug)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum CaptureError {
     InvalidHeader,
     InvalidFraming,

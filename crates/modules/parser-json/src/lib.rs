@@ -1,6 +1,6 @@
 #![forbid(unsafe_code)]
 mod digest;
-mod gzip;
+pub mod gzip;
 mod source_decode;
 pub use source_decode::JsonSourceDecoder;
 

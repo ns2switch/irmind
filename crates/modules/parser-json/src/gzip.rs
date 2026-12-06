@@ -15,7 +15,7 @@ pub(super) fn is_gzip(bytes: &[u8]) -> bool {
     bytes.starts_with(&[0x1f, 0x8b])
 }
 
-pub(super) fn prefix(mut input: impl Read) -> Result<(bool, impl Read), AppError> {
+pub fn prefix(mut input: impl Read) -> Result<(bool, impl Read), AppError> {
     let mut prefix = Vec::with_capacity(2);
     (&mut input)
         .take(2)
@@ -34,14 +34,14 @@ pub(super) fn sample(input: &[u8]) -> Vec<u8> {
     output
 }
 
-pub(super) type Reader<'a, R> = BoundedSourceReader<'a, MultiGzDecoder<BoundedSourceReader<'a, R>>>;
+pub type Reader<'a, R> = BoundedSourceReader<'a, MultiGzDecoder<BoundedSourceReader<'a, R>>>;
 
-pub(super) fn reader<R: Read>(input: R, cancel: &CancellationToken, ceiling: u64) -> Reader<'_, R> {
+pub fn reader<R: Read>(input: R, cancel: &CancellationToken, ceiling: u64) -> Reader<'_, R> {
     let compressed = BoundedSourceReader::new(input, cancel, LIMIT);
     BoundedSourceReader::new(MultiGzDecoder::new(compressed), cancel, ceiling.min(LIMIT))
 }
 
-pub(super) fn check<R: Read, T>(
+pub fn check<R: Read, T>(
     input: &Reader<'_, R>,
     cancel: &CancellationToken,
     result: Result<T, AppError>,
@@ -71,6 +71,13 @@ pub(super) fn preflight(
     if size > LIMIT {
         return Err(AppError::Fixed(FixedAppError::SourceLimit));
     }
+    let decoded = decoded_length(input, cancel)?;
+    NormalizedSourceBudget::try_new(decoded, NormalizedExpansionProfile::DecodedJson16).map(Some)
+}
+
+/// Stream all gzip members and authenticate their trailers before returning
+/// the decoded length. No expansion budget or output allocation is chosen here.
+pub fn decoded_length(input: impl Read, cancel: &CancellationToken) -> Result<u64, AppError> {
     let mut input = reader(input, cancel, LIMIT);
     let mut buffer = [0; 16 * 1024];
     let mut decoded = 0u64;
@@ -82,7 +89,7 @@ pub(super) fn preflight(
         }
         decoded += count as u64;
     }
-    NormalizedSourceBudget::try_new(decoded, NormalizedExpansionProfile::DecodedJson16).map(Some)
+    Ok(decoded)
 }
 
 fn invalid() -> AppError {

@@ -6,11 +6,12 @@ rust-version.workspace = true
 license.workspace = true
 
 [features]
-ingest = ["dep:irmind-app", "dep:irmind-domain"]
+ingest = ["dep:irmind-app", "dep:irmind-domain", "dep:irmind-mod-parser-json"]
 
 [dependencies]
 irmind-app = { path = "../../app", version = "0.1.0", optional = true }
 irmind-domain = { path = "../../domain", version = "0.1.0", optional = true }
+irmind-mod-parser-json = { path = "../parser-json", version = "0.1.0", optional = true }
 
 [lints]
 workspace = true
