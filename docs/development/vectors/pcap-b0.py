@@ -104,6 +104,41 @@ def vector(name, content, status, rows=None, rejected=0):
     return dict(name=name, bytes_hex=content.hex(), sha256=sha256(content).hexdigest(),
                 status=status, accepted_rows=rows or [], rejected_records=rejected)
 
+def arp_vectors():
+    zero_ipv4 = bytes(4)
+    sender_ipv4, target_ipv4 = bytes((192, 0, 2, 1)), bytes((198, 51, 100, 2))
+    broadcast = bytes((255,)) * 6
+    unspecified_mac = bytes(6)
+    for name, operation, sender_ip, target_ip, target_mac, ethernet_dst, hardware, hlen, notice in (
+        ("request", 1, sender_ipv4, target_ipv4, unspecified_mac, broadcast, 1, 6, None),
+        ("reply", 2, sender_ipv4, target_ipv4, DST, DST, 1, 6, None),
+        ("gratuitous-reply", 2, sender_ipv4, sender_ipv4, unspecified_mac, broadcast, 1, 6, None),
+        ("probe", 1, zero_ipv4, target_ipv4, unspecified_mac, broadcast, 1, 6, None),
+        ("invalid-length", 1, sender_ipv4, target_ipv4, unspecified_mac, broadcast, 1, 5,
+         "arp-invalid-length"),
+        ("non-ethernet-hardware", 1, sender_ipv4, target_ipv4, unspecified_mac, broadcast, 6, 6,
+         "arp-unsupported-hardware"),
+    ):
+        header = pack(">", "HHBBH", hardware, 0x0800, hlen, 4, operation)
+        arp = header + SRC + sender_ip + target_mac + target_ip
+        packet = ethernet_dst + SRC + bytes.fromhex("0806") + arp
+        view = row(0, 24, 17_000_123_000, len(packet), len(packet), transport=None)
+        if notice is not None:
+            view["notice"] = notice
+        else:
+            view["arp"] = {
+                "operation": "request" if operation == 1 else "reply",
+                "sender_ip": ".".join(str(octet) for octet in sender_ip),
+                "sender_mac": SRC.hex(":"),
+                "target_ip": ".".join(str(octet) for octet in target_ip),
+                "target_mac": target_mac.hex(":"),
+                "probe": name == "probe",
+                "gratuitous_reply": name == "gratuitous-reply",
+            }
+        yield vector(f"pcap-arp-{name}", pcap_header("<",False)+pcap_packet("<",packet),
+                     "complete", [view])
+
+
 def vectors():
     pkt = ethernet_udp()
     cases=[]
@@ -205,6 +240,7 @@ def vectors():
                [row(0,24,18_000_123_000,42,42),
                 dict(row(1,24+len(second),17_000_123_000,42,42),notice="out-of-order")]),
     ])
+    cases.extend(arp_vectors())
     return cases
 
 if __name__=="__main__":

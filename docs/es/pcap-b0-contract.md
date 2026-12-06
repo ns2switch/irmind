@@ -170,6 +170,39 @@ la trazabilidad por hash de fuente e índice. Un receptor sin soporte
 recibe el error explícito de capacidad de decodificador o mapeo exacto
 que se usa para cualquier fuente nueva.
 
+### Enmienda propuesta para revisión · ARP sobre Ethernet
+
+El EtherType `0x0806` sobre Ethernet (incluidas las etiquetas VLAN
+admitidas) se clasifica como ARP solo si el tipo de hardware es 1, el
+tipo de protocolo es `0x0800`, las longitudes de dirección de hardware
+y de protocolo son 6 y 4, y la operación es 1 (petición) o 2 (respuesta).
+Se exige el mensaje ARP completo de 28 bytes antes de proyectar ninguna
+dirección. Se ignora el relleno final de Ethernet. Se conservan la
+operación y las direcciones IPv4 y MAC de los campos ARP de emisor y
+destino, con roles separados. Las direcciones a cero siguen siendo
+legibles como marcadores, sin indexarlas como entidades. Son afirmaciones
+de una trama no fiable y no establecen la propiedad de un equipo, la
+asociación entre dirección y equipo ni el éxito del intercambio.
+
+Se marca como sondeo una petición de difusión con IPv4 de emisor a cero
+y IPv4 de destino distinta de cero. Se marca como respuesta gratuita una
+respuesta de difusión con la misma IPv4 no nula en emisor y destino. La
+marca describe la forma del paquete y no establece que haya suplantación
+ni si existió una petición anterior. En otras tramas ambas marcas son falsas.
+
+Un enlace, tipo de hardware, tipo de protocolo u operación de ARP no
+admitidos dejan el paquete sin clasificar con `arp-unsupported-link-type`,
+`arp-unsupported-hardware`, `arp-unsupported-protocol` o
+`arp-unsupported-operation`, respectivamente. Si faltan bytes o las
+longitudes de las direcciones son incorrectas, se usa `arp-invalid-length`.
+El paquete sin clasificar conserva su ordinal, offset y longitudes observadas.
+Estos avisos no invalidan la estructura de la captura. LLDP e IGMP quedan
+fuera de alcance. Las observaciones se codifican con el registro de fuente,
+el caso 8 y la exportación V12 existentes, sin campos firmados nuevos.
+La implementación queda pendiente de aprobar esta enmienda y sus vectores
+sintéticos. [RFC 826](https://www.rfc-editor.org/rfc/rfc826.html)
+· [RFC 5227](https://www.rfc-editor.org/rfc/rfc5227.html).
+
 ## Vistas de flujos y aplicación
 
 Se reutilizan la proyección de red y los campos ECS de CommonEvent
