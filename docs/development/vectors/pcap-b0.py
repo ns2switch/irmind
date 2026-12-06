@@ -144,7 +144,20 @@ def vectors():
         vector("pcapng-skipped-control-block",start+block("<",10,pack("<","II",0,0))+framed,
                "complete",[row(0,len(start)+20,500_000_000,42,42,interface_id=1)]),
     ]
-    vlan = pkt[:12] + bytes.fromhex("81000007880000080800") + pkt[14:]
+    for name, outer_tpid, inner_tpid, supported in (
+        ("pcap-double-vlan", 0x88A8, 0x8100, True),
+        ("pcap-double-vlan-8100", 0x8100, 0x8100, True),
+        ("pcap-double-vlan-9100", 0x9100, 0x8100, True),
+        ("pcap-double-vlan-unsupported-ethertype", 0x8100, 0x8800, False),
+    ):
+        tags = pack(">", "HHHHH", outer_tpid, 7, inner_tpid, 8, 0x0800)
+        vlan = pkt[:12] + tags + pkt[14:]
+        view = row(0, 24, 17_000_123_000, len(vlan), len(vlan),
+                   transport="udp" if supported else None)
+        view["vlan_ids"] = [7, 8] if supported else [7]
+        if not supported:
+            view["notice"] = "unsupported-ethertype"
+        cases.append(vector(name, hdr + pcap_packet("<", vlan), "complete", [view]))
     cooked_v1 = pack(">", "HHH", 0, 1, 6) + SRC + bytes(2) + pack(">", "H", 0x0800) + pkt[14:]
     cooked_v2 = pack(">", "HHIHBB", 0x0800, 0, 1, 1, 0, 6) + SRC + bytes(2) + pkt[14:]
     loop = pack(">", "I", 2) + pkt[14:]
@@ -152,7 +165,6 @@ def vectors():
         vector(name, pcap_header("<", False, link_type) + pcap_packet("<", content),
                "complete", [row(0, 24, 17_000_123_000, len(content), len(content))])
         for name, link_type, content in (
-            ("pcap-double-vlan", 1, vlan),
             ("pcap-cooked-v1", 113, cooked_v1),
             ("pcap-cooked-v2", 276, cooked_v2),
             ("pcap-loopback-ipv4", 108, loop),

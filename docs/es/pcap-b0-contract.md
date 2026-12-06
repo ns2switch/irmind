@@ -126,8 +126,15 @@ cabeceras IPv4 o IPv6 con límites y se registra su versión literal y
 el transporte final cuando está presente. Los puertos TCP o UDP se
 leen solo del primer fragmento cuando están disponibles, incluido el
 caso de la cabecera de fragmentación IPv6. Se recorren hasta ocho
-cabeceras de extensión IPv6 y dos etiquetas VLAN con longitudes
-comprobadas. Solo se registran tipo y código de ICMP e ICMPv6 con la
+cabeceras de extensión IPv6 con longitudes comprobadas. Se reconocen
+los TPID VLAN `0x8100` (802.1Q), `0x88A8` (802.1ad) y el antiguo
+`0x9100`, con un máximo de dos etiquetas. Una tercera etiqueta deja el
+paquete sin clasificar con el aviso `vlan-limit`. Un EtherType no
+admitido lo deja sin clasificar con el aviso `unsupported-ethertype`
+(«EtherType no admitido»). En ambos casos el registro conserva las
+longitudes observadas y los identificadores VLAN ya decodificados.
+Estos avisos del paquete no invalidan la estructura de la captura.
+Solo se registran tipo y código de ICMP e ICMPv6 con la
 cabecera completa. Se señala cada fragmento y su offset, sin
 reensamblarlo. Los tipos de enlace no admitidos y las capturas
 truncadas por snaplen se conservan como paquetes sin categoría con

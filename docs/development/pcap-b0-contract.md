@@ -108,7 +108,13 @@ Linux cooked v1/v2 and loopback/null. Run a bounded IPv4 or IPv6 header walk
 for validated IP. Report literal IP version and final transport protocol
 when present. Read TCP and UDP ports only from available first fragments,
 including the IPv6 fragment-header case. Keep at most eight IPv6 extension
-headers and a two-tag VLAN stack, advancing on checked lengths. Record
+headers, advancing on checked lengths. Recognize VLAN TPIDs `0x8100`
+(802.1Q), `0x88A8` (802.1ad) and legacy `0x9100`, with at most two tags.
+A third tag leaves the packet unclassified with notice `vlan-limit`.
+An unsupported EtherType leaves it unclassified with notice
+`unsupported-ethertype` ("unsupported EtherType"). In both cases the
+record keeps its observed lengths and any already decoded VLAN IDs.
+These packet-level notices do not invalidate the capture framing. Record
 ICMP and ICMPv6 type and code only from a complete header. Record each
 fragment and its offset without reassembly. Preserve unsupported link types
 and truncated snapshots as an unclassified packet with the observed lengths.
