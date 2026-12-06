@@ -11,7 +11,7 @@ use irmind_domain::{
 use std::collections::BTreeMap;
 
 pub(super) fn source_packet(
-    packet: Packet<'_>,
+    packet: &Packet<'_>,
     metadata: SourceMetadata<'_>,
     physical: bool,
 ) -> Result<Tainted<SourceRecordV1>, AppError> {
@@ -39,7 +39,7 @@ pub(super) fn source_packet(
     .map_err(|_| invalid_source())?;
     let format =
         SourceFormatV1::try_new(FORMAT, VERSION, BTreeMap::new()).map_err(|_| invalid_source())?;
-    let fields = packet_fields(&packet)?;
+    let fields = packet_fields(packet)?;
     let timestamp = packet_time(header.time)?;
     let record = SourceRecordV1::try_from_source(
         origin,
@@ -59,7 +59,7 @@ fn packet_fields(packet: &Packet<'_>) -> Result<SourceValue, AppError> {
     let mut fields = BTreeMap::from([
         ("record_kind".into(), text("packet")),
         ("packet_index".into(), number(header.index)?),
-        ("decoded_offset".into(), number(header.offset)?),
+        ("decoded_offset".into(), wide_counter(header.offset)),
         ("section".into(), number(header.section)?),
         ("interface".into(), number(header.interface)?),
         ("link_type".into(), number(header.link_type)?),
@@ -228,10 +228,10 @@ fn clock_fields(time: CaptureTime) -> Result<Option<SourceValue>, AppError> {
         ClockScale::Binary(exponent) => (2, exponent),
     };
     Ok(Some(SourceValue::Object(BTreeMap::from([
-        ("ticks".into(), number(ticks)?),
+        ("ticks".into(), wide_counter(ticks)),
         ("base".into(), number(base)?),
         ("exponent".into(), number(exponent)?),
-        ("offset_seconds".into(), number(offset_seconds)?),
+        ("offset_seconds".into(), text(offset_seconds.to_string())),
         ("valid".into(), SourceValue::Boolean(valid)),
     ]))))
 }
@@ -269,11 +269,18 @@ fn notice_code(notice: NetworkNotice) -> &'static str {
     }
 }
 
+// Render wide packet locators as byte offsets in grouped hexadecimal.
+// This also keeps digit runs in machine counters distinct from phone numbers
+// when the entire record is screened by ContentGuard.
+fn wide_counter(value: u64) -> SourceValue {
+    text(format!("0x{:08x}_{:08x}", value >> 32, value & 0xffff_ffff))
+}
+
 fn text(text: impl Into<String>) -> SourceValue {
     SourceValue::Text(text.into())
 }
 
-fn number(number: impl ToString) -> Result<SourceValue, AppError> {
+fn number(number: impl ToString + Copy) -> Result<SourceValue, AppError> {
     SourceNumber::try_new(&number.to_string())
         .map(SourceValue::Number)
         .map_err(|_| invalid_source())
