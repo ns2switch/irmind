@@ -1,0 +1,156 @@
+#!/usr/bin/env python3
+"""Check the B0 plain-capture vectors against the dependency-free B1 reader."""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import os
+from pathlib import Path
+import re
+import subprocess
+import tempfile
+
+ROOT = Path(__file__).resolve().parents[1]
+VECTORS = ROOT / "docs/development/vectors/pcap-b0.json"
+PACKAGE = "irmind-mod-parser-pcap"
+
+HARNESS = """
+use irmind_mod_parser_pcap::{CaptureError, CaptureLimit, CaptureReader, CaptureTime,
+                            NetworkNotice, Transport};
+use std::io::{self, Read};
+
+struct Split<'a>(&'a [u8], usize);
+impl Read for Split<'_> {
+    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+        let count = buf.len().min(self.1);
+        self.0.read(&mut buf[..count])
+    }
+}
+"""
+
+
+def packet_checks(row: dict) -> list[str]:
+    checks = [
+        "let packet = capture.next_packet().unwrap().unwrap();",
+        "let network = packet.network();",
+    ]
+    for field in ("index", "offset", "section", "interface", "captured_length", "original_length"):
+        checks.append(f"assert_eq!(packet.header.{field}, {row[field]});")
+    timestamp = row["timestamp_ns"]
+    observed = "None" if timestamp is None else f"Some({timestamp})"
+    checks.append(f"assert_eq!(packet.header.time.unix_ns(), {observed});")
+    regressed = str(row.get("notice") == "out-of-order").lower()
+    checks.append(f"assert_eq!(packet.header.time_regressed, {regressed});")
+    transport = row["transport"]
+    if transport is None:
+        checks.append("assert!(network.ip.and_then(|ip| ip.transport).is_none());")
+    else:
+        variant = {"udp": "Udp", "tcp": "Tcp"}[transport]
+        checks.append(
+            f"assert!(matches!(network.ip.unwrap().transport, Some(Transport::{variant} {{"
+            f"source_port: {row['source_port']}, destination_port: {row['destination_port']}, .."
+            " })));"
+        )
+        checks.append("assert_eq!(network.notice, None);")
+    for address in ("source", "destination"):
+        key = f"{address}_ip"
+        if key in row:
+            checks.append(
+                f"assert_eq!(network.ip.unwrap().{address}.to_string(), {json.dumps(row[key])});"
+            )
+    if "vlan_ids" in row:
+        slots = [f"Some({value})" for value in row["vlan_ids"]]
+        slots.extend(["None"] * (2 - len(slots)))
+        checks.append(f"assert_eq!(network.vlan_ids, [{', '.join(slots)}]);")
+    match row.get("notice"):
+        case "unsupported-ethertype":
+            checks.extend([
+                "assert_eq!(network.notice, Some(NetworkNotice::UnsupportedEtherType));",
+                "assert!(network.ip.is_none());",
+            ])
+        case "extension-limit":
+            checks.append("assert_eq!(network.notice, Some(NetworkNotice::ExtensionLimit));")
+        case "invalid-timestamp":
+            checks.append("assert!(matches!(packet.header.time, CaptureTime::Invalid { .. }));")
+        case None | "out-of-order":
+            pass
+        case other:
+            raise ValueError(f"unhandled notice {other}")
+    return checks
+
+
+def vector_test(vector: dict) -> str:
+    name = vector["name"].replace("-", "_")
+    assert re.fullmatch(r"[a-z][a-z0-9_]*", name), name
+    data = bytes.fromhex(vector["bytes_hex"])
+    assert hashlib.sha256(data).hexdigest() == vector["sha256"], name
+    rows = vector["accepted_rows"]
+    status = vector["status"]
+    statements = ["let input = Split(data, chunk);"]
+    if status == "invalid-header":
+        statements.append(
+            "assert!(matches!(CaptureReader::new(input), Err(CaptureError::InvalidHeader)));"
+        )
+    else:
+        statements.append("let mut capture = CaptureReader::new(input).unwrap();")
+        for row in rows:
+            statements.extend(packet_checks(row))
+        match status:
+            case "complete" | "incomplete-tail":
+                statements += [
+                    "assert!(capture.next_packet().unwrap().is_none());",
+                    f"assert_eq!(capture.stats().packets, {len(rows)});",
+                    "assert_eq!(u8::from(capture.stats().incomplete_tail), "
+                    f"{vector['rejected_records']});",
+                ]
+            case "invalid-framing":
+                statements.append(
+                    "assert!(matches!(capture.next_packet(), Err(CaptureError::InvalidFraming)));"
+                )
+            case "resource-limit":
+                statements.append(
+                    "assert!(matches!(capture.next_packet(), "
+                    "Err(CaptureError::Limit(CaptureLimit::FrameLength))));"
+                )
+            case other:
+                raise ValueError(f"unhandled status {other}")
+    body = "\n".join(f"        {statement}" for statement in statements)
+    return (
+        f"#[test]\nfn {name}() {{\n    let data: &[u8] = &{list(data)};\n"
+        f"    for chunk in [1, 2, 3, 5, 16, 8192] {{\n{body}\n    }}\n}}\n"
+    )
+
+
+def main() -> None:
+    vectors = json.loads(VECTORS.read_text(encoding="utf-8"))["vectors"]
+    # Gzip admission and application projections have their own B1 acceptance checks.
+    plain_vectors = [vector for vector in vectors if not vector["name"].startswith("gzip-")]
+    build = subprocess.check_output(
+        ["cargo", "build", "--release", "--locked", "-p", PACKAGE, "--message-format=json"],
+        cwd=ROOT, text=True, timeout=300,
+    )
+    library, = (
+        filename
+        for line in build.splitlines()
+        if (event := json.loads(line)).get("reason") == "compiler-artifact"
+        for filename in event["filenames"] if filename.endswith(".rlib")
+    )
+    with tempfile.TemporaryDirectory(prefix="irmind-pcap-vectors-") as directory:
+        work = Path(directory)
+        probe_source = work / "b0_vectors.rs"
+        probe_source.write_text(
+            HARNESS + "\n".join(vector_test(vector) for vector in plain_vectors),
+            encoding="utf-8",
+        )
+        probe = work / ("b0_vectors.exe" if os.name == "nt" else "b0_vectors")
+        subprocess.run(
+            ["rustc", "--edition=2024", "--test", str(probe_source),
+             "--extern", f"irmind_mod_parser_pcap={library}", "-o", str(probe)],
+            cwd=ROOT, check=True, timeout=120,
+        )
+        subprocess.run([str(probe)], cwd=ROOT, check=True, timeout=120)
+
+
+if __name__ == "__main__":
+    main()
