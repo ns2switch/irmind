@@ -201,6 +201,9 @@ fn perform_ingest_plan(args: PlanExecution<'_>) -> Result<()> {
         }
         cursor = end;
     }
+    for line in engine.packet_ingest_notices_since(id, start_seq, cancel)? {
+        println!("{line}");
+    }
     report_rejected_sources(engine, id, start_seq)?;
     Ok(())
 }

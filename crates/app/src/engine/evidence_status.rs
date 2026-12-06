@@ -1,6 +1,8 @@
-use crate::{AppError, AuditEventKind, CancellationToken, CaseId, Engine, RejectedSource};
+use crate::{
+    AppError, AuditEventKind, CancellationToken, CaseId, Engine, PacketFileStats, RejectedSource,
+};
 use irmind_domain::{EvidenceHash, EvtxIngestSummaryV1, SourceManifestV2};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
 
 const DISPLAYED_FILES: usize = 50;
@@ -15,14 +17,7 @@ impl Engine<'_> {
         let _lock = self.repo.lock_case(id)?;
         self.verify_unlocked_cancelable(id, cancel)?;
         let entries = self.audit_log.entries(id)?;
-        let sources = entries
-            .iter()
-            .filter(|entry| entry.kind == AuditEventKind::SourceManifestV2)
-            .map(|entry| {
-                SourceManifestV2::decode(&entry.payload)
-                    .map_err(|_| AppError::InvalidChain(entry.seq))
-            })
-            .collect::<Result<Vec<_>, _>>()?;
+        let sources = source_manifests(&entries, None)?;
         let evtx = evtx_notices(&entries)?;
         let failures = entries
             .iter()
@@ -50,8 +45,11 @@ impl Engine<'_> {
             failures.len(),
             folder.summary()
         );
-        for manifest in sources.iter().take(DISPLAYED_FILES) {
+        let visible = &sources[..sources.len().min(DISPLAYED_FILES)];
+        let packet_counters = self.capture_counters(id, visible, cancel);
+        for manifest in visible {
             self.append_source_status(&mut report, manifest, &evtx)?;
+            append_packet_counters(&mut report, manifest, &packet_counters);
         }
         for failed in failures.iter().take(DISPLAYED_FILES) {
             let name = self.guard.screen(failed.source())?.text;
@@ -78,6 +76,53 @@ impl Engine<'_> {
             );
         }
         Ok(report)
+    }
+
+    /// Attach local per-file counters to the result of a completed ingestion.
+    pub fn packet_ingest_notices_since(
+        &self,
+        id: &CaseId,
+        since: u64,
+        cancel: &CancellationToken,
+    ) -> Result<Vec<String>, AppError> {
+        let _lock = self.repo.lock_case(id)?;
+        let entries = self.audit_log.entries(id)?;
+        let captures = source_manifests(&entries, Some(since))?
+            .into_iter()
+            .filter(is_pcap)
+            .take(DISPLAYED_FILES)
+            .collect::<Vec<_>>();
+        if captures.is_empty() {
+            return Ok(Vec::new());
+        }
+        self.verify_unlocked_cancelable(id, cancel)?;
+        let counters = self.capture_counters(id, &captures, cancel);
+        captures
+            .iter()
+            .map(|manifest| {
+                let name = self.guard.screen(&manifest.source.source)?.text;
+                let mut line = visible_source(&name);
+                append_packet_counters(&mut line, manifest, &counters);
+                Ok(line)
+            })
+            .collect()
+    }
+
+    fn capture_counters(
+        &self,
+        id: &CaseId,
+        sources: &[SourceManifestV2],
+        cancel: &CancellationToken,
+    ) -> Result<BTreeMap<String, PacketFileStats>, AppError> {
+        let targets = sources
+            .iter()
+            .filter(|source| is_pcap(source))
+            .map(|source| source.source.sha256.as_str().to_owned())
+            .collect::<BTreeSet<_>>();
+        if targets.is_empty() {
+            return Ok(BTreeMap::new());
+        }
+        self.graph.packet_file_stats(id, &targets, cancel)
     }
 
     fn append_source_status(
@@ -125,6 +170,56 @@ impl Engine<'_> {
         }
         Ok(())
     }
+}
+
+fn source_manifests(
+    entries: &[crate::SignedEntry],
+    since: Option<u64>,
+) -> Result<Vec<SourceManifestV2>, AppError> {
+    entries
+        .iter()
+        .filter(|entry| {
+            entry.kind == AuditEventKind::SourceManifestV2
+                && since.is_none_or(|since| entry.seq > since)
+        })
+        .map(|entry| {
+            SourceManifestV2::decode(&entry.payload).map_err(|_| AppError::InvalidChain(entry.seq))
+        })
+        .collect()
+}
+
+fn is_pcap(manifest: &SourceManifestV2) -> bool {
+    manifest.parser_id == "parser-pcap" && manifest.parser_version == "pcap-source-v1"
+}
+
+fn append_packet_counters(
+    report: &mut String,
+    manifest: &SourceManifestV2,
+    counters: &Result<BTreeMap<String, PacketFileStats>, AppError>,
+) {
+    if !is_pcap(manifest) {
+        return;
+    }
+    let Some(sum) = counters
+        .as_ref()
+        .ok()
+        .and_then(|files| files.get(manifest.source.sha256.as_str()))
+    else {
+        report.push_str(" · PCAP packet counters unavailable");
+        return;
+    };
+    let _ = write!(
+        report,
+        " · PCAP {} packets · {} undecoded · {} truncated snapshots · {} fragmented · {} discarded incomplete records · DNS {} · TLS ClientHello {} · HTTP requests {}",
+        sum.packets,
+        sum.unclassified,
+        sum.snapshot_truncated,
+        sum.fragmented,
+        manifest.rejected_records,
+        sum.dns,
+        sum.tls_client_hello,
+        sum.http_requests,
+    );
 }
 
 /// A bounded view of authenticated EVTX receipts, keyed by signed source name.

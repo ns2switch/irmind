@@ -56,6 +56,7 @@ pub struct FolderPass {
     invalid_paths: usize,
     pub(crate) pending: Vec<PendingFile>,
     details: Vec<String>,
+    captures: Vec<String>,
 }
 
 impl FolderPass {
@@ -89,6 +90,10 @@ impl FolderPass {
             result.push('\n');
             result.push_str(detail);
         }
+        for line in &self.captures {
+            result.push('\n');
+            result.push_str(line);
+        }
         if self.failed > self.details.len() {
             result.push_str("\nSee /evidence and /verify for additional signed dispositions.");
         }
@@ -103,6 +108,11 @@ impl FolderPass {
         self.mismatches += pass.mismatches;
         self.warnings += pass.warnings;
         self.invalid_paths += pass.invalid_paths;
+        self.captures.extend(
+            pass.captures
+                .into_iter()
+                .take(DISPLAYED_FAILURES.saturating_sub(self.captures.len())),
+        );
         self.details.extend(
             pass.details
                 .into_iter()
@@ -316,6 +326,7 @@ pub fn import_folder(
     for outcome in &outcomes {
         result.add(outcome, &decoder_errors);
     }
+    result.captures = engine.packet_ingest_notices_since(req.id, first_seq, req.cancel)?;
     Ok(result)
 }
 

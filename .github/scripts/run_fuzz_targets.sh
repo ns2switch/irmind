@@ -31,6 +31,18 @@ print(",".join(next(target for target in targets if target["name"] == sys.argv[1
   corpus="$registry/corpus/$name"
   mkdir -p "$corpus"
   case "$target" in
+    fuzz:parser_pcap)
+      python3 -B - "$corpus" <<'PYVECTORS'
+import json
+from pathlib import Path
+import sys
+doc = Path("docs/development/vectors/pcap-b0.json")
+for vector in json.loads(doc.read_text(encoding="utf-8"))["vectors"]:
+    name = vector["name"]
+    assert name and all(char in "abcdefghijklmnopqrstuvwxyz0123456789-" for char in name)
+    Path(sys.argv[1], name).write_bytes(bytes.fromhex(vector["bytes_hex"]))
+PYVECTORS
+      ;;
     fuzz:sigma_field_table)
       for table in crates/infra/src/sigma_pack/*-v1.toml; do
         sed -E 's/mapping_version = "@([^"]+)"/mapping_version = "\10000000000000000000000000000000000000000000000000000000000000000"/' "$table" \

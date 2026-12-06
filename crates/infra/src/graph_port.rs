@@ -19,6 +19,21 @@ mod catalog;
 pub(crate) use catalog::CachedCatalog;
 
 impl EvidenceGraph for LocalStore {
+    fn packet_file_stats(
+        &self,
+        id: &CaseId,
+        sources: &std::collections::BTreeSet<String>,
+        cancel: &CancellationToken,
+    ) -> Result<std::collections::BTreeMap<String, irmind_app::PacketFileStats>, AppError> {
+        if sources.is_empty() {
+            return Ok(std::collections::BTreeMap::new());
+        }
+        let artifacts = self.query_artifacts(id, &GraphQueryFilter::default())?;
+        self.parquet
+            .queries_for_sources(&artifacts.source_names, sources)
+            .packet_file_stats(id, &artifacts, cancel)
+    }
+
     fn graph_version(&self) -> &'static str {
         "parquet-graph-v1"
     }

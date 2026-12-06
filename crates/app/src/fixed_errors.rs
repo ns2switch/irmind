@@ -62,6 +62,10 @@ pub enum FixedAppError {
     EvtxSourceFormat(EvtxSourceFormatError),
     #[error("source record limit exceeded")]
     SourceLimit,
+    #[error(
+        "The capture exceeds 10,000,000 packets. Use editcap -c 10000000 to split it into derivatives and ingest the parts. The original capture is unchanged."
+    )]
+    PcapPacketLimit,
     #[error("policy denied: common event projection is invalid or inconsistent with its source")]
     PolicyInvalidCommonEvent,
 

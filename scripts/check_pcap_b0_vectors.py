@@ -16,7 +16,7 @@ VECTORS = ROOT / "docs/development/vectors/pcap-b0.json"
 PACKAGE = "irmind-mod-parser-pcap"
 
 HARNESS = """
-use irmind_mod_parser_pcap::{CaptureError, CaptureLimit, CaptureReader, CaptureTime,
+use irmind_mod_parser_pcap::{ApplicationMetadata, CaptureError, CaptureLimit, CaptureReader, CaptureTime,
                             NetworkNotice, Transport};
 use std::io::{self, Read};
 
@@ -33,7 +33,8 @@ impl Read for Split<'_> {
 def packet_checks(row: dict) -> list[str]:
     checks = [
         "let packet = capture.next_packet().unwrap().unwrap();",
-        "let network = packet.network();",
+        "let projection = packet.projection();",
+        "let network = projection.network;",
     ]
     for field in ("index", "offset", "section", "interface", "captured_length", "original_length"):
         checks.append(f"assert_eq!(packet.header.{field}, {row[field]});")
@@ -77,6 +78,35 @@ def packet_checks(row: dict) -> list[str]:
             pass
         case other:
             raise ValueError(f"unhandled notice {other}")
+    if metadata := row.get("application"):
+        match transport, metadata:
+            case "udp", {"name": name, "type": record_type}:
+                checks.extend([
+                    "let Some(ApplicationMetadata::Dns(dns)) = projection.application "
+                    'else { panic!("expected DNS"); };',
+                    f"assert_eq!(dns.name, {json.dumps(name)});",
+                    f"assert_eq!(dns.question_type, {record_type});",
+                    "assert!(!dns.response);",
+                ])
+            case "tcp", {"sni": name, "alpn": alpn}:
+                checks.extend([
+                    "let Some(ApplicationMetadata::Tls(hello)) = projection.application "
+                    'else { panic!("expected TLS ClientHello"); };',
+                    f"assert_eq!(hello.sni, Some({json.dumps(name)}));",
+                    f"assert_eq!(hello.alpn, {json.dumps(alpn)});",
+                ])
+            case "tcp", {"host": hostname, "method": method, "uri": uri}:
+                checks.extend([
+                    "let Some(ApplicationMetadata::Http(http)) = projection.application "
+                    'else { panic!("expected HTTP request"); };',
+                    f"assert_eq!(http.host, Some({json.dumps(hostname)}));",
+                    f"assert_eq!(http.method, {json.dumps(method)});",
+                    f"assert_eq!(http.uri, {json.dumps(uri)});",
+                ])
+            case _:
+                raise ValueError(f"unhandled application metadata for {transport}")
+    else:
+        checks.append("assert!(projection.application.is_none());")
     return checks
 
 
@@ -124,7 +154,7 @@ def vector_test(vector: dict) -> str:
 
 def main() -> None:
     vectors = json.loads(VECTORS.read_text(encoding="utf-8"))["vectors"]
-    # Gzip admission and application projections have their own B1 acceptance checks.
+    # Gzip admission has its own B1 acceptance checks.
     plain_vectors = [vector for vector in vectors if not vector["name"].startswith("gzip-")]
     build = subprocess.check_output(
         ["cargo", "build", "--release", "--locked", "-p", PACKAGE, "--message-format=json"],
