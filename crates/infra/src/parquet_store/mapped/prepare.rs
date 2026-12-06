@@ -63,7 +63,8 @@ pub(super) fn decode_projected(
         NonZeroUsize::new(budget.workers() - lanes).ok_or_else(invalid_source)?,
         budget.queued_bytes() - lanes * LANE_BYTES,
     )
-    .with_decoded_byte_ceiling(budget.decoded_byte_ceiling());
+    .with_decoded_byte_ceiling(budget.decoded_byte_ceiling())
+    .with_packet_ceiling(budget.packet_ceiling());
     let transform = acc.preparer();
     let prepare = |sources, send: &mut dyn FnMut(Vec<_>, bool) -> Result<(), AppError>| {
         batches::prepare(sources, send, |source| {

@@ -281,3 +281,86 @@ fn fdr_direct_group_aborts_when_the_gzip_grows_after_admission() {
         0
     );
 }
+
+#[test]
+fn packet_capture_checks_group_capacity_before_any_spool_write() {
+    use irmind_app::source_mapping::{
+        MappingCatalog, NormalizedExpansionProfile, NormalizedSourceBudget, SourceInput,
+        SourceRecordV1,
+    };
+    use irmind_app::{FixedAppError, ParserIdentity, SourceDecoder};
+    use std::{io::Read, sync::Arc};
+
+    struct PacketBudget;
+    impl SourceDecoder for PacketBudget {
+        fn identity(&self) -> ParserIdentity<'_> {
+            ParserIdentity {
+                name: "parser-pcap",
+                version: "pcap-source-v1",
+            }
+        }
+        fn packet_source_budget(
+            &self,
+            reader: &mut dyn Read,
+            _: &CancellationToken,
+        ) -> Result<NormalizedSourceBudget, AppError> {
+            let mut original = [0; 3];
+            reader.read_exact(&mut original).unwrap();
+            assert_eq!(original, *b"abc");
+            NormalizedSourceBudget::try_new(
+                80,
+                NormalizedExpansionProfile::PcapPackets {
+                    packets: 3,
+                    application_packets: 1,
+                },
+            )
+        }
+        fn decode_reader(
+            &self,
+            _: SourceInput<'_>,
+            _: &mut dyn FnMut(irmind_domain::Tainted<SourceRecordV1>) -> Result<(), AppError>,
+        ) -> Result<irmind_app::ParseReport, AppError> {
+            panic!("reservation cannot decode into the writer");
+        }
+    }
+
+    let root = tempfile::tempdir().unwrap();
+    std::fs::write(root.path().join("capture"), b"abc").unwrap();
+    let catalog = Arc::new(MappingCatalog::freeze(vec![Arc::new(PacketBudget)], vec![]).unwrap());
+    let parser = catalog
+        .decoder_selection("parser-pcap", "pcap-source-v1")
+        .unwrap();
+    let store = ParquetStore::open_mapped(&root.path().join("data"), catalog).unwrap();
+    let case = irmind_domain::CaseId::parse("11111111-1111-1111-1111-111111111111").unwrap();
+    let request = MappedIngestRequest {
+        case_id: &case,
+        source_root: root.path(),
+        relative_paths: &["capture".into()],
+        copy_original: true,
+        parser: &parser,
+        committed_artifacts: CommittedArtifacts::Slice(&[]),
+        limits: irmind_app::PartitionLimits::default(),
+    };
+    let cancel = CancellationToken::new();
+    let required = 5 * (2 * 4096 + 48 * 1024) + 3 * 49 + 512 * 1024 * 1024 + 3;
+    assert!(matches!(
+        store.preflight_direct_group_with_space(&request, 1, &cancel, || Ok(required - 1)),
+        Err(AppError::Fixed(FixedAppError::StorageCaseStagingCapacity { required: reported, available }))
+            if reported == required && available == required - 1
+    ));
+    assert_eq!(
+        std::fs::read_dir(store.spool_dir(&case).unwrap())
+            .unwrap()
+            .count(),
+        0
+    );
+    let reservations = store
+        .preflight_direct_group_with_space(&request, 1, &cancel, || Ok(required))
+        .unwrap();
+    assert_eq!(reservations["capture"].decoded_byte_ceiling, Some(80));
+    assert_eq!(reservations["capture"].packets, Some(3));
+    assert_eq!(
+        reservations["capture"].preflight_hash,
+        Some(irmind_app::sha256(b"abc"))
+    );
+}

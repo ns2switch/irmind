@@ -11,7 +11,7 @@ use std::{
 const LIMIT: u64 = NormalizedSourceBudget::MAX_DECODED_BYTES;
 pub(super) const SAMPLE_BYTES: usize = 64 * 1024;
 
-pub(super) fn is_gzip(bytes: &[u8]) -> bool {
+pub fn is_gzip(bytes: &[u8]) -> bool {
     bytes.starts_with(&[0x1f, 0x8b])
 }
 
@@ -24,7 +24,7 @@ pub fn prefix(mut input: impl Read) -> Result<(bool, impl Read), AppError> {
     Ok((is_gzip(&prefix), Cursor::new(prefix).chain(input)))
 }
 
-pub(super) fn sample(input: &[u8]) -> Vec<u8> {
+pub fn sample(input: &[u8]) -> Vec<u8> {
     let mut output = Vec::new();
     // A truncated sample can positively identify the format. Admission reads
     // every member and verifies its trailer before reserving staging space.

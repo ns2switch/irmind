@@ -1,5 +1,7 @@
 use super::{FORMAT, PARSER, VERSION, invalid_source};
-use crate::{ApplicationMetadata, CaptureTime, ClockScale, NetworkNotice, Packet, Transport};
+use crate::{
+    ApplicationMetadata, ArpMetadata, CaptureTime, ClockScale, NetworkNotice, Packet, Transport,
+};
 use irmind_app::AppError;
 use irmind_app::source_mapping::{
     DecodeAnnotationsV1, SourceFormatV1, SourceMetadata, SourceRecordV1, SourceValue,
@@ -109,10 +111,47 @@ fn packet_fields(packet: &Packet<'_>) -> Result<SourceValue, AppError> {
             describe_transport(transport, &mut fields)?;
         }
     }
+    if let Some(arp) = projection.network.arp {
+        describe_arp(arp, &mut fields);
+    }
     if let Some(app) = projection.application {
         describe_application(app, &mut fields)?;
     }
     Ok(SourceValue::Object(fields))
+}
+
+fn describe_arp(arp: ArpMetadata, fields: &mut BTreeMap<String, SourceValue>) {
+    let sender = arp.sender_ip.to_string();
+    let target = arp.target_ip.to_string();
+    if !arp.sender_ip.is_unspecified() {
+        fields.insert("source_ip".into(), text(&sender));
+    }
+    if !arp.target_ip.is_unspecified() {
+        fields.insert("destination_ip".into(), text(&target));
+    }
+    fields.insert("network_protocol".into(), text("arp"));
+    fields.insert(
+        "arp".into(),
+        SourceValue::Object(BTreeMap::from([
+            ("operation".into(), text(arp.operation.name())),
+            ("sender_ip".into(), text(sender)),
+            ("sender_mac".into(), mac(arp.sender_mac)),
+            ("target_ip".into(), text(target)),
+            ("target_mac".into(), mac(arp.target_mac)),
+            ("probe".into(), SourceValue::Boolean(arp.probe)),
+            (
+                "gratuitous_reply".into(),
+                SourceValue::Boolean(arp.gratuitous_reply),
+            ),
+        ])),
+    );
+}
+
+fn mac(octets: [u8; 6]) -> SourceValue {
+    text(format!(
+        "{:02x}:{:02x}:{:02x}:{:02x}:{:02x}:{:02x}",
+        octets[0], octets[1], octets[2], octets[3], octets[4], octets[5],
+    ))
 }
 
 fn describe_transport(
@@ -173,6 +212,7 @@ fn describe_application(
                 })
                 .collect::<Result<Vec<_>, AppError>>()?;
             fields.insert("application".into(), text("dns"));
+            fields.insert("network_protocol".into(), text("dns"));
             fields.insert(
                 "dns".into(),
                 SourceValue::Object(BTreeMap::from([
@@ -193,6 +233,7 @@ fn describe_application(
                 http.insert("host".into(), text(host));
             }
             fields.insert("application".into(), text("http"));
+            fields.insert("network_protocol".into(), text("http"));
             fields.insert("http".into(), SourceValue::Object(http));
         }
         ApplicationMetadata::Tls(hello) => {
@@ -202,6 +243,7 @@ fn describe_application(
                 tls.insert("sni".into(), text(name));
             }
             fields.insert("application".into(), text("tls-client-hello"));
+            fields.insert("network_protocol".into(), text("tls-client-hello"));
             fields.insert("tls".into(), SourceValue::Object(tls));
         }
     }
@@ -266,6 +308,11 @@ fn notice_code(notice: NetworkNotice) -> &'static str {
         NetworkNotice::InvalidHeader => "invalid-packet-header",
         NetworkNotice::VlanLimit => "vlan-limit",
         NetworkNotice::ExtensionLimit => "extension-limit",
+        NetworkNotice::ArpUnsupportedLinkType => "arp-unsupported-link-type",
+        NetworkNotice::ArpUnsupportedHardware => "arp-unsupported-hardware",
+        NetworkNotice::ArpUnsupportedProtocol => "arp-unsupported-protocol",
+        NetworkNotice::ArpUnsupportedOperation => "arp-unsupported-operation",
+        NetworkNotice::ArpInvalidLength => "arp-invalid-length",
     }
 }
 

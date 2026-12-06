@@ -341,3 +341,98 @@ fn pcap_ingest_counts_application_packets_and_resolves_readable_citations() {
     );
     assert!(rebuilt.contains("rebuilt and compared 1 Parquet sources"));
 }
+
+#[cfg(feature = "parser-pcap")]
+#[test]
+fn packet_capture_gzip_and_arp_survive_ingestion_and_replay() {
+    let root = tempfile::tempdir().unwrap();
+    let home = root.path().join("data");
+    std::fs::create_dir(&home).unwrap();
+    configure(&home);
+    let id = run(
+        &home,
+        &["case", "new", "Synthetic captures", "--scope", "local only"],
+    );
+    let id = id.trim();
+    let vectors: serde_json::Value = serde_json::from_str(include_str!(
+        "../../../docs/development/vectors/pcap-b0.json"
+    ))
+    .unwrap();
+    for (name, filename) in [
+        ("gzip-two-members", "gzip.input"),
+        ("pcap-arp-probe", "arp.input"),
+    ] {
+        let vector = vectors["vectors"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|vector| vector["name"] == name)
+            .unwrap();
+        let data = vector["bytes_hex"]
+            .as_str()
+            .unwrap()
+            .as_bytes()
+            .chunks_exact(2)
+            .map(|pair| u8::from_str_radix(std::str::from_utf8(pair).unwrap(), 16).unwrap())
+            .collect::<Vec<_>>();
+        let source = root.path().join(filename);
+        std::fs::write(&source, &data).unwrap();
+        let outcome = run(&home, &["ingest", id, source.to_str().unwrap()]);
+        assert!(
+            outcome.contains("PCAP 1 packets · 0 undecoded"),
+            "{outcome}"
+        );
+        let hash = hex(&sha256(&data));
+        let raw = run(&home, &["raw-records", id, &hash, "0"]);
+        let fields: serde_json::Value =
+            serde_json::from_str(&raw[raw.find('{').unwrap()..]).unwrap();
+        assert_eq!(fields["decoded_offset"], "0x00000000_00000018");
+        if name == "pcap-arp-probe" {
+            assert_eq!(fields["arp"]["operation"], "request");
+            assert_eq!(fields["arp"]["probe"], true);
+            assert_eq!(fields["arp"]["sender_ip"], "0.0.0.0");
+            assert!(fields.get("source_ip").is_none());
+            assert_eq!(fields["network_protocol"], "arp");
+        }
+        assert!(fields.get("payload").is_none());
+    }
+    let rebuilt = run(
+        &home,
+        &[
+            "verify-graph",
+            id,
+            "--source-root",
+            root.path().to_str().unwrap(),
+        ],
+    );
+    assert!(
+        rebuilt.contains("rebuilt and compared 2 Parquet sources"),
+        "{rebuilt}"
+    );
+    let seal = run(&home, &["seal", id]);
+    let expected_key = seal.split_whitespace().last().unwrap();
+    let export = root.path().join("case.export");
+    run(
+        &home,
+        &[
+            "export",
+            id,
+            export.to_str().unwrap(),
+            "--source-root",
+            root.path().to_str().unwrap(),
+        ],
+    );
+    let verified = run(
+        &home,
+        &[
+            "verify-export",
+            export.to_str().unwrap(),
+            "--expected-key",
+            expected_key,
+        ],
+    );
+    assert!(
+        verified.to_ascii_lowercase().contains("verified"),
+        "{verified}"
+    );
+}

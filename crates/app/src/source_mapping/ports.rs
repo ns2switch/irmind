@@ -46,6 +46,7 @@ pub struct DecodeBudget {
     workers: std::num::NonZeroUsize,
     queued_bytes: usize,
     decoded_byte_ceiling: Option<u64>,
+    packet_ceiling: Option<u64>,
 }
 
 impl DecodeBudget {
@@ -54,6 +55,7 @@ impl DecodeBudget {
             workers: std::num::NonZeroUsize::MIN,
             queued_bytes: 0,
             decoded_byte_ceiling: None,
+            packet_ceiling: None,
         }
     }
 
@@ -62,6 +64,7 @@ impl DecodeBudget {
             workers,
             queued_bytes,
             decoded_byte_ceiling: None,
+            packet_ceiling: None,
         }
     }
 
@@ -73,6 +76,16 @@ impl DecodeBudget {
 
     pub const fn decoded_byte_ceiling(self) -> Option<u64> {
         self.decoded_byte_ceiling
+    }
+
+    #[must_use]
+    pub const fn with_packet_ceiling(mut self, packet_ceiling: Option<u64>) -> Self {
+        self.packet_ceiling = packet_ceiling;
+        self
+    }
+
+    pub const fn packet_ceiling(self) -> Option<u64> {
+        self.packet_ceiling
     }
 
     pub const fn workers(self) -> usize {
@@ -96,6 +109,15 @@ pub trait SourceDecoder: Send + Sync {
         _cancel: &CancellationToken,
     ) -> Result<Option<super::NormalizedSourceBudget>, AppError> {
         Ok(None)
+    }
+    /// Packet admission is read-only. The caller hashes the original bytes
+    /// as they are read through this handle.
+    fn packet_source_budget(
+        &self,
+        _reader: &mut dyn Read,
+        _cancel: &CancellationToken,
+    ) -> Result<super::NormalizedSourceBudget, AppError> {
+        Err(AppError::Fixed(crate::FixedAppError::SourceFormat))
     }
     fn compact_ordering(&self) -> Option<&dyn super::CompactSourceOrdering> {
         None

@@ -16,7 +16,8 @@ pub use application::{ApplicationMetadata, DnsAnswer, DnsMessage, HttpRequest, T
 pub use capture::{CaptureReader, CaptureStats, Packet, PacketHeader};
 pub use framing::{ByteOrder, CaptureError, CaptureFormat, CaptureLimit};
 pub use network::{
-    Fragment, IpMetadata, NetworkMetadata, NetworkNotice, PacketProjection, Transport,
+    ArpMetadata, ArpOperation, Fragment, IpMetadata, NetworkMetadata, NetworkNotice,
+    PacketProjection, Transport,
 };
 pub use time::{CaptureTime, ClockScale};
 

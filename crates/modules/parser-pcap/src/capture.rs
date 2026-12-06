@@ -106,6 +106,10 @@ impl<R: Read> CaptureReader<R> {
         })
     }
 
+    pub const fn bytes_read(&self) -> u64 {
+        self.input.offset
+    }
+
     pub fn stats(&self) -> CaptureStats {
         self.stats
     }

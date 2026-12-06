@@ -216,7 +216,9 @@ fn plan_hashed(
     Ok(Plan::Sorted(Box::new(staged)))
 }
 
-pub(super) fn source_changed(path: String) -> Result<AppError, AppError> {
+pub(in crate::parquet_store::partitioning) fn source_changed(
+    path: String,
+) -> Result<AppError, AppError> {
     Ok(AppError::SourceFailure(
         irmind_app::RejectedSource::try_new(path, irmind_app::SourceFailureReason::Hash, vec![])?,
     ))

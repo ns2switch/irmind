@@ -4,12 +4,12 @@ mod tests;
 
 use crate::{CaptureError, CaptureFormat, CaptureLimit, CaptureReader};
 use irmind_app::{
-    AppError, FixedAppError, LogParser, ParseReport, ParserConfidence, ParserIdentity,
-    SourceDecoder, StreamingEventParser,
+    AppError, CancellationToken, FixedAppError, LogParser, ParseReport, ParserConfidence,
+    ParserIdentity, SourceDecoder, StreamingEventParser,
     modules::{Module, ModuleConfig, ModuleManifest, ModulePort, ModuleRegistry},
     source_mapping::{
-        BoundedSourceReader, DecodeBudget, DecodeInput, NormalizedSourceBudget, SourceInput,
-        SourceRecordV1,
+        BoundedSourceReader, DecodeBudget, DecodeInput, NormalizedExpansionProfile,
+        NormalizedSourceBudget, SourceInput, SourceRecordV1,
     },
 };
 use irmind_domain::Tainted;
@@ -63,7 +63,14 @@ impl LogParser for PcapParser {
     }
 
     fn detect(&self, _: &str, sample: &[u8]) -> Option<ParserConfidence> {
-        CaptureFormat::detect(sample).and_then(|_| ParserConfidence::new(100).ok())
+        let decoded;
+        let prefix = if gzip::is_gzip(sample) {
+            decoded = gzip::sample(sample);
+            &decoded
+        } else {
+            sample
+        };
+        CaptureFormat::detect(prefix).and_then(|_| ParserConfidence::new(100).ok())
     }
 }
 
@@ -75,6 +82,28 @@ impl SourceDecoder for PcapSourceDecoder {
         }
     }
 
+    fn packet_source_budget(
+        &self,
+        reader: &mut dyn Read,
+        cancel: &CancellationToken,
+    ) -> Result<NormalizedSourceBudget, AppError> {
+        let (compressed, replay) = gzip::prefix(reader)?;
+        let ceiling = NormalizedSourceBudget::MAX_DECODED_BYTES;
+        if compressed {
+            let mut reader = gzip::reader(replay, cancel, ceiling);
+            let result = measure_capture(&mut reader).map_err(|error| match error {
+                AppError::Storage(_) => invalid_source(),
+                other => other,
+            });
+            gzip::check(&reader, cancel, result)
+        } else {
+            let mut reader =
+                BoundedSourceReader::new(std::io::BufReader::new(replay), cancel, ceiling);
+            let result = measure_capture(&mut reader);
+            check_plain(&reader, cancel, result)
+        }
+    }
+
     fn decode_reader(
         &self,
         input: SourceInput<'_>,
@@ -82,7 +111,9 @@ impl SourceDecoder for PcapSourceDecoder {
     ) -> Result<ParseReport, AppError> {
         // Original replay has already authenticated the source and still uses
         // the absolute decoded-byte limit. Admission requires its own ceiling.
-        decode_input(input, Some(NormalizedSourceBudget::MAX_DECODED_BYTES), emit)
+        let budget = DecodeBudget::sequential()
+            .with_decoded_byte_ceiling(Some(NormalizedSourceBudget::MAX_DECODED_BYTES));
+        decode_input(input, budget, emit)
     }
 
     fn decode_with_budget(
@@ -91,42 +122,71 @@ impl SourceDecoder for PcapSourceDecoder {
         budget: DecodeBudget,
         emit: &mut dyn FnMut(Tainted<SourceRecordV1>) -> Result<(), AppError>,
     ) -> Result<ParseReport, AppError> {
-        decode_input(input.into_reader(), budget.decoded_byte_ceiling(), emit)
+        decode_input(input.into_reader(), budget, emit)
     }
 }
 
 fn decode_input(
     SourceInput { metadata, reader }: SourceInput<'_>,
-    ceiling: Option<u64>,
+    budget: DecodeBudget,
     emit: &mut dyn FnMut(Tainted<SourceRecordV1>) -> Result<(), AppError>,
 ) -> Result<ParseReport, AppError> {
     let (compressed, replay) = gzip::prefix(reader)?;
+    let ceiling = budget.decoded_byte_ceiling();
     if compressed {
         let ceiling = ceiling.ok_or_else(invalid_source)?;
         let mut reader = gzip::reader(replay, metadata.cancel, ceiling);
         let mut emission_failed = false;
-        let result = decode(&mut reader, metadata, false, &mut |record| {
-            let result = emit(record);
-            emission_failed |= result.is_err();
-            result
-        });
+        let result = decode(
+            &mut reader,
+            metadata,
+            false,
+            budget.packet_ceiling(),
+            &mut |record| {
+                let result = emit(record);
+                emission_failed |= result.is_err();
+                result
+            },
+        );
         if emission_failed {
             return result;
         }
-        return gzip::check(&reader, metadata.cancel, result);
+        return gzip::check(
+            &reader,
+            metadata.cancel,
+            result.map_err(|error| match error {
+                AppError::Storage(_) => invalid_source(),
+                other => other,
+            }),
+        );
     }
     let ceiling = ceiling.unwrap_or(NormalizedSourceBudget::MAX_DECODED_BYTES);
-    let mut reader = BoundedSourceReader::new(replay, metadata.cancel, ceiling);
+    let mut reader =
+        BoundedSourceReader::new(std::io::BufReader::new(replay), metadata.cancel, ceiling);
     let mut emission_failed = false;
-    let result = decode(&mut reader, metadata, true, &mut |record| {
-        let result = emit(record);
-        emission_failed |= result.is_err();
-        result
-    });
+    let result = decode(
+        &mut reader,
+        metadata,
+        true,
+        budget.packet_ceiling(),
+        &mut |record| {
+            let result = emit(record);
+            emission_failed |= result.is_err();
+            result
+        },
+    );
     if emission_failed {
         return result;
     }
-    if metadata.cancel.is_cancelled() {
+    check_plain(&reader, metadata.cancel, result)
+}
+
+fn check_plain<R: Read, T>(
+    reader: &BoundedSourceReader<'_, R>,
+    cancel: &CancellationToken,
+    result: Result<T, AppError>,
+) -> Result<T, AppError> {
+    if cancel.is_cancelled() {
         return Err(AppError::Cancelled);
     }
     if reader.exceeded() {
@@ -139,10 +199,14 @@ fn decode(
     read: impl Read,
     metadata: irmind_app::source_mapping::SourceMetadata<'_>,
     physical: bool,
+    packet_ceiling: Option<u64>,
     emit: &mut dyn FnMut(Tainted<SourceRecordV1>) -> Result<(), AppError>,
 ) -> Result<ParseReport, AppError> {
     let mut capture = CaptureReader::new(read).map_err(capture_error)?;
     while let Some(packet) = capture.next_packet().map_err(capture_error)? {
+        if packet_ceiling.is_some_and(|count| packet.header.index >= count) {
+            return Err(AppError::Fixed(FixedAppError::SourceLimit));
+        }
         emit(record::source_packet(&packet, metadata, physical)?)?;
     }
     let stats = capture.stats();
@@ -156,6 +220,21 @@ fn decode(
         },
         evtx: None,
     })
+}
+
+fn measure_capture(read: impl Read) -> Result<NormalizedSourceBudget, AppError> {
+    let mut capture = CaptureReader::new(read).map_err(capture_error)?;
+    let mut application_packets = 0;
+    while let Some(packet) = capture.next_packet().map_err(capture_error)? {
+        application_packets += u64::from(packet.projection().application.is_some());
+    }
+    NormalizedSourceBudget::try_new(
+        capture.bytes_read(),
+        NormalizedExpansionProfile::PcapPackets {
+            packets: capture.stats().packets,
+            application_packets,
+        },
+    )
 }
 
 fn capture_error(error: CaptureError) -> AppError {

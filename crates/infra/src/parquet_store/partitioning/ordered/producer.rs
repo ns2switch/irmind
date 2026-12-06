@@ -56,6 +56,7 @@ impl ParquetStore {
         let copied = request.copy_original;
         let (metadata, hash, size) =
             stream::initial_hash(&mut input.file, cancel, self.profile.as_deref())?;
+        input.check_preflight_hash(&hash)?;
         start.wait(cancel)?;
         let stage = self
             .profile

@@ -4,6 +4,10 @@ use crate::{AppError, FixedAppError};
 pub enum NormalizedExpansionProfile {
     CompactFlow32,
     DecodedJson16,
+    PcapPackets {
+        packets: u64,
+        application_packets: u64,
+    },
 }
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct NormalizedSourceBudget {
@@ -30,14 +34,25 @@ impl NormalizedSourceBudget {
     pub const fn profile(self) -> NormalizedExpansionProfile {
         self.profile
     }
+    pub const MAX_PCAP_PACKETS: u64 = 10_000_000;
+
     pub fn allowance(self) -> Result<u64, AppError> {
-        let factor = match self.profile {
-            NormalizedExpansionProfile::CompactFlow32 => 32,
-            NormalizedExpansionProfile::DecodedJson16 => 16,
+        let rows = match self.profile {
+            NormalizedExpansionProfile::CompactFlow32 => self.decoded_bytes.checked_mul(32),
+            NormalizedExpansionProfile::DecodedJson16 => self.decoded_bytes.checked_mul(16),
+            NormalizedExpansionProfile::PcapPackets {
+                packets,
+                application_packets,
+            } => {
+                // Class ceilings include the bounded text, its JSON escaping,
+                // the mapped fields, and the remaining serialized row fields.
+                if packets > Self::MAX_PCAP_PACKETS || application_packets > packets {
+                    return Err(AppError::Fixed(FixedAppError::PcapPacketLimit));
+                }
+                Some((packets - application_packets) * 4096 + application_packets * (48 * 1024))
+            }
         };
-        self.decoded_bytes
-            .checked_mul(factor)
-            .and_then(|n| n.checked_add(64 * 1024 * 1024))
+        rows.and_then(|n| n.checked_add(64 * 1024 * 1024))
             .ok_or(AppError::Fixed(
                 FixedAppError::StorageNormalizedStagingSpace,
             ))
