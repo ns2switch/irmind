@@ -146,6 +146,36 @@ Search, timeline, seal, rebuild and V12 export retain existing traceability
 through the source digest and record index. Unsupported receivers should see
 the same explicit exact-decoder/mapping capability error as any new source.
 
+### Proposed amendment for review · Ethernet ARP
+
+Classify EtherType `0x0806` on Ethernet (including admitted VLAN tags)
+as ARP only for hardware type 1, protocol type `0x0800`, hardware
+address length 6, protocol address length 4, and operation 1 (request)
+or 2 (reply). Require the complete 28-byte ARP message before projecting
+any address. Ignore trailing Ethernet padding. Retain the operation and
+IPv4 and MAC addresses from the ARP sender and target fields, in separate
+roles. Keep zero-address placeholders readable without indexing them as
+entities. These are assertions in an untrusted frame and do not establish
+device ownership, address-to-device bindings or a successful exchange.
+
+Mark a broadcast request with a zero sender IPv4 address and a nonzero
+target IPv4 address as a probe. Mark a broadcast reply with the same
+nonzero sender and target IPv4 address as a gratuitous reply. A mark
+describes the packet's form and does not establish spoofing or whether
+an earlier request existed. For other frames, both marks are false.
+
+An unsupported ARP link, hardware type, protocol type or operation leaves
+the packet unclassified with `arp-unsupported-link-type`,
+`arp-unsupported-hardware`, `arp-unsupported-protocol` or
+`arp-unsupported-operation`, respectively. Missing bytes or incorrect
+address lengths produce `arp-invalid-length`. The unclassified packet
+keeps its ordinal, offset and observed lengths. These notices do not
+invalidate the capture framing. LLDP and IGMP remain out of scope.
+The existing source record, case 8 and export V12 encode these observations
+without new signed fields. Implementation awaits approval of this amendment
+and its synthetic vectors. [RFC 826](https://www.rfc-editor.org/rfc/rfc826.html)
+· [RFC 5227](https://www.rfc-editor.org/rfc/rfc5227.html).
+
 ## Flow and application views
 
 Use the existing network projection and CommonEvent ECS fields used by
