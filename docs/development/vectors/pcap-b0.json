@@ -338,8 +338,8 @@
     },
     {
       "name": "pcap-double-vlan",
-      "bytes_hex": "d4c3b2a1020004000000000000000000ffff000001000000110000007b0000003200000032000000020000000002020000000001810000078800000808004500001c0001000040110000c0000201c63364023039003500080000",
-      "sha256": "4dcae04b3aa67477ed64a38679e129381988475c9a487befe475b30acb662c7b",
+      "bytes_hex": "d4c3b2a1020004000000000000000000ffff000001000000110000007b000000320000003200000002000000000202000000000188a800078100000808004500001c0001000040110000c0000201c63364023039003500080000",
+      "sha256": "f33a9904572d93ed6bf5f5e1d4908a54ad01ef9dccc55d1b4178001a7fd912e7",
       "status": "complete",
       "accepted_rows": [
         {
@@ -354,7 +354,88 @@
           "source_ip": "192.0.2.1",
           "destination_ip": "198.51.100.2",
           "source_port": 12345,
-          "destination_port": 53
+          "destination_port": 53,
+          "vlan_ids": [
+            7,
+            8
+          ]
+        }
+      ],
+      "rejected_records": 0
+    },
+    {
+      "name": "pcap-double-vlan-8100",
+      "bytes_hex": "d4c3b2a1020004000000000000000000ffff000001000000110000007b0000003200000032000000020000000002020000000001810000078100000808004500001c0001000040110000c0000201c63364023039003500080000",
+      "sha256": "1e968dadd4c5b00ba28a31744b580a57052d24197f615d6bcf65f89a6e06e792",
+      "status": "complete",
+      "accepted_rows": [
+        {
+          "index": 0,
+          "offset": 24,
+          "timestamp_ns": 17000123000,
+          "captured_length": 50,
+          "original_length": 50,
+          "section": 0,
+          "interface": 0,
+          "transport": "udp",
+          "source_ip": "192.0.2.1",
+          "destination_ip": "198.51.100.2",
+          "source_port": 12345,
+          "destination_port": 53,
+          "vlan_ids": [
+            7,
+            8
+          ]
+        }
+      ],
+      "rejected_records": 0
+    },
+    {
+      "name": "pcap-double-vlan-9100",
+      "bytes_hex": "d4c3b2a1020004000000000000000000ffff000001000000110000007b0000003200000032000000020000000002020000000001910000078100000808004500001c0001000040110000c0000201c63364023039003500080000",
+      "sha256": "ad6d893660c2f55673dd4de5143575f09b2153cb2fc9825711a218869fc4c4fd",
+      "status": "complete",
+      "accepted_rows": [
+        {
+          "index": 0,
+          "offset": 24,
+          "timestamp_ns": 17000123000,
+          "captured_length": 50,
+          "original_length": 50,
+          "section": 0,
+          "interface": 0,
+          "transport": "udp",
+          "source_ip": "192.0.2.1",
+          "destination_ip": "198.51.100.2",
+          "source_port": 12345,
+          "destination_port": 53,
+          "vlan_ids": [
+            7,
+            8
+          ]
+        }
+      ],
+      "rejected_records": 0
+    },
+    {
+      "name": "pcap-double-vlan-unsupported-ethertype",
+      "bytes_hex": "d4c3b2a1020004000000000000000000ffff000001000000110000007b0000003200000032000000020000000002020000000001810000078800000808004500001c0001000040110000c0000201c63364023039003500080000",
+      "sha256": "4dcae04b3aa67477ed64a38679e129381988475c9a487befe475b30acb662c7b",
+      "status": "complete",
+      "accepted_rows": [
+        {
+          "index": 0,
+          "offset": 24,
+          "timestamp_ns": 17000123000,
+          "captured_length": 50,
+          "original_length": 50,
+          "section": 0,
+          "interface": 0,
+          "transport": null,
+          "vlan_ids": [
+            7
+          ],
+          "notice": "unsupported-ethertype"
         }
       ],
       "rejected_records": 0
