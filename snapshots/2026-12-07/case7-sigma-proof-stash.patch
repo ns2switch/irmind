@@ -1,0 +1,934 @@
+diff --git a/crates/app/src/custody/seal_verify.rs b/crates/app/src/custody/seal_verify.rs
+index 385d92df..4c8e353a 100644
+--- a/crates/app/src/custody/seal_verify.rs
++++ b/crates/app/src/custody/seal_verify.rs
+@@ -160,7 +160,7 @@ impl Engine<'_> {
+         let mut sigma_runs = Vec::new();
+         for entry in entries
+             .iter()
+-            .filter(|entry| entry.kind == crate::AuditEventKind::SigmaRunV1)
++            .filter(|entry| entry.kind == crate::AuditEventKind::SigmaRunV2)
+         {
+             if let Some(notice) =
+                 crate::v10_proofs::SigmaV3Notice::resolve(entry, |kind, digest| {
+@@ -267,7 +267,7 @@ impl Engine<'_> {
+         crate::v10_proofs::verify_sigma_case_admission_pairs(&entries)?;
+         if entries
+             .iter()
+-            .any(|entry| entry.kind == crate::AuditEventKind::SigmaRunV1)
++            .any(|entry| entry.kind == crate::AuditEventKind::SigmaRunV2)
+         {
+             let store = self
+                 .large_case_store
+diff --git a/crates/app/src/report/coverage.rs b/crates/app/src/report/coverage.rs
+index ed878d7b..3f786214 100644
+--- a/crates/app/src/report/coverage.rs
++++ b/crates/app/src/report/coverage.rs
+@@ -27,7 +27,7 @@ enum SigmaLimitation {
+ }
+ 
+ impl SigmaLimitation {
+-    fn from_run(run: &crate::v10_proofs::SigmaRunV1) -> Self {
++    fn from_run(run: &crate::v10_proofs::SigmaRunV2) -> Self {
+         use crate::v10_proofs::{SIGMA_EVALUATOR_V2, SigmaRunStatusV1};
+         match (run.evaluator.as_str(), run.status) {
+             (SIGMA_EVALUATOR_V2, status) => Self::ExactFields {
+@@ -52,7 +52,7 @@ impl ResolvedReportCoverage {
+         let mut partial_sigma = Vec::new();
+         for entry in entries
+             .iter()
+-            .filter(|entry| entry.kind == AuditEventKind::SigmaRunV1)
++            .filter(|entry| entry.kind == AuditEventKind::SigmaRunV2)
+         {
+             let run = crate::v10_proofs::sigma_execution(entry)?;
+             if run.status != crate::v10_proofs::SigmaRunStatusV1::Complete {
+diff --git a/crates/app/src/v10_proofs.rs b/crates/app/src/v10_proofs.rs
+index ce6f416d..ef9c7b9a 100644
+--- a/crates/app/src/v10_proofs.rs
++++ b/crates/app/src/v10_proofs.rs
+@@ -25,16 +25,8 @@ mod sigma_objects;
+ pub use sigma_objects::*;
+ 
+ const ADMISSION: &[u8] = b"irmind-sigma-pack-admission-v1\0";
+-pub const SIGMA_EVALUATOR_V2: &str = "irmind-sigma-evaluator-v2";
+-pub const SIGMA_EVALUATOR_V3: &str = "irmind-sigma-evaluator-v3";
+-pub const SIGMA_EVALUATOR_V4: &str = "irmind-sigma-evaluator-v4";
+-
+-pub(crate) fn uses_sigma_class_plan(evaluator: &str) -> bool {
+-    matches!(evaluator, SIGMA_EVALUATOR_V3 | SIGMA_EVALUATOR_V4)
+-        || requires_sigma_case_admission(evaluator)
+-}
+-
+-const RUN: &[u8] = b"irmind-sigma-run-v1\0";
++pub const SIGMA_EVALUATOR_V5: &str = "irmind-sigma-evaluator-v5";
++const RUN: &[u8] = b"irmind-sigma-run-v2\0";
+ const REPORT: &[u8] = b"irmind-report-published-v1\0";
+ const MAX_LABEL: usize = 256;
+ const MAX_IDENTIFIER: usize = 128;
+@@ -193,8 +185,25 @@ impl SigmaRunStatusV1 {
+     }
+ }
+ 
++#[derive(Clone, Copy, Debug, Eq, PartialEq)]
++#[repr(u8)]
++pub enum SigmaAdmissionMode {
++    DirectLocal = 0,
++    InstalledPackage = 1,
++}
++
++impl SigmaAdmissionMode {
++    fn read(input: &mut Wire<'_>) -> Result<Self> {
++        match input.byte()? {
++            0 => Ok(Self::DirectLocal),
++            1 => Ok(Self::InstalledPackage),
++            _ => Err(INVALID),
++        }
++    }
++}
++
+ #[derive(Clone, Eq, PartialEq)]
+-pub struct SigmaRunV1 {
++pub struct SigmaRunV2 {
+     pub checkpoint: CaseCheckpointV1,
+     pub pack_admission: Digest,
+     pub artifact_inventory: Digest,
+@@ -204,6 +213,7 @@ pub struct SigmaRunV1 {
+     pub compiled_rules: Digest,
+     pub field_table: Digest,
+     pub evaluator: String,
++    pub admission_mode: SigmaAdmissionMode,
+     pub reserved_units: u64,
+     pub used_units: u64,
+     pub status: SigmaRunStatusV1,
+@@ -212,7 +222,7 @@ pub struct SigmaRunV1 {
+     pub proof_set: Digest,
+ }
+ 
+-impl SigmaRunV1 {
++impl SigmaRunV2 {
+     pub fn encode(&self) -> Result<String> {
+         self.validate()?;
+         let mut out = RUN.to_vec();
+@@ -229,6 +239,7 @@ impl SigmaRunV1 {
+         out.extend_from_slice(&self.compiled_rules);
+         out.extend_from_slice(&self.field_table);
+         put_text(&mut out, &self.evaluator, MAX_IDENTIFIER)?;
++        out.push(self.admission_mode as u8);
+         out.extend_from_slice(&self.reserved_units.to_be_bytes());
+         out.extend_from_slice(&self.used_units.to_be_bytes());
+         out.push(self.status as u8);
+@@ -251,6 +262,7 @@ impl SigmaRunV1 {
+             compiled_rules: input.fixed()?,
+             field_table: input.fixed()?,
+             evaluator: input.text(MAX_IDENTIFIER)?,
++            admission_mode: SigmaAdmissionMode::read(&mut input)?,
+             reserved_units: input.u64()?,
+             used_units: input.u64()?,
+             status: SigmaRunStatusV1::read(&mut input)?,
+@@ -266,8 +278,7 @@ impl SigmaRunV1 {
+     fn validate(&self) -> Result<()> {
+         if self.start_utc_micros >= self.end_utc_micros
+             || self.used_units > self.reserved_units
+-            || (self.status == SigmaRunStatusV1::CoverageLimited
+-                && !uses_sigma_class_plan(&self.evaluator))
++            || self.evaluator != SIGMA_EVALUATOR_V5
+         {
+             return Err(INVALID);
+         }
+@@ -481,7 +492,7 @@ mod tests {
+             ("sigma_run_v1_work_limit", SigmaRunStatusV1::WorkLimit),
+         ] {
+             let bytes = vector(name);
+-            let run = SigmaRunV1::decode(&bytes).unwrap();
++            let run = SigmaRunV2::decode(&bytes).unwrap();
+             assert_eq!(run.status, expected);
+             assert_eq!(run.encode().unwrap(), bytes);
+         }
+@@ -495,15 +506,15 @@ mod tests {
+     #[test]
+     fn receipts_reject_malformed_or_noncanonical_bytes() {
+         let bytes = vector("sigma_run_v1_complete");
+-        assert!(SigmaRunV1::decode(&bytes[..bytes.len() - 1]).is_err());
+-        assert!(SigmaRunV1::decode(&bytes.to_ascii_uppercase()).is_err());
+-        assert!(SigmaRunV1::decode(&format!("{bytes}00")).is_err());
++        assert!(SigmaRunV2::decode(&bytes[..bytes.len() - 1]).is_err());
++        assert!(SigmaRunV2::decode(&bytes.to_ascii_uppercase()).is_err());
++        assert!(SigmaRunV2::decode(&format!("{bytes}00")).is_err());
+         assert!(ReportPublishedV1::decode(&bytes).is_err());
+         let mut raw = decode_payload(&bytes, RUN).unwrap();
+         let time = RUN.len() + 4 + 36 + 8 + 32 + 3 * 32;
+         raw[time..time + 16].fill(0);
+-        assert!(SigmaRunV1::decode(&encode_payload(&raw).unwrap()).is_err());
+-        let mut run = SigmaRunV1::decode(&bytes).unwrap();
++        assert!(SigmaRunV2::decode(&encode_payload(&raw).unwrap()).is_err());
++        let mut run = SigmaRunV2::decode(&bytes).unwrap();
+         run.used_units = run.reserved_units + 1;
+         assert!(run.encode().is_err());
+ 
+diff --git a/crates/app/src/v10_proofs/bindings.rs b/crates/app/src/v10_proofs/bindings.rs
+index f2e25153..a8ffc7c1 100644
+--- a/crates/app/src/v10_proofs/bindings.rs
++++ b/crates/app/src/v10_proofs/bindings.rs
+@@ -1,9 +1,9 @@
+ //! Bind the decoded proof bodies to their signed receipt before resolving material.
+ use super::{
+     ReportAnalystSectionsV1, ReportCitationsV1, ReportCoverageV2, ReportPublishedV1,
+-    SIGMA_EVALUATOR_V2, SigmaClassPlan, SigmaCompiledRulesV1, SigmaCoverageV1, SigmaFieldTableV1,
++    SigmaClassPlan, SigmaCompiledRulesV1, SigmaCoverageV1, SigmaFieldTableV1,
+     SigmaPackAdmissionV1, SigmaPackManifestV1, SigmaRuleKeyV1, SigmaRunResultsV1,
+-    SigmaRunResultsV2, SigmaRunResultsV3, SigmaRunStatusV1, SigmaRunV1, SigmaSourceScopeV1,
++    SigmaRunResultsV3, SigmaRunV2, SigmaSourceScopeV1,
+     V10ArtifactReference, V10CheckpointView, V10ObjectSection, V10RowReference, V10SourceReference,
+ };
+ use crate::{AppError, CancellationToken, SignedEntry};
+@@ -17,7 +17,7 @@ type ProofKey = (u8, [u8; 32]);
+ 
+ pub struct V10SigmaRunObjects {
+     pub field_table: SigmaFieldTableV1,
+-    pub class_plan: Option<SigmaClassPlan>,
++    pub class_plan: SigmaClassPlan,
+     pub selected_sources: SigmaSourceScopeV1,
+     pub compiled_rules: SigmaCompiledRulesV1,
+     pub results: SigmaRunResultsV1,
+@@ -31,7 +31,7 @@ impl V10SigmaRunObjects {
+     pub fn verify_case_rows(
+         &self,
+         entries: &[SignedEntry],
+-        receipt: &SigmaRunV1,
++        receipt: &SigmaRunV2,
+         mut verify_rows: impl FnMut(&ParquetArtifact, &[V10RowReference]) -> Result<(), AppError>,
+         cancel: &CancellationToken,
+     ) -> Result<(), AppError> {
+@@ -96,7 +96,7 @@ pub fn read_v10_sigma_admission(
+ pub fn read_v10_sigma_run(
+     section: &V10ObjectSection,
+     reader: &mut (impl Read + Seek),
+-    receipt: &SigmaRunV1,
++    receipt: &SigmaRunV2,
+     admission: &SigmaPackManifestV1,
+     referenced: &mut BTreeSet<ProofKey>,
+     cancel: &CancellationToken,
+@@ -109,9 +109,12 @@ pub fn read_v10_sigma_run(
+     ]);
+     section.check_commitment(&keys, &receipt.proof_set)?;
+     let body = section.body(reader, (5, receipt.result_manifest), cancel)?;
+-    let (results, class_plan) = read_sigma_results(receipt, &body)?;
++    let results = SigmaRunResultsV3::decode(&body).map_err(|_| invalid())?;
++    if results.status(receipt.status) != receipt.status {
++        return Err(invalid());
++    }
+     let objects = V10SigmaRunObjects {
+-        class_plan,
++        class_plan: results.plan,
+         field_table: SigmaFieldTableV1::decode(&section.body(
+             reader,
+             (2, receipt.field_table),
+@@ -130,9 +133,9 @@ pub fn read_v10_sigma_run(
+             cancel,
+         )?)
+         .map_err(|_| invalid())?,
+-        results: results.results,
+-        unavailable_by_source: results.unavailable_by_source,
+-        indeterminate_by_rule: results.indeterminate_by_rule,
++        results: results.scan.results,
++        unavailable_by_source: results.scan.unavailable_by_source,
++        indeterminate_by_rule: results.scan.indeterminate_by_rule,
+     };
+     let admitted = admission
+         .0
+@@ -166,54 +169,16 @@ pub fn read_v10_sigma_run(
+     {
+         return Err(invalid());
+     }
+-    if let Some(plan) = &objects.class_plan {
+-        if covered.len() != admitted.len() {
+-            return Err(invalid());
+-        }
+-        plan.validate_compiled(&objects.compiled_rules, &objects.results.coverage, 1024)
+-            .map_err(|_| invalid())?;
++    if covered.len() != admitted.len() {
++        return Err(invalid());
+     }
++    objects.class_plan
++        .validate_compiled(&objects.compiled_rules, &objects.results.coverage, 1024)
++        .map_err(|_| invalid())?;
+     referenced.extend(keys);
+     Ok(objects)
+ }
+ 
+-fn read_sigma_results(
+-    receipt: &SigmaRunV1,
+-    body: &[u8],
+-) -> Result<(SigmaRunResultsV2, Option<SigmaClassPlan>), AppError> {
+-    if super::uses_sigma_class_plan(&receipt.evaluator) {
+-        let result = SigmaRunResultsV3::decode(body).map_err(|_| invalid())?;
+-        if result.status(receipt.status) != receipt.status {
+-            return Err(invalid());
+-        }
+-        return Ok((result.scan, Some(result.plan)));
+-    }
+-    let result = match receipt.evaluator.as_str() {
+-        "irmind-sigma-evaluator-v1"
+-            if receipt.status != SigmaRunStatusV1::ExactFieldsUnavailable =>
+-        {
+-            SigmaRunResultsV2 {
+-                results: SigmaRunResultsV1::decode(body).map_err(|_| invalid())?,
+-                unavailable_by_source: vec![],
+-                indeterminate_by_rule: vec![],
+-            }
+-        }
+-        SIGMA_EVALUATOR_V2 => {
+-            let result = SigmaRunResultsV2::decode(body).map_err(|_| invalid())?;
+-            if (receipt.status == SigmaRunStatusV1::ExactFieldsUnavailable
+-                && result.indeterminate_by_rule.is_empty())
+-                || (receipt.status == SigmaRunStatusV1::Complete
+-                    && !result.indeterminate_by_rule.is_empty())
+-            {
+-                return Err(invalid());
+-            }
+-            result
+-        }
+-        _ => return Err(invalid()),
+-    };
+-    Ok((result, None))
+-}
+-
+ pub struct V10ReportObjects {
+     pub citations: ReportCitationsV1,
+     pub analyst_sections: Option<ReportAnalystSectionsV1>,
+diff --git a/crates/app/src/v10_proofs/sigma_execution.rs b/crates/app/src/v10_proofs/sigma_execution.rs
+index 8a67deac..a5e91e31 100644
+--- a/crates/app/src/v10_proofs/sigma_execution.rs
++++ b/crates/app/src/v10_proofs/sigma_execution.rs
+@@ -1,6 +1,6 @@
+ //! Resolve a signed execution against the existing case and global custody.
+ use super::{
+-    SigmaRunV1, V10AuditReference, V10CheckpointView, V10SigmaRunObjects, sigma_pack_operation,
++    SigmaAdmissionMode, SigmaRunV2, V10AuditReference, V10CheckpointView, V10SigmaRunObjects, sigma_pack_operation,
+ };
+ use crate::{
+     Actor, AppError, AuditEventKind, SignedEntry, SignedOperation,
+@@ -9,10 +9,10 @@ use crate::{
+ use irmind_domain::EvidenceHash;
+ use std::collections::BTreeMap;
+ 
+-pub fn sigma_execution(entry: &SignedEntry) -> Result<SigmaRunV1, AppError> {
++pub fn sigma_execution(entry: &SignedEntry) -> Result<SigmaRunV2, AppError> {
+     let invalid = || AppError::InvalidChain(entry.seq);
+-    let run = SigmaRunV1::decode(&entry.payload).map_err(|_| invalid())?;
+-    if entry.kind != AuditEventKind::SigmaRunV1
++    let run = SigmaRunV2::decode(&entry.payload).map_err(|_| invalid())?;
++    if entry.kind != AuditEventKind::SigmaRunV2
+         || entry.actor != Actor::Analyst
+         || entry.origin != "analyst"
+         || entry.evidence.is_some()
+@@ -29,12 +29,16 @@ impl V10SigmaRunObjects {
+     /// The caller authenticates the case prefix and admission signature first.
+     pub fn verify_execution_scope(
+         &self,
+-        run: &SigmaRunV1,
++        run: &SigmaRunV2,
+         admission: &SignedOperation,
+         entries: &[SignedEntry],
+     ) -> Result<(), AppError> {
+         let invalid = || AppError::InvalidChain(run.checkpoint.sequence);
+-        if run.pack_admission != admission.hash || sigma_pack_operation(admission)?.is_none() {
++        let pack = sigma_pack_operation(admission)?.ok_or_else(invalid)?;
++        if run.pack_admission != admission.hash
++            || (run.admission_mode == SigmaAdmissionMode::DirectLocal
++                && pack.origin != super::SigmaPackOriginV1::LocalDirectory)
++        {
+             return Err(invalid());
+         }
+         let view = V10CheckpointView::resolve(entries, &run.checkpoint)?;
+@@ -96,7 +100,7 @@ pub struct SigmaFindingDraft {
+ }
+ 
+ pub struct PreparedSigmaExecution<T> {
+-    pub receipt: SigmaRunV1,
++    pub receipt: SigmaRunV2,
+     pub findings: Vec<SigmaFindingDraft>,
+     pub material: T,
+     pub skipped_rules: usize,
+@@ -107,7 +111,7 @@ pub struct PreparedSigmaExecution<T> {
+ }
+ 
+ pub struct SigmaExecutionSummary {
+-    pub receipt: SigmaRunV1,
++    pub receipt: SigmaRunV2,
+     pub skipped_rules: usize,
+     pub class_coverage: super::SigmaClassCoverage,
+     pub skipped_classes: Vec<(String, usize, usize)>,
+@@ -216,6 +220,10 @@ impl crate::Engine<'_> {
+         let reserved = reserve_sigma_work(&entries)?;
+         let view = V10CheckpointView::resolve(&entries, &checkpoint)?;
+         let expected_inventory = view.active_artifact_inventory()?;
++        let pack = sigma_pack_operation(&operation)?.ok_or(AppError::InvalidChain(edge.seq))?;
++        if selected.is_none() && pack.origin != super::SigmaPackOriginV1::LocalDirectory {
++            return Err(AppError::InvalidChain(edge.seq));
++        }
+         let candidate = evaluate(
+             SigmaExecutionContext {
+                 view,
+@@ -243,7 +251,7 @@ impl crate::Engine<'_> {
+                 &mut receipt,
+             )?;
+             signed.push(admission);
+-        } else if super::requires_sigma_case_admission(&receipt.evaluator) {
++        } else if receipt.admission_mode != SigmaAdmissionMode::DirectLocal {
+             return Err(AppError::InvalidChain(edge.seq));
+         }
+         let payload = receipt
+@@ -253,7 +261,7 @@ impl crate::Engine<'_> {
+             case,
+             signed.last().or(Some(edge)),
+             crate::AuditOrigin::Analyst,
+-            AuditEventKind::SigmaRunV1,
++            AuditEventKind::SigmaRunV2,
+             &payload,
+             None,
+         )?;
+@@ -295,17 +303,9 @@ impl crate::Engine<'_> {
+         edge: &SignedEntry,
+         manifest: [u8; 32],
+         install: [u8; 32],
+-        receipt: &mut SigmaRunV1,
++        receipt: &mut SigmaRunV2,
+     ) -> Result<SignedEntry, AppError> {
+-        use super::{
+-            SIGMA_EVALUATOR_V3, SIGMA_EVALUATOR_V3_CASE_ADMISSION, SIGMA_EVALUATOR_V4,
+-            SIGMA_EVALUATOR_V4_CASE_ADMISSION, SigmaCaseRunAdmissionV1,
+-        };
+-        let evaluator = match receipt.evaluator.as_str() {
+-            SIGMA_EVALUATOR_V3 => SIGMA_EVALUATOR_V3_CASE_ADMISSION,
+-            SIGMA_EVALUATOR_V4 => SIGMA_EVALUATOR_V4_CASE_ADMISSION,
+-            _ => return Err(AppError::InvalidChain(edge.seq)),
+-        };
++        use super::SigmaCaseRunAdmissionV1;
+         let claim = SigmaCaseRunAdmissionV1 {
+             checkpoint: receipt.checkpoint.clone(),
+             installation: Some(install),
+@@ -317,7 +317,7 @@ impl crate::Engine<'_> {
+             end_us: receipt.end_utc_micros,
+             field_table: receipt.field_table,
+             compiled_rules: receipt.compiled_rules,
+-            evaluator: evaluator.into(),
++            evaluator: receipt.evaluator.clone(),
+             reserved_work: receipt.reserved_units,
+         };
+         let payload = crate::hex(
+@@ -333,7 +333,7 @@ impl crate::Engine<'_> {
+             &payload,
+             None,
+         )?;
+-        receipt.evaluator = evaluator.into();
++        receipt.admission_mode = SigmaAdmissionMode::InstalledPackage;
+         receipt.checkpoint.sequence = signed.seq;
+         receipt.checkpoint.entry_hash = signed.hash;
+         Ok(signed)
+@@ -388,7 +388,7 @@ pub fn sigma_remaining_work(entries: &[SignedEntry]) -> Result<u64, AppError> {
+     let mut available = SIGMA_CASE_WORK;
+     for entry in entries
+         .iter()
+-        .filter(|entry| entry.kind == AuditEventKind::SigmaRunV1)
++        .filter(|entry| entry.kind == AuditEventKind::SigmaRunV2)
+     {
+         let run = sigma_execution(entry)?;
+         if run.reserved_units == 0 || run.reserved_units > available.min(SIGMA_RUN_WORK) {
+diff --git a/crates/app/src/v10_proofs/sigma_objects/results_v2.rs b/crates/app/src/v10_proofs/sigma_objects/results_v2.rs
+index 0ea934d0..8a3164a3 100644
+--- a/crates/app/src/v10_proofs/sigma_objects/results_v2.rs
++++ b/crates/app/src/v10_proofs/sigma_objects/results_v2.rs
+@@ -102,7 +102,7 @@ impl SigmaRunResultsV2 {
+ #[allow(clippy::unwrap_used)]
+ mod tests {
+     use super::*;
+-    use crate::v10_proofs::{SigmaRunStatusV1, SigmaRunV1};
++    use crate::v10_proofs::{SigmaRunStatusV1, SigmaRunV2};
+ 
+     #[test]
+     fn canonical_partial_result_matches_the_approved_vector() {
+@@ -137,7 +137,7 @@ mod tests {
+             assert!(SigmaRunResultsV2::decode(&bytes(&vector["invalid_results"][name])).is_err());
+         }
+         let receipt = vector["receipt"]["bytes_hex"].as_str().unwrap();
+-        let run = SigmaRunV1::decode(receipt).unwrap();
++        let run = SigmaRunV2::decode(receipt).unwrap();
+         assert_eq!(run.status, SigmaRunStatusV1::ExactFieldsUnavailable);
+         assert_eq!(run.result_manifest, crate::sha256(&body));
+         assert_eq!(run.encode().unwrap(), receipt);
+diff --git a/crates/app/src/v10_proofs/sigma_objects/results_v3.rs b/crates/app/src/v10_proofs/sigma_objects/results_v3.rs
+index 2b7fd209..860e648b 100644
+--- a/crates/app/src/v10_proofs/sigma_objects/results_v3.rs
++++ b/crates/app/src/v10_proofs/sigma_objects/results_v3.rs
+@@ -218,7 +218,7 @@ impl SigmaRunResultsV3 {
+ #[allow(clippy::unwrap_used)]
+ mod tests {
+     use super::*;
+-    use crate::v10_proofs::{SigmaRunV1, V10ProofDescriptor, V10ProofFamily, v10_proof_commitment};
++    use crate::v10_proofs::{SigmaRunV2, V10ProofDescriptor, V10ProofFamily, v10_proof_commitment};
+ 
+     fn bytes(value: &serde_json::Value) -> Vec<u8> {
+         hex::decode(value["bytes_hex"].as_str().unwrap()).unwrap()
+@@ -234,7 +234,7 @@ mod tests {
+             let body = bytes(&vector["results"]);
+             let result = SigmaRunResultsV3::decode(&body).unwrap();
+             let receipt_hex = vector["receipt"]["bytes_hex"].as_str().unwrap();
+-            let receipt = SigmaRunV1::decode(receipt_hex).unwrap();
++            let receipt = SigmaRunV2::decode(receipt_hex).unwrap();
+             assert_eq!(receipt.encode().unwrap(), receipt_hex, "{name}");
+             assert_eq!(result.encode().unwrap(), body, "{name}");
+             assert_eq!(result.status(receipt.status), receipt.status, "{name}");
+@@ -303,7 +303,7 @@ mod tests {
+             result.status(SigmaRunStatusV1::Complete),
+             SigmaRunStatusV1::CoverageLimited
+         );
+-        let mut receipt = SigmaRunV1::decode(
++        let mut receipt = SigmaRunV2::decode(
+             vectors["valid"]["coverage_limited"]["receipt"]["bytes_hex"]
+                 .as_str()
+                 .unwrap(),
+diff --git a/crates/app/src/v10_proofs/sigma_package.rs b/crates/app/src/v10_proofs/sigma_package.rs
+index ee6158da..d1ab1e18 100644
+--- a/crates/app/src/v10_proofs/sigma_package.rs
++++ b/crates/app/src/v10_proofs/sigma_package.rs
+@@ -2,16 +2,6 @@ use super::{CaseCheckpointV1, Digest, INVALID, Result, Wire, put_optional_hash,
+ 
+ const INSTALLATION: &[u8] = b"irmind-sigma-package-installation-v1\0";
+ const CASE_ADMISSION: &[u8] = b"irmind-sigma-case-run-admission-v1\0";
+-pub const SIGMA_EVALUATOR_V3_CASE_ADMISSION: &str = "irmind-sigma-evaluator-v3-case-admission-v1";
+-pub const SIGMA_EVALUATOR_V4_CASE_ADMISSION: &str = "irmind-sigma-evaluator-v4-case-admission-v1";
+-
+-pub fn requires_sigma_case_admission(evaluator: &str) -> bool {
+-    matches!(
+-        evaluator,
+-        SIGMA_EVALUATOR_V3_CASE_ADMISSION | SIGMA_EVALUATOR_V4_CASE_ADMISSION
+-    )
+-}
+-
+ #[derive(Clone, Debug, Eq, PartialEq)]
+ pub enum SigmaPackageOriginV1 {
+     Local,
+@@ -319,11 +309,12 @@ impl SigmaCaseRunAdmissionV1 {
+     /// selection, field table, evaluator and reservation.
+     pub fn verify_following_run(
+         admission: &crate::SignedEntry,
+-        run: &super::SigmaRunV1,
++        run: &super::SigmaRunV2,
+         pack_manifest: Digest,
+     ) -> std::result::Result<Self, crate::AppError> {
+         let claim = Self::from_case_entry(admission)?;
+-        if run.checkpoint.case_id != claim.checkpoint.case_id
++        if run.admission_mode != super::SigmaAdmissionMode::InstalledPackage
++            || run.checkpoint.case_id != claim.checkpoint.case_id
+             || run.checkpoint.sequence != admission.seq
+             || run.checkpoint.entry_hash != admission.hash
+             || run.pack_admission != claim.pack_admission
+@@ -344,7 +335,8 @@ impl SigmaCaseRunAdmissionV1 {
+ 
+     fn validate(&self) -> Result<()> {
+         if self.start_us >= self.end_us
+-            || !requires_sigma_case_admission(&self.evaluator)
++            || self.installation.is_none()
++            || self.evaluator != super::SIGMA_EVALUATOR_V5
+             || self.reserved_work == 0
+         {
+             return Err(INVALID);
+@@ -416,9 +408,9 @@ pub fn verify_sigma_case_admission_pairs(
+                 .ok_or(AppError::InvalidChain(entry.seq))?;
+             let run = super::sigma_execution(following)?;
+             SigmaCaseRunAdmissionV1::verify_following_run(entry, &run, admission.manifest)?;
+-        } else if entry.kind == AuditEventKind::SigmaRunV1 {
++        } else if entry.kind == AuditEventKind::SigmaRunV2 {
+             let run = super::sigma_execution(entry)?;
+-            if requires_sigma_case_admission(&run.evaluator)
++            if run.admission_mode == super::SigmaAdmissionMode::InstalledPackage
+                 && index
+                     .checked_sub(1)
+                     .and_then(|before| entries.get(before))
+diff --git a/crates/bin/tests/release_sigma_report.rs b/crates/bin/tests/release_sigma_report.rs
+index ee6eb1c2..418d1c96 100644
+--- a/crates/bin/tests/release_sigma_report.rs
++++ b/crates/bin/tests/release_sigma_report.rs
+@@ -6,7 +6,7 @@ use irmind_app::ingest_outcome::{FileReason, IngestFileOutcome};
+ use irmind_app::v10_proofs::{
+     ReportCitationsV1, ReportCoverageV2, ReportMediaV1, ReportPublishedV1, SIGMA_EVALUATOR_V4,
+     SIGMA_EVALUATOR_V4_CASE_ADMISSION, SigmaCaseRunAdmissionV1, SigmaPackManifestV1,
+-    SigmaPackRuleV1, SigmaRuleKeyV1, SigmaRunResultsV3, SigmaRunV1, V10Citation,
++    SigmaPackRuleV1, SigmaRuleKeyV1, SigmaRunResultsV3, SigmaRunV2, V10Citation,
+ };
+ use irmind_app::{SignerBackend, hex, sha256};
+ use irmind_domain::{Actor, AuditEventKind, CaseId, SourceManifestV2};
+@@ -492,7 +492,7 @@ fn assert_package(bytes: &[u8], finding: &str, scenario: &Scenario) {
+     };
+     let runs = payloads("sigma-run-v1").collect::<Vec<_>>();
+     assert_eq!(runs.len(), 1);
+-    let run = SigmaRunV1::decode(runs[0]).unwrap();
++    let run = SigmaRunV2::decode(runs[0]).unwrap();
+     assert_evaluator(
+         &run,
+         scenario,
+@@ -580,7 +580,7 @@ fn assert_report_objects(
+     }
+ }
+ 
+-fn assert_evaluator(run: &SigmaRunV1, scenario: &Scenario, case_admissions: &[&str]) {
++fn assert_evaluator(run: &SigmaRunV2, scenario: &Scenario, case_admissions: &[&str]) {
+     // The harness builds with minimal features. The staged release executable
+     // supplies Entra's field table and therefore uses the V4 evaluator.
+     if scenario.name == "cloudtrail" {
+diff --git a/crates/domain/src/audit_kind.rs b/crates/domain/src/audit_kind.rs
+index f07c89d6..25fa2ad7 100644
+--- a/crates/domain/src/audit_kind.rs
++++ b/crates/domain/src/audit_kind.rs
+@@ -69,7 +69,7 @@ pub enum AuditEventKind {
+     SubagentCheckpointV1,
+     SubagentResultV1,
+     SigmaCaseRunAdmissionV1,
+-    SigmaRunV1,
++    SigmaRunV2,
+     ReportPublishedV1,
+     IngestFileOutcomeV1,
+ }
+@@ -141,7 +141,7 @@ impl AuditEventKind {
+         Self::SubagentCheckpointV1,
+         Self::SubagentResultV1,
+         Self::SigmaCaseRunAdmissionV1,
+-        Self::SigmaRunV1,
++        Self::SigmaRunV2,
+         Self::ReportPublishedV1,
+         Self::IngestFileOutcomeV1,
+     ];
+@@ -213,7 +213,7 @@ impl AuditEventKind {
+             Self::SubagentCheckpointV1 => "subagent-checkpoint-v1",
+             Self::SubagentResultV1 => "subagent-result-v1",
+             Self::SigmaCaseRunAdmissionV1 => "sigma-case-run-admission-v1",
+-            Self::SigmaRunV1 => "sigma-run-v1",
++            Self::SigmaRunV2 => "sigma-run-v2",
+             Self::ReportPublishedV1 => "report-published-v1",
+             Self::IngestFileOutcomeV1 => "ingest-file-outcome-v1",
+         }
+@@ -342,7 +342,7 @@ mod tests {
+             "subagent-checkpoint-v1",
+             "subagent-result-v1",
+             "sigma-case-run-admission-v1",
+-            "sigma-run-v1",
++            "sigma-run-v2",
+             "report-published-v1",
+             "ingest-file-outcome-v1",
+         ];
+diff --git a/crates/infra/src/catalog/tests.rs b/crates/infra/src/catalog/tests.rs
+index 19ce29b6..7554ea9a 100644
+--- a/crates/infra/src/catalog/tests.rs
++++ b/crates/infra/src/catalog/tests.rs
+@@ -472,7 +472,7 @@ fn approved_sigma_installation_proof_checks_the_analyst_and_operation_digest() {
+ fn approved_sigma_case_admission_binds_the_following_run() {
+     use irmind_app::{
+         Verifier,
+-        v10_proofs::{CaseCheckpointV1, SigmaCaseRunAdmissionV1, SigmaRunStatusV1, SigmaRunV1},
++        v10_proofs::{CaseCheckpointV1, SigmaCaseRunAdmissionV1, SigmaRunStatusV1, SigmaRunV2},
+     };
+     use irmind_domain::Actor;
+ 
+@@ -500,7 +500,7 @@ fn approved_sigma_case_admission_binds_the_following_run() {
+     key.verify(&entry.public_key, &entry.hash, &entry.sig)
+         .unwrap();
+     let admission = SigmaCaseRunAdmissionV1::from_case_entry(&entry).unwrap();
+-    let mut run = SigmaRunV1 {
++    let mut run = SigmaRunV2 {
+         checkpoint: CaseCheckpointV1 {
+             case_id: admission.checkpoint.case_id.clone(),
+             sequence: entry.seq,
+@@ -526,7 +526,7 @@ fn approved_sigma_case_admission_binds_the_following_run() {
+     );
+     let mut following = entry.clone();
+     following.seq += 1;
+-    following.kind = irmind_domain::AuditEventKind::SigmaRunV1;
++    following.kind = irmind_domain::AuditEventKind::SigmaRunV2;
+     following.prev = entry.hash;
+     following.payload = run.encode().unwrap();
+     assert!(
+@@ -564,7 +564,7 @@ fn approved_sigma_case_admission_binds_the_following_run() {
+ fn approved_v4_gate_vectors_round_trip_and_reject_ungated_run() {
+     use irmind_app::{
+         Verifier,
+-        v10_proofs::{SIGMA_EVALUATOR_V4_CASE_ADMISSION, SigmaCaseRunAdmissionV1, SigmaRunV1},
++        v10_proofs::{SIGMA_EVALUATOR_V4_CASE_ADMISSION, SigmaCaseRunAdmissionV1, SigmaRunV2},
+     };
+     let vectors: serde_json::Value = serde_json::from_str(include_str!(
+         "../../../../docs/development/sigma-package-vectors/v4-gate.json"
+@@ -583,14 +583,14 @@ fn approved_v4_gate_vectors_round_trip_and_reject_ungated_run() {
+         .unwrap();
+     let admit = SigmaCaseRunAdmissionV1::from_case_entry(&entry).unwrap();
+     assert_eq!(admit.encode().unwrap(), raw("admission"));
+-    let run = SigmaRunV1::decode(&irmind_app::hex(&raw("following_run"))).unwrap();
++    let run = SigmaRunV2::decode(&irmind_app::hex(&raw("following_run"))).unwrap();
+     assert_eq!(run.evaluator, SIGMA_EVALUATOR_V4_CASE_ADMISSION);
+     assert_eq!(
+         run.encode().unwrap(),
+         irmind_app::hex(&raw("following_run"))
+     );
+     assert!(SigmaCaseRunAdmissionV1::verify_following_run(&entry, &run, admit.manifest).is_ok());
+-    let ungated = SigmaRunV1::decode(&irmind_app::hex(&raw(
++    let ungated = SigmaRunV2::decode(&irmind_app::hex(&raw(
+         "invalid_following_run_without_gate_identity",
+     )))
+     .unwrap();
+diff --git a/crates/infra/src/seal/extensions.rs b/crates/infra/src/seal/extensions.rs
+index 3725cc9a..074a401c 100644
+--- a/crates/infra/src/seal/extensions.rs
++++ b/crates/infra/src/seal/extensions.rs
+@@ -174,7 +174,7 @@ pub(super) fn verify_sigma(
+     );
+     for entry in entries
+         .iter()
+-        .filter(|entry| entry.kind == AuditEventKind::SigmaRunV1)
++        .filter(|entry| entry.kind == AuditEventKind::SigmaRunV2)
+     {
+         let run = sigma_execution(entry)?;
+         let operation = operations
+@@ -265,7 +265,7 @@ pub(super) fn verify_sigma(
+     reason = "the verifier binds one run to the same bounded readers and authenticated prefix"
+ )]
+ fn verify_sigma_v3(
+-    run: &irmind_app::v10_proofs::SigmaRunV1,
++    run: &irmind_app::v10_proofs::SigmaRunV2,
+     materials: &irmind_app::v10_proofs::V10SigmaRunObjects,
+     table: &crate::sigma_pack::field_table::ReviewedSigmaFieldTable,
+     pack: &irmind_app::v10_proofs::SigmaPackManifestV1,
+diff --git a/crates/infra/src/seal/sigma_export.rs b/crates/infra/src/seal/sigma_export.rs
+index f9c6ed11..8ec04694 100644
+--- a/crates/infra/src/seal/sigma_export.rs
++++ b/crates/infra/src/seal/sigma_export.rs
+@@ -25,7 +25,7 @@ impl SigmaArchive {
+     ) -> Result<Self, AppError> {
+         let mut runs = entries
+             .iter()
+-            .filter(|entry| entry.kind == AuditEventKind::SigmaRunV1)
++            .filter(|entry| entry.kind == AuditEventKind::SigmaRunV2)
+             .peekable();
+         if runs.peek().is_none() {
+             return Ok(Self::default());
+@@ -109,7 +109,7 @@ impl SigmaArchive {
+         &mut self,
+         store: &LocalStore,
+         case: &CaseId,
+-        run: &irmind_app::v10_proofs::SigmaRunV1,
++        run: &irmind_app::v10_proofs::SigmaRunV2,
+         operation: &SignedOperation,
+         install: Option<&SignedOperation>,
+         verifier: &crate::LocalVerifier,
+@@ -288,7 +288,7 @@ impl LocalStore {
+ pub(crate) fn check_sigma_append(
+     store: &LocalStore,
+     case: &CaseId,
+-    run: &irmind_app::v10_proofs::SigmaRunV1,
++    run: &irmind_app::v10_proofs::SigmaRunV2,
+     key: &[u8],
+     objects: &[(V10ProofDescriptor, Vec<u8>)],
+     cancel: &CancellationToken,
+diff --git a/crates/infra/src/seal/verify_current.rs b/crates/infra/src/seal/verify_current.rs
+index 6c3dfe0c..e68bf454 100644
+--- a/crates/infra/src/seal/verify_current.rs
++++ b/crates/infra/src/seal/verify_current.rs
+@@ -421,7 +421,7 @@ impl ChainState {
+         self.skills.accept(&entry, &crate::TomlSkillCompiler)?;
+         self.accept_ingest_outcome(&entry)?;
+         self.accept_metadata(&entry)?;
+-        if entry.kind == AuditEventKind::SigmaRunV1 {
++        if entry.kind == AuditEventKind::SigmaRunV2 {
+             self.proof_checkpoints.insert(
+                 irmind_app::v10_proofs::sigma_execution(&entry)?
+                     .checkpoint
+@@ -480,7 +480,7 @@ impl ChainState {
+                 || matches!(
+                     entry.kind,
+                     AuditEventKind::ReportPublishedV1
+-                        | AuditEventKind::SigmaRunV1
++                        | AuditEventKind::SigmaRunV2
+                         | AuditEventKind::SigmaCaseRunAdmissionV1
+                         | AuditEventKind::IngestFileOutcomeV1
+                         | AuditEventKind::SourceManifestV2
+diff --git a/crates/infra/src/sigma_pack/evaluation/decimal_vectors.rs b/crates/infra/src/sigma_pack/evaluation/decimal_vectors.rs
+index 8a2fb77a..f3502aac 100644
+--- a/crates/infra/src/sigma_pack/evaluation/decimal_vectors.rs
++++ b/crates/infra/src/sigma_pack/evaluation/decimal_vectors.rs
+@@ -1,7 +1,7 @@
+ use super::*;
+ use crate::sigma_pack::field_table::ReviewedSigmaFieldTable;
+ use irmind_app::v10_proofs::{
+-    SIGMA_EVALUATOR_V3, SIGMA_EVALUATOR_V4, SigmaFieldTableV1, SigmaRunV1,
++    SIGMA_EVALUATOR_V3, SIGMA_EVALUATOR_V4, SigmaFieldTableV1, SigmaRunV2,
+ };
+ 
+ #[test]
+@@ -28,7 +28,7 @@ fn decimal_projection_and_v4_receipts_follow_the_approved_vectors() {
+ 
+     for scenario in ["hit", "indeterminate"] {
+         let encoded = vectors[scenario]["receipt"]["bytes_hex"].as_str().unwrap();
+-        let receipt = SigmaRunV1::decode(encoded).unwrap();
++        let receipt = SigmaRunV2::decode(encoded).unwrap();
+         assert_eq!(receipt.evaluator, SIGMA_EVALUATOR_V4);
+         assert_eq!(receipt.encode().unwrap(), encoded);
+         let bytes =
+@@ -36,10 +36,10 @@ fn decimal_projection_and_v4_receipts_follow_the_approved_vectors() {
+         assert_eq!(irmind_app::sha256(&bytes), receipt.result_manifest);
+     }
+     let bad = &vectors["invalid_results_swap"];
+-    let receipt = SigmaRunV1::decode(bad["receipt"]["bytes_hex"].as_str().unwrap()).unwrap();
++    let receipt = SigmaRunV2::decode(bad["receipt"]["bytes_hex"].as_str().unwrap()).unwrap();
+     let result = hex::decode(bad["results"]["bytes_hex"].as_str().unwrap()).unwrap();
+     assert_ne!(irmind_app::sha256(&result), receipt.result_manifest);
+-    let downgrade = SigmaRunV1::decode(
++    let downgrade = SigmaRunV2::decode(
+         vectors["invalid_evaluator_downgrade"]["bytes_hex"]
+             .as_str()
+             .unwrap(),
+diff --git a/crates/infra/src/sigma_pack/field_table.rs b/crates/infra/src/sigma_pack/field_table.rs
+index 3b2eb666..941daf50 100644
+--- a/crates/infra/src/sigma_pack/field_table.rs
++++ b/crates/infra/src/sigma_pack/field_table.rs
+@@ -102,33 +102,10 @@ impl ReviewedSigmaFieldTable {
+         object: &SigmaFieldTableV1,
+         evaluator: &str,
+     ) -> Result<Self, AppError> {
+-        let table = Self::parse(object)?;
+-        if table.has_decimal_projection()
+-            != matches!(
+-                evaluator,
+-                irmind_app::v10_proofs::SIGMA_EVALUATOR_V4
+-                    | irmind_app::v10_proofs::SIGMA_EVALUATOR_V4_CASE_ADMISSION
+-            )
+-        {
++        if evaluator != irmind_app::v10_proofs::SIGMA_EVALUATOR_V5 {
+             return Err(invalid());
+         }
+-        Ok(table)
+-    }
+-
+-    pub fn has_decimal_projection(&self) -> bool {
+-        self.variants
+-            .iter()
+-            .any(SigmaSourceVariant::has_decimal_projection)
+-    }
+-
+-    #[cfg(feature = "sigma")]
+-    pub(super) fn evaluator(&self) -> &'static str {
+-        use irmind_app::v10_proofs::{SIGMA_EVALUATOR_V3, SIGMA_EVALUATOR_V4};
+-        if self.has_decimal_projection() {
+-            SIGMA_EVALUATOR_V4
+-        } else {
+-            SIGMA_EVALUATOR_V3
+-        }
++        Self::parse(object)
+     }
+ 
+     #[cfg(feature = "sigma")]
+diff --git a/crates/infra/src/sigma_pack/runtime.rs b/crates/infra/src/sigma_pack/runtime.rs
+index 9e091a8b..09bf715b 100644
+--- a/crates/infra/src/sigma_pack/runtime.rs
++++ b/crates/infra/src/sigma_pack/runtime.rs
+@@ -12,7 +12,7 @@ use irmind_app::{
+     v10_proofs::{
+         PreparedSigmaExecution, SigmaCompiledRulesV1, SigmaCoverageV1, SigmaExecutionContext,
+         SigmaExecutionSummary, SigmaFieldTableV1, SigmaFindingDraft, SigmaMatchV1, SigmaRuleKeyV1,
+-        SigmaRunResultsV1, SigmaRunResultsV2, SigmaRunResultsV3, SigmaRunV1, SigmaSourceScopeV1,
++        SigmaRunResultsV1, SigmaRunResultsV2, SigmaRunResultsV3, SigmaRunV2, SigmaSourceScopeV1,
+         V10ArtifactReference, V10AuditReference, V10ProofDescriptor, V10ProofFamily,
+         V10RowReference, V10SourceReference, sigma_pack_operation, v10_proof_commitment,
+     },
+@@ -385,7 +385,7 @@ fn prepare(
+         .collect::<Vec<_>>();
+     let proof_set =
+         v10_proof_commitment(V10ProofFamily::Sigma, &descriptors).map_err(|_| invalid())?;
+-    let receipt = SigmaRunV1 {
++    let receipt = SigmaRunV2 {
+         checkpoint: scope.checkpoint,
+         pack_admission: admission,
+         artifact_inventory: scope.view.active_artifact_inventory()?,
+@@ -394,7 +394,8 @@ fn prepare(
+         end_utc_micros: time.end,
+         compiled_rules: descriptors[2].hash(),
+         field_table: descriptors[0].hash(),
+-        evaluator: reviewed.evaluator().into(),
++        evaluator: irmind_app::v10_proofs::SIGMA_EVALUATOR_V5.into(),
++        admission_mode: irmind_app::v10_proofs::SigmaAdmissionMode::DirectLocal,
+         reserved_units: scope.reserved,
+         used_units,
+         status,
+@@ -978,7 +979,7 @@ pub(super) fn enrolled_field_table() -> SigmaFieldTableV1 {
+ }
+ 
+ pub(crate) fn verify_class_plan(
+-    receipt: &SigmaRunV1,
++    receipt: &SigmaRunV2,
+     materials: &irmind_app::v10_proofs::V10SigmaRunObjects,
+     table: &ReviewedSigmaFieldTable,
+     entries: &[irmind_app::SignedEntry],
+@@ -1013,7 +1014,7 @@ pub(crate) fn verify_class_plan(
+         .flat_map(|(_, _, variants)| variants.iter().copied())
+         .collect();
+     let (plan, compiled, output) = plan::compile(table, &available, rules, deadline, cancel)?;
+-    if materials.class_plan.as_ref() != Some(&plan)
++    if materials.class_plan != plan
+         || materials.compiled_rules != compiled
+         || materials.results.coverage != output.coverage
+     {
+diff --git a/crates/infra/src/tests/mapped_pipeline/sigma_report.rs b/crates/infra/src/tests/mapped_pipeline/sigma_report.rs
+index 9c4b8a92..ba9e445a 100644
+--- a/crates/infra/src/tests/mapped_pipeline/sigma_report.rs
++++ b/crates/infra/src/tests/mapped_pipeline/sigma_report.rs
+@@ -3,7 +3,7 @@ use crate::sigma_pack::{evaluation::SigmaVariantPrograms, field_table::ReviewedS
+ use irmind_app::{
+     EntityDetails, FindingKind, ReportDocumentFormat, ReportDocumentLanguage,
+     v10_proofs::{
+-        CaseCheckpointV1, ReportCitationsV1, SigmaFieldTableV1, SigmaRuleKeyV1, SigmaRunV1,
++        CaseCheckpointV1, ReportCitationsV1, SigmaFieldTableV1, SigmaRuleKeyV1, SigmaRunV2,
+         V10ArtifactReference, V10AuditReference, V10CheckpointView, V10Citation,
+         V10FindingCitations, V10RowReference, V10SigmaRunObjects, V10SourceReference,
+     },
+@@ -347,7 +347,7 @@ fn verify_sigma_case_references(
+     cancel: &CancellationToken,
+ ) {
+     let (mut receipt, mut objects) = sigma_case_row_proofs(checkpoint, row, rule, cancel);
+-    let verify = |objects: &V10SigmaRunObjects, receipt: &SigmaRunV1| {
++    let verify = |objects: &V10SigmaRunObjects, receipt: &SigmaRunV2| {
+         objects.verify_case_rows(
+             entries,
+             receipt,
+@@ -372,7 +372,7 @@ fn sigma_case_row_proofs(
+     row: V10RowReference,
+     rule: SigmaRuleKeyV1,
+     cancel: &CancellationToken,
+-) -> (SigmaRunV1, V10SigmaRunObjects) {
++) -> (SigmaRunV2, V10SigmaRunObjects) {
+     use irmind_app::v10_proofs::{
+         SigmaCompiledRuleV1, SigmaCompiledRulesV1, SigmaCoverageV1, SigmaMatchV1,
+         SigmaRuleCoverageV1, SigmaRunResultsV1, SigmaRunStatusV1, SigmaSourceScopeV1,
+@@ -412,7 +412,7 @@ fn sigma_case_row_proofs(
+         let (kind, bytes) = &bodies[index];
+         V10ProofDescriptor::from_body(family, *kind, bytes).unwrap()
+     });
+-    let receipt = SigmaRunV1 {
++    let receipt = SigmaRunV2 {
+         checkpoint: checkpoint.clone(),
+         pack_admission: [0; 32],
+         artifact_inventory: [0; 32],
+@@ -434,7 +434,7 @@ fn sigma_case_row_proofs(
+ }
+ 
+ fn load_sigma_case_row_proofs(
+-    receipt: &SigmaRunV1,
++    receipt: &SigmaRunV2,
+     bodies: &[(u8, Vec<u8>); 4],
+     descriptors: &[irmind_app::v10_proofs::V10ProofDescriptor; 4],
+     rule: SigmaRuleKeyV1,
+@@ -713,7 +713,7 @@ fn sigma_v3_signed_proofs_are_identical_across_ingest_worker_caps() {
+         let entries = store.entries(&case.id).unwrap();
+         let execution = entries
+             .iter()
+-            .position(|entry| entry.kind == AuditEventKind::SigmaRunV1)
++            .position(|entry| entry.kind == AuditEventKind::SigmaRunV2)
+             .unwrap();
+         // Finding drafts have independent UUIDs. Compare the entire signed
+         // prefix through the run, which commits the exact rows and class plan.
