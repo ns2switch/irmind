@@ -166,7 +166,8 @@ La fase 0 consolida el [formato de caso 7 y la exportación V11](development/cas
   y no tiene una release publicada.
 - **v0.8.2** comprueba las lecturas exactas contra el recuento firmado de
   la fuente, amplía la primera tanda de mapeos EVTX y corrige la carrera
-  del test de terminación de procesos aislados.
+  del test de terminación de procesos aislados. Mide la cobertura total y
+  forense sobre las cohortes fijas del caso de referencia y dc-real.
   [Mapeos EVTX #478](https://github.com/ns2switch/irmind/pull/478) ·
   [Test de aislamiento #481](https://github.com/ns2switch/irmind/pull/481).
 - **v0.8.3** amplía los mapeos forenses de Windows e identifica los eventos

@@ -160,7 +160,8 @@ Phase 0 consolidates [case format 7 and export V11](case-7-export-v11-contract.m
   published release.
 - **v0.8.2** validates exact raw-record reads against the signed source record
   count, extends the first set of EVTX mappings, and corrects the containment
-  test lifetime race. [EVTX mappings #478](https://github.com/ns2switch/irmind/pull/478) ·
+  test lifetime race. Measure total and forensic coverage on the fixed
+  reference and dc-real cohorts. [EVTX mappings #478](https://github.com/ns2switch/irmind/pull/478) ·
   [Containment test #481](https://github.com/ns2switch/irmind/pull/481).
 - **v0.8.3** extends Windows forensic mappings and identifies the approved
   operational events in views and metrics. [EVTX follow-up #480](https://github.com/ns2switch/irmind/pull/480).
