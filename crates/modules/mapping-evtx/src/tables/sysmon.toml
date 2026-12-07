@@ -1,6 +1,6 @@
 interpreter = "irmind-mapping-tables-v2"
 id = "mapping-evtx-sysmon"
-version = "evtx-sysmon-tables-v2"
+version = "evtx-sysmon-tables-v3"
 target_schema = "irmind-common-event-v1"
 source_contract = "irmind-source-record-v1"
 parser = "parser-evtx"

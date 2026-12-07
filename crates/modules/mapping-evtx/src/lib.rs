@@ -24,7 +24,12 @@ macro_rules! table_module {
                 self.0.manifest()
             }
             fn map(&self, source: &SourceRecordV1) -> Result<MappingOutput, MappingError> {
-                optional::windows_table(&self.0, source)
+                let mapped = optional::windows_table(&self.0, source)?;
+                if $id == "mapping-evtx-sysmon" {
+                    follow_up::sysmon::enrich(source, mapped)
+                } else {
+                    Ok(mapped)
+                }
             }
         }
         impl MappingModule for $name {
@@ -41,8 +46,10 @@ macro_rules! table_module {
         }
     };
 }
+mod follow_up;
 mod operations;
 mod security;
+pub use follow_up::ForensicMapping;
 pub use operations::OperationsMapping;
 pub use security::SecurityMapping;
 table_module!(
@@ -61,7 +68,7 @@ table_module!(
     SysmonMapping,
     "mapping-evtx-sysmon",
     "tables/sysmon.toml",
-    "3fe145e13492c0e696d3ab17a11319ebf60e5722413df279939f03c254895efb"
+    "ea9798aedd7bbbe930e2082f3631723eae0fe2d3960246ef6548d9e95ccaa93a"
 );
 
 table_module!(
