@@ -10,6 +10,11 @@ al actualizar. Si tienes un caso abierto, guarda antes una copia verificada
 del binario y su auxiliar EVTX, además del directorio de datos y el llavero
 compatibles.
 
+El tag v0.8.0 existe sin una release publicada. Usa v0.8.1 como primera
+release estable de v0.8. Su actualización de seguridad de serde_json
+cambia las 19 identidades de mapeos nativos. Conserva el binario exacto
+que creó el caso si necesitas reconstruir sus artefactos exactamente.
+
 ## Descargar y verificar un tag concreto
 
 Busca el tag productor en las [releases de GitHub](https://github.com/ns2switch/irmind/releases).

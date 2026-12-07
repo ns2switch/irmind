@@ -4,7 +4,15 @@ This file records user-visible changes. IRMind remains a pre-release for evaluat
 
 ## Unreleased
 
-## 0.8.0 — 2026-12-07
+## 0.8.1 — 2026-12-07
+
+- Update serde_json to 1.0.157 for [RUSTSEC-2026-0649](https://rustsec.org/advisories/RUSTSEC-2026-0649.html)
+  and [RUSTSEC-2026-0650](https://rustsec.org/advisories/RUSTSEC-2026-0650.html).
+  The update changes all 19 native mapping identities.
+- The v0.8.0 tag was never published as a release. v0.8.1 supersedes it and
+  includes the v0.8 changes below.
+
+### v0.8 changes
 
 - Recover intact records from dirty or partly truncated EVTX files and accept
   valid empty logs. The signed `evtx-ingest-summary-v1` receipt records file
