@@ -1,20 +1,20 @@
-name: Verify the v0.8.1 security candidate
+name: Verify the v0.8.2 security candidate
 on:
   workflow_dispatch:
 permissions:
   contents: read
 jobs:
   audit_and_resolution:
-    if: github.repository == 'ns2switch/irmind' && github.ref == 'refs/heads/ci/v081-security-verification'
+    if: github.repository == 'ns2switch/irmind' && github.ref == 'refs/heads/ci/v082-security-verification'
     runs-on: ubuntu-26.04
     timeout-minutes: 18
     env:
-      CANDIDATE: 3927b55769a041903e06abfabc89d827e2776b7a
-      BASELINE: cfa15b45a229413afc90c3c3aa28d0e9106f858b
+      CANDIDATE: 015dc4dc25c97612075e8ca573077b988bbd8f35
+      BASELINE: 3927b55769a041903e06abfabc89d827e2776b7a
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
-          ref: 3927b55769a041903e06abfabc89d827e2776b7a
+          ref: 015dc4dc25c97612075e8ca573077b988bbd8f35
           persist-credentials: false
           fetch-depth: 2
       - uses: dtolnay/rust-toolchain@766a42937d994bd78bb4591385445c188ccb3f09
@@ -38,7 +38,7 @@ jobs:
           set -euo pipefail
           git worktree add --detach "$RUNNER_TEMP/previous" "$BASELINE"
           python3 -B - <<'PY'
-          import json, os, re, subprocess
+          import json, os, subprocess
           from pathlib import Path
           previous = Path(os.environ["RUNNER_TEMP"], "previous")
           updated = Path.cwd()
@@ -54,9 +54,7 @@ jobs:
               packages = {
                   package["id"]: (
                       package["name"],
-                      re.sub(r"^1\.0\.(154|157)$", "serde-json-version", package["version"])
-                        if package["name"] == "serde_json" else
-                        "project-version" if package["name"] in ("irmind", "irmind-tui", "irmind-evtx")
+                      "project-version" if package["name"] in ("irmind", "irmind-tui", "irmind-evtx")
                         else package["version"],
                       package["source"] or str(Path(package["manifest_path"]).relative_to(tree)),
                   )
@@ -85,87 +83,3 @@ jobs:
                       raise SystemExit(f"Resolved graph or features differ at {manifest} {features}")
                   print(f"{manifest} {features or ['default']}: {len(after)} packages, identical graph and features")
           PY
-  repeat_windows_hook_test:
-    if: github.repository == 'ns2switch/irmind' && github.ref == 'refs/heads/ci/v081-security-verification'
-    runs-on: windows-2025-vs2026
-    timeout-minutes: 30
-    env:
-      CARGO_BUILD_TARGET: x86_64-pc-windows-msvc
-      CARGO_INCREMENTAL: 0
-      CARGO_TARGET_DIR: ${{ github.workspace }}/target
-      CARGO_PROFILE_DEV_DEBUG: line-tables-only
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-        with:
-          persist-credentials: false
-          ref: 3927b55769a041903e06abfabc89d827e2776b7a
-      - uses: dtolnay/rust-toolchain@766a42937d994bd78bb4591385445c188ccb3f09
-        with:
-          targets: x86_64-pc-windows-msvc
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
-        with:
-          key: windows-msvc-1.97.1-2026-w50
-          add-rust-environment-hash-key: false
-          cache-targets: true
-          cache-bin: false
-          save-if: false
-      - name: Show the old create-new interleaving with one canonical hash
-        shell: pwsh
-        run: |
-          $directory = New-Item -ItemType Directory -Path (Join-Path $env:RUNNER_TEMP "evidence-interleaving")
-          $bytes = [Text.Encoding]::UTF8.GetBytes("synthetic tool output")
-          $digest = [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($bytes)).ToLowerInvariant()
-          $path = Join-Path $directory.FullName $digest
-          $share = [IO.FileShare]::ReadWrite -bor [IO.FileShare]::Delete
-          $first = [IO.File]::Open($path, [IO.FileMode]::CreateNew, [IO.FileAccess]::Write, $share)
-          try {
-            $collision = $false
-            try {
-              $second = [IO.File]::Open($path, [IO.FileMode]::CreateNew, [IO.FileAccess]::Write, $share)
-              $second.Dispose()
-            } catch [IO.IOException] {
-              if (($_.Exception.HResult -band 0xffff) -ne 80 -and ($_.Exception.HResult -band 0xffff) -ne 183) { throw }
-              $collision = $true
-            }
-            $visitor = [IO.File]::Open($path, [IO.FileMode]::Open, [IO.FileAccess]::Read, $share)
-            try {
-              if (-not $collision -or $visitor.Length -ne 0 -or $visitor.ReadByte() -ne -1) { throw "the old interleaving was not reproduced" }
-            } finally {
-              $visitor.Dispose()
-            }
-            $first.Write($bytes, 0, $bytes.Length)
-            $first.Flush($true)
-          } finally {
-            $first.Dispose()
-          }
-          if ((Get-FileHash -LiteralPath $path -Algorithm SHA256).Hash.ToLowerInvariant() -ne $digest) { throw "final digest differs" }
-          Write-Output "Old publish sequence: same hash and bytes, second CreateNew reports AlreadyExists, visible length 0 before write and canonical digest after flush."
-      - name: Compile the current infrastructure tests once
-        shell: bash
-        run: cargo test --locked -p irmind-infra --all-features --profile ci --lib --no-run --message-format=json > "$RUNNER_TEMP/evidence-tests.jsonl"
-      - name: Repeat hook saturation and evidence publication on Windows
-        timeout-minutes: 8
-        shell: pwsh
-        run: |
-          $binaries = @(Get-Content (Join-Path $env:RUNNER_TEMP "evidence-tests.jsonl") |
-            ForEach-Object { $_ | ConvertFrom-Json } |
-            Where-Object { $_.reason -eq 'compiler-artifact' -and $_.target.name -eq 'irmind_infra' -and $_.profile.test -eq $true -and $_.executable } |
-            ForEach-Object { $_.executable } | Sort-Object -Unique)
-          if ($binaries.Count -ne 1) { throw "Expected one infrastructure test executable, found $($binaries.Count)" }
-          $exe = $binaries[0]
-          $tests = @(
-            "tests::hooks_dispatch::required_hook_fails_closed_when_four_other_cases_occupy_the_runtime",
-            "tests::foundation::concurrent_cases_share_only_complete_evidence_blobs"
-          )
-          foreach ($test in $tests) {
-            $timer = [Diagnostics.Stopwatch]::StartNew()
-            foreach ($iteration in 1..25) {
-              $output = & $exe --exact $test --nocapture 2>&1
-              $exit = $LASTEXITCODE
-              if ($exit -ne 0 -or ($output -join "`n") -notmatch '1 passed;') {
-                $output | Write-Output
-                throw "Test $test failed at $iteration with exit $exit"
-              }
-            }
-            Write-Output "$test passed 25/25 in $($timer.Elapsed.TotalSeconds) seconds."
-          }
