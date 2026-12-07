@@ -1,4 +1,4 @@
-Traducción de la [hoja de ruta en inglés](../development/roadmap.md). Si hay diferencias, prevalece la versión en inglés.
+Traducción de docs/development/roadmap.md en el commit 1ec058387bb0dd48a32b981b9cc39c53541cb000; si hay diferencias, prevalece la versión en inglés.
 
 # Hoja de ruta
 
