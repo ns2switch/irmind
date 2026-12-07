@@ -149,6 +149,15 @@ fn check_launcher_exit(role: &str) {
     let _worker_input = launcher.0.stdin.take().unwrap();
     let witness = wait_witness(&mut launcher.0);
     let pid = Pid::from_raw(witness.trim().parse().unwrap()).unwrap();
+    if env::var("IRMIND_TEST_OBSERVE_EARLY_EXIT").as_deref() == Ok("1") {
+        // Model the outer test being descheduled after it reads the PID.
+        // Wait for this interleaving without a fixed sleep or changing stdin.
+        let deadline = Instant::now() + WAIT;
+        while launcher.0.try_wait().unwrap().is_none() {
+            assert!(Instant::now() < deadline, "launcher never collected the worker");
+            std::thread::yield_now();
+        }
+    }
     let worker = pidfd_open(pid, PidfdFlags::empty()).unwrap_or_else(|error| {
         early_launcher_exit(&mut launcher.0, &format!("opening worker pidfd: {error}"))
     });

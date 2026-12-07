@@ -53,28 +53,18 @@ def observation(binary, test, env):
 def main():
     binary = executable(sys.argv[1])
     invalid = False
-    for mode in ("original_pipe", "parent_owns_pipe"):
-        env = {**os.environ, "IRMIND_TEST_LEGACY_WORKER_STDIN": str(int(mode == "original_pipe"))}
-        for role, name in TESTS.items():
-            counts = collections.Counter()
-            seconds = time.monotonic()
-            for _ in range(ATTEMPTS):
-                outcome, report = observation(binary, name, env)
-                counts[outcome] += 1
-                if report and counts[outcome] == 1:
-                    print(f"First {mode} / {role} / {outcome}:\n{report[:6000]}", flush=True)
-                if counts["timeout"] >= 2 or counts["invalid_harness"]:
-                    break
-            print(json.dumps({
-                "mode": mode, "role": role, "attempts": sum(counts.values()),
-                "seconds": round(time.monotonic() - seconds, 3), "outcomes": counts,
-            }), flush=True)
-            if mode == "parent_owns_pipe":
-                invalid |= counts["passed"] != ATTEMPTS
-            else:
-                invalid |= sum(counts.values()) != ATTEMPTS or any(
-                    label not in ("passed", "premature_exit_0") for label in counts
-                )
+    env = {**os.environ, "IRMIND_TEST_LEGACY_WORKER_STDIN": "1",
+           "IRMIND_TEST_OBSERVE_EARLY_EXIT": "1"}
+    for role, name in TESTS.items():
+        seconds = time.monotonic()
+        outcome, report = observation(binary, name, env)
+        reached_pidfd_esrch = "opening worker pidfd: No such process" in report
+        print(report[:6000], flush=True)
+        print(json.dumps({
+            "role": role, "outcome": outcome, "pidfd_esrch": reached_pidfd_esrch,
+            "seconds": round(time.monotonic() - seconds, 3),
+        }), flush=True)
+        invalid |= outcome != "premature_exit_0" or not reached_pidfd_esrch
     return int(invalid)
 
 
