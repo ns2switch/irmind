@@ -12,7 +12,10 @@ use std::{
     fs::{self, File},
     io::{self, BufRead as _, BufReader, Read as _, Write as _},
     num::NonZeroU64,
-    os::unix::net::{UnixListener, UnixStream},
+    os::unix::{
+        net::{UnixListener, UnixStream},
+        process::ExitStatusExt as _,
+    },
     path::Path,
     process::{Child, Command, Stdio},
     sync::mpsc,
@@ -50,10 +53,11 @@ fn wait_witness(process: &mut Child) -> String {
     let stdout = process.stdout.take().unwrap();
     let (send, receive) = mpsc::sync_channel(1);
     std::thread::spawn(move || {
+        let mut witnessed = false;
         for line in BufReader::new(stdout).lines().map_while(Result::ok) {
-            if let Some(payload) = line.split_once(WITNESS).map(|(_, payload)| payload) {
+            if !witnessed && let Some((_, payload)) = line.split_once(WITNESS) {
+                witnessed = true;
                 let _ = send.send(payload.to_owned());
-                return;
             }
         }
     });
@@ -136,10 +140,17 @@ fn sudden_launcher_exit_kills_the_contained_hook_child() {
 fn check_launcher_exit(role: &str) {
     let (work, _external) = ready();
     let mut launcher = KillOnDrop(command(role, work.path()).spawn().unwrap());
+    // The test owns the write end even after the launcher dies. The worker
+    // must stop while its stdin is still open, due to parent-death containment.
+    let _worker_input = launcher.0.stdin.take().unwrap();
     let witness = wait_witness(&mut launcher.0);
     let pid = Pid::from_raw(witness.trim().parse().unwrap()).unwrap();
-    let worker = pidfd_open(pid, PidfdFlags::empty()).unwrap();
-    assert!(launcher.0.try_wait().unwrap().is_none());
+    let worker = pidfd_open(pid, PidfdFlags::empty()).unwrap_or_else(|error| {
+        early_launcher_exit(&mut launcher.0, &format!("opening worker pidfd: {error}"))
+    });
+    if worker_exited(&worker) || launcher.0.try_wait().unwrap().is_some() {
+        early_launcher_exit(&mut launcher.0, "checking worker and launcher liveness");
+    }
     launcher.0.kill().unwrap();
     assert!(!launcher.0.wait().unwrap().success());
 
@@ -150,6 +161,27 @@ fn check_launcher_exit(role: &str) {
         assert!(Instant::now() < deadline, "worker survived launcher exit");
         std::thread::sleep(Duration::from_millis(10));
     }
+}
+
+fn early_launcher_exit(launcher: &mut Child, phase: &str) -> ! {
+    let deadline = Instant::now() + WAIT;
+    let (exit, terminated) = loop {
+        if let Some(exit) = launcher.try_wait().unwrap() {
+            break (exit, false);
+        }
+        if Instant::now() >= deadline {
+            let _ = launcher.kill();
+            break (launcher.wait().unwrap(), true);
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    };
+    let mut diagnostic = String::new();
+    if let Some(stderr) = launcher.stderr.take() {
+        stderr.take(4096).read_to_string(&mut diagnostic).unwrap();
+    }
+    panic!(
+        "premature worker exit while {phase}; launcher {exit}, stopped to collect diagnostics: {terminated}\n{diagnostic}"
+    );
 }
 
 fn worker_exited(worker: &impl std::os::fd::AsFd) -> bool {
@@ -193,11 +225,20 @@ fn launch_test_worker(launcher: &str, worker: &str) {
     if env::var("IRMIND_MCP_TEST_ROLE").as_deref() != Ok(launcher) {
         return;
     }
-    let mut worker = KillOnDrop(command(worker, Path::new(".")).spawn().unwrap());
-    assert_eq!(wait_witness(&mut worker.0), "");
-    println!("{WITNESS} {}", worker.0.id());
+    let mut worker_command = command(worker, Path::new("."));
+    worker_command
+        .stdin(Stdio::inherit())
+        .stderr(Stdio::inherit());
+    let mut worker_process = KillOnDrop(worker_command.spawn().unwrap());
+    assert_eq!(wait_witness(&mut worker_process.0), "");
+    println!("{WITNESS} {}", worker_process.0.id());
     io::stdout().flush().unwrap();
-    assert!(worker.0.wait().unwrap().success());
+    let status = worker_process.0.wait().unwrap();
+    panic!(
+        "IRMIND_WORKER_EXIT role={worker} code={:?} signal={:?}",
+        status.code(),
+        status.signal()
+    );
 }
 
 #[test]
