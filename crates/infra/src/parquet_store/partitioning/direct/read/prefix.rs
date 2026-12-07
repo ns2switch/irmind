@@ -29,6 +29,7 @@ pub(super) fn plan_source(
     };
     let (report, mapping) = match store.decode_mapped(
         request.case_id,
+        input.storage_measured,
         &mut VerifiedInput {
             source: &mut input.file,
             sample: &sample,

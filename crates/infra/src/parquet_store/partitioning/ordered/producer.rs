@@ -86,25 +86,28 @@ impl ParquetStore {
             parser: request.parser,
             decode_budget: input.decode_budget,
         };
-        let mut emit = |row| rows.emit(row, &mut stopped_for_restart);
-        let result = if input.ordered_parquet_measured {
-            self.decode_mapped_reserved(request.case_id, &mut verified, &mut emit)
-        } else {
-            self.decode_mapped(request.case_id, &mut verified, &mut emit)
-        }
-        .and_then(|(report, decoded)| {
-            mapping = Some(decoded);
-            let finished = rows.finish();
-            if finished.is_err() && restart.load(Ordering::Acquire) && !cancel.is_cancelled() {
-                stopped_for_restart = true;
-            }
-            finished?;
-            if (report.accepted == 0 && report.evtx.is_none()) || report.accepted != rows.accepted {
-                return Err(invalid_source());
-            }
-            verify_source_unchanged(&input.file, &metadata, &value)?;
-            Ok(report)
-        });
+        let result = self
+            .decode_mapped(
+                request.case_id,
+                input.storage_measured,
+                &mut verified,
+                &mut |row| rows.emit(row, &mut stopped_for_restart),
+            )
+            .and_then(|(report, decoded)| {
+                mapping = Some(decoded);
+                let finished = rows.finish();
+                if finished.is_err() && restart.load(Ordering::Acquire) && !cancel.is_cancelled() {
+                    stopped_for_restart = true;
+                }
+                finished?;
+                if (report.accepted == 0 && report.evtx.is_none())
+                    || report.accepted != rows.accepted
+                {
+                    return Err(invalid_source());
+                }
+                verify_source_unchanged(&input.file, &metadata, &value)?;
+                Ok(report)
+            });
         let report = completed_report(result, stopped_for_restart, cancel)?;
         if report.is_none() {
             return Ok(ProducedSource::NeedsSort {

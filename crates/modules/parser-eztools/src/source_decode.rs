@@ -15,6 +15,12 @@ use std::{
 };
 pub struct EztoolsSourceDecoder;
 impl SourceDecoder for EztoolsSourceDecoder {
+    fn measures_staging(&self, source: &str) -> bool {
+        std::path::Path::new(source)
+            .extension()
+            .is_some_and(|ext| ext.eq_ignore_ascii_case("csv"))
+    }
+
     fn identity(&self) -> ParserIdentity<'_> {
         ParserIdentity {
             name: "parser-eztools",

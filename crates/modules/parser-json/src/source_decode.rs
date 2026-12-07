@@ -14,6 +14,10 @@ use std::collections::BTreeMap;
 
 pub struct JsonSourceDecoder;
 impl SourceDecoder for JsonSourceDecoder {
+    fn measures_staging(&self, _source: &str) -> bool {
+        true
+    }
+
     fn identity(&self) -> ParserIdentity<'_> {
         ParserIdentity {
             name: "parser-json",

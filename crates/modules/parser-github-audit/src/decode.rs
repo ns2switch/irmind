@@ -147,6 +147,12 @@ fn is_json(sample: &[u8]) -> bool {
 }
 
 impl SourceDecoder for GitHubAuditSourceDecoder {
+    fn measures_staging(&self, source: &str) -> bool {
+        std::path::Path::new(source)
+            .extension()
+            .is_some_and(|ext| ext.eq_ignore_ascii_case("csv"))
+    }
+
     fn identity(&self) -> ParserIdentity<'_> {
         ParserIdentity {
             name: super::PARSER,

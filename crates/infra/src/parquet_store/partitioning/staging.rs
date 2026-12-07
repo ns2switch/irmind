@@ -22,6 +22,7 @@ pub(super) struct SourceReservation {
     pub(super) packets: Option<u64>,
     pub(super) packet_staging: Option<(u64, bool)>,
     pub(super) ordered_parquet_measured: bool,
+    pub(super) storage_measured: bool,
     pub(super) preflight_hash: Option<[u8; 32]>,
 }
 
@@ -29,7 +30,7 @@ pub(super) struct Input {
     pub file: File,
     pub path: String,
     pub budget: u64,
-    pub(super) ordered_parquet_measured: bool,
+    pub(super) storage_measured: bool,
     pub(super) decode_budget: irmind_app::source_mapping::DecodeBudget,
     pub(super) preflight_hash: Option<[u8; 32]>,
 }
@@ -79,6 +80,7 @@ impl ParquetStore {
                     packets: None,
                     packet_staging: None,
                     ordered_parquet_measured: false,
+                    storage_measured: false,
                     preflight_hash: None,
                 },
             };
@@ -90,14 +92,14 @@ impl ParquetStore {
             } else {
                 reservation.normalized_bytes
             };
-            if !reservation.ordered_parquet_measured {
+            if !reservation.storage_measured {
                 required = required.checked_add(row_ceiling).ok_or_else(no_space)?;
             }
             inputs.push(Input {
                 file,
                 path: path.clone(),
                 budget: row_ceiling,
-                ordered_parquet_measured: reservation.ordered_parquet_measured,
+                storage_measured: reservation.storage_measured,
                 decode_budget: DecodeBudget::sequential()
                     .with_decoded_byte_ceiling(reservation.decoded_byte_ceiling)
                     .with_packet_ceiling(reservation.packets),
@@ -105,7 +107,7 @@ impl ParquetStore {
             });
         }
         let dir = self.spool_dir(case)?;
-        if inputs.iter().any(|input| !input.ordered_parquet_measured) {
+        if inputs.iter().any(|input| !input.storage_measured) {
             check_space(fs4::available_space(&dir).map_err(storage)?, required)?;
         }
         Ok(inputs)
@@ -182,6 +184,7 @@ impl ParquetStore {
                 packets: None,
                 packet_staging: None,
                 ordered_parquet_measured: false,
+                storage_measured: false,
                 preflight_hash: None,
             },
         };
@@ -225,6 +228,7 @@ impl ParquetStore {
         let mut needs_sort = false;
         let (report, mapping) = self.decode_mapped(
             case,
+            input.storage_measured,
             &mut stream::VerifiedInput {
                 source: &mut input.file,
                 sample: &sample,
@@ -352,6 +356,7 @@ fn reserve_profile(
         packets,
         packet_staging,
         ordered_parquet_measured: false,
+        storage_measured: false,
         preflight_hash: None,
     })
 }

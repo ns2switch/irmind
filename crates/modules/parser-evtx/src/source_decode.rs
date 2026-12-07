@@ -13,6 +13,10 @@ use std::collections::BTreeMap;
 
 pub const SOURCE_VERSION: &str = "evtx-source-v1";
 impl SourceDecoder for EvtxParser {
+    fn measures_staging(&self, _source: &str) -> bool {
+        true
+    }
+
     fn identity(&self) -> ParserIdentity<'_> {
         ParserIdentity {
             name: "parser-evtx",

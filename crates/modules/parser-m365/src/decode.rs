@@ -59,6 +59,12 @@ fn prepare(fields: SourceValue) -> Result<DecodedSourceFrame, AppError> {
     })
 }
 impl SourceDecoder for M365SourceDecoder {
+    fn measures_staging(&self, source: &str) -> bool {
+        std::path::Path::new(source)
+            .extension()
+            .is_some_and(|ext| ext.eq_ignore_ascii_case("csv"))
+    }
+
     fn identity(&self) -> ParserIdentity<'_> {
         ParserIdentity {
             name: "parser-m365",

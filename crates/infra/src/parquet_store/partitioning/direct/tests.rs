@@ -20,8 +20,15 @@ fn cloudtrail_gzip_reserves_against_decoded_bytes_before_writing() {
         limits: irmind_app::PartitionLimits::default(),
     };
     let decoded_bytes = 158;
-    let required = 2 * 16 * decoded_bytes + gz.len() as u64 + 5 * 64 * 1024 * 1024;
     let cancel = CancellationToken::new();
+    let Err(AppError::Fixed(irmind_app::FixedAppError::StorageCaseStagingCapacity {
+        required,
+        available: 0,
+    })) = store.preflight_direct_group_with_space(&request, 1, &cancel, || Ok(0))
+    else {
+        panic!("expected a measured low-capacity error");
+    };
+    assert!(!store.owned_case_path(&case).exists());
     assert!(matches!(
         store.preflight_direct_group_with_space(&request, 1, &cancel, || Ok(required - 1)),
         Err(AppError::Fixed(irmind_app::FixedAppError::StorageCaseStagingCapacity { required: reported, available }))

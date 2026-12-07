@@ -237,6 +237,8 @@ impl ParquetStore {
         let mut sort_sizes = Vec::new();
         let mut total = 0u64;
         let mut packet_sources = 0;
+        let catalog = self.mapping_catalog.as_ref().ok_or_else(invalid_source)?;
+        let measure_generic = measured_generic_group(request, catalog)?;
         for source in request.relative_paths {
             let mut file = open_group_source(request.source_root, source)?;
             let (physical, reservation) =
@@ -274,17 +276,18 @@ impl ParquetStore {
                 .ok_or_else(invalid_source)?;
             budgets.insert(source.clone(), reservation);
         }
-        if packet_sources == request.relative_paths.len()
+        let measure_packets = packet_sources == request.relative_paths.len()
             && budgets.values().all(|budget| {
                 budget
                     .packet_staging
                     .is_some_and(|(_, needs_sort)| !needs_sort)
-            })
-        {
-            let required = self.measure_ordered_packets(request, &budgets, cancel)?;
-            super::staging::check_space(available()?, required)?;
+            });
+        if measure_packets || measure_generic {
+            let measured = self.measure_ordered_output(request, &mut budgets, cancel)?;
+            super::staging::check_space(available()?, measured.reserved)?;
             for budget in budgets.values_mut() {
-                budget.ordered_parquet_measured = true;
+                budget.ordered_parquet_measured = measured.ordered;
+                budget.storage_measured = true;
             }
             return Ok(budgets);
         }
@@ -368,4 +371,20 @@ fn group_identity(
     bytes.push(0);
     bytes.extend_from_slice(identity.version.as_bytes());
     irmind_domain::EvidenceHash::from_bytes(irmind_app::sha256(&bytes))
+}
+
+fn measured_generic_group(
+    request: &MappedIngestRequest<'_>,
+    catalog: &irmind_app::source_mapping::MappingCatalog,
+) -> Result<bool, AppError> {
+    for path in request.relative_paths {
+        let id = request.parser.identity_for_source(path)?;
+        let decoder = catalog
+            .decoder(id.name, id.version)
+            .map_err(AppError::from)?;
+        if !decoder.measures_staging(path) {
+            return Ok(false);
+        }
+    }
+    Ok(true)
 }

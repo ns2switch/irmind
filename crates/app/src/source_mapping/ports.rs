@@ -100,6 +100,11 @@ impl DecodeBudget {
 /// Format decoding only. The caller authenticates the same opened bytes before
 /// committing. Implementations retain their own stricter resource limits.
 pub trait SourceDecoder: Send + Sync {
+    /// Whether this decoder supports a read-only second traversal to measure staging.
+    fn measures_staging(&self, _source: &str) -> bool {
+        false
+    }
+
     fn identity(&self) -> ParserIdentity<'_>;
     /// Optional bounded resource preflight. The coordinator rewinds the same
     /// read-only file and authenticates actual ingestion independently.

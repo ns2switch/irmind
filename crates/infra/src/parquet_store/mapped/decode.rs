@@ -19,20 +19,16 @@ impl ParquetStore {
     pub(in crate::parquet_store) fn decode_mapped(
         &self,
         case: &CaseId,
+        reserved: bool,
         input: &mut VerifiedInput<'_>,
         emit: &mut dyn FnMut(RecordRow) -> Result<(), AppError>,
     ) -> Result<(irmind_app::ParseReport, DecodedSourceCommitmentV1), AppError> {
-        self.decode_mapped_with_spool(case, input, emit, TupleStorage::Checked)
-            .and_then(require_commitment)
-    }
-
-    pub(in crate::parquet_store) fn decode_mapped_reserved(
-        &self,
-        case: &CaseId,
-        input: &mut VerifiedInput<'_>,
-        emit: &mut dyn FnMut(RecordRow) -> Result<(), AppError>,
-    ) -> Result<(irmind_app::ParseReport, DecodedSourceCommitmentV1), AppError> {
-        self.decode_mapped_with_spool(case, input, emit, TupleStorage::Reserved)
+        let mode = if reserved {
+            TupleStorage::Reserved
+        } else {
+            TupleStorage::Checked
+        };
+        self.decode_mapped_with_spool(case, input, emit, mode)
             .and_then(require_commitment)
     }
 

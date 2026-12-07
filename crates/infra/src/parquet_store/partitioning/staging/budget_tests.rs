@@ -160,7 +160,7 @@ fn packet_reservation_uses_each_row_class_and_rejects_a_changed_source() {
             if required == MAX_STAGED_ROW + maximum_rows && available == required - 1
     ));
     let input = Input {
-        ordered_parquet_measured: false,
+        storage_measured: false,
         file: tempfile::tempfile().unwrap(),
         path: "capture.pcap".into(),
         budget: reservation.normalized_bytes,
