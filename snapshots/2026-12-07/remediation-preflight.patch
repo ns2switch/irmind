@@ -1,0 +1,422 @@
+diff --git a/crates/bin/src/keystore.rs b/crates/bin/src/keystore.rs
+index 79099a29..7f0e3208 100644
+--- a/crates/bin/src/keystore.rs
++++ b/crates/bin/src/keystore.rs
+@@ -3,7 +3,6 @@ use irmind_app::{
+     AdapterStorageError, AppError, FixedAppError, SecretBackend, Signer, SignerBackend, hex, sha256,
+ };
+ use irmind_domain::Actor;
+-#[cfg(feature = "keystore-file")]
+ use secrecy::SecretString;
+ use serde::Deserialize;
+ #[cfg(feature = "keystore-file")]
+@@ -37,7 +36,7 @@ type BackendPair = (Arc<dyn SignerBackend>, Arc<dyn SecretBackend>);
+ #[cfg(feature = "keystore-os")]
+ use irmind_mod_keystore_os::OsKeystore;
+ 
+-#[derive(Clone, Deserialize)]
++#[derive(Clone, Deserialize, Eq, PartialEq)]
+ #[serde(deny_unknown_fields)]
+ struct Selection {
+     signer: String,
+@@ -283,15 +282,33 @@ pub(super) fn load_or_configure(
+     fd: Option<u32>,
+     interactive: bool,
+     has_cases: bool,
++    descriptor_secret: &mut Option<SecretString>,
+ ) -> Result<ActiveKeystore> {
+     let configured = read_config(home)?;
+-    if interactive {
++    if interactive && fd.is_none() {
+         return interactive_setup(home, configured.as_ref(), has_cases);
+     }
+     let selection = configured.ok_or_else(|| {
+         anyhow!("keystore backend is not configured; run irmind interactively first")
+     })?;
+-    activate(home, &selection, fd, false, has_cases, None)
++    #[cfg(feature = "keystore-file")]
++    if interactive
++        && fd.is_some()
++        && (selection.signer == "file" || selection.secrets == "file")
++        && descriptor_secret.is_none()
++    {
++        // A descriptor may be a pipe. Its passphrase is read once and the
++        // protected buffer survives a TUI settings reload in this process.
++        *descriptor_secret = Some(read_passphrase(fd)?);
++    }
++    activate(
++        home,
++        &selection,
++        fd,
++        false,
++        has_cases,
++        descriptor_secret.as_ref(),
++    )
+ }
+ 
+ fn interactive_setup(
+@@ -328,7 +345,9 @@ fn interactive_setup(
+             Ok(active) => {
+                 let fingerprint = hex(&sha256(&active.signer.public_key()));
+                 selection.analyst_key_fingerprint = Some(fingerprint.clone());
+-                write_config(home, &selection).map_err(|error| setup_error(home, &error))?;
++                if configured != Some(&selection) {
++                    write_config(home, &selection).map_err(|error| setup_error(home, &error))?;
++                }
+                 Ok((fingerprint, active))
+             }
+             Err(error) => Err(setup_error(home, &error)),
+diff --git a/crates/bin/src/main.rs b/crates/bin/src/main.rs
+index bbc7f001..7de2674f 100644
+--- a/crates/bin/src/main.rs
++++ b/crates/bin/src/main.rs
+@@ -750,7 +750,8 @@ fn main() -> Result<()> {
+             signal_cancel.cancel();
+         }
+     });
+-    while !cancel.is_cancelled() && startup::run_once(&cancel)? {}
++    let mut descriptor_secret = None;
++    while !cancel.is_cancelled() && startup::run_once(&cancel, &mut descriptor_secret)? {}
+     Ok(())
+ }
+ 
+diff --git a/crates/bin/src/startup.rs b/crates/bin/src/startup.rs
+index 6a083b89..83a12534 100644
+--- a/crates/bin/src/startup.rs
++++ b/crates/bin/src/startup.rs
+@@ -55,7 +55,10 @@ struct PreparedStartup {
+     organization: Option<LoadedPolicy>,
+ }
+ 
+-pub(super) fn run_once(cancel: &CancellationToken) -> Result<bool> {
++pub(super) fn run_once(
++    cancel: &CancellationToken,
++    descriptor_secret: &mut Option<secrecy::SecretString>,
++) -> Result<bool> {
+     let cli = Cli::parse();
+     #[cfg(target_os = "linux")]
+     if let Some(Command::Mcp {
+@@ -67,7 +70,7 @@ pub(super) fn run_once(cancel: &CancellationToken) -> Result<bool> {
+     }
+     if let Some(Command::Serve { case_id, .. }) = &cli.command {
+         admit_stdio_case(case_id, cli.passphrase_fd)?;
+-        return run_configured(cli, false, cancel)
++        return run_configured(cli, false, cancel, descriptor_secret)
+             .map_err(|_| anyhow!("Local engine session ended with an error. Check the case and configuration in IRMind."));
+     }
+     if let Some(Command::Demo {
+@@ -82,11 +85,16 @@ pub(super) fn run_once(cancel: &CancellationToken) -> Result<bool> {
+     if let Some(Command::VerifyExport { path, expected_key }) = &cli.command {
+         return run_verify_export(path, expected_key.as_deref());
+     }
+-    run_configured(cli, interactive, cancel)
++    run_configured(cli, interactive, cancel, descriptor_secret)
+ }
+ 
+-fn run_configured(cli: Cli, interactive: bool, cancel: &CancellationToken) -> Result<bool> {
+-    let prepared = match PreparedStartup::new(cli, interactive) {
++fn run_configured(
++    cli: Cli,
++    interactive: bool,
++    cancel: &CancellationToken,
++    descriptor_secret: &mut Option<secrecy::SecretString>,
++) -> Result<bool> {
++    let prepared = match PreparedStartup::new(cli, interactive, descriptor_secret) {
+         Err(error) if error.downcast_ref::<keystore::SetupCancelled>().is_some() => {
+             return Ok(false);
+         }
+@@ -101,12 +109,14 @@ fn run_configured(cli: Cli, interactive: bool, cancel: &CancellationToken) -> Re
+ fn admit_stdio_case(case_id: &str, passphrase_fd: Option<u32>) -> Result<()> {
+     use std::io::IsTerminal as _;
+     irmind_app::engine_rpc::canonical_case_id(case_id)?;
+-    if passphrase_fd.is_some() || std::io::stdin().is_terminal() || std::io::stdout().is_terminal()
+-    {
++    if std::io::stdin().is_terminal() || std::io::stdout().is_terminal() {
+         return Err(anyhow!(
+-            "serve needs separate protocol pipes and the analyst's local terminal; omit --passphrase-fd"
++            "serve needs separate protocol pipes and the analyst's local terminal"
+         ));
+     }
++    if let Some(fd) = passphrase_fd {
++        validate_serve_passphrase_descriptor(fd)?;
++    }
+     let answer = rpassword::prompt_password(format!(
+         "IRMind local client requests access to case {case_id}. Type the case ID to admit this session, or press Enter to decline: "
+     )).context("confirm the local engine session in a trusted IRMind terminal")?;
+@@ -116,13 +126,46 @@ fn admit_stdio_case(case_id: &str, passphrase_fd: Option<u32>) -> Result<()> {
+     Ok(())
+ }
+ 
++#[cfg(unix)]
++fn validate_serve_passphrase_descriptor(fd: u32) -> Result<()> {
++    use std::os::unix::fs::MetadataExt as _;
++
++    if fd < 3 {
++        return Err(anyhow!(
++            "serve requires a separate --passphrase-fd of 3 or higher"
++        ));
++    }
++    let supplied = std::fs::metadata(format!("/dev/fd/{fd}"))
++        .context("inspect the separate passphrase descriptor")?;
++    for stdio in ["/dev/fd/0", "/dev/fd/1", "/dev/fd/2"] {
++        let reserved = std::fs::metadata(stdio).context("inspect serve standard streams")?;
++        if (supplied.dev(), supplied.ino()) == (reserved.dev(), reserved.ino()) {
++            return Err(anyhow!(
++                "the passphrase descriptor aliases a standard stream"
++            ));
++        }
++    }
++    Ok(())
++}
++
++#[cfg(windows)]
++fn validate_serve_passphrase_descriptor(_: u32) -> Result<()> {
++    Err(anyhow!(
++        "serve reserves stdin for its protocol. On Windows, unlock in the analyst terminal"
++    ))
++}
++
+ impl PreparedStartup {
+     #[allow(
+         clippy::too_many_lines,
+         reason = "Keep startup admission checks in order"
+     )]
+-    fn new(mut cli: Cli, interactive: bool) -> Result<Option<Self>> {
+-        let (home, store, active) = open_local(&cli, interactive)?;
++    fn new(
++        mut cli: Cli,
++        interactive: bool,
++        descriptor_secret: &mut Option<secrecy::SecretString>,
++    ) -> Result<Option<Self>> {
++        let (home, store, active) = open_local(&cli, interactive, descriptor_secret)?;
+         let config_store = Arc::new(TomlConfigurationStore::new(&home));
+         let manifests = configuration::compiled_manifests();
+         let verifier = Arc::new(trusted_verifier(
+@@ -598,6 +641,7 @@ use registration::configured_registry;
+ fn open_local(
+     cli: &Cli,
+     interactive: bool,
++    descriptor_secret: &mut Option<secrecy::SecretString>,
+ ) -> Result<(PathBuf, Arc<LocalStore>, keystore::ActiveKeystore)> {
+     let home = match &cli.home {
+         Some(path) => path.clone(),
+@@ -628,12 +672,13 @@ fn open_local(
+             cli.passphrase_fd,
+             interactive,
+             !store.list_cases()?.is_empty(),
++            descriptor_secret,
+         ) {
+             Ok(active) => break active,
+             Err(error) if error.downcast_ref::<keystore::SetupCancelled>().is_some() => {
+                 return Err(error);
+             }
+-            Err(error) if interactive => {
++            Err(error) if interactive && cli.passphrase_fd.is_none() => {
+                 let message = format!(
+                     "Cannot read keystore configuration in {}: {error:#}. Repair the file or restore a backup, then retry.",
+                     home.display()
+diff --git a/crates/bin/tests/cli_v2.rs b/crates/bin/tests/cli_v2.rs
+index 7ac06b66..c54b2512 100644
+--- a/crates/bin/tests/cli_v2.rs
++++ b/crates/bin/tests/cli_v2.rs
+@@ -50,6 +50,98 @@ fn run(root: &Path, args: &[&str]) -> String {
+     String::from_utf8(output.stdout).unwrap()
+ }
+ 
++#[cfg(unix)]
++#[path = "support/demo_session.rs"]
++mod demo_session;
++#[cfg(unix)]
++#[path = "support/terminal_screen.rs"]
++mod terminal_screen;
++
++#[cfg(unix)]
++fn with_synthetic_descriptor(
++    home: &Path,
++    script: &str,
++    action: impl FnOnce(&mut demo_session::DemoSession),
++) {
++    let path = home.join("keystore.toml");
++    std::fs::File::open(&path)
++        .unwrap()
++        .set_times(
++            std::fs::FileTimes::new()
++                .set_modified(std::time::UNIX_EPOCH + std::time::Duration::from_secs(60)),
++        )
++        .unwrap();
++    let before = std::fs::read(&path).unwrap();
++    let modified = std::fs::metadata(&path).unwrap().modified().unwrap();
++    let mut command = Command::new("sh");
++    command
++        .args(["-c", script, "keystore-test", env!("CARGO_BIN_EXE_irmind")])
++        .arg(home)
++        .arg(PASSPHRASE)
++        .env("TERM", "xterm-256color")
++        .env("NO_COLOR", "1");
++    let mut session = demo_session::DemoSession::spawn_sized(&command, 110, 40).unwrap();
++    action(&mut session);
++    session.expect_exit().unwrap();
++    assert_eq!(std::fs::read(&path).unwrap(), before);
++    assert_eq!(
++        std::fs::metadata(&path).unwrap().modified().unwrap(),
++        modified
++    );
++}
++
++#[cfg(unix)]
++#[test]
++fn tui_descriptor_unlocks_and_quits_without_prompt_or_configuration_write() {
++    let home = tempfile::tempdir().unwrap();
++    configure(home.path());
++    with_synthetic_descriptor(
++        home.path(),
++        r#"printf '%s\r\n' "$3" | "$1" --home "$2" --passphrase-fd 3 3<&0 </dev/tty"#,
++        |session| {
++            session.expect("Find cases or type").unwrap();
++            assert!(!session.screen_text().contains("Unlock the configured"));
++            session.send("/quit\r").unwrap();
++            session.expect("Exit IRMind?").unwrap();
++            session.send("\r").unwrap();
++        },
++    );
++}
++
++#[cfg(unix)]
++#[test]
++fn serve_descriptor_does_not_replace_terminal_admission_or_write_configuration() {
++    let home = tempfile::tempdir().unwrap();
++    configure(home.path());
++    let case = run(
++        home.path(),
++        &["case", "new", "Synthetic RPC gate", "--scope", "local"],
++    );
++    let case = case.trim();
++    let script = format!(
++        r#"(
++            printf 'IRMIND-RPC-V1\000' |
++              "$1" --home "$2" --passphrase-fd 3 serve {case} > "$2"/protocol-test.out
++        ) <<EOF 3<&0
++$3
++EOF"#
++    );
++    with_synthetic_descriptor(home.path(), &script, |session| {
++        session
++            .expect("Type the case ID to admit this session")
++            .unwrap();
++        assert_eq!(
++            std::fs::metadata(home.path().join("protocol-test.out"))
++                .unwrap()
++                .len(),
++            0
++        );
++        session.send(format!("{case}\r")).unwrap();
++    });
++    let wire = std::fs::read(home.path().join("protocol-test.out")).unwrap();
++    assert_eq!(wire, b"IRMIND-RPC-V1\0");
++}
++
+ #[test]
+ fn serve_cannot_take_a_keystore_passphrase_from_protocol_input() {
+     let root = tempfile::tempdir().unwrap();
+@@ -67,7 +159,12 @@ fn serve_cannot_take_a_keystore_passphrase_from_protocol_input() {
+         .unwrap();
+     assert!(!output.status.success());
+     assert!(output.stdout.is_empty());
+-    assert!(String::from_utf8_lossy(&output.stderr).contains("omit --passphrase-fd"));
++    let stderr = String::from_utf8_lossy(&output.stderr);
++    assert!(stderr.contains(if cfg!(windows) {
++        "reserves stdin"
++    } else {
++        "separate --passphrase-fd"
++    }));
+     assert_eq!(std::fs::read_dir(root.path()).unwrap().count(), 0);
+ }
+ 
+@@ -100,7 +197,15 @@ fn automation_ingests_mapped_artifacts_and_reopens_without_writing() {
+         "2026-11-01T00:00:00.000001900Z"
+     );
+     drop(store);
++    let config = home.join("keystore.toml");
++    let bytes = std::fs::read(&config).unwrap();
++    let modified = std::fs::metadata(&config).unwrap().modified().unwrap();
+     run(&home, &["case", "show", id.as_str()]);
++    assert_eq!(std::fs::read(&config).unwrap(), bytes);
++    assert_eq!(
++        std::fs::metadata(&config).unwrap().modified().unwrap(),
++        modified
++    );
+     let store = irmind_infra::LocalStore::open(&home).unwrap();
+     let after = store.entries(&id).unwrap();
+     assert_eq!(
+diff --git a/crates/infra/src/seal/verify_current.rs b/crates/infra/src/seal/verify_current.rs
+index 4d5462fb..f3605e4a 100644
+--- a/crates/infra/src/seal/verify_current.rs
++++ b/crates/infra/src/seal/verify_current.rs
+@@ -489,6 +489,7 @@ impl ChainState {
+                         | AuditEventKind::SigmaCaseRunAdmissionV1
+                         | AuditEventKind::IngestFileOutcomeV1
+                         | AuditEventKind::SourceManifestV2
++                        | AuditEventKind::EvtxIngestSummaryV1
+                         | AuditEventKind::SourceQueryResultV1
+                         | AuditEventKind::FindingProposed
+                         | AuditEventKind::FindingConfirmed
+diff --git a/crates/tui/src/home/model.rs b/crates/tui/src/home/model.rs
+index bb71097b..475239ed 100644
+--- a/crates/tui/src/home/model.rs
++++ b/crates/tui/src/home/model.rs
+@@ -274,7 +274,11 @@ pub(super) fn update_model(state: &mut HomeState, key: KeyCode) -> HomeAction {
+                 | ModelStep::OutputRequirement => ModelStep::Review,
+             };
+         }
+-        KeyCode::Tab if setup.step == ModelStep::AvailableModels => {
++        KeyCode::Tab
++            if setup.step == ModelStep::AvailableModels
++                || (setup.step == ModelStep::Key && setup.key.expose_secret().is_empty()) =>
++        {
++            setup.notice.clear();
+             setup.step = ModelStep::Name;
+         }
+         KeyCode::BackTab if setup.step == ModelStep::AvailableModels => {
+@@ -658,6 +662,29 @@ mod tests {
+         assert!(matches!(state.model_setup.step, ModelStep::ConfirmEgress));
+     }
+ 
++    #[test]
++    fn stored_credential_can_be_used_without_reading_it_into_the_model_form() {
++        let mut state = HomeState::new(Vec::new(), false);
++        state.mode = Mode::Model;
++        state.model_setup.provider = 6;
++        state.model_setup.url = "https://api.deepseek.com/".into();
++        state.model_setup.step = ModelStep::Key;
++
++        assert!(matches!(
++            update_model(&mut state, KeyCode::Tab),
++            HomeAction::None
++        ));
++        assert!(state.model_setup.step == ModelStep::Name);
++        state.model_setup.name = "deepseek-flash".into();
++        update_model(&mut state, KeyCode::Enter);
++        state.model_setup.selected_action = 1;
++        update_model(&mut state, KeyCode::Enter);
++        assert!(state.model_setup.step == ModelStep::ConfirmEgress);
++        state.model_setup.selected_action = 1;
++        let action = update_model(&mut state, KeyCode::Enter);
++        assert!(matches!(action, HomeAction::SaveModel(draft) if draft.key.is_none()));
++    }
++
+     #[test]
+     fn output_profile_uses_bounded_form_input_and_an_explicit_requirement() {
+         let mut state = HomeState::new(Vec::new(), false);
+diff --git a/crates/tui/src/home/render/items.rs b/crates/tui/src/home/render/items.rs
+index 67e3b6ad..0006415b 100644
+--- a/crates/tui/src/home/render/items.rs
++++ b/crates/tui/src/home/render/items.rs
+@@ -478,7 +478,7 @@ pub(in crate::home) fn model_items(
+         }
+         model::ModelStep::Key => {
+             rows.push(
+-                "API key (stored in the selected SecretBackend; Enter skips if optional):".into(),
++                "API key · Tab to enter a model ID using the key already in the keystore".into(),
+             );
+             rows.push(format!(
+                 "> {}",
