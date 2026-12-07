@@ -9,6 +9,11 @@ it. Homebrew upgrades can remove older binaries. Before upgrading an open
 case, save a verified copy of its creating binary and EVTX helper, along
 with the compatible data directory and keystore.
 
+The v0.8.0 and v0.8.1 tags exist without published releases. Two serde_json security advisories blocked v0.8.0, and a GitHub Actions infrastructure failure blocked v0.8.1. v0.8.2 is the first stable release in the 0.8 series.
+Its serde_json security update changes the
+19 native mapping identities. Keep the exact creating binary when a
+case requires exact artifact reconstruction.
+
 ## Download and verify a specific tag
 
 Find the producing tag in [GitHub releases](https://github.com/ns2switch/irmind/releases).
