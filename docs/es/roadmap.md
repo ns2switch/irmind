@@ -159,6 +159,23 @@ La fase 0 consolida el [formato de caso 7 y la exportación V11](development/cas
   [Windows 11 #189](https://github.com/ns2switch/irmind/issues/189) ·
   [H5 #340](https://github.com/ns2switch/irmind/issues/340).
 
+### Parches de v0.8
+
+- **v0.8.1** entrega la actualización de seguridad de serde_json y las
+  funciones de v0.8 ensayadas. El tag v0.8.0 apunta a la candidata original
+  y no tiene una release publicada.
+- **v0.8.2** comprueba las lecturas exactas contra el recuento firmado de
+  la fuente, amplía la primera tanda de mapeos EVTX y corrige la carrera
+  del test de terminación de procesos aislados.
+  [Mapeos EVTX #478](https://github.com/ns2switch/irmind/pull/478) ·
+  [Test de aislamiento #481](https://github.com/ns2switch/irmind/pull/481).
+- **v0.8.3** amplía los mapeos forenses de Windows e identifica los eventos
+  operativos aprobados en las vistas y las métricas.
+  [Segunda tanda EVTX #480](https://github.com/ns2switch/irmind/pull/480).
+- **v0.8.4** añade la ingesta sin conexión de PCAP y PCAPNG, sujeta al
+  contrato y a la cualificación del lector.
+  [Contrato PCAP #479](https://github.com/ns2switch/irmind/pull/479).
+
 ## v0.9: evidencia nativa de Windows, detección e intercambio
 
 - Añadir decodificadores nativos aislados para el registro de Windows, `$MFT`,

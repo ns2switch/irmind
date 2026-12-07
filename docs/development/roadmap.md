@@ -153,6 +153,20 @@ Phase 0 consolidates [case format 7 and export V11](case-7-export-v11-contract.m
   [Windows 11 #189](https://github.com/ns2switch/irmind/issues/189) ·
   [H5 #340](https://github.com/ns2switch/irmind/issues/340).
 
+### v0.8 patch sequence
+
+- **v0.8.1** delivers the serde_json security update and the rehearsed v0.8
+  functionality. The v0.8.0 tag points to the original candidate and has no
+  published release.
+- **v0.8.2** validates exact raw-record reads against the signed source record
+  count, extends the first set of EVTX mappings, and corrects the containment
+  test lifetime race. [EVTX mappings #478](https://github.com/ns2switch/irmind/pull/478) ·
+  [Containment test #481](https://github.com/ns2switch/irmind/pull/481).
+- **v0.8.3** extends Windows forensic mappings and identifies the approved
+  operational events in views and metrics. [EVTX follow-up #480](https://github.com/ns2switch/irmind/pull/480).
+- **v0.8.4** adds offline PCAP and PCAPNG ingestion, gated on the contract and
+  reader qualification. [PCAP contract #479](https://github.com/ns2switch/irmind/pull/479).
+
 ## v0.9: Native Windows evidence, detection and interchange
 
 - Add isolated native decoders for Windows registry hives, `$MFT`, Prefetch,
