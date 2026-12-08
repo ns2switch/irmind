@@ -22,6 +22,10 @@ impl EvtxFields {
         string(self.system("Channel"))
     }
 
+    pub fn computer(&self) -> Option<&str> {
+        string(self.system("Computer"))
+    }
+
     pub fn provider(&self) -> Option<&str> {
         string(field_path(
             self.system("Provider"),

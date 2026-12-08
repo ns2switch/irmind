@@ -8,6 +8,7 @@ pub struct ArtifactCatalog {
     pub active: Vec<irmind_domain::ParquetArtifact>,
     pub record_limits: std::collections::BTreeMap<irmind_domain::EvidenceHash, u64>,
     pub empty_evtx_sources: std::collections::BTreeSet<irmind_domain::EvidenceHash>,
+    pub evtx_sources: std::collections::BTreeSet<irmind_domain::EvidenceHash>,
 }
 
 #[derive(Default)]
@@ -78,23 +79,7 @@ impl ArtifactCatalogBuilder {
     pub fn finish(&self) -> Result<ArtifactCatalog, AppError> {
         use irmind_domain::ParquetArtifact;
         let bad = || AppError::InvalidChain(0);
-        if self.evtx_manifests.len() != self.evtx_receipts.len() {
-            return Err(bad());
-        }
-        let mut empty_evtx_sources = std::collections::BTreeSet::new();
-        for (id, receipt) in &self.evtx_receipts {
-            let manifest = self.evtx_manifests.get(id).ok_or_else(bad)?;
-            let set = self.evtx_sets.get(id);
-            if receipt.retained_records > 0 && set.is_none() {
-                return Err(bad());
-            }
-            receipt
-                .validate_manifest(manifest, set)
-                .map_err(|_| bad())?;
-            if receipt.retained_records == 0 {
-                empty_evtx_sources.insert(manifest.source.sha256.clone());
-            }
-        }
+        let (empty_evtx_sources, evtx_sets) = self.verified_evtx_receipts()?;
         let mapped = self.mapped.all().map_err(|_| bad())?;
         let mut by_path = std::collections::BTreeMap::new();
         for artifact in mapped.into_iter().cloned().map(ParquetArtifact::V3) {
@@ -114,12 +99,16 @@ impl ArtifactCatalogBuilder {
         }
         let active_mapped = self.mapped.active().map_err(|_| bad())?;
         let mut record_limits = std::collections::BTreeMap::new();
+        let mut evtx_sources = std::collections::BTreeSet::new();
         for binding in active_mapped
             .iter()
             .flat_map(|artifact| artifact.bindings())
         {
             let input = binding.input();
             let limit = *self.input_record_limits.get(input.set()).ok_or_else(bad)?;
+            if evtx_sets.contains(input.set()) {
+                evtx_sources.insert(input.source().clone());
+            }
             if record_limits
                 .insert(input.source().clone(), limit)
                 .is_some_and(|previous| previous != limit)
@@ -148,7 +137,41 @@ impl ArtifactCatalogBuilder {
             active,
             record_limits,
             empty_evtx_sources,
+            evtx_sources,
         })
+    }
+
+    fn verified_evtx_receipts(
+        &self,
+    ) -> Result<
+        (
+            std::collections::BTreeSet<irmind_domain::EvidenceHash>,
+            std::collections::BTreeSet<irmind_domain::EvidenceHash>,
+        ),
+        AppError,
+    > {
+        let bad = || AppError::InvalidChain(0);
+        if self.evtx_manifests.len() != self.evtx_receipts.len() {
+            return Err(bad());
+        }
+        let mut empty_sources = std::collections::BTreeSet::new();
+        let mut retained_sets = std::collections::BTreeSet::new();
+        for (id, receipt) in &self.evtx_receipts {
+            let manifest = self.evtx_manifests.get(id).ok_or_else(bad)?;
+            let set = self.evtx_sets.get(id);
+            if receipt.retained_records > 0 && set.is_none() {
+                return Err(bad());
+            }
+            receipt
+                .validate_manifest(manifest, set)
+                .map_err(|_| bad())?;
+            if receipt.retained_records == 0 {
+                empty_sources.insert(manifest.source.sha256.clone());
+            } else if let Some(set) = set {
+                retained_sets.insert(set.identity().map_err(|_| bad())?);
+            }
+        }
+        Ok((empty_sources, retained_sets))
     }
 }
 

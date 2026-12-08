@@ -447,19 +447,22 @@ impl Engine<'_> {
             } else {
                 answer.text
             };
-            return self.finish_token_exhaustion(id, &text).await.map(Some);
+            return self
+                .finish_token_exhaustion(id, &text, cancel)
+                .await
+                .map(Some);
         }
         if answer.truncated {
             if answer
                 .text
                 .contains(crate::ports::model::output::SECURITY_NOTICE)
             {
-                return self.finish_answer(id, &answer.text).await.map(Some);
+                return self.finish_answer(id, &answer.text, cancel).await.map(Some);
             }
-            return self.finish_answer(id, &format!("{}\n\n{} Automatic continuation stopped at the available budget or round limit, or was already attempted once.", answer.text, crate::ports::model::output::PROVIDER_NOTICE)).await.map(Some);
+            return self.finish_answer(id, &format!("{}\n\n{} Automatic continuation stopped at the available budget or round limit, or was already attempted once.", answer.text, crate::ports::model::output::PROVIDER_NOTICE), cancel).await.map(Some);
         }
         if answer.calls.is_empty() {
-            return self.finish_answer(id, &answer.text).await.map(Some);
+            return self.finish_answer(id, &answer.text, cancel).await.map(Some);
         }
         if turn.catalog.is_empty() {
             self.audit_local(
@@ -540,6 +543,7 @@ impl Engine<'_> {
         &self,
         id: &CaseId,
         text: &str,
+        cancel: &CancellationToken,
     ) -> Result<String, AppError> {
         let text = crate::ports::model::output::screen_output(self.guard.as_ref(), text)?;
         let screened = self
@@ -551,8 +555,15 @@ impl Engine<'_> {
             )
             .await?;
         let owned = id.clone();
+        let cancel = cancel.clone();
         self.blocking_local(move |local| {
-            local.audit_model_text(&owned, AuditEventKind::FinalAnswer, &screened.text)
+            let deadline = std::time::Instant::now() + std::time::Duration::from_secs(2);
+            let reviewed = crate::citation_support::review_answer(&screened.text, |hash, index| {
+                local
+                    .graph
+                    .indexed_evtx_record(&owned, hash, index, deadline, &cancel)
+            });
+            local.audit_model_text(&owned, AuditEventKind::FinalAnswer, &reviewed)
         })
         .await
     }

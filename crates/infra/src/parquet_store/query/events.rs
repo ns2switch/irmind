@@ -68,6 +68,25 @@ impl QueryStore<'_> {
         index: usize,
         cancel: &CancellationToken,
     ) -> Result<Option<String>, AppError> {
+        self.raw_native_until(
+            id,
+            artifacts,
+            hash,
+            index,
+            super::deadline(&self.store.query_limits.record),
+            cancel,
+        )
+    }
+
+    pub(crate) fn raw_native_until(
+        &self,
+        id: &CaseId,
+        artifacts: &[ParquetArtifact],
+        hash: &str,
+        index: usize,
+        deadline: std::time::Instant,
+        cancel: &CancellationToken,
+    ) -> Result<Option<String>, AppError> {
         let selected = artifacts
             .iter()
             .filter(|artifact| {
@@ -90,7 +109,7 @@ impl QueryStore<'_> {
                     Predicate::Equal("source_hash", hash.into()),
                     Predicate::Index(u64::try_from(index).map_err(super::super::storage)?),
                 ],
-                deadline: super::deadline(&self.store.query_limits.record),
+                deadline,
                 cancel,
             },
             |batch| {

@@ -75,7 +75,7 @@ impl Engine<'_> {
         {
             Ok(reply) => reply,
             Err(error) => {
-                self.finish_answer(id, &format!("{}\n\n[The model reached its maximum output. Automatic continuation did not complete; the received answer is retained.]", first.text)).await?;
+                self.finish_answer(id, &format!("{}\n\n[The model reached its maximum output. Automatic continuation did not complete; the received answer is retained.]", first.text), cancel).await?;
                 return Err(error);
             }
         };

@@ -7,6 +7,7 @@ struct CatalogContents {
     source_names: BTreeMap<String, String>,
     record_limits: BTreeMap<EvidenceHash, u64>,
     empty_evtx_sources: BTreeSet<EvidenceHash>,
+    evtx_sources: BTreeSet<EvidenceHash>,
 }
 
 use irmind_domain::{AuditEventKind, EvidenceHash, ParquetArtifact, SourceManifestV2};
@@ -21,6 +22,7 @@ pub(crate) struct CachedCatalog {
     source_names: BTreeMap<String, String>,
     record_limits: BTreeMap<EvidenceHash, u64>,
     empty_evtx_sources: BTreeSet<EvidenceHash>,
+    evtx_sources: BTreeSet<EvidenceHash>,
 }
 
 impl LocalStore {
@@ -49,6 +51,7 @@ impl LocalStore {
             source_names: contents.source_names,
             record_limits: contents.record_limits,
             empty_evtx_sources: contents.empty_evtx_sources,
+            evtx_sources: contents.evtx_sources,
         })
     }
 
@@ -61,6 +64,7 @@ impl LocalStore {
             source_names: data.source_names.clone(),
             record_limits: data.record_limits.clone(),
             empty_evtx_sources: data.empty_evtx_sources.clone(),
+            evtx_sources: data.evtx_sources.clone(),
         })
     }
 
@@ -114,6 +118,7 @@ impl LocalStore {
             source_names,
             record_limits,
             empty_evtx_sources,
+            evtx_sources,
         } = {
             let entries = self.entries(id)?;
             self.verify_installed_mapping_metadata(&entries)?;
@@ -131,6 +136,7 @@ impl LocalStore {
                 source_names,
                 record_limits,
                 empty_evtx_sources,
+                evtx_sources,
             },
         );
         Ok(selected)
@@ -198,6 +204,7 @@ fn collect_signed_artifacts(
         source_names,
         record_limits: catalog.record_limits,
         empty_evtx_sources: catalog.empty_evtx_sources,
+        evtx_sources: catalog.evtx_sources,
     })
 }
 

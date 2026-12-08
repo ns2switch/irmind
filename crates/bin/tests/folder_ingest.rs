@@ -104,6 +104,67 @@ fn raw_record_coordinate_survives_content_guard_on_cloudtrail_documentation_url(
     );
 }
 
+#[cfg(all(feature = "parser-evtx", feature = "mapping-evtx"))]
+#[test]
+fn citation_resolver_authenticates_the_evtx_parser_and_exact_record() {
+    use irmind_app::{CancellationToken, EvidenceGraph};
+    use irmind_domain::EvidenceHash;
+    use std::time::{Duration, Instant};
+
+    let helper = Path::new(env!("CARGO_BIN_EXE_irmind")).with_file_name(if cfg!(windows) {
+        "irmind-evtx.exe"
+    } else {
+        "irmind-evtx"
+    });
+    if !helper.is_file() {
+        assert!(
+            std::env::var_os("IRMIND_EVTX_HELPER_TEST").is_none(),
+            "Native citation test requires the packaged EVTX helper"
+        );
+        return;
+    }
+    let scratch = tempfile::tempdir().unwrap();
+    let home = scratch.path().join("vault");
+    setup(&home);
+    let case = cli(
+        &home,
+        &["case", "new", "Synthetic citation", "--scope", "local"],
+    );
+    let id = CaseId::parse(case.trim()).unwrap();
+    let evtx = include_bytes!("../../testkit/fixtures/mapping-evtx/source/security.evtx");
+    let evtx_path = scratch.path().join("Security.evtx");
+    let json_path = scratch.path().join("cloudtrail.jsonl");
+    fs::write(&evtx_path, evtx).unwrap();
+    fs::write(&json_path, EVENT).unwrap();
+    for path in [&evtx_path, &json_path] {
+        cli(&home, &["ingest", id.as_str(), path.to_str().unwrap()]);
+    }
+    let store = LocalStore::open(&home).unwrap();
+    let resolve = |digest: EvidenceHash, index| {
+        store.indexed_evtx_record(
+            &id,
+            &digest,
+            index,
+            Instant::now() + Duration::from_secs(2),
+            &CancellationToken::new(),
+        )
+    };
+    let hash = EvidenceHash::from_bytes(sha256(evtx));
+    let creation = resolve(hash.clone(), 7).unwrap().unwrap();
+    assert_eq!(creation.event_id(), Some(4720));
+    assert_eq!(creation.data_string("TargetUserName"), Some("alice"));
+    assert_eq!(
+        resolve(hash.clone(), 0).unwrap().unwrap().event_id(),
+        Some(4624)
+    );
+    assert!(resolve(hash, 17).unwrap().is_none());
+    assert!(
+        resolve(EvidenceHash::from_bytes(sha256(EVENT.as_bytes())), 0)
+            .unwrap()
+            .is_none()
+    );
+}
+
 fn write_mixed_evidence(evidence: &Path) {
     let name = "collection/registro-ñ.json";
     fs::write(evidence.join(name), EVENT).unwrap();

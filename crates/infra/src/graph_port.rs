@@ -8,6 +8,7 @@ pub(crate) struct QueryCatalog {
     pub(crate) artifacts: Vec<ParquetArtifact>,
     record_limits: std::collections::BTreeMap<EvidenceHash, u64>,
     pub(crate) empty_evtx_sources: std::collections::BTreeSet<EvidenceHash>,
+    pub(crate) evtx_sources: std::collections::BTreeSet<EvidenceHash>,
     pub(crate) source_names: std::collections::BTreeMap<String, String>,
 }
 impl QueryCatalog {
@@ -204,6 +205,62 @@ impl EvidenceGraph for LocalStore {
             )?
             .ok_or(not_indexed)?;
         Ok(format_raw(hash.as_str(), index, &raw))
+    }
+
+    fn indexed_evtx_record(
+        &self,
+        id: &CaseId,
+        source: &EvidenceHash,
+        index: u64,
+        deadline: std::time::Instant,
+        cancel: &CancellationToken,
+    ) -> Result<Option<irmind_app::EvtxFields>, AppError> {
+        if cancel.is_cancelled() {
+            return Err(AppError::Cancelled);
+        }
+        if std::time::Instant::now() >= deadline {
+            return Ok(None);
+        }
+        let case = self.get_case(id)?;
+        let out_of_scope = |_| {
+            AppError::Fixed(irmind_app::FixedAppError::AdapterPolicy(
+                irmind_app::AdapterPolicyError::GraphFilterOutsideCaseScope,
+            ))
+        };
+        let scope = CaseScope::parse(&case.scope).map_err(out_of_scope)?;
+        let catalog = self.query_catalog(id)?;
+        if !catalog.evtx_sources.contains(source) || !catalog.contains_record_ordinal(source, index)
+        {
+            return Ok(None);
+        }
+        let index = usize::try_from(index).map_err(storage)?;
+        let Some(raw) = self
+            .parquet
+            .queries(&catalog.source_names)
+            .raw_native_until(id, &catalog, source.as_str(), index, deadline, cancel)?
+        else {
+            return Ok(None);
+        };
+        let Ok(fields) = irmind_app::EvtxFields::parse(&raw) else {
+            return Ok(None);
+        };
+        if let CaseScope::Remote {
+            from, to, hosts, ..
+        } = scope
+        {
+            let Some(time) = fields.time().map(irmind_app::IndexedTime::instant) else {
+                return Ok(None);
+            };
+            let from = irmind_app::IndexedTime::from_rfc3339(&from, false).map_err(out_of_scope)?;
+            let to = irmind_app::IndexedTime::from_rfc3339(&to, false).map_err(out_of_scope)?;
+            if time < from.instant()
+                || time >= to.instant()
+                || !hosts.is_empty() && fields.computer().is_none_or(|value| !hosts.contains(value))
+            {
+                return Ok(None);
+            }
+        }
+        Ok(Some(fields))
     }
 }
 

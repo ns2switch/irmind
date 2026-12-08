@@ -2,7 +2,7 @@ use crate::{
     Actor, AppError, CancellationToken, Case, CaseId, CaseSeal, GraphQueryFilter, SignedEntry,
     SignedOperation, TimelineEvent,
 };
-use irmind_domain::{ParquetArtifact, SourceManifestV1};
+use irmind_domain::{EvidenceHash, ParquetArtifact, SourceManifestV1};
 use std::path::Path;
 pub trait CaseLock: Send {}
 
@@ -132,6 +132,17 @@ pub trait EvidenceGraph: Send + Sync {
         limit: usize,
     ) -> Result<String, AppError>;
     fn raw_record(&self, id: &CaseId, hash: &str, index: usize) -> Result<String, AppError>;
+    /// Resolve a citation against an authenticated, locally indexed EVTX row.
+    fn indexed_evtx_record(
+        &self,
+        _id: &CaseId,
+        _source: &EvidenceHash,
+        _index: u64,
+        _deadline: std::time::Instant,
+        _cancel: &CancellationToken,
+    ) -> Result<Option<crate::EvtxFields>, AppError> {
+        Ok(None)
+    }
 }
 
 pub enum CaseMutation {
