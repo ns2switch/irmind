@@ -15,6 +15,7 @@ pub(super) fn valid_tool_arguments(proposal: &ProposedCall) -> bool {
         | Tool::TextSearch
         | Tool::RawRecords
         | Tool::CaseAddFinding => valid_local(proposal),
+        Tool::EvtxQuery => super::EvtxQuery::parse(&proposal.args).is_ok(),
         Tool::SiemSearch => valid_siem_search(proposal),
         Tool::SiemGetAlert | Tool::CloudAuditEvents => valid_event(proposal),
         Tool::ThreatIntelInternal | Tool::CloudIdentity => valid_identity_and_intel(proposal),

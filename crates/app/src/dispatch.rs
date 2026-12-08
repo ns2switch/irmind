@@ -1,3 +1,4 @@
+mod evtx_fields;
 mod execution;
 pub(crate) mod listing;
 mod local;
@@ -7,6 +8,7 @@ mod raw_record_output;
 mod remote;
 mod result_source;
 
+pub use evtx_fields::{EvtxFieldResult, EvtxFields};
 pub use raw_record_output::split_raw_record_display;
 mod structured_json;
 pub use structured_json::{StructuredRecord, StructuredRecordError};

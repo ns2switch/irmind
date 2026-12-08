@@ -31,13 +31,11 @@ fn is_filtered_graph(tool: &Tool) -> bool {
 }
 
 pub(super) fn scope_gate(case: &Case, proposal: &ProposedCall) -> Gate {
-    if is_filtered_graph(&proposal.tool) {
+    if is_filtered_graph(&proposal.tool) || proposal.tool == Tool::EvtxQuery {
         let Ok(scope) = CaseScope::parse(&case.scope) else {
             return Gate::Deny("invalid case scope");
         };
-        return if GraphQueryFilter::from_args(&proposal.args)
-            .is_ok_and(|filter| filter.within_scope(&scope))
-        {
+        return if in_scope(&scope, proposal) {
             Gate::Continue
         } else {
             Gate::Deny("graph filter outside case scope")
@@ -61,6 +59,10 @@ pub(super) fn scope_gate(case: &Case, proposal: &ProposedCall) -> Gate {
 }
 
 pub(super) fn in_scope(scope: &CaseScope, proposal: &ProposedCall) -> bool {
+    if proposal.tool == Tool::EvtxQuery {
+        return super::EvtxQuery::parse(&proposal.args)
+            .is_ok_and(|query| query.time.within_scope(scope));
+    }
     if is_filtered_graph(&proposal.tool) {
         return GraphQueryFilter::from_args(&proposal.args)
             .is_ok_and(|filter| filter.within_scope(scope));
