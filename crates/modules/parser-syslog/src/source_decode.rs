@@ -149,7 +149,7 @@ fn prepare_modern(
             Some(parse_line(bytes, metadata, &mut None, compressed))
         }
         Ok(_) => None,
-        Err(_) => Some(Err(invalid())),
+        Err(_) => Some(parse_line(bytes, metadata, &mut None, compressed)),
     }
 }
 

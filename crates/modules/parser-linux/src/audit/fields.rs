@@ -5,6 +5,7 @@ type Tokens<'a> = (Values<'a>, BTreeSet<&'a str>);
 
 pub(super) struct Line<'a> {
     pub(super) fields: Values<'a>,
+    pub(super) enrichment: Option<&'a str>,
     quoted: BTreeSet<&'a str>,
     pub(super) seconds: i64,
     pub(super) nanos: u32,
@@ -18,6 +19,26 @@ impl<'a> Line<'a> {
         Self::parse_impl(raw, true)
     }
     fn parse_impl(raw: &'a str, strict: bool) -> Result<Self, AppError> {
+        // Auditd ENRICHED separates the kernel fields and their translated
+        // values with ASCII GS. Never let translated values replace kernel fields.
+        let (raw, enrichment) = if let Some((raw, suffix)) = raw.split_once('\u{1d}') {
+            let (fields, _) = tokenize_impl(suffix, true)?;
+            if fields.is_empty()
+                || suffix
+                    .bytes()
+                    .any(|byte| byte.is_ascii_control() && byte != b'\t')
+                || fields.keys().any(|name| {
+                    !name.bytes().all(|byte| {
+                        byte.is_ascii_uppercase() || byte.is_ascii_digit() || byte == b'_'
+                    })
+                })
+            {
+                return Err(invalid());
+            }
+            (raw, Some(suffix))
+        } else {
+            (raw, None)
+        };
         let (fields, quoted) = if strict {
             tokenize_impl(raw, true)?
         } else {
@@ -44,6 +65,7 @@ impl<'a> Line<'a> {
             nanos,
             serial: serial.parse().map_err(|_| invalid())?,
             fields,
+            enrichment,
             quoted,
         };
         let at = irmind_calendar::DateTime::from_timestamp(result.seconds, result.nanos)
