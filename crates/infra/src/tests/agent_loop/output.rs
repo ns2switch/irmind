@@ -152,6 +152,219 @@ fn an_admitted_response_can_overdraw_but_the_next_request_does_not_start() {
 }
 
 #[test]
+fn preventive_budget_rejects_twenty_thousand_tokens_after_two_hundred_ninety_thousand() {
+    let (_root, store, engine, id) = engine_fixture();
+    engine
+        .change_case_budget(
+            &id,
+            irmind_app::CaseBudgetLimits {
+                model_tokens: 300_000,
+                tool_calls: 1_000,
+                cloud_bytes: 536_870_912_000,
+            },
+            false,
+        )
+        .unwrap();
+    let first = output_model("A synthetic setup response.".into(), false, 289_980);
+    engine
+        .investigate(&id, "Accumulate synthetic usage.", &first)
+        .unwrap();
+    assert_eq!(engine.case_budget(&id).unwrap().usage.model_tokens, 290_000);
+    let model = BoundedOutput {
+        model: output_model("Synthetic response.".into(), false, 19_980),
+        report_usage: true,
+    };
+    let before = store
+        .entries(&id)
+        .unwrap()
+        .iter()
+        .filter(|e| e.kind == AuditEventKind::ModelRequest)
+        .count();
+    let answer = engine
+        .investigate(&id, "Request more synthetic output.", &model)
+        .unwrap();
+    assert!(answer.contains("/budget"));
+    assert_eq!(*model.model.replies.lock().unwrap(), 0);
+    assert_eq!(engine.case_budget(&id).unwrap().usage.model_tokens, 290_000);
+    assert_eq!(
+        before,
+        store
+            .entries(&id)
+            .unwrap()
+            .iter()
+            .filter(|e| e.kind == AuditEventKind::ModelRequest)
+            .count()
+    );
+    engine.verify(&id).unwrap();
+}
+
+struct BoundedOutput {
+    model: OutputModel,
+    report_usage: bool,
+}
+
+#[async_trait]
+impl LlmPort for BoundedOutput {
+    fn case_request_bounds(
+        &self,
+        _: &CompletionRequest,
+    ) -> Result<Option<irmind_app::ModelRequestBounds>, AppError> {
+        Ok(Some(irmind_app::ModelRequestBounds {
+            input_tokens: 16_000,
+            output_tokens: std::num::NonZeroU32::new(4_000).unwrap(),
+        }))
+    }
+
+    async fn complete(
+        &self,
+        _: CompletionRequest,
+        _: &CancellationToken,
+    ) -> Result<ModelStream, AppError> {
+        panic!("a budgeted case must not use the unbounded adapter entry point")
+    }
+
+    async fn complete_case_request(
+        &self,
+        request: CompletionRequest,
+        bounds: Option<irmind_app::ModelRequestBounds>,
+        cancel: &CancellationToken,
+    ) -> Result<ModelStream, AppError> {
+        assert_eq!(bounds.unwrap().total()?, 20_000);
+        if self.report_usage {
+            return self.model.complete(request, cancel).await;
+        }
+        *self.model.replies.lock().unwrap() += 1;
+        Ok(irmind_app::single_completion_stream(
+            ModelResponse {
+                text: "Response without usage.".into(),
+                raw: "Response without usage.".into(),
+                calls: vec![],
+                truncated: false,
+            },
+            None,
+        ))
+    }
+}
+
+#[test]
+fn an_unsettled_budgeted_request_prevents_followup_egress() {
+    let (_root, _, engine, id) = engine_fixture();
+    let model = BoundedOutput {
+        model: output_model("Response without usage.".into(), false, 0),
+        report_usage: false,
+    };
+    engine
+        .investigate(&id, "Make one synthetic request.", &model)
+        .unwrap();
+    let error = engine
+        .investigate(&id, "Try again without settlement.", &model)
+        .unwrap_err();
+    assert!(matches!(
+        error,
+        AppError::Fixed(irmind_app::FixedAppError::PolicyModelUsageUnsettled)
+    ));
+    assert_eq!(*model.model.replies.lock().unwrap(), 1);
+    engine.verify(&id).unwrap();
+}
+
+#[test]
+fn preventive_budget_blocks_an_automatic_continuation_after_settling_first_usage() {
+    let (_root, store, engine, id) = engine_fixture();
+    engine
+        .change_case_budget(
+            &id,
+            irmind_app::CaseBudgetLimits {
+                model_tokens: 300_000,
+                tool_calls: 1_000,
+                cloud_bytes: 536_870_912_000,
+            },
+            false,
+        )
+        .unwrap();
+    let initial = output_model("A synthetic setup response.".into(), false, 279_980);
+    engine
+        .investigate(&id, "Accumulate synthetic usage.", &initial)
+        .unwrap();
+    let model = BoundedOutput {
+        model: output_model("First bounded response.".into(), true, 3_980),
+        report_usage: true,
+    };
+    let answer = engine
+        .investigate(&id, "Read the response.", &model)
+        .unwrap();
+    assert!(answer.contains("First bounded response."));
+    assert!(answer.contains("continuation does not fit"));
+    assert_eq!(*model.model.replies.lock().unwrap(), 1);
+    assert_eq!(engine.case_budget(&id).unwrap().usage.model_tokens, 284_000);
+    assert!(
+        !store
+            .entries(&id)
+            .unwrap()
+            .iter()
+            .any(|e| e.kind == AuditEventKind::ModelRequest
+                && e.payload.contains("automatic provider-output continuation"))
+    );
+}
+
+#[test]
+fn preventive_budget_blocks_history_compaction_at_the_transport_boundary() {
+    let (_root, store, engine, id) = engine_fixture();
+    engine
+        .change_case_budget(
+            &id,
+            irmind_app::CaseBudgetLimits {
+                model_tokens: 300_000,
+                tool_calls: 1_000,
+                cloud_bytes: 536_870_912_000,
+            },
+            false,
+        )
+        .unwrap();
+    let model = output_model("synthetic context ".repeat(3_200), false, 289_980);
+    engine
+        .investigate(&id, "Generate synthetic history.", &model)
+        .unwrap();
+    let bounded = BoundedOutput {
+        model: output_model("Must not be returned.".into(), false, 0),
+        report_usage: true,
+    };
+    let answer = engine
+        .investigate(&id, "Summarize synthetic history.", &bounded)
+        .unwrap();
+    assert!(answer.contains("remaining model budget cannot cover history compaction"));
+    assert_eq!(*bounded.model.replies.lock().unwrap(), 0);
+    assert_eq!(engine.case_budget(&id).unwrap().usage.model_tokens, 290_000);
+    assert!(
+        !store
+            .entries(&id)
+            .unwrap()
+            .iter()
+            .any(|e| e.kind == AuditEventKind::ModelRequest
+                && e.payload.contains("conversation compaction"))
+    );
+}
+
+#[test]
+fn provider_bound_violation_accounts_actual_usage_and_blocks_later_egress() {
+    let (_root, _, engine, id) = engine_fixture();
+    let model = BoundedOutput {
+        model: output_model("Provider ignored the output cap.".into(), false, 4_001),
+        report_usage: true,
+    };
+    let error = engine
+        .investigate(&id, "Make one synthetic request.", &model)
+        .unwrap_err();
+    assert!(matches!(
+        error,
+        AppError::Fixed(irmind_app::FixedAppError::PolicyModelRequestBoundViolated)
+    ));
+    assert_eq!(engine.case_budget(&id).unwrap().usage.model_tokens, 4_021);
+    assert!(engine.investigate(&id, "Try again.", &model).is_err());
+    assert_eq!(*model.model.replies.lock().unwrap(), 1);
+    engine.verify(&id).unwrap();
+}
+
+#[test]
 fn native_length_stop_continues_once_as_one_signed_final_answer() {
     let (_root, store, engine, id) = engine_fixture();
     let model = output_model("The first part".into(), true, 10);

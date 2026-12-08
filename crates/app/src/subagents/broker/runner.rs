@@ -25,6 +25,7 @@ enum ChildProgress {
 struct ModelStep {
     reservation: SubagentReservationV1,
     request: CompletionRequest,
+    bounds: Option<crate::ModelRequestBounds>,
 }
 
 impl Engine<'_> {

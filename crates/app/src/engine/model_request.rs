@@ -1,8 +1,11 @@
 use crate::ports::model::output::{CONTINUE_INSTRUCTION, PROVIDER_NOTICE, SECURITY_NOTICE};
 use crate::{
-    AppError, CancellationToken, CaseId, CompletionRequest, Engine, LlmPort, ModelResponse,
-    ModelUsage, collect_model_stream_with_progress,
+    AppError, CancellationToken, CaseId, CompletionRequest, Engine, FixedAppError, LlmPort,
+    ModelResponse, ModelUsage, collect_model_stream_with_progress,
 };
+
+const BOUNDED_REQUEST_LABEL: &str = "bounded case request: ";
+const BOUND_VIOLATION: &str = "provider exceeded the reserved case request bounds";
 
 impl Engine<'_> {
     pub(super) async fn record_model_reply(&self, id: &CaseId, text: &str) -> Result<(), AppError> {
@@ -21,13 +24,14 @@ impl Engine<'_> {
         id: &CaseId,
         model: &dyn LlmPort,
         request: CompletionRequest,
+        label: &str,
         cancel: &CancellationToken,
         on_progress: &(dyn Fn(crate::ModelProgress) + Send + Sync),
     ) -> Result<(ModelResponse, Option<ModelUsage>), AppError> {
         let on_text = |text: &str| on_progress(crate::ModelProgress::TextDelta(text.to_owned()));
         model.output_profile().parameter_value()?;
         let (mut first, usage) = self
-            .model_request_once(id, model, request.clone(), cancel, &on_text)
+            .model_request_once(id, model, request.clone(), label, cancel, &on_text)
             .await?;
         if !first.truncated || first.text.len() > 1_000_000 || first.text.ends_with(SECURITY_NOTICE)
         {
@@ -48,22 +52,25 @@ impl Engine<'_> {
                 return Ok((first, usage));
             }
         };
+        let next = continuing_request(request, self.guard.as_ref(), &first.text)?;
+        if !continuation_fits(model, &next, usage, used, limit)? {
+            first.text.push_str("\n\nAutomatic continuation does not fit the remaining case token budget. Review /budget.");
+            return Ok((first, usage));
+        }
+        self.record_model_reply(id, &first.raw).await?;
+        self.record_model_usage(id, usage, used, limit).await?;
         on_progress(crate::ModelProgress::Notice(format!(
             "{PROVIDER_NOTICE} Continuing once…"
         )));
-        self.record_model_reply(id, &first.raw).await?;
-        self.record_model_usage(id, usage, used, limit).await?;
-        let request = continuing_request(request, self.guard.as_ref(), &first.text)?;
-        self.audit_local(
-            id,
-            crate::AuditOrigin::System,
-            crate::AuditEventKind::ModelRequest,
-            "automatic provider-output continuation; no tools",
-            None,
-        )
-        .await?;
         let (second, second_usage) = match self
-            .model_request_once(id, model, request, cancel, &on_text)
+            .model_request_once(
+                id,
+                model,
+                next,
+                "automatic provider-output continuation; no tools",
+                cancel,
+                &on_text,
+            )
             .await
         {
             Ok(reply) => reply,
@@ -151,24 +158,115 @@ impl Engine<'_> {
         Ok(ContinuationAdmission::Start { used, limit })
     }
 
+    async fn admit_model_request(
+        &self,
+        id: &CaseId,
+        bounds: Option<crate::ModelRequestBounds>,
+        label: &str,
+    ) -> Result<Option<(crate::ModelRequestBounds, u64, u64)>, AppError> {
+        let owned = id.clone();
+        let pending = self
+            .blocking_local(move |local| {
+                let entries = local.audit_log.entries(&owned)?;
+                if entries.iter().any(|entry| {
+                    entry.kind == crate::AuditEventKind::BudgetExceeded
+                        && entry.origin == "policy"
+                        && entry.payload == BOUND_VIOLATION
+                }) {
+                    return Err(AppError::Fixed(
+                        FixedAppError::PolicyModelRequestBoundViolated,
+                    ));
+                }
+                Ok(entries
+                    .iter()
+                    .rev()
+                    .find_map(|entry| match entry.kind {
+                        crate::AuditEventKind::ModelUsage => Some(false),
+                        crate::AuditEventKind::ModelRequest
+                            if entry.payload.starts_with(BOUNDED_REQUEST_LABEL) =>
+                        {
+                            Some(true)
+                        }
+                        _ => None,
+                    })
+                    .unwrap_or(false))
+            })
+            .await?;
+        if pending {
+            return Err(FixedAppError::PolicyModelUsageUnsettled.into());
+        }
+        let accounting = if let Some(bounds) = bounds {
+            let used = self.used_model_tokens(id).await?;
+            let owned = id.clone();
+            let limit = self
+                .blocking_local(move |local| {
+                    Ok(local
+                        .case_budget_unlocked(&owned)?
+                        .require_effective()?
+                        .model_tokens)
+                })
+                .await?;
+            bounds.require_available(used, limit)?;
+            Some((bounds, used, limit))
+        } else {
+            None
+        };
+        let receipt = if accounting.is_some() {
+            format!("{BOUNDED_REQUEST_LABEL}{label}")
+        } else {
+            label.into()
+        };
+        self.audit_local(
+            id,
+            crate::AuditOrigin::System,
+            crate::AuditEventKind::ModelRequest,
+            &receipt,
+            None,
+        )
+        .await?;
+        Ok(accounting)
+    }
+
     async fn model_request_once(
         &self,
         id: &CaseId,
         model: &dyn LlmPort,
         request: CompletionRequest,
+        label: &str,
         cancel: &CancellationToken,
         on_text: &(dyn Fn(&str) + Send + Sync),
     ) -> Result<(ModelResponse, Option<ModelUsage>), AppError> {
+        if cancel.is_cancelled() {
+            return Err(AppError::Cancelled);
+        }
+        let bounds = model.case_request_bounds(&request)?;
+        let accounting = self.admit_model_request(id, bounds, label).await?;
         let started = std::time::Instant::now();
         let result = tokio::select! {
             biased;
             () = cancel.cancelled() => Err(AppError::Cancelled),
             answer = async {
-                let events = model.complete(request, cancel).await?;
+                let events = model.complete_case_request(request, bounds, cancel).await?;
                 collect_model_stream_with_progress(events, cancel, on_text).await
             } => answer,
         };
         crate::diagnostics::model_finished(result.is_ok(), started.elapsed());
+        if let (Some((bounds, used, limit)), Ok((answer, Some(usage)))) = (accounting, &result)
+            && !bounds.covers(*usage)
+        {
+            self.audit_local(
+                id,
+                crate::AuditOrigin::Policy,
+                crate::AuditEventKind::BudgetExceeded,
+                BOUND_VIOLATION,
+                None,
+            )
+            .await?;
+            self.record_model_usage(id, Some(*usage), used, limit)
+                .await?;
+            self.record_model_reply(id, &answer.raw).await?;
+            return Err(FixedAppError::PolicyModelRequestBoundViolated.into());
+        }
         match result {
             Ok(answer) => Ok(answer),
             Err(AppError::Cancelled) => {
@@ -200,6 +298,28 @@ impl Engine<'_> {
 enum ContinuationAdmission {
     Start { used: u64, limit: u64 },
     Stop(&'static str),
+}
+fn continuation_fits(
+    model: &dyn LlmPort,
+    request: &CompletionRequest,
+    usage: Option<ModelUsage>,
+    used: u64,
+    limit: u64,
+) -> Result<bool, AppError> {
+    let Some(bounds) = model.case_request_bounds(request)? else {
+        return Ok(true);
+    };
+    let accounted = usage
+        .and_then(|usage| {
+            used.checked_add(usage.input_tokens)?
+                .checked_add(usage.output_tokens)
+        })
+        .ok_or(FixedAppError::PolicyModelTokenCountOverflow)?;
+    match bounds.require_available(accounted, limit) {
+        Err(AppError::Fixed(FixedAppError::PolicyModelRequestExceedsBudget)) => Ok(false),
+        Err(error) => Err(error),
+        Ok(()) => Ok(true),
+    }
 }
 fn continuing_request(
     mut request: CompletionRequest,
