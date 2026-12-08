@@ -1,6 +1,38 @@
 #![forbid(unsafe_code)]
 #![allow(clippy::unwrap_used)]
 
+#[test]
+fn storage_doctor_runs_without_opening_a_keystore_and_cleans_up() {
+    let home = tempfile::tempdir().unwrap();
+    let evidence_scratch = tempfile::tempdir().unwrap();
+    let settings = home.path().join("keystore.toml");
+    let before = b"synthetic deliberately invalid keystore configuration";
+    std::fs::write(&settings, before).unwrap();
+    let modified = settings.metadata().unwrap().modified().unwrap();
+    let output = std::process::Command::new(env!("CARGO_BIN_EXE_irmind"))
+        .arg("--home")
+        .arg(home.path())
+        .args(["doctor", "storage", "--evidence-scratch"])
+        .arg(evidence_scratch.path())
+        .stdin(std::process::Stdio::null())
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let stdout = String::from_utf8(output.stdout).unwrap();
+    assert!(stdout.contains("IRMind data file fsync"));
+    assert!(stdout.contains("evidence scratch sequential"));
+    #[cfg(feature = "parser-json")]
+    assert!(stdout.contains("CloudTrail JSON decoding"));
+    assert_eq!(std::fs::read(&settings).unwrap(), before);
+    assert_eq!(settings.metadata().unwrap().modified().unwrap(), modified);
+    assert_eq!(home.path().read_dir().unwrap().count(), 1);
+    assert_eq!(evidence_scratch.path().read_dir().unwrap().count(), 0);
+}
+
 #[cfg(feature = "keystore-file")]
 #[test]
 #[allow(clippy::too_many_lines)]

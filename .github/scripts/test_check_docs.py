@@ -102,6 +102,17 @@ class SourceQueryFlagsTests(unittest.TestCase):
         self.assertTrue(set(docs) <= flags)
         self.assertNotIn("--made-up-flag", flags)
 
+    def test_storage_diagnostic_validates_the_evidence_scratch_flag(self):
+        self.assertIn("--evidence-scratch", check_docs.source_cli()[2])
+        help_pages = {
+            (): "Commands:\n  case  Case commands\n  doctor  Diagnostics\nOptions:",
+            ("case",): "Commands:\n  help  Help\nOptions:",
+            ("doctor",): "Commands:\n  storage  Storage\nOptions:",
+            ("doctor", "storage"): "Options:\n  --evidence-scratch <PATH>",
+        }
+        with patch.object(check_docs, "help_text", side_effect=lambda _, *args: help_pages[args]):
+            self.assertIn("--evidence-scratch", check_docs.binary_cli(Path("irmind"))[2])
+
 
 if __name__ == '__main__':
     unittest.main()

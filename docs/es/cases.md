@@ -44,6 +44,9 @@ admiten de 1 a 30 segundos. La verificación de custodia y la reproducción de u
 original tienen controles propios. Se mantienen los límites de filas, ficheros
 y memoria.
 
+Si la ingesta o la apertura van lentas, ejecuta el [diagnóstico de almacenamiento](development/storage-diagnostics.md)
+en el volumen de datos y un directorio temporal del volumen de evidencias.
+
 ## Consultar la evidencia de un caso
 
 Ejecuta `/evidence` o pregunta «¿Qué hemos ingerido?» para ver la lista firmada

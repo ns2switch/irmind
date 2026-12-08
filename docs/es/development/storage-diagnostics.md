@@ -2,29 +2,33 @@
 
 [English](../../development/storage-diagnostics.md)
 
-Diseño del diagnóstico de almacenamiento previsto para v0.8.4. Recibirá
-el directorio de datos de IRMind y un directorio temporal controlado por
-el analista en el volumen de evidencias.
+El diagnóstico mide el volumen de datos de IRMind y un directorio temporal
+controlado por el analista en el volumen de evidencias. Usa una compilación
+de release para hacer las mediciones.
 
 Usa el mismo sistema de ficheros y la misma configuración de montaje que
 la ingesta real. Elige un directorio temporal controlado por el analista
-en el volumen de evidencias, fuera del árbol adquirido. El comando propuesto
-crearía un directorio temporal privado en cada ubicación. Rechazaría tipos de
-fichero inesperados o ubicaciones inaccesibles, usaría solo bytes sintéticos
-propios y limpiaría sus ficheros. No requiere abrir un caso, un modelo ni un
-keystore.
+en el volumen de evidencias, fuera del árbol adquirido. Ambos directorios
+deben existir.
 
-Mide 128 escrituras de 16 KiB, la latencia de `fsync` de fichero y directorio,
-y la escritura secuencial y relectura de un fichero sintético de 64 MiB.
-Muestra mediana y p95 de sincronización, tiempo transcurrido y MB/s decimales
-por ubicación. Identifica las lecturas con caché. Los efectos de la caché y
-el soporte de sincronización de directorios varían por plataforma. Ejecuta
-desde memoria el mismo CloudTrail sintético de 32 MiB descomprimidos con la
-admisión gzip y el parser JSON de release. Muestra gzip y JSON por separado
-en MB descomprimidos/s, junto con la tasa comprimida. Limita la prueba a dos
-minutos e indica qué fase quedó incompleta.
+```sh
+irmind --home <directorio-de-datos> doctor storage --evidence-scratch <directorio-temporal>
+```
 
-Los umbrales propuestos se deben calibrar en los sistemas soportados. Un
+IRMind usa directorios temporales privados, escribe solo bytes sintéticos y
+elimina sus propios ficheros. No requiere abrir un caso, un modelo ni un keystore.
+
+El comando muestra la mediana y el p95 de la latencia de `fsync` de ficheros
+y directorios para 128 escrituras de 16 KiB. También mide la escritura secuencial
+y la relectura con caché de un fichero sintético de 64 MiB en MB/s decimales.
+Windows solo informa de la sincronización de ficheros. La caché, la compresión y
+la deduplicación pueden afectar a las cifras. La prueba de CPU mide por separado
+la admisión gzip con CRC y la decodificación JSON desde memoria, con la misma
+entrada sintética de CloudTrail de 32 MiB. El comando comprueba el plazo de dos
+minutos y Ctrl+C entre operaciones. Si una llamada al sistema operativo se
+bloquea al acceder al disco, el diagnóstico solo puede detenerse cuando termine.
+
+Los umbrales son orientativos para los sistemas soportados. Un
 p95 de sincronización por fichero superior a 20 ms o menos de 100 escrituras
 pequeñas por segundo aconseja examinar metadatos y sincronización. Una lectura
 o escritura secuencial inferior a 50 MB/s aconseja examinar el volumen.

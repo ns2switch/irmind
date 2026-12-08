@@ -22,6 +22,7 @@ For automation, the scope argument uses `v2;sources=...;accounts=...;projects=..
 | Command | Purpose |
 | --- | --- |
 | `irmind demo` | Play the isolated, offline ten-scene presentation without real configuration or credentials. |
+| `irmind doctor storage --evidence-scratch <PATH>` | Measure storage and CloudTrail decoding using synthetic data, without opening a case or keystore. |
 | `irmind case new <TITLE> --scope <SCOPE> [--severity <LEVEL>]` | Create a signed case. |
 | `irmind case list` | List cases. |
 | `irmind case show <CASE_ID>` | Show case details. |

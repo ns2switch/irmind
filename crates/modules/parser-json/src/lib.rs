@@ -1,7 +1,9 @@
 #![forbid(unsafe_code)]
+mod diagnostics;
 mod digest;
 mod gzip;
 mod source_decode;
+pub use diagnostics::{CloudTrailDecodingMeasurement, measure_cloudtrail_decoding};
 pub use source_decode::JsonSourceDecoder;
 
 use irmind_app::{

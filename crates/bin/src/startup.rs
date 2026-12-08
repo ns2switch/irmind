@@ -30,6 +30,7 @@ use irmind_app::ContentGuard as _;
 
 mod status;
 use status::module_statuses;
+mod doctor;
 mod preflight;
 mod retired_syslog;
 mod storage;
@@ -60,6 +61,13 @@ pub(super) fn run_once(
     descriptor_secret: &mut Option<secrecy::SecretString>,
 ) -> Result<bool> {
     let cli = Cli::parse();
+    if let Some(Command::Doctor {
+        command: cli::DoctorCommand::Storage { evidence_scratch },
+    }) = &cli.command
+    {
+        doctor::storage(&data_home(&cli)?, evidence_scratch, cancel)?;
+        return Ok(false);
+    }
     #[cfg(target_os = "linux")]
     if let Some(Command::Mcp {
         command: cli::McpCommand::Profile { minor, library },
@@ -662,18 +670,22 @@ fn present(command: Option<Command>, context: cli::AutomationContext<'_, '_>) ->
 mod registration;
 use registration::configured_registry;
 
-fn open_local(
-    cli: &Cli,
-    interactive: bool,
-    descriptor_secret: &mut Option<secrecy::SecretString>,
-) -> Result<(PathBuf, Arc<LocalStore>, keystore::ActiveKeystore)> {
-    let home = match &cli.home {
+fn data_home(cli: &Cli) -> Result<PathBuf> {
+    Ok(match &cli.home {
         Some(path) => path.clone(),
         None => ProjectDirs::from("", "IRMind", "IRMind")
             .ok_or_else(|| anyhow!("cannot determine the user's standard data directory"))?
             .data_local_dir()
             .to_path_buf(),
-    };
+    })
+}
+
+fn open_local(
+    cli: &Cli,
+    interactive: bool,
+    descriptor_secret: &mut Option<secrecy::SecretString>,
+) -> Result<(PathBuf, Arc<LocalStore>, keystore::ActiveKeystore)> {
+    let home = data_home(cli)?;
     let store = loop {
         match storage::open(&home) {
             Ok(store) => break Arc::new(store),

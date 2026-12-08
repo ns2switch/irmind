@@ -9,6 +9,9 @@ impl AutomationContext<'_, '_> {
             Command::Demo { .. } => {
                 Err(anyhow!("demo must start before opening persistent storage"))
             }
+            Command::Doctor { .. } => Err(anyhow!(
+                "doctor must start before opening persistent storage"
+            )),
             cmd @ Command::Case { .. } => self.handle_case(cmd),
             #[cfg(target_os = "linux")]
             Command::Mcp { command } => self.handle_mcp(command),

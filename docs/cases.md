@@ -38,6 +38,9 @@ timeline, graph and indexed records, and 30 for text search. All accept
 1 to 30 seconds. Chain verification and original record replay have separate
 controls. The options preserve the row, file and memory limits.
 
+For slow ingestion or case opening, run the [storage diagnostic](development/storage-diagnostics.md)
+on the local data volume and a scratch directory on the evidence volume.
+
 ## Check the evidence in a case
 
 Run `/evidence` or ask “What have we ingested?” to see the signed source list,

@@ -65,6 +65,11 @@ pub(super) struct Cli {
 
 #[derive(Subcommand, Clone)]
 pub(super) enum Command {
+    /// Measure local storage and decoding with synthetic data.
+    Doctor {
+        #[command(subcommand)]
+        command: DoctorCommand,
+    },
     Demo {
         /// Retained for compatibility; the presentation always uses the offline scripted model.
         #[arg(long)]
@@ -242,6 +247,16 @@ pub(super) enum Command {
     },
     Tui {
         case_id: String,
+    },
+}
+
+#[derive(Subcommand, Clone)]
+pub(super) enum DoctorCommand {
+    /// Measure the data volume and a scratch directory on the evidence volume.
+    Storage {
+        /// Existing scratch directory outside the acquired evidence tree.
+        #[arg(long)]
+        evidence_scratch: PathBuf,
     },
 }
 

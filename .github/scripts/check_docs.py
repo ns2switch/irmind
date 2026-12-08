@@ -235,7 +235,7 @@ def binary_cli(binary: Path) -> tuple[set[str], set[str], set[str]]:
         help_outputs.append(help_text(binary, command))
     for command in sorted(case_commands - {"help"}):
         help_outputs.append(help_text(binary, "case", command))
-    for parent in sorted(root_commands & {"mcp", "source-query"}):
+    for parent in sorted(root_commands & {"doctor", "mcp", "source-query"}):
         for command in sorted(command_names(help_text(binary, parent)) - {"help"}):
             help_outputs.append(help_text(binary, parent, command))
     available_flags = set().union(*(set(FLAG.findall(output)) for output in help_outputs))

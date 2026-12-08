@@ -2,26 +2,30 @@
 
 [Español](../es/development/storage-diagnostics.md)
 
-Design for a v0.8.4 storage diagnostic. The planned inputs are the IRMind
-data directory and an analyst-controlled scratch directory on the evidence volume.
+The storage diagnostic measures IRMind's data volume and an analyst-controlled
+scratch directory on the evidence volume. Use a release build for measurements.
 
 Run against the same filesystem and mount configuration as the real import.
 Use an analyst-controlled scratch directory on the evidence volume, outside
-the acquired evidence tree. The proposed command would create a private temporary
-directory in each selected location. It would refuse unexpected file types or
-an inaccessible location, use only its own synthetic bytes and clean up its
-own files. The command needs no case, model or keystore access.
+the acquired evidence tree. Both directories must already exist.
 
-Measure 128 writes of 16 KiB, their file and directory `fsync` latencies,
-and sequential write and reread of a 64 MiB synthetic file. Report median
-and p95 sync latency, elapsed wall time and decimal MB/s for each location.
-Report buffered reads as such. Cache effects and directory sync support
-differ by platform. Run the same 32 MiB decoded synthetic CloudTrail payload
-from memory through release gzip admission and the JSON parser. Report gzip
-and JSON separately in decoded MB/s, with the compressed throughput alongside.
-Bound the entire test to two minutes and report any incomplete stage.
+```sh
+irmind --home <data-directory> doctor storage --evidence-scratch <scratch-directory>
+```
 
-Proposed investigation thresholds, to calibrate on supported systems. A file
+IRMind uses private temporary directories, writes only synthetic bytes and
+removes its own files. It needs no case, model or keystore access.
+
+The command reports median and p95 file and directory `fsync` latency for
+128 writes of 16 KiB. It also measures sequential write and buffered reread
+of a 64 MiB synthetic file in decimal MB/s. Windows reports file sync only.
+Caching, compression and deduplication can affect the measurements. The CPU
+test measures gzip admission with CRC and JSON decoding separately from memory
+using the same 32 MiB synthetic CloudTrail input. The two-minute budget and
+Ctrl+C are checked between operations. An operating system call blocked on
+storage must return before the diagnostic can stop.
+
+Investigation thresholds are starting points for supported systems. A file
 sync p95 above 20 ms or a small-file write rate below 100 files/s suggests
 checking metadata and sync costs. Sequential reads or writes below 50 MB/s
 suggest checking the volume. A 15 compressed MB/s ingest target at a 12:1
