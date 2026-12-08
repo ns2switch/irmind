@@ -24,6 +24,7 @@ struct PreparedInvestigation {
     history: Vec<CompletionMessage>,
     budget: crate::CaseBudgetLimits,
     copied_sources: Vec<String>,
+    has_indexed_evtx: bool,
 }
 
 struct TurnContext {
@@ -270,6 +271,7 @@ impl Engine<'_> {
             history,
             budget,
             copied_sources,
+            has_indexed_evtx,
         } = prepared;
         let nonce = uuid::Uuid::new_v4();
         let has_readable_sources = !copied_sources.is_empty();
@@ -316,6 +318,7 @@ impl Engine<'_> {
         catalog.retain(|tool| {
             (allow_delegation || tool.name != "delegate_task")
                 && (has_readable_sources || tool.name != "evidence_read")
+                && (has_indexed_evtx || tool.name != "evtx_query")
         });
         let turn = TurnContext {
             allow_delegation,

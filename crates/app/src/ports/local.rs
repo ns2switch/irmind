@@ -132,6 +132,17 @@ pub trait EvidenceGraph: Send + Sync {
         limit: usize,
     ) -> Result<String, AppError>;
     fn raw_record(&self, id: &CaseId, hash: &str, index: usize) -> Result<String, AppError>;
+    fn query_indexed_evtx(
+        &self,
+        _id: &CaseId,
+        _query: &irmind_domain::EvtxQuery,
+        _cancel: &CancellationToken,
+    ) -> Result<crate::EvtxQueryAnswer, AppError> {
+        Ok(crate::EvtxQueryAnswer {
+            status: crate::EvtxQueryStatus::Unavailable,
+            ..crate::EvtxQueryAnswer::default()
+        })
+    }
     /// Resolve a citation against an authenticated, locally indexed EVTX row.
     fn indexed_evtx_record(
         &self,

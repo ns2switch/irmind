@@ -55,8 +55,8 @@ pub use custody::check_case_prefix_entries;
 mod diagnostics;
 mod dispatch;
 pub use dispatch::{
-    AnalystToolOutcome, EvtxFieldResult, EvtxFields, StructuredRecord, StructuredRecordError,
-    split_raw_record_display,
+    AnalystToolOutcome, EvtxFieldResult, EvtxFields, EvtxQueryAnswer, EvtxQueryRow,
+    EvtxQueryStatus, StructuredRecord, StructuredRecordError, split_raw_record_display,
 };
 mod engine;
 pub mod engine_rpc;

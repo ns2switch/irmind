@@ -76,6 +76,7 @@ impl QueryStore<'_> {
             super::deadline(&self.store.query_limits.record),
             cancel,
         )
+        .map(|row| row.map(|(text, _)| text))
     }
 
     pub(crate) fn raw_native_until(
@@ -86,7 +87,7 @@ impl QueryStore<'_> {
         index: usize,
         deadline: std::time::Instant,
         cancel: &CancellationToken,
-    ) -> Result<Option<String>, AppError> {
+    ) -> Result<Option<(String, Option<irmind_app::IndexedTime>)>, AppError> {
         let selected = artifacts
             .iter()
             .filter(|artifact| {
@@ -114,7 +115,10 @@ impl QueryStore<'_> {
             },
             |batch| {
                 if batch.num_rows() > 0 {
-                    value = Some(text(batch, "text", 0)?.into());
+                    value = Some((
+                        text(batch, "text", 0)?.into(),
+                        super::super::time_cell::read_time(batch, 0)?,
+                    ));
                     Ok(ScanFlow::Stop)
                 } else {
                     Ok(ScanFlow::Continue)

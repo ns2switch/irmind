@@ -104,6 +104,7 @@ impl Engine<'_> {
                 | Tool::GraphPath
                 | Tool::TextSearch
                 | Tool::RawRecords
+                | Tool::EvtxQuery
                 | Tool::CaseAddFinding
         );
         let raw = self
@@ -225,6 +226,10 @@ impl Engine<'_> {
                     Some(&hash),
                 )?;
                 local.index_remote_result(&id, &call_owned, &raw, &cancel)?;
+                if call_owned.tool() == &Tool::EvtxQuery {
+                    let screened = local.screen_evtx_query(&id, &call_owned, &raw, &hash)?;
+                    return Ok((screened, hash));
+                }
                 let record_pointer = if call_owned.tool() == &Tool::RawRecords {
                     call_owned.arg("hash").zip(
                         call_owned

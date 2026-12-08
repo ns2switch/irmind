@@ -4,7 +4,7 @@ use serde_json::Value;
 
 /// A bounded view of the existing indexed EVTX projection. Callers must
 /// authenticate both the source parser identity and its artifact before use.
-pub struct EvtxFields(StructuredRecord);
+pub struct EvtxFields(StructuredRecord, Option<IndexedTime>);
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum EvtxFieldResult {
@@ -15,7 +15,24 @@ pub enum EvtxFieldResult {
 
 impl EvtxFields {
     pub fn parse(json: &str) -> Result<Self, StructuredRecordError> {
-        StructuredRecord::parse(json).map(Self)
+        StructuredRecord::parse(json).map(|row| Self(row, None))
+    }
+
+    pub fn parse_indexed(
+        json: &str,
+        time: Option<IndexedTime>,
+    ) -> Result<Self, StructuredRecordError> {
+        let mut fields = Self::parse(json)?;
+        if let Some(time) = time {
+            if fields
+                .time()
+                .is_some_and(|source| source.instant() != time.instant())
+            {
+                return Err(StructuredRecordError::Format);
+            }
+            fields.1 = Some(time);
+        }
+        Ok(fields)
     }
 
     pub fn channel(&self) -> Option<&str> {
@@ -34,7 +51,7 @@ impl EvtxFields {
     }
 
     pub fn event_id(&self) -> Option<u16> {
-        u16::try_from(integer(self.system("EventID"))?).ok()
+        u16::try_from(integer(self.system("EventID"), true)?).ok()
     }
 
     pub fn timestamp_text(&self) -> Option<&str> {
@@ -45,7 +62,8 @@ impl EvtxFields {
     }
 
     pub fn time(&self) -> Option<IndexedTime> {
-        IndexedTime::from_rfc3339(self.timestamp_text()?, false).ok()
+        self.1
+            .or_else(|| IndexedTime::from_rfc3339(self.timestamp_text()?, false).ok())
     }
 
     pub fn data_string(&self, name: &str) -> Option<&str> {
@@ -145,7 +163,7 @@ fn string(value: Option<&StructuredRecord>) -> Option<&str> {
     scalar(value)?.as_str()
 }
 
-fn integer(value: Option<&StructuredRecord>) -> Option<u64> {
+fn integer(value: Option<&StructuredRecord>, canonical: bool) -> Option<u64> {
     let value = scalar(value)?;
     if let Some(number) = value.as_u64() {
         return Some(number);
@@ -155,7 +173,7 @@ fn integer(value: Option<&StructuredRecord>) -> Option<u64> {
         return None;
     }
     let integer = value.parse::<u64>().ok()?;
-    (integer.to_string() == value).then_some(integer)
+    (!canonical || integer.to_string() == value).then_some(integer)
 }
 
 fn matches_predicate(
@@ -163,7 +181,9 @@ fn matches_predicate(
     predicate: &EvtxFieldPredicate,
 ) -> EvtxFieldResult {
     match &predicate.matcher {
-        EvtxMatch::Decimal(expected) => compare(integer(value), |actual| actual == *expected),
+        EvtxMatch::Decimal(expected) => {
+            compare(integer(value, false), |actual| actual == *expected)
+        }
         EvtxMatch::Equal(expected) => compare(string(value), |actual| actual == expected),
         EvtxMatch::Contains(part) => compare(string(value), |actual| actual.contains(part)),
     }

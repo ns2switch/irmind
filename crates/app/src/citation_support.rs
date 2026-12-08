@@ -79,10 +79,18 @@ impl<'a> AccountCreationClaim<'a> {
         else {
             return CitationSupport::NotCheckable;
         };
-        if evidence
+        let precision = evidence
             .timestamp_text()
             .and_then(precision_nanoseconds)
-            .is_none_or(|precision| precision > self.precision_nanoseconds)
+            .or_else(|| match timestamp.precision() {
+                irmind_domain::TimePrecision::Second => Some(1_000_000_000),
+                irmind_domain::TimePrecision::Millisecond => Some(1_000_000),
+                irmind_domain::TimePrecision::Microsecond => Some(1_000),
+                irmind_domain::TimePrecision::Nanosecond => Some(1),
+                irmind_domain::TimePrecision::Unknown => None,
+            });
+        if timestamp.inferred()
+            || precision.is_none_or(|precision| precision > self.precision_nanoseconds)
         {
             return CitationSupport::NotCheckable;
         }

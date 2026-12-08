@@ -234,14 +234,14 @@ impl EvidenceGraph for LocalStore {
             return Ok(None);
         }
         let index = usize::try_from(index).map_err(storage)?;
-        let Some(raw) = self
+        let Some((raw, time)) = self
             .parquet
             .queries(&catalog.source_names)
             .raw_native_until(id, &catalog, source.as_str(), index, deadline, cancel)?
         else {
             return Ok(None);
         };
-        let Ok(fields) = irmind_app::EvtxFields::parse(&raw) else {
+        let Ok(fields) = irmind_app::EvtxFields::parse_indexed(&raw, time) else {
             return Ok(None);
         };
         if let CaseScope::Remote {
@@ -261,6 +261,37 @@ impl EvidenceGraph for LocalStore {
             }
         }
         Ok(Some(fields))
+    }
+
+    fn query_indexed_evtx(
+        &self,
+        id: &CaseId,
+        query: &irmind_domain::EvtxQuery,
+        cancel: &CancellationToken,
+    ) -> Result<irmind_app::EvtxQueryAnswer, AppError> {
+        if cancel.is_cancelled() {
+            return Err(AppError::Cancelled);
+        }
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(2);
+        let case = self.get_case(id)?;
+        let invalid = || {
+            irmind_app::FixedAppError::AdapterPolicy(
+                irmind_app::AdapterPolicyError::GraphFilterOutsideCaseScope,
+            )
+        };
+        let scope = CaseScope::parse(&case.scope).map_err(|_| invalid())?;
+        if !query.time.within_scope(&scope) || !(1..=50).contains(&query.limit) {
+            return Err(invalid().into());
+        }
+        let catalog = self.query_catalog(id)?;
+        if catalog.evtx_sources.is_empty() {
+            return Ok(irmind_app::EvtxQueryAnswer {
+                status: irmind_app::EvtxQueryStatus::Unavailable,
+                ..irmind_app::EvtxQueryAnswer::default()
+            });
+        }
+        self.parquet
+            .evtx_query(id, &catalog, query, &scope, deadline, cancel)
     }
 }
 

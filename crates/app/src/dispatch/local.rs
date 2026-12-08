@@ -14,6 +14,7 @@ impl Engine<'_> {
             Tool::GraphPath | Tool::TextSearch | Tool::RawRecords => {
                 self.execute_graph_search_tool(call, cancel)
             }
+            Tool::EvtxQuery => self.execute_evtx_query(call, cancel),
             Tool::CaseAddFinding => self.execute_finding_tool(call),
             _ => Err(AppError::Fixed(
                 crate::FixedAppError::PolicyInvalidLocalTool,
