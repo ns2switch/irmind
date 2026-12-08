@@ -38,8 +38,8 @@ la raíz original.
 Una consulta que agota su plazo de escaneo deja el caso abierto. Las opciones
 de inicio `--timeline-scan-seconds`, `--search-scan-seconds`,
 `--graph-scan-seconds` y `--record-scan-seconds` fijan el plazo de los
-escaneos Parquet locales correspondientes. Por defecto, la cronología y el
-grafo usan 20 segundos, la búsqueda 30 y los registros indexados 10. Todas
+escaneos Parquet locales correspondientes. Por defecto, la cronología, el
+grafo y los registros indexados usan 20 segundos, y la búsqueda 30. Todas
 admiten de 1 a 30 segundos. La verificación de custodia y la reproducción de un
 original tienen controles propios. Se mantienen los límites de filas, ficheros
 y memoria.

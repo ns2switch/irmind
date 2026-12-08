@@ -21,7 +21,7 @@ impl Default for QueryLimits {
             timeline: AtomicU8::new(20),
             search: AtomicU8::new(30),
             graph: AtomicU8::new(20),
-            record: AtomicU8::new(10),
+            record: AtomicU8::new(20),
         }
     }
 }

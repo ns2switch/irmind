@@ -95,6 +95,7 @@ impl LargeCaseUseCases<'_, '_> {
                         )?;
                     }
                     Err(error) => {
+                        trace_staging_capacity(&error, pending.len());
                         self.audit_rejections(request.id, &rejected)?;
                         return Err(cancelled_source_error(error, request.cancel));
                     }
@@ -274,5 +275,21 @@ fn cancelled_source_error(error: AppError, cancel: &CancellationToken) -> AppErr
         AppError::Cancelled
     } else {
         error
+    }
+}
+
+fn trace_staging_capacity(error: &AppError, pending_sources: usize) {
+    if let AppError::Fixed(crate::FixedAppError::StorageCaseStagingCapacity {
+        required,
+        available,
+    }) = error
+    {
+        tracing::warn!(
+            target: "irmind::operations",
+            required_bytes = required,
+            available_bytes = available,
+            pending_sources,
+            "Ingest stopped at the case staging capacity check"
+        );
     }
 }
