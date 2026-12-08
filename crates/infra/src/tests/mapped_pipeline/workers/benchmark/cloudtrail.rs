@@ -171,6 +171,12 @@ fn benchmark_cloudtrail_volume_phases() -> Result<(), &'static str> {
         profile,
         custody,
     } = profiled_fixture_with_catalog(data.path(), catalog);
+    let workers = std::env::var("IRMIND_BENCH_CLOUDTRAIL_WORKERS")
+        .ok()
+        .map(|value| value.parse::<std::num::NonZeroU16>())
+        .transpose()
+        .map_err(|_| "benchmark worker cap must be a positive integer")?;
+    store.set_parallel_worker_limit(workers);
     let case = engine
         .create_case("Synthetic CloudTrail volume profile", "local only")
         .unwrap();

@@ -258,3 +258,31 @@ history and originals. The compact fixture needed no layout replacements.
 `ingest` added only the missing 3,712 sources. The signed prefix remained
 identical. Full source verification, seal and independent V12 verification
 passed. The earlier 30,000-source trial also exercised layout replacements.
+
+## v0.8.4 worker baseline
+
+The release-mode phase harness processed the same representative 1,000
+files at every worker cap, with 194,733,307 compressed bytes and
+2,370,837,087 decoded bytes. Trials alternated the CPU caps. The benchmark
+sets `IRMIND_BENCH_CLOUDTRAIL_WORKERS` to the corresponding cap and pins the
+process to that many CPUs. The 8-CPU run is still limited to seven workers by
+the existing 4 GiB operation budget, which reserves 512 MiB for the coordinator.
+Only the 8-CPU set spans two sockets in the test environment.
+
+| CPUs and configured cap | Wall seconds | Median | Files/s | Compressed MB/s | Decoded MB/s | Cumulative file sync median |
+| ---: | --- | ---: | ---: | ---: | ---: | ---: |
+| 2 | 44.84 / 53.05 / 49.57 | 49.57 | 20.17 | 3.93 | 47.82 | 11.42 s |
+| 4 | 35.23 / 38.25 / 41.23 | 38.25 | 26.15 | 5.09 | 61.99 | 17.92 s |
+| 8 | 36.49 / 35.96 / 33.13 | 35.96 | 27.81 | 5.41 | 65.92 | 24.95 s |
+
+These are baselines for subsequent one-change comparisons. The harness
+uses the measured decoder, mapping, Parquet writer and custody path. It
+does not include folder format selection. File sync times overlap across
+workers and are not additive with the elapsed ingest time. The targets of
+8.5 and 15 compressed MB/s remain higher than the measured throughput.
+
+The current signed mapping profile and artifact binding codecs each cap a
+group at 128 sources. A change to that bound needs a format review. A
+separate durability trial should measure synchronization of the affected
+directories once per batch, including parent directories created in that
+batch, and verify recovery on both sides of the signed commit.
