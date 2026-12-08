@@ -26,7 +26,9 @@ padres exactos. Ejecuta `irmind verify-graph <CASE_ID> --source-root <ROOT>`
 para reconstruir y cotejar los artefactos firmados, incluida la consolidación.
 
 Ejecuta `irmind ingest <CASE_ID> <ROOT>` sobre la misma carpeta para
-reanudar la ingesta. El inventario firmado identifica las fuentes
+reanudar la ingesta. El progreso de carpeta muestra los ficheros y bytes
+comprometidos, la velocidad y la estimación para las fuentes planificadas.
+El inventario firmado identifica las fuentes
 comprometidas e IRMind verifica sus originales antes de saltarlas. Deja
 espacio para los ficheros existentes y el nuevo índice. Si cambia un original
 o un artefacto firmado, recupera los bytes verificados antes de consolidar.
@@ -36,8 +38,9 @@ la raíz original.
 Una consulta que agota su plazo de escaneo deja el caso abierto. Las opciones
 de inicio `--timeline-scan-seconds`, `--search-scan-seconds`,
 `--graph-scan-seconds` y `--record-scan-seconds` fijan el plazo de los
-escaneos Parquet locales correspondientes. Cada una admite de 1 a 30 segundos
-y usa 10 por defecto. La verificación de custodia y la reproducción de un
+escaneos Parquet locales correspondientes. Por defecto, la cronología y el
+grafo usan 20 segundos, la búsqueda 30 y los registros indexados 10. Todas
+admiten de 1 a 30 segundos. La verificación de custodia y la reproducción de un
 original tienen controles propios. Se mantienen los límites de filas, ficheros
 y memoria.
 

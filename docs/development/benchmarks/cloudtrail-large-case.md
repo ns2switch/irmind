@@ -95,3 +95,46 @@ startup and signed catalog verification. The sealed v0.8.2 case with
 3.94 s. The five-second opening target and the ten-second evidence and
 search targets remain unmet at 80,000 sources. The full CloudTrail release
 gate remains pending.
+
+## Volume qualification
+
+The new [volume generator](../../../scripts/generate_cloudtrail_volume.py)
+produced 10,000 gzip files with 100 to 4,998 records per file. The median
+file was 121,833 bytes, the p95 was 557,012, and the range was 8,830 to
+3,090,523. The sample contained 1,935,022,600 compressed bytes,
+23,556,572,600 decoded bytes and 12,144,213 records. Extrapolating the input
+sample to 78,000 files gives about 15.09 GB compressed. The full-volume
+profile was not run. Both release builds used four logical CPUs and separate
+synthetic stores on the same local volume.
+
+| Build | Ingest wall time | Files/s | Compressed MB/s | Decoded MB/s | Extrapolated wall time for 78,000 |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| v0.8.2 | 446.36 s | 22.40 | 4.34 | 52.77 | 58.0 min |
+| Combined gzip admission and acquisition hash | 464.85 s | 21.51 | 4.16 | 50.68 | 60.4 min |
+
+Both runs accepted all inputs. MB is decimal. The candidate eliminated one
+physical pass, as measured by 1,935,022,532 fewer `read` bytes. Its end-to-end
+sample was slower. These single runs include different storage waits and
+are not a stable latency comparison.
+
+| Counter | v0.8.2 | Candidate |
+| --- | ---: | ---: |
+| Filesystem `read` and `pread64` bytes | 23,814,295,287 | 21,879,489,843 |
+| Read amplification over compressed original bytes | 12.31× | 11.31× |
+| `fsync` calls | 1,514 | 1,514 |
+| Accumulated `fsync` wall time | 81.93 s | 110.12 s |
+
+A successful gzip admission now hashes each compressed byte in the CRC and
+size pass. Parsing rehashes the consumed original, and the precommit source
+verification rechecks the original at its recorded path. Format samples and
+all independently verified Parquet and custody reads are additional. The total
+counter includes SQLite, Parquet and spools. Per-phase bytes for those reads
+and disjoint parse, map and Parquet CPU remain unmeasured. In particular,
+reducing original-source reads alone cannot deliver a 3× total-filesystem
+ratio. The remaining reads require a separate profile.
+
+This volume does not qualify at the 15 compressed MB/s target. The measured
+rate requires about 60 minutes for the extrapolated size. Reducing the number
+of source signatures with case 9 and V13 can cut custody overhead. The measured
+rate also needs a faster record-processing and Parquet pipeline. At the
+sample's 12.17:1 expansion, 15 compressed MB/s implies about 183 decoded MB/s.

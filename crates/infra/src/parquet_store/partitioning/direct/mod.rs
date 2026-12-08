@@ -227,10 +227,8 @@ impl ParquetStore {
         let mut spool_sizes = Vec::new();
         let mut sort_sizes = Vec::new();
         let mut total = 0u64;
-        for source in request.relative_paths {
-            let mut file = open_group_source(request.source_root, source)?;
-            let (physical, reservation) =
-                self.normalized_allowance(&mut file, request.parser, source, cancel)?;
+        let allowances = self.direct_source_allowances(request, workers, cancel)?;
+        for (source, (physical, reservation)) in request.relative_paths.iter().zip(allowances) {
             // Preserve the historical group formula for default decoders, while
             // including the full expanded reservation for compact-source profiles.
             let expanded = reservation
@@ -262,6 +260,46 @@ impl ParquetStore {
             .ok_or_else(invalid_source)?;
         super::staging::check_space(available()?, required)?;
         Ok(budgets)
+    }
+
+    fn direct_source_allowances(
+        &self,
+        request: &MappedIngestRequest<'_>,
+        workers: usize,
+        cancel: &CancellationToken,
+    ) -> Result<Vec<(u64, SourceReservation)>, AppError> {
+        let allowance = |source: &str| {
+            let mut file = open_group_source(request.source_root, source)?;
+            self.normalized_allowance(&mut file, request.parser, source, cancel)
+        };
+        if workers == 1 || request.relative_paths.len() == 1 {
+            return request
+                .relative_paths
+                .iter()
+                .map(|source| allowance(source))
+                .collect();
+        }
+        let size = request.relative_paths.len().div_ceil(workers);
+        std::thread::scope(|scope| {
+            let allowance = &allowance;
+            let jobs = request
+                .relative_paths
+                .chunks(size)
+                .map(|paths| {
+                    scope.spawn(move || {
+                        paths
+                            .iter()
+                            .map(|source| allowance(source))
+                            .collect::<Result<Vec<_>, _>>()
+                    })
+                })
+                .collect::<Vec<_>>();
+            let mut results = Vec::with_capacity(request.relative_paths.len());
+            for job in jobs {
+                results.extend(job.join().map_err(|_| invalid_source())??);
+            }
+            Ok(results)
+        })
     }
     fn direct_group_paths(
         request: &MappedIngestRequest<'_>,

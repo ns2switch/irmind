@@ -18,9 +18,9 @@ pub(super) struct QueryLimits {
 impl Default for QueryLimits {
     fn default() -> Self {
         Self {
-            timeline: AtomicU8::new(10),
-            search: AtomicU8::new(10),
-            graph: AtomicU8::new(10),
+            timeline: AtomicU8::new(20),
+            search: AtomicU8::new(30),
+            graph: AtomicU8::new(20),
             record: AtomicU8::new(10),
         }
     }

@@ -5,6 +5,12 @@ use crate::{
 #[cfg(test)]
 use ed25519_dalek::{Signer as _, SigningKey};
 
+thread_local! {
+    // The strictly verified key objects are public. Keep at most one per
+    // thread and compare its full encoding before reuse.
+    static LAST_KEY: std::cell::Cell<Option<VerifyingKey>> = const { std::cell::Cell::new(None) };
+}
+
 pub(crate) fn verify_signature(
     public_key: &[u8],
     message: &[u8],
@@ -16,7 +22,16 @@ pub(crate) fn verify_signature(
     let signature: [u8; 64] = sig
         .try_into()
         .map_err(|_| storage_reason("invalid signature size"))?;
-    let key = VerifyingKey::from_bytes(&key).map_err(storage)?;
+    let key = LAST_KEY.with(|cached| -> Result<_, AppError> {
+        if let Some(decoded) = cached.get()
+            && decoded.as_bytes() == &key
+        {
+            return Ok(decoded);
+        }
+        let decoded = VerifyingKey::from_bytes(&key).map_err(storage)?;
+        cached.set(Some(decoded));
+        Ok(decoded)
+    })?;
     key.verify_strict(message, &Signature::from_bytes(&signature))
         .map_err(storage)
 }

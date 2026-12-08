@@ -9,6 +9,7 @@ use irmind_app::{
 use irmind_tui::WorkspaceIo;
 use std::{
     collections::BTreeMap,
+    io::IsTerminal as _,
     path::{Path, PathBuf},
 };
 
@@ -65,6 +66,7 @@ impl AutomationContext<'_, '_> {
                         .parser_catalog()
                         .cloned()
                         .unwrap_or_else(|| registry.parser_catalog());
+                    let show_progress = std::io::stderr().is_terminal();
                     let result = irmind_tui::import_folder(
                         engine,
                         &irmind_tui::FolderImport {
@@ -84,8 +86,19 @@ impl AutomationContext<'_, '_> {
                             members: None,
                             skipped: &std::collections::BTreeSet::new(),
                         },
-                        |_, _, source, hash| {
-                            println!("{} {}", hash, terminal_safe_path(&path.join(source)));
+                        |committed| {
+                            println!(
+                                "{} {}",
+                                committed.hash,
+                                terminal_safe_path(&path.join(committed.source))
+                            );
+                            if show_progress
+                                && (committed.files == 1
+                                    || committed.files.is_multiple_of(64)
+                                    || committed.files == committed.total_files)
+                            {
+                                eprintln!("{}", committed.status());
+                            }
                         },
                     )?;
                     println!("{}", result.summary());

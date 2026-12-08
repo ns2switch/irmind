@@ -1,5 +1,5 @@
 mod prefix;
-use super::super::super::local::stream::{VerifiedInput, initial_hash};
+use super::super::super::local::stream::VerifiedInput;
 use super::super::staging::{Input, MAX_STAGED_ROW, StagedSource, source_sample};
 use super::{AppError, CancellationToken, MappedIngestRequest, ParquetStore, invalid_source};
 use crate::parquet_store::writer::direct::DirectWriting;
@@ -46,8 +46,7 @@ pub(super) fn plan(
                 .into_iter()
                 .map(|mut input| {
                     scope.spawn(move || {
-                        let initial =
-                            initial_hash(&mut input.file, cancel, store.profile.as_deref())?;
+                        let initial = input.initial_hash(cancel, store.profile.as_deref())?;
                         Ok::<_, AppError>((input, initial))
                     })
                 })
@@ -164,7 +163,7 @@ fn plan_one(
     if let Some(hash) = hints.ordered.get(&input.path) {
         return Ok(Plan::Stream(input, hash.clone()));
     }
-    let initial = initial_hash(&mut input.file, cancel, store.profile.as_deref())?;
+    let initial = input.initial_hash(cancel, store.profile.as_deref())?;
     plan_hashed(store, request, input, hints, cancel, initial)
 }
 

@@ -64,7 +64,18 @@ pub(super) fn preflight(
     }
     let size = file.metadata().map_err(|_| invalid())?.len();
     file.rewind().map_err(|_| invalid())?;
-    let (compressed, input) = prefix(file)?;
+    preflight_reader(file, size, cancel)
+}
+
+pub(super) fn preflight_reader(
+    input: impl Read,
+    size: u64,
+    cancel: &CancellationToken,
+) -> Result<Option<NormalizedSourceBudget>, AppError> {
+    if cancel.is_cancelled() {
+        return Err(AppError::Cancelled);
+    }
+    let (compressed, input) = prefix(input)?;
     if !compressed {
         return Ok(None);
     }

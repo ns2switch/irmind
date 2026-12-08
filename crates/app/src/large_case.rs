@@ -187,6 +187,32 @@ impl LargeCaseUseCases<'_, '_> {
         selections: &BTreeMap<String, ParserSelection>,
         cancel: &CancellationToken,
     ) -> Result<Vec<(String, EvidenceHash)>, AppError> {
+        self.ingest_local_batch_selected_with_progress(
+            id,
+            source_root,
+            relative_paths,
+            copy_original,
+            selections,
+            cancel,
+            &mut |_, _, _| {},
+        )
+    }
+
+    /// Reports each new file after the entire group and its custody are durable.
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "Preserve the selected-source entry point and add a commit callback."
+    )]
+    pub fn ingest_local_batch_selected_with_progress(
+        &self,
+        id: &CaseId,
+        source_root: &Path,
+        relative_paths: &[String],
+        copy_original: bool,
+        selections: &BTreeMap<String, ParserSelection>,
+        cancel: &CancellationToken,
+        progress: &mut dyn FnMut(&str, &EvidenceHash, u64),
+    ) -> Result<Vec<(String, EvidenceHash)>, AppError> {
         self.engine.require_attended_analyst("ingest source")?;
         if cancel.is_cancelled() {
             return Err(AppError::Cancelled);
@@ -229,6 +255,7 @@ impl LargeCaseUseCases<'_, '_> {
                 empty_evtx_sources: &mut empty_evtx_sources,
                 known_sources: &known_sources,
                 cancel,
+                progress,
             })?
             .ok_or(AppError::Fixed(
                 crate::FixedAppError::PolicyMappedSourceDecoderUnavailable,

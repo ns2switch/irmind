@@ -23,7 +23,8 @@ Run `irmind verify-graph <CASE_ID> --source-root <ROOT>` to reconstruct and
 compare with the signed artifacts, including the layout.
 
 Run `irmind ingest <CASE_ID> <ROOT>` against the same folder to resume
-ingestion. The signed inventory identifies committed sources and IRMind
+ingestion. The folder progress shows signed committed files and bytes, rate
+and estimated time for the planned sources. The signed inventory identifies committed sources and IRMind
 verifies their originals before skipping them. Keep enough free space for both
 the existing files and the new layout. If an original or signed artifact has
 changed, recover its verified bytes before compacting. Sealed cases remain
@@ -32,8 +33,9 @@ read-only and their signed proof can be checked with the original source root.
 A query that reaches its scan budget leaves the case open. Use the launch
 options `--timeline-scan-seconds`, `--search-scan-seconds`,
 `--graph-scan-seconds` and `--record-scan-seconds` to set the budget for
-the corresponding local Parquet scans. Each defaults to 10 seconds and
-accepts 1 to 30. Chain verification and original record replay have separate
+the corresponding local Parquet scans. The defaults are 20 seconds for
+timeline and graph, 30 for text search and 10 for indexed records. All accept
+1 to 30 seconds. Chain verification and original record replay have separate
 controls. The options preserve the row, file and memory limits.
 
 ## Check the evidence in a case

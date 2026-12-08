@@ -18,7 +18,7 @@ type DirectEvents = (
     Vec<(AuditOrigin, AuditEventKind, String)>,
     Vec<ParquetArtifact>,
 );
-pub(super) type Accepted = (String, EvidenceHash, Vec<(String, ParquetArtifact)>);
+pub(super) type Accepted = (String, EvidenceHash, u64, Vec<(String, ParquetArtifact)>);
 impl LargeCaseUseCases<'_, '_> {
     pub(super) fn commit_direct(
         &self,
@@ -46,6 +46,7 @@ impl LargeCaseUseCases<'_, '_> {
                 (
                     source.source.source,
                     source.source.sha256,
+                    source.source.size,
                     if i == 0 { pairs.clone() } else { vec![] },
                 )
             })

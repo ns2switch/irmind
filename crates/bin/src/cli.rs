@@ -20,13 +20,13 @@ pub(super) struct Cli {
     #[arg(long)]
     pub(super) passphrase_fd: Option<u32>,
     /// Parquet scan budget for timeline queries, in seconds.
-    #[arg(long, default_value_t = 10, value_parser = clap::value_parser!(u8).range(1..=30))]
+    #[arg(long, default_value_t = 20, value_parser = clap::value_parser!(u8).range(1..=30))]
     pub(super) timeline_scan_seconds: u8,
     /// Parquet scan budget for text queries, in seconds.
-    #[arg(long, default_value_t = 10, value_parser = clap::value_parser!(u8).range(1..=30))]
+    #[arg(long, default_value_t = 30, value_parser = clap::value_parser!(u8).range(1..=30))]
     pub(super) search_scan_seconds: u8,
     /// Parquet scan budget for graph and entity queries, in seconds.
-    #[arg(long, default_value_t = 10, value_parser = clap::value_parser!(u8).range(1..=30))]
+    #[arg(long, default_value_t = 20, value_parser = clap::value_parser!(u8).range(1..=30))]
     pub(super) graph_scan_seconds: u8,
     /// Parquet scan budget for indexed record queries, in seconds.
     #[arg(long, default_value_t = 10, value_parser = clap::value_parser!(u8).range(1..=30))]

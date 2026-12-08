@@ -46,7 +46,7 @@ fn an_expired_timeline_scan_returns_typed_partial_rows_and_the_legacy_wrapper_st
             .unwrap(),
         cancel: &token,
     };
-    let answer = query.timeline_hits_answer(spec, 10, true).unwrap();
+    let answer = query.time_ordered_hits(spec, 10, true).unwrap();
     assert_eq!(
         answer.reason,
         Some(irmind_app::subagents::TaskQueryPartialReason::Deadline)
@@ -119,13 +119,7 @@ fn bounded_precise_timeline_matches_the_full_scan_in_both_directions() {
             )
             .unwrap();
             ordered(&mut expected, limit, newest).unwrap();
-            assert!(
-                query
-                    .timeline_hits_answer(spec, limit, newest)
-                    .unwrap()
-                    .value
-                    == expected
-            );
+            assert!(query.time_ordered_hits(spec, limit, newest).unwrap().value == expected);
         }
     }
     // Even an older file that could be pruned must authenticate its statistics.
@@ -201,7 +195,7 @@ fn compacted_style_files_prune_row_groups_in_both_directions() {
                 (0..10).collect()
             };
             assert_eq!(hits.iter().map(|h| h.index).collect::<Vec<_>>(), expected);
-            assert!(query.timeline_hits_answer(spec, 10, newest).unwrap().value == hits);
+            assert!(query.time_ordered_hits(spec, 10, newest).unwrap().value == hits);
         }
     }
 }

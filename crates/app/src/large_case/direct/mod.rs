@@ -20,6 +20,7 @@ pub(super) struct Request<'a> {
     pub empty_evtx_sources: &'a mut std::collections::BTreeSet<EvidenceHash>,
     pub known_sources: &'a BTreeMap<String, SourceManifestV1>,
     pub cancel: &'a CancellationToken,
+    pub progress: &'a mut dyn FnMut(&str, &EvidenceHash, u64),
 }
 impl LargeCaseUseCases<'_, '_> {
     pub(super) fn try_direct(
@@ -247,7 +248,8 @@ fn record_accepted(
 ) {
     // The commit validates that its source manifests match the prefix of this queue.
     pending.drain(..accepted.len());
-    for (path, hash, artifacts) in accepted {
+    for (path, hash, bytes, artifacts) in accepted {
+        (request.progress)(&path, &hash, bytes);
         ingested.push((path, hash));
         request.known_indexed_hashes.extend(
             artifacts

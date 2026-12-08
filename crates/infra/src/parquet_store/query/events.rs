@@ -28,11 +28,9 @@ impl QueryStore<'_> {
         if term.trim().is_empty() || term.len() > 128 || !(1..=20).contains(&limit) {
             return Err(AppError::Policy("invalid Parquet search arguments".into()));
         }
-        let mut hits = Vec::new();
-        let precise = artifacts.iter().any(|a| a.precise_metadata().is_some());
         let mut rules = time_rules(filter);
         rules.push(Predicate::ContainsIgnoreCase("text", term.into()));
-        let status = self.scan_artifacts(
+        self.time_ordered_hits(
             ScanSpec {
                 id,
                 artifacts,
@@ -43,28 +41,23 @@ impl QueryStore<'_> {
                 deadline: super::deadline(&self.store.query_limits.search),
                 cancel,
             },
-            |batch| {
-                super::retained::retain_batch(batch, &mut hits, limit, true, precise)?;
-                Ok(ScanFlow::Continue)
-            },
-        )?;
-        if hits.is_empty() {
-            return Ok(super::QueryAnswer::scanned(
-                "no indexed matches".into(),
-                status,
-            ));
-        }
-        Ok(super::QueryAnswer::scanned(
-            hits.into_iter()
+            limit,
+            true,
+        )?
+        .try_map(|hits| {
+            if hits.is_empty() {
+                return Ok("no indexed matches".into());
+            }
+            Ok(hits
+                .into_iter()
                 .map(|hit| {
                     let at = hit.at.chars().take(32).collect::<String>();
                     let event = hit.annotated_event().chars().take(160).collect::<String>();
                     format!("{at} {event} source={}", hit.source())
                 })
                 .collect::<Vec<_>>()
-                .join("\n"),
-            status,
-        ))
+                .join("\n"))
+        })
     }
 
     pub(crate) fn raw_native(
