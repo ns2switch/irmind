@@ -264,8 +264,8 @@ impl ParquetStore {
             }
             output.sync_all().map_err(storage)?;
             drop(output);
-            irmind_fs::durable_rename(&temporary, &target).map_err(storage)?;
-            irmind_fs::sync_directory(&dir).map_err(storage)
+            // The caller flushes the directory once after publishing its group.
+            irmind_fs::durable_rename(&temporary, &target).map_err(storage)
         })();
         if result.is_err() {
             let _ = fs::remove_file(&temporary);

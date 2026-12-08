@@ -2,8 +2,9 @@ use super::{
     AppError, CancellationToken, ParquetStore, PreparedMappedGroup, PreparedMappedIngest,
     invalid_source,
 };
-use crate::parquet_store::{PathBuf, StagedArtifact, storage};
+use crate::parquet_store::{Path, PathBuf, StagedArtifact, storage};
 use irmind_app::source_mapping::{MappedArtifactProjection, MappingCatalog};
+use std::collections::BTreeSet;
 
 pub(super) fn projections(
     catalog: &MappingCatalog,
@@ -72,6 +73,7 @@ impl PreparedMappedIngest for Prepared {
         if self.retained || !self.published.is_empty() {
             return Err(invalid_source());
         }
+        let mut directories = BTreeSet::new();
         for output in &self.staged {
             if cancel.is_cancelled() {
                 return Err(AppError::Cancelled);
@@ -83,9 +85,44 @@ impl PreparedMappedIngest for Prepared {
             irmind_fs::durable_rename(&output.temporary, &target).map_err(storage)?;
             self.published.push(target.clone());
             irmind_fs::private_file(&target).map_err(storage)?;
+            let parent = target.parent().ok_or_else(invalid_source)?;
+            directories.extend(
+                parent
+                    .ancestors()
+                    .take_while(|dir| dir.starts_with(&self.root))
+                    .map(Path::to_path_buf),
+            );
         }
-        if self.copies {
+        if self.copies && !self.metadata.sources.is_empty() {
             self.publish_copies(cancel)?;
+            directories.insert(self.root.clone());
+            directories.insert(self.root.join("originals"));
+        }
+        if !directories.is_empty() {
+            let parquet_root = self.root.parent().ok_or_else(invalid_source)?;
+            directories.insert(parquet_root.to_path_buf());
+            directories.insert(
+                parquet_root
+                    .parent()
+                    .ok_or_else(invalid_source)?
+                    .to_path_buf(),
+            );
+        }
+        // Persist child entries and any new parent directories before the
+        // caller authenticates the files and commits the signed SQLite batch.
+        // Windows already requests write-through on each atomic rename.
+        for directory in directories.iter().rev() {
+            if cancel.is_cancelled() {
+                return Err(AppError::Cancelled);
+            }
+            let started = profile.as_ref().map(|_| std::time::Instant::now());
+            irmind_fs::sync_directory(directory).map_err(storage)?;
+            if let (Some(profile), Some(started)) = (&profile, started) {
+                profile.record_concurrency(
+                    crate::parquet_store::profile::ConcurrencyPhase::Sync,
+                    started.elapsed(),
+                );
+            }
         }
         Ok(())
     }

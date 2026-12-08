@@ -286,3 +286,22 @@ group at 128 sources. A change to that bound needs a format review. A
 separate durability trial should measure synchronization of the affected
 directories once per batch, including parent directories created in that
 batch, and verify recovery on both sides of the signed commit.
+
+### Directory synchronization trial
+
+The trial keeps one synchronization per output file and flushes each
+affected directory once per group, child before parent, before signing.
+It also batches the directory flush for retained original copies. On the
+same 1,000-file sample with four CPUs and no original copies, the three
+times were 45.58, 44.36 and 43.62 s. The median was 44.36 s, or 4.39 MB/s
+compressed and 53.45 MB/s decoded. The median time rose 16% from the
+38.25 s baseline. The comparison isolates directory durability at the
+same Parquet file count. The trial's cumulative synchronization timer
+counts file and directory flushes. The baseline counts file flushes.
+
+Cancellation, rollback before signing, and error publication tests passed.
+A child process also exited without running cleanup immediately after
+publication, and in a separate run immediately after the signed commit.
+Reopening preserved the signed prefix byte for byte and verified every
+committed artifact. These tests exercise process interruption. The
+throughput target is at least 8.5 MB/s.
