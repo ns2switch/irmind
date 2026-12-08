@@ -25,8 +25,10 @@ pub struct VerifiedCaseNotices {
 
 impl Engine<'_> {
     pub fn seal(&self, id: &CaseId) -> Result<(), AppError> {
-        let preview = self.prepare_seal(id)?;
-        self.seal_prepared(&preview)
+        self.require_attended_analyst("seal case")?;
+        let _case_lock = self.repo.lock_case(id)?;
+        let preview = self.prepare_seal_unlocked(id, &CancellationToken::new())?;
+        self.commit_seal(id, &preview)
     }
 
     pub fn prepare_seal(&self, id: &CaseId) -> Result<SealPreview, AppError> {
@@ -43,16 +45,21 @@ impl Engine<'_> {
             return Err(AppError::Cancelled);
         }
         let _case_lock = self.repo.lock_case(id)?;
+        self.prepare_seal_unlocked(id, cancel)
+    }
+
+    fn prepare_seal_unlocked(
+        &self,
+        id: &CaseId,
+        cancel: &CancellationToken,
+    ) -> Result<SealPreview, AppError> {
         let case = self.repo.get_case(id)?;
         if case.sealed {
             return Err(AppError::Sealed);
         }
-        self.verify_unlocked_cancelable(id, cancel)?;
+        let snapshot = self.verified_case_unlocked(id, cancel)?;
         self.require_no_active_subagents(id)?;
-        if !self
-            .pending_requests_unlocked(&case, &self.audit_log.entries(id)?)?
-            .is_empty()
-        {
+        if !snapshot.approvals.is_empty() {
             return Err(AppError::Fixed(
                 crate::FixedAppError::PolicyResolvePendingApprovalsBeforeSealing,
             ));
@@ -60,13 +67,14 @@ impl Engine<'_> {
         if cancel.is_cancelled() {
             return Err(AppError::Cancelled);
         }
-        let manifest = crate::seal_inventory(
-            &self.audit_log.entries(id)?,
-            &self.evidence_store.evidence_hashes(id)?,
+        let manifest = crate::artifact_catalog::seal_inventory_for_verified_catalog(
+            &snapshot.entries,
+            &snapshot.evidence_hashes,
         )?
         .join(",");
-        let entry = self.signed_entry(
+        let entry = self.signed_entry_after(
             id,
+            snapshot.entries.last(),
             crate::AuditOrigin::Analyst,
             irmind_domain::AuditEventKind::CaseSealed,
             &manifest,
@@ -91,15 +99,12 @@ impl Engine<'_> {
         if self.repo.get_case(&id)?.sealed {
             return Err(AppError::Sealed);
         }
-        self.verify_unlocked(&id)?;
+        let snapshot = self.verified_case_unlocked(&id, &CancellationToken::new())?;
         self.require_no_active_subagents(&id)?;
-        let last = self
-            .audit_log
-            .last_entry(&id)?
-            .ok_or(AppError::InvalidChain(0))?;
-        let manifest = crate::seal_inventory(
-            &self.audit_log.entries(&id)?,
-            &self.evidence_store.evidence_hashes(&id)?,
+        let last = snapshot.entries.last().ok_or(AppError::InvalidChain(0))?;
+        let manifest = crate::artifact_catalog::seal_inventory_for_verified_catalog(
+            &snapshot.entries,
+            &snapshot.evidence_hashes,
         )?
         .join(",");
         if Some(preview.entry.seq) != last.seq.checked_add(1)
@@ -114,17 +119,18 @@ impl Engine<'_> {
                 crate::FixedAppError::PolicySealPreviewIsStale,
             ));
         }
-        if !self
-            .pending_requests_unlocked(&self.repo.get_case(&id)?, &self.audit_log.entries(&id)?)?
-            .is_empty()
-        {
+        if !snapshot.approvals.is_empty() {
             return Err(AppError::Fixed(
                 crate::FixedAppError::PolicyResolvePendingApprovalsBeforeSealing,
             ));
         }
+        self.commit_seal(&id, preview)
+    }
+
+    fn commit_seal(&self, id: &CaseId, preview: &SealPreview) -> Result<(), AppError> {
         self.audit_log
             .transact(&preview.entry, CaseMutation::Seal(id.clone()))?;
-        self.repo.write_seal_file(&id, &preview.seal)
+        self.repo.write_seal_file(id, &preview.seal)
     }
 
     pub fn verify(&self, id: &CaseId) -> Result<usize, AppError> {

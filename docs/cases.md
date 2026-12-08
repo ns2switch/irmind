@@ -34,7 +34,7 @@ A query that reaches its scan budget leaves the case open. Use the launch
 options `--timeline-scan-seconds`, `--search-scan-seconds`,
 `--graph-scan-seconds` and `--record-scan-seconds` to set the budget for
 the corresponding local Parquet scans. The defaults are 20 seconds for
-timeline and graph, 30 for text search and 10 for indexed records. All accept
+timeline, graph and indexed records, and 30 for text search. All accept
 1 to 30 seconds. Chain verification and original record replay have separate
 controls. The options preserve the row, file and memory limits.
 

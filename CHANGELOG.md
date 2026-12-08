@@ -4,6 +4,17 @@ This file records user-visible changes. IRMind remains a pre-release for evaluat
 
 ## Unreleased
 
+- Open and recover large CloudTrail cases independently of the timeline scan.
+  Verify and consolidate the existing layout with `case reindex`, then resume
+  folder ingestion from the signed source inventory.
+- Display folder-ingestion progress in files and bytes with rate and ETA.
+  Distinguish unsupported inputs from failures in the exit status.
+- Preserve authenticated citations through ContentGuard and reserve model
+  tokens before dispatch. Bound exact record reads using the authenticated
+  source count.
+- Expand Windows service, firewall and task scheduler coverage and treat
+  optional placeholders as absent.
+
 ## 0.8.2 — 2026-12-07
 
 - Update serde_json to 1.0.157 for [RUSTSEC-2026-0649](https://rustsec.org/advisories/RUSTSEC-2026-0649.html)

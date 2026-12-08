@@ -31,7 +31,7 @@ pub(super) struct Cli {
     #[arg(long, default_value_t = 20, value_parser = clap::value_parser!(u8).range(1..=30))]
     pub(super) graph_scan_seconds: u8,
     /// Parquet scan budget for indexed record queries, in seconds.
-    #[arg(long, default_value_t = 10, value_parser = clap::value_parser!(u8).range(1..=30))]
+    #[arg(long, default_value_t = 20, value_parser = clap::value_parser!(u8).range(1..=30))]
     pub(super) record_scan_seconds: u8,
     #[arg(long)]
     pub(super) enable_virustotal: bool,

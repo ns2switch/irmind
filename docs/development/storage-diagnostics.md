@@ -2,11 +2,8 @@
 
 [Español](../es/development/storage-diagnostics.md)
 
-Proposed command for v0.8.3. The current CLI does not implement this command.
-
-```text
-irmind --home <DATA_DIR> doctor storage --evidence-scratch <SCRATCH_ON_EVIDENCE_VOLUME>
-```
+Design for a v0.8.4 storage diagnostic. The planned inputs are the IRMind
+data directory and an analyst-controlled scratch directory on the evidence volume.
 
 Run against the same filesystem and mount configuration as the real import.
 Use an analyst-controlled scratch directory on the evidence volume, outside

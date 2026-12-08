@@ -76,7 +76,7 @@ pub enum FixedAppError {
     )]
     StorageNormalizedSourceLimit { required: u64, allowance: u64 },
     #[error(
-        "storage: not enough space for case staging: {required} bytes required including safety margin, {available} bytes available"
+        "storage: not enough space for case staging: {required} bytes required including safety margin, {available} bytes available. Free space and retry with the same evidence; committed sources are preserved."
     )]
     StorageCaseStagingCapacity { required: u64, available: u64 },
 
