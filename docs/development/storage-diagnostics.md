@@ -29,9 +29,10 @@ Investigation thresholds are starting points for supported systems. A file
 sync p95 above 20 ms or a small-file write rate below 100 files/s suggests
 checking metadata and sync costs. Sequential reads or writes below 50 MB/s
 suggest checking the volume. A 15 compressed MB/s ingest target at a 12:1
-ratio requires at least 180 decoded MB/s across the whole pipeline. If the
-CPU-only combined rates cannot meet that figure, a faster disk alone will
-not achieve the target. A slow storage result can have multiple causes.
+ratio requires at least 180 decoded MB/s across the whole pipeline. The CPU
+probe uses one worker. Below 45 decoded MB/s for gzip and JSON combined,
+even ideal four-worker scaling on the same host falls short before mapping
+and writing. A slow storage result can have multiple causes.
 The benchmark cannot attribute a delay to EDR, encryption or synchronization
 by itself.
 

@@ -46,8 +46,12 @@ pub(super) fn storage(
             "CloudTrail JSON decoding: {:.1} decoded MB/s",
             throughput(cpu.decoded_bytes, cpu.json)
         );
-        if throughput(cpu.decoded_bytes, cpu.gzip + cpu.json) < 180.0 {
-            println!("CloudTrail advisory: the combined CPU stages are below 180 decoded MB/s.");
+        let combined = throughput(cpu.decoded_bytes, cpu.gzip + cpu.json);
+        println!("CloudTrail combined single-worker CPU rate: {combined:.1} decoded MB/s");
+        if combined < 45.0 {
+            println!(
+                "CloudTrail advisory: this rate would fall short of 180 decoded MB/s even with ideal four-worker scaling."
+            );
         }
     }
     #[cfg(not(feature = "parser-json"))]

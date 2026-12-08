@@ -33,9 +33,11 @@ p95 de sincronización por fichero superior a 20 ms o menos de 100 escrituras
 pequeñas por segundo aconseja examinar metadatos y sincronización. Una lectura
 o escritura secuencial inferior a 50 MB/s aconseja examinar el volumen.
 Ingerir 15 MB comprimidos/s con una relación de 12:1 requiere al menos
-180 MB descomprimidos/s en todo el procesamiento. Si las fases de CPU
-combinadas quedan por debajo, acelerar solo el disco no logrará el objetivo.
-Una medición lenta puede tener varias causas. El benchmark por sí solo no
+180 MB descomprimidos/s en todo el procesamiento. La prueba de CPU usa un
+solo worker. Por debajo de 45 MB descomprimidos/s entre gzip y JSON, incluso
+una escala ideal con cuatro workers en la misma máquina se queda corta antes
+del mapeo y la escritura. Una medición lenta puede tener varias causas.
+El benchmark por sí solo no
 atribuye la demora al EDR, al cifrado ni a la sincronización.
 
 Ubica el directorio de datos de IRMind en disco local, fuera de carpetas
