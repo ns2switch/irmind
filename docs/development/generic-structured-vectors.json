@@ -1,0 +1,163 @@
+[
+  {
+    "id": "mail",
+    "input": "[{\"time\":\"2026-01-02T03:04:05Z\",\"sender_email\":\"sender@example.invalid\",\"recipient_email\":\"recipient@example.invalid\",\"subject\":\"Synthetic message\"}]",
+    "sha256": "3593f448a44cea79773bd60ee13fbea6b37dcb52dfd065ddc9d4595d3b5da105",
+    "expected": {
+      "retained": [
+        0
+      ],
+      "category": "unknown",
+      "outcome": "unknown"
+    }
+  },
+  {
+    "id": "flow",
+    "input": "[{\"timestamp\":\"2026-01-02T03:04:05Z\",\"source_ip\":\"192.0.2.9\",\"destination_ip\":\"198.51.100.4\",\"bytes\":42}]",
+    "sha256": "953f50f3c09fd8b53af542277178c3352a1c592c367d968f20471af381e5a099",
+    "expected": {
+      "retained": [
+        0
+      ],
+      "category": "unknown",
+      "outcome": "unknown"
+    }
+  },
+  {
+    "id": "indicator",
+    "input": "[{\"first_seen\":\"2026-01-02T03:04:05Z\",\"domain\":\"example.invalid\",\"description\":\"Synthetic observation\"}]",
+    "sha256": "08e67563642139bf42d1a8f9d1abfa6e55af3006188581016f85ffc0116b3ed9",
+    "expected": {
+      "retained": [
+        0
+      ],
+      "category": "unknown",
+      "outcome": "unknown"
+    }
+  },
+  {
+    "id": "vulnerability",
+    "input": "[{\"observed_at\":\"2026-01-02T03:04:05Z\",\"host\":\"host.example.invalid\",\"score\":5.2}]",
+    "sha256": "cff1b59874f9158263bceea1b82662ebbcf3886b9693e23030854fc8f3cbe07a",
+    "expected": {
+      "retained": [
+        0
+      ],
+      "category": "unknown",
+      "outcome": "unknown"
+    }
+  },
+  {
+    "id": "ledger",
+    "input": "[{\"timestamp\":\"2026-01-02T03:04:05Z\",\"quantity\":12,\"asset\":\"Synthetic credit\"}]",
+    "sha256": "5c9c331a846ac090e948902dc339fff5df38c0df255284250c33b924625420fc",
+    "expected": {
+      "retained": [
+        0
+      ],
+      "category": "unknown",
+      "outcome": "unknown"
+    }
+  },
+  {
+    "id": "assessment",
+    "input": "[{\"recorded_at\":\"2026-01-02T03:04:05Z\",\"finding\":\"Synthetic account policy check\",\"status\":\"reported\"}]",
+    "sha256": "1a703890d9bee69bcb48e3a71aadc9a1678a064ea04f9208512dafe35cd49d86",
+    "expected": {
+      "retained": [
+        0
+      ],
+      "category": "unknown",
+      "outcome": "unknown"
+    }
+  },
+  {
+    "id": "csv-flow",
+    "input": "timestamp,source_ip,destination_ip,bytes\n2026-01-02T03:04:05Z,192.0.2.9,198.51.100.4,42\n",
+    "sha256": "913145b9213026078ce422c1642acd7163604cd2ffdb45506c938bccf20bdfb9",
+    "expected": {
+      "retained": [
+        0
+      ]
+    }
+  },
+  {
+    "id": "jsonl-flow",
+    "input": "{\"timestamp\": \"2026-01-02T03:04:05Z\", \"source_ip\": \"192.0.2.9\", \"destination_ip\": \"198.51.100.4\", \"bytes\": 42}\n{\"time\": \"2026-01-02T03:04:05Z\", \"sender_email\": \"sender@example.invalid\", \"recipient_email\": \"recipient@example.invalid\", \"subject\": \"Synthetic message\"}\n",
+    "sha256": "93cedfaf165929b3370bffc3a92aa0781cf2b5bc3817f5033cec2caaf8e3fb6a",
+    "expected": {
+      "retained": [
+        0,
+        1
+      ]
+    }
+  },
+  {
+    "id": "oversized-key",
+    "input": "{\"kkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkk\": 1}",
+    "sha256": "07fb465d7cbdd1f3599fc073290c6b99c13c05900c84bfa2c02812f6b05c69ac",
+    "expected": {
+      "rejected": [
+        0
+      ]
+    }
+  },
+  {
+    "id": "nested-limit",
+    "input": "{\"x\":{\"x\":{\"x\":{\"x\":{\"x\":{\"x\":{\"x\":{\"x\":{\"x\":{\"x\":{\"x\":{\"x\":{\"x\":null}}}}}}}}}}}}}",
+    "sha256": "7b99de43110a5942a20df4b189c0c6d6cb3a765222747a73f2f3500ec35a71cc",
+    "expected": {
+      "rejected": [
+        0
+      ]
+    }
+  },
+  {
+    "id": "duplicate-key",
+    "input": "{\"x\":1,\"x\":2}",
+    "sha256": "d38245cfdb5d2239d67fe2a719312768b668a6928d8d97d04fbce83215e50b44",
+    "expected": {
+      "rejected": [
+        0
+      ]
+    }
+  },
+  {
+    "id": "mixed-type",
+    "input": "[{\"host\":\"sample.example.invalid\"},{\"host\":7}]",
+    "sha256": "9446c7cbb7cd9dd8a4b7a8eec323570eaf1b7ce15410b47943d651dd92ebc8f3",
+    "expected": {
+      "retained": [
+        0,
+        1
+      ],
+      "inferred_hosts": []
+    }
+  },
+  {
+    "id": "utc-conflict",
+    "input": "{\"timestamp\": \"2026-01-02T03:04:05Z\", \"time\": \"2026-01-03T03:04:05Z\"}",
+    "sha256": "2b86e113b14bbf306fcc5950ae8213153fee6fc0779216d7d899d4be2f6711bc",
+    "expected": {
+      "retained": [
+        0
+      ],
+      "untimed": [
+        0
+      ]
+    }
+  },
+  {
+    "id": "missing-zone",
+    "input": "{\"timestamp\":\"2026-01-02T03:04:05\"}",
+    "sha256": "bd15648230142640af218a53bd12f8203552e3dec52a1c365e76d3318cc79f8c",
+    "expected": {
+      "retained": [
+        0
+      ],
+      "untimed": [
+        0
+      ]
+    }
+  }
+]

@@ -70,6 +70,10 @@ cotejando los recuentos y citas con una extracción independiente.
 · [DeviceNetworkEvents](https://learn.microsoft.com/en-us/defender-xdr/advanced-hunting-devicenetworkevents-table)
 · [DeviceEvents](https://learn.microsoft.com/en-us/defender-xdr/advanced-hunting-deviceevents-table)
 
+## Datos genéricos estructurados
+
+Aplica el [perfil genérico estructurado](generic-structured-contract.md) después de los detectores nativos. Cubre preguntas literales sobre campos exactos de correo, flujos, indicadores, evaluaciones, vulnerabilidades y movimientos. Los perfiles Graph y Defender aportan roles, resultados y relaciones de procesos específicos del proveedor. TAR entrega los miembros seleccionados a los parsers vigentes y genéricos. AD1 sigue requiriendo extracción externa.
+
 ## Imágenes de disco
 
 AD1 sigue fuera de IRMind. Selecciona y extrae con un lector independiente y

@@ -69,6 +69,10 @@ with the same counts and evidence as an independently extracted copy.
 · [DeviceNetworkEvents](https://learn.microsoft.com/en-us/defender-xdr/advanced-hunting-devicenetworkevents-table)
 · [DeviceEvents](https://learn.microsoft.com/en-us/defender-xdr/advanced-hunting-deviceevents-table)
 
+## Generic structured data
+
+Use the [generic structured profile](generic-structured-contract.md) after existing native detectors. It supports lexical questions about exact email, flow, indicator, assessment, vulnerability and ledger fields. Graph and Defender profiles supply authenticated provider-specific roles, status and process relationships. TAR makes selected member bytes available to existing and generic parsers. AD1 continues to rely on external extraction.
+
 ## Disk images
 
 AD1 remains external. Select and extract the original artifacts using an
