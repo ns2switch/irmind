@@ -1,0 +1,60 @@
+{
+  "batch_header_hex": "69726d696e642d6163717569736974696f6e2d62617463682d7631001111111122224333844455555555555566666666777748888999aaaaaaaaaaaa00000000000000010000000000000064000000034c542b9fc3b9c6d632b2754a3baa03bea8686034a804ccf02c7c9b0ab9b9e33a",
+  "batch_digest": "6e2a150143e7c762f412024f1abe457c441dbd027b6bbf68cae3929f2c4db9aa",
+  "root": "4c542b9fc3b9c6d632b2754a3baa03bea8686034a804ccf02c7c9b0ab9b9e33a",
+  "leaves": [
+    {
+      "ordinal": 100,
+      "body_hex": "0000000000000064000000154157534c6f67732f6c6f672d612e6a736f6e2e677a0300000000000000085384fefcbfe732ca74cb26d871f60368938b1fb32002e59d4e5ed29cf7643ca90000",
+      "sha256": "3e493a42a23ad13a4d93fb278bec541efd4f64fe03d455a6c1f6fdfb4c7e11b7"
+    },
+    {
+      "ordinal": 101,
+      "body_hex": "0000000000000065000000194157534c6f67732f6c6f672d656d7074792e6a736f6e2e677a030000000000000000e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b8550000",
+      "sha256": "f5e94e8fdac7fb569fb8b1d97e025e58d91911baed633a54485c10a7657a81e2"
+    },
+    {
+      "ordinal": 102,
+      "body_hex": "0000000000000066000000134157534c6f67732f73756d732e736861323536030000000000000010563ed615fd7f5f4f71886d15452a077d788ae4cea17b5a11b266f5bc59bd7dfe0100",
+      "sha256": "bc994c872d64f5d185fce51193ec0008f357a1b9e4094d68030a8b5543bba2e9"
+    }
+  ],
+  "membership": [
+    {
+      "ordinal": 101,
+      "steps": [
+        [
+          "left",
+          "3e493a42a23ad13a4d93fb278bec541efd4f64fe03d455a6c1f6fdfb4c7e11b7"
+        ],
+        [
+          "right",
+          "30601f091733a91131de797d6b918f7fe95e74ff42b1e05f2abb42003645a4a0"
+        ]
+      ]
+    },
+    {
+      "ordinal": 102,
+      "steps": [
+        [
+          "odd",
+          null
+        ],
+        [
+          "left",
+          "c7f9aa77d41b52fec6efddaca03e40d11824d1ee111d6a2b38093b6e23b85818"
+        ]
+      ]
+    }
+  ],
+  "reject": [
+    "same path twice",
+    "unsafe relative path",
+    "wrong ordinal",
+    "missing odd step",
+    "extra sibling",
+    "changed leaf digest",
+    "unsigned batch",
+    "batch belongs to another case"
+  ]
+}
