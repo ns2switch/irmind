@@ -87,8 +87,10 @@ different budgets from interactive scans.
 
 On the latest local release build the 80,000-file unsealed case opened in
 10.51 s. `/evidence` took 11.18 s from submission to its result card. The
-cold CLI timeline and search were 9.58 s and 10.95 s. An earlier build of
-the fix read one indexed record in 8.81 s. The sealed v0.8.2 case with
+cold CLI timeline and search were 9.58 s and 10.95 s. An indexed raw record
+took 8.24 s, and the report took 9.38 s. With a one-second search scan budget
+the command returned the typed scan deadline after 9.26 s total, including
+startup and signed catalog verification. The sealed v0.8.2 case with
 80,000 sources opened in 16.98 s and the resumed 30,000-source case in
 3.94 s. The five-second opening target and the ten-second evidence and
 search targets remain unmet at 80,000 sources. The full CloudTrail release
