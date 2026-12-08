@@ -111,11 +111,14 @@ pub(super) fn text(value: &TaskEvidenceResult) -> Result<(String, bool), AppErro
                     .map_err(|_| invalid());
             });
             let fields = fields?;
+            let provenance = record.provenance();
+            let hash = crate::hex(provenance.evidence_hash());
+            let index = provenance.record_index().ok_or_else(invalid)?;
             let end = fields.floor_char_boundary(fields.len().min(2000));
             let clipped = end < fields.len();
             Ok((
                 format!(
-                    "view=original verified {excerpt}{suffix}",
+                    "view=original verified source={hash}#{index} {excerpt}{suffix}",
                     excerpt = &fields[..end],
                     suffix = if clipped { " [truncated]" } else { "" },
                 ),

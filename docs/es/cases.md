@@ -60,6 +60,11 @@ los campos indexados. Si se pide un original local sin autorización para esa
 sesión, muestra la vista indexada y la identifica como tal. Usa `/verify <raíz>`
 para autorizar los originales verificados durante la sesión.
 
+El índice debe identificar una fila dentro del recuento firmado de la fuente
+autenticada. Ambas vistas y las consultas delegadas usan ese límite. Reproducir
+un original grande puede superar el plazo de 10 segundos. En ese caso, usa
+la vista indexada para consultar la misma cita.
+
 ## Verificar los originales guardados fuera del caso
 
 Usa `/verify <raíz>` dentro del caso o `irmind verify <id-del-caso> --source-root <raíz>`.

@@ -52,6 +52,11 @@ impl TaskEvidenceQueries for TaskQueries {
         {
             return Err(AppError::Policy("TaskSourceViewUnsupported: a task source is absent from its frozen query generation".into()));
         }
+        if let TaskEvidenceQuery::RawRecords { hash, index, .. } = &query
+            && !catalog.contains_record_ordinal(hash, *index)
+        {
+            return Err(record_not_indexed());
+        }
         let queries = self
             .store
             .parquet
@@ -211,10 +216,10 @@ fn raw(
             id,
             catalog,
             hash.as_str(),
-            usize::try_from(index).map_err(|_| invalid())?,
+            usize::try_from(index).map_err(|_| record_not_indexed())?,
             cancel,
         )?
-        .ok_or_else(invalid)?;
+        .ok_or_else(record_not_indexed)?;
     let excerpt = raw.chars().take(2_000).collect::<String>();
     let suffix = if excerpt.len() < raw.len() {
         " [truncated]"
@@ -315,6 +320,13 @@ fn check(cancel: &CancellationToken) -> Result<(), AppError> {
         Ok(())
     }
 }
+fn record_not_indexed() -> AppError {
+    irmind_app::FixedAppError::AdapterPolicy(
+        irmind_app::AdapterPolicyError::RecordPointerIsNotIndexedInThisCase,
+    )
+    .into()
+}
+
 fn invalid() -> AppError {
     AppError::Policy("record pointer is not in the task's signed source view".into())
 }

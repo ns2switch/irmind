@@ -53,6 +53,11 @@ Without a supporting record, an answer should state what remains unverified.
 without session authorization returns an explicitly labeled indexed view.
 Use `/verify <root>` to authorize verified originals for this session.
 
+The record index must identify a row within the authenticated source’s signed
+record count. Both views and delegated reads use this bound. Replaying a large
+original can exceed the 10-second deadline. Use the indexed view to retrieve
+the same citation in that case.
+
 ## Verify originals stored outside the case
 
 Use `/verify <root>` in the case or `irmind verify <case-id> --source-root <root>`.

@@ -364,6 +364,40 @@ mod tests {
     use super::*;
 
     #[test]
+    fn provider_number_normalization_preserves_raw_record_policy_rejections() {
+        use irmind_domain::{Case, CaseId, Decision, ExecutionMode, Severity, evaluate};
+
+        let case = Case {
+            id: CaseId::parse("00000000-0000-0000-0000-000000000001").unwrap(),
+            title: "Synthetic raw record case".into(),
+            severity: Severity::Medium,
+            scope: "local".into(),
+            sealed: false,
+        };
+        let hash = "a".repeat(64);
+        for (index, accepted) in [
+            ("100000", true),
+            ("-0", false),
+            ("-1", false),
+            ("100000.0", false),
+            ("1e5", false),
+            ("18446744073709551616", false),
+        ] {
+            let arguments = format!(r#"{{"hash":"{hash}","index":{index}}}"#);
+            let proposal = parse_tool("raw_records", &arguments).unwrap();
+            let decision = evaluate(&case, proposal, 1, ExecutionMode::Attended, 1_700_000_000);
+            if accepted {
+                assert!(matches!(decision, Decision::Allow(_)), "{index}");
+            } else {
+                assert!(
+                    matches!(decision, Decision::Deny("invalid tool arguments")),
+                    "{index}"
+                );
+            }
+        }
+    }
+
+    #[test]
     fn preview_emits_only_complete_text_frames() {
         let mut preview = TextPreview::default();
         let first = b"data: {\"choices\":[{\"delta\":{\"content\":\"hel";

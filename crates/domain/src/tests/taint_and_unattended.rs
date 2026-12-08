@@ -203,22 +203,47 @@ fn graph_queries_are_local_reads_with_bounded_arguments() {
             Decision::Allow(_)
         ));
     }
-    assert!(matches!(
-        evaluate(
-            &case(),
-            ProposedCall {
-                tool: Tool::RawRecords,
-                args: BTreeMap::from([
-                    ("hash".into(), "a".repeat(64)),
-                    ("index".into(), "100000".into())
-                ]),
-            },
-            5,
-            ExecutionMode::Attended,
-            1_700_000_000
-        ),
-        Decision::Deny(_)
-    ));
+}
+
+#[test]
+fn raw_record_policy_accepts_high_unsigned_decimal_indices_only() {
+    for index in ["99999", "100000", "18446744073709551615"] {
+        assert!(matches!(raw_record_decision(index), Decision::Allow(_)));
+    }
+    for index in [
+        "-1",
+        "-0",
+        "+100000",
+        "100000.0",
+        "1e5",
+        "",
+        "not-a-number",
+        "18446744073709551616",
+    ] {
+        assert!(
+            matches!(
+                raw_record_decision(index),
+                Decision::Deny("invalid tool arguments")
+            ),
+            "{index:?}"
+        );
+    }
+}
+
+fn raw_record_decision(index: &str) -> Decision {
+    evaluate(
+        &case(),
+        ProposedCall {
+            tool: Tool::RawRecords,
+            args: BTreeMap::from([
+                ("hash".into(), "a".repeat(64)),
+                ("index".into(), index.into()),
+            ]),
+        },
+        5,
+        ExecutionMode::Attended,
+        1_700_000_000,
+    )
 }
 
 #[test]

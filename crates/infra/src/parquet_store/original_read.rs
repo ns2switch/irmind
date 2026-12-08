@@ -82,9 +82,6 @@ impl OriginalReader {
         if cancel.is_cancelled() {
             return Err(AppError::Cancelled);
         }
-        if index >= 100_000 {
-            return Err(unavailable("invalid original record pointer"));
-        }
         self.busy
             .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
             .map_err(|_| read_limited())?;

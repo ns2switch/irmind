@@ -6,8 +6,16 @@ use irmind_domain::{CaseScope, EvidenceHash, GraphQueryFilter, ParquetArtifact};
 
 pub(crate) struct QueryCatalog {
     pub(crate) artifacts: Vec<ParquetArtifact>,
+    record_limits: std::collections::BTreeMap<EvidenceHash, u64>,
     pub(crate) empty_evtx_sources: std::collections::BTreeSet<EvidenceHash>,
     pub(crate) source_names: std::collections::BTreeMap<String, String>,
+}
+impl QueryCatalog {
+    pub(crate) fn contains_record_ordinal(&self, hash: &EvidenceHash, index: u64) -> bool {
+        self.record_limits
+            .get(hash)
+            .is_some_and(|limit| index < *limit)
+    }
 }
 impl std::ops::Deref for QueryCatalog {
     type Target = [ParquetArtifact];
@@ -168,33 +176,34 @@ impl EvidenceGraph for LocalStore {
 
     fn raw_record(&self, id: &CaseId, hash: &str, index: usize) -> Result<String, AppError> {
         self.get_case(id)?;
-        if hash.len() != 64
-            || !hash.bytes().all(|byte| byte.is_ascii_hexdigit())
-            || index >= 100_000
-        {
-            return Err(AppError::Fixed(irmind_app::FixedAppError::AdapterPolicy(
+        let invalid = || {
+            irmind_app::FixedAppError::AdapterPolicy(
                 irmind_app::AdapterPolicyError::InvalidRawRecordPointer,
-            )));
+            )
+        };
+        if hash.len() != 64 {
+            return Err(invalid().into());
         }
-        let hash = hash.to_ascii_lowercase();
-        let artifacts = self.query_catalog(id)?;
-        if artifacts.iter().any(|item| {
-            item.source_hashes()
-                .iter()
-                .any(|source| source.as_str() == hash)
-        }) {
-            let raw = self
-                .parquet
-                .queries(&artifacts.source_names)
-                .raw_native(id, &artifacts, &hash, index, &CancellationToken::new())?
-                .ok_or(irmind_app::FixedAppError::AdapterPolicy(
-                    irmind_app::AdapterPolicyError::RecordPointerIsNotIndexedInThisCase,
-                ))?;
-            return Ok(format_raw(&hash, index, &raw));
-        }
-        Err(AppError::Fixed(irmind_app::FixedAppError::AdapterPolicy(
+        let hash = EvidenceHash::parse(&hash.to_ascii_lowercase()).map_err(|_| invalid())?;
+        let catalog = self.query_catalog(id)?;
+        let not_indexed = irmind_app::FixedAppError::AdapterPolicy(
             irmind_app::AdapterPolicyError::RecordPointerIsNotIndexedInThisCase,
-        )))
+        );
+        if !catalog.contains_record_ordinal(&hash, index as u64) {
+            return Err(not_indexed.into());
+        }
+        let raw = self
+            .parquet
+            .queries(&catalog.source_names)
+            .raw_native(
+                id,
+                &catalog,
+                hash.as_str(),
+                index,
+                &CancellationToken::new(),
+            )?
+            .ok_or(not_indexed)?;
+        Ok(format_raw(hash.as_str(), index, &raw))
     }
 }
 

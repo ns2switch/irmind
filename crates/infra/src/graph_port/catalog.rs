@@ -5,6 +5,7 @@ use std::collections::{BTreeMap, BTreeSet};
 struct CatalogContents {
     artifacts: Option<Vec<ParquetArtifact>>,
     source_names: BTreeMap<String, String>,
+    record_limits: BTreeMap<EvidenceHash, u64>,
     empty_evtx_sources: BTreeSet<EvidenceHash>,
 }
 
@@ -18,6 +19,7 @@ pub(crate) struct CachedCatalog {
     data_version: u64,
     artifacts: Option<Vec<ParquetArtifact>>,
     source_names: BTreeMap<String, String>,
+    record_limits: BTreeMap<EvidenceHash, u64>,
     empty_evtx_sources: BTreeSet<EvidenceHash>,
 }
 
@@ -45,6 +47,7 @@ impl LocalStore {
         Ok(super::QueryCatalog {
             artifacts: contents.artifacts.unwrap_or_default(),
             source_names: contents.source_names,
+            record_limits: contents.record_limits,
             empty_evtx_sources: contents.empty_evtx_sources,
         })
     }
@@ -56,6 +59,7 @@ impl LocalStore {
         Ok(super::QueryCatalog {
             artifacts: data.artifacts.clone().unwrap_or_default(),
             source_names: data.source_names.clone(),
+            record_limits: data.record_limits.clone(),
             empty_evtx_sources: data.empty_evtx_sources.clone(),
         })
     }
@@ -108,6 +112,7 @@ impl LocalStore {
         let CatalogContents {
             artifacts: selected,
             source_names,
+            record_limits,
             empty_evtx_sources,
         } = {
             let entries = self.entries(id)?;
@@ -124,6 +129,7 @@ impl LocalStore {
                 data_version,
                 artifacts: selected.clone(),
                 source_names,
+                record_limits,
                 empty_evtx_sources,
             },
         );
@@ -190,6 +196,7 @@ fn collect_signed_artifacts(
     Ok(CatalogContents {
         artifacts: (!selected.is_empty()).then_some(selected),
         source_names,
+        record_limits: catalog.record_limits,
         empty_evtx_sources: catalog.empty_evtx_sources,
     })
 }
