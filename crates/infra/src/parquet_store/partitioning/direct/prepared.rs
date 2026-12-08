@@ -36,6 +36,7 @@ pub(super) struct Prepared {
     staged: Vec<StagedArtifact>,
     published: Vec<PathBuf>,
     copies: bool,
+    publication_started: bool,
     retained: bool,
     profile: Option<std::sync::Arc<crate::parquet_store::ParquetProfile>>,
 }
@@ -55,6 +56,7 @@ impl Prepared {
             staged,
             published: Vec::new(),
             copies,
+            publication_started: false,
             retained: false,
             profile,
         }
@@ -69,16 +71,20 @@ impl PreparedMappedIngest for Prepared {
         let _publish = profile
             .as_ref()
             .map(|p| p.measure(crate::parquet_store::PartitionPhase::Publish));
-        if self.retained || !self.published.is_empty() {
+        if self.retained || self.publication_started {
             return Err(invalid_source());
         }
+        self.publication_started = true;
         for output in &self.staged {
             if cancel.is_cancelled() {
                 return Err(AppError::Cancelled);
             }
             let target = self.root.join(&output.manifest.path);
-            if target.try_exists().map_err(storage)? {
-                return Err(invalid_source());
+            // A process cut can leave the file without its signed batch.
+            // Reuse it only if the new staging pass reproduces its exact bytes.
+            if ParquetStore::existing_staged_artifact_matches(&self.root, &output.manifest, cancel)?
+            {
+                continue;
             }
             irmind_fs::durable_rename(&output.temporary, &target).map_err(storage)?;
             self.published.push(target.clone());
