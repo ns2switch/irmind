@@ -51,7 +51,7 @@ pub use common_event::{
 mod custody;
 mod diagnostics;
 mod dispatch;
-pub use dispatch::AnalystToolOutcome;
+pub use dispatch::{AnalystToolOutcome, split_raw_record_display};
 mod engine;
 pub mod engine_rpc;
 pub use adapter_storage_errors::AdapterStorageError;

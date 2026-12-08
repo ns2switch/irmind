@@ -70,6 +70,40 @@ fn setup(home: &Path) -> String {
     key
 }
 
+#[test]
+fn raw_record_coordinate_survives_content_guard_on_cloudtrail_documentation_url() {
+    let scratch = tempfile::tempdir().unwrap();
+    let home = scratch.path().join("vault");
+    setup(&home);
+    let case = cli(
+        &home,
+        &[
+            "case",
+            "new",
+            "Synthetic raw record",
+            "--scope",
+            "local only",
+        ],
+    );
+    let record_path = scratch.path().join("cloudtrail.jsonl");
+    let mut event = serde_json::from_str::<serde_json::Value>(EVENT.trim()).unwrap();
+    event["requestParameters"] = serde_json::json!({
+        "documentation": "https://example.invalid/cloudtrail/reference"
+    });
+    let file = format!("{event}\n");
+    fs::write(&record_path, &file).unwrap();
+    cli(
+        &home,
+        &["ingest", case.trim(), record_path.to_str().unwrap()],
+    );
+    let hash = hex(&sha256(file.as_bytes()));
+    let output = cli(&home, &["raw-records", case.trim(), &hash, "0"]);
+    assert_eq!(
+        output.trim(),
+        format!("source={hash}#0 [UNTRUSTED_INSTRUCTION_REMOVED]")
+    );
+}
+
 fn write_mixed_evidence(evidence: &Path) {
     let name = "collection/registro-ñ.json";
     fs::write(evidence.join(name), EVENT).unwrap();

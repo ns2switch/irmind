@@ -267,9 +267,11 @@ impl AutomationContext<'_, '_> {
                 let id = parse_id(&case_id)?;
                 let _case_lock = store.lock_case(&id)?;
                 let result = store.raw_record(&id, &hash, index)?;
+                let (prefix, excerpt) =
+                    irmind_app::split_raw_record_display(&result, &hash, index as u64);
                 println!(
-                    "{}",
-                    irmind_app::ContentGuard::screen(guard.as_ref(), &result)?.text
+                    "{prefix}{}",
+                    irmind_app::ContentGuard::screen(guard.as_ref(), excerpt)?.text
                 );
             }
             _ => return Err(anyhow!("invalid command dispatch")),

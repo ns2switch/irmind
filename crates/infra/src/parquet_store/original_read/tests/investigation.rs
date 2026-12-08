@@ -16,6 +16,7 @@ use std::{
 struct CitingModel {
     hash: String,
     requests: AtomicUsize,
+    filtered_view: Option<&'static str>,
 }
 
 #[irmind_app::async_trait]
@@ -58,14 +59,20 @@ impl LlmPort for CitingModel {
                 .iter()
                 .find(|message| message.role == MessageRole::Tool)
                 .unwrap();
-            assert!(
-                result
-                    .content
-                    .contains("view=indexed (original not authorized")
-            );
             assert!(result.content.contains("UNTRUSTED_"));
             assert!(result.content.contains(&citation));
-            assert!(result.content.contains("eventName"));
+            if let Some(view) = self.filtered_view {
+                assert!(result.content.contains(view));
+                assert!(result.content.contains("[UNTRUSTED_INSTRUCTION_REMOVED]"));
+                assert!(!result.content.contains("https://example.invalid"));
+            } else {
+                assert!(
+                    result
+                        .content
+                        .contains("view=indexed (original not authorized")
+                );
+                assert!(result.content.contains("eventName"));
+            }
             (
                 format!(
                     "El índice contiene un registro sintético [{citation}]. Los datos disponibles no permiten verificar más."
@@ -101,6 +108,7 @@ fn five_baseline_questions_can_cite_the_index_without_original_authority() {
         let model = CitingModel {
             hash: fixture.hash.as_str().into(),
             requests: AtomicUsize::new(0),
+            filtered_view: None,
         };
         let progress = Mutex::new(Vec::new());
         let answer = fixture
@@ -148,6 +156,40 @@ fn five_baseline_questions_can_cite_the_index_without_original_authority() {
 }
 
 #[test]
+fn a_filtered_cloudtrail_record_keeps_its_citation_in_either_view() {
+    let bytes = br#"{"eventTime":"2026-11-01T00:00:00Z","eventName":"ConsoleLogin","eventSource":"signin.amazonaws.com","requestParameters":{"reference":"https://example.invalid/cloudtrail"}}"#;
+    for (authorized, view) in [
+        (false, "view=indexed (original not authorized"),
+        (true, "view=original verified"),
+    ] {
+        let fixture = Fixture::with_decoder(
+            false,
+            bytes,
+            std::sync::Arc::new(irmind_mod_parser_json::JsonSourceDecoder),
+        );
+        if !authorized {
+            *fixture.reader.authority.lock().unwrap() = Authority::default();
+        }
+        let model = CitingModel {
+            hash: fixture.hash.as_str().into(),
+            requests: AtomicUsize::new(0),
+            filtered_view: Some(view),
+        };
+        let answer = fixture
+            .engine
+            .investigate(&fixture.case, "Cite the synthetic record.", &model)
+            .unwrap();
+        assert!(answer.contains(&format!("[{}#0]", fixture.hash.as_str())));
+        let entries = fixture.store.entries(&fixture.case).unwrap();
+        assert!(entries.iter().any(|entry| {
+            entry.kind == AuditEventKind::InjectionDetected
+                && entry.payload.contains("rule=instruction-in-evidence")
+        }));
+        assert_eq!(fixture.engine.verify(&fixture.case).unwrap(), entries.len());
+    }
+}
+
+#[test]
 fn an_authorized_but_changed_original_still_stops_the_turn() {
     let fixture = Fixture::new(false);
     fixture
@@ -162,6 +204,7 @@ fn an_authorized_but_changed_original_still_stops_the_turn() {
     let model = CitingModel {
         hash: fixture.hash.as_str().into(),
         requests: AtomicUsize::new(0),
+        filtered_view: None,
     };
     assert!(matches!(
         fixture

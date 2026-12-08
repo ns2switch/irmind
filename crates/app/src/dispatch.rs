@@ -3,8 +3,11 @@ pub(crate) mod listing;
 mod local;
 pub(crate) mod object_read;
 mod original;
+mod raw_record_output;
 mod remote;
 mod result_source;
+
+pub use raw_record_output::split_raw_record_display;
 
 use crate::{
     AppError, AuditEventKind, AuthorizedCall, BTreeMap, CancellationToken, Case, CaseId, Decision,
@@ -519,6 +522,17 @@ impl Engine<'_> {
         source: &str,
         evidence: Option<&str>,
     ) -> Result<String, AppError> {
+        self.screen_model_result_with_record_pointer(id, raw, source, evidence, None)
+    }
+
+    fn screen_model_result_with_record_pointer(
+        &self,
+        id: &CaseId,
+        raw: &[u8],
+        source: &str,
+        evidence: Option<&str>,
+        pointer: Option<(&str, u64)>,
+    ) -> Result<String, AppError> {
         let _tainted = Tainted::from_external(
             raw,
             Provenance::new(sha256(raw), None, SourceKind::ToolResult),
@@ -534,18 +548,25 @@ impl Engine<'_> {
             let message = "[BINARY RESULT OMITTED]";
             return Ok(message[..message.len().min(self.policy.max_model_result_bytes)].into());
         };
-        let mut preview_end = text.len().min(1_000_000);
+        let (prefix, text) = pointer.map_or(("", text), |(hash, index)| {
+            split_raw_record_display(text, hash, index)
+        });
+        let mut preview_end = text.len().min(1_000_000 - prefix.len());
         while !text.is_char_boundary(preview_end) {
             preview_end -= 1;
         }
-        let mut visible = self
+        let excerpt = self
             .screen_and_audit(id, &text[..preview_end], source, evidence)?
             .text;
+        let mut visible = format!("{prefix}{excerpt}");
         let limit = self.policy.max_model_result_bytes;
         if preview_end < text.len() || visible.len() > limit {
             let hint = "[TRUNCATED]";
-            if limit <= hint.len() {
-                return Ok(hint[..limit].into());
+            if limit.saturating_sub(hint.len()) < prefix.len() || limit <= hint.len() {
+                if limit >= prefix.len() && !prefix.is_empty() {
+                    return Ok(prefix.trim_end().into());
+                }
+                return Ok(hint[..limit.min(hint.len())].into());
             }
             let mut end = (limit - hint.len()).min(visible.len());
             while !visible.is_char_boundary(end) {
