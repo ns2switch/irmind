@@ -45,11 +45,19 @@ pub(super) fn requirement(
         return Ok(None);
     };
     // A leap-year calendar checks framing only; it never supplies an inferred year.
-    let (_, rest) = super::record::priority(raw)?;
-    let header = if let Some(body) = rest.strip_prefix("1 ") {
-        super::record::modern(body)
+    let (header, provided_time) = if raw.starts_with('<') {
+        let (_, rest) = super::record::priority(raw)?;
+        if let Some(body) = rest.strip_prefix("1 ") {
+            (super::record::modern(body), body.split(' ').next())
+        } else {
+            (
+                super::record::classic(rest, LegacyTimestamp::new(2000, 0)?),
+                None,
+            )
+        }
     } else {
-        super::record::classic(rest, LegacyTimestamp::new(2000, 0)?)
+        let (time, header) = super::record::file_format(raw)?;
+        (Ok(header), Some(time))
     };
     let Ok((_, host, _, _, _, _, _)) = header else {
         return Ok(None);
@@ -67,13 +75,7 @@ pub(super) fn requirement(
             .with_parser_location(location),
         ]
     };
-    let observed = if score == 95 {
-        raw.split_ascii_whitespace()
-            .nth(1)
-            .and_then(ParserTimeContext::from_timestamp_hint)
-    } else {
-        None
-    };
+    let observed = provided_time.and_then(ParserTimeContext::from_timestamp_hint);
     Ok(Some(ParserTimeRequirement {
         required: score == 90,
         hosts,

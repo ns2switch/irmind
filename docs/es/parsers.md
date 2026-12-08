@@ -45,7 +45,7 @@ El selector muestra los formatos que cubre cada candidato. Si la muestra lleva u
 | Herramientas DFIR | Velociraptor, Hayabusa, Chainsaw, plaso, EZTools | Marcadores o cabecera CSV exacta | Instante, host, usuario, proceso, acción y entidades disponibles | experimental |
 | Windows EVTX | EVTX binario: Security, System, PowerShell y Sysmon | Firma binaria del fichero EVTX; 95 | UTC con precisión de 100 ns, host, usuario, proceso, IP/puerto y offsets reales | disponible; experimental |
 | Linux | auth.log/secure, auditd, journald JSON y HTTP common/combined | Etiquetas de autenticación, cabecera audit, campos de journald o cabecera HTTP completa | Tiempo, host, usuario, proceso, comando, IP/puertos, acción y resultado; grupos audit parciales | experimental |
-| Syslog | RFC 5424/RFC 3164, texto o gzip acotado | PRI y forma de cabecera/instante, no extensión | Host, aplicación, PID, facility, severity, mensaje y tiempo completo | experimental |
+| Syslog | RFC 5424, RFC 3164 y `RSYSLOG_FileFormat`, texto o gzip acotado | Instante y cabecera validada, con PRI para los formatos RFC | Host, aplicación, PID, facility y severity cuando constan, mensaje e instante completo | experimental |
 | Zeek | TSV o JSON de red | Cabecera o campos reconocidos; 95 en los fixtures conn/DNS | Tiempo preciso, extremos, correlación UID y host explícito del sensor | experimental |
 | Suricata EVE | JSONL de alertas, flujo y protocolos | Tipo compatible, instante y flow ID; 95 | Tiempo preciso, extremos, correlación y detecciones sin confirmar | experimental |
 | Auditoría Kubernetes | Event nativo `audit.k8s.io/v1`, JSON/NDJSON | Versión de API y tipo explícitos; 98 | Campos originales, nanosegundos y contexto firmado de clúster. La clasificación semántica corresponde a módulos de mapeo separados. | experimental |
@@ -116,11 +116,20 @@ Los registros conservan taint y procedencia de fuente, parser y offset. El guard
 
 ### Tiempo de syslog clásico
 
+`RSYSLOG_FileFormat` incluye el año y el desplazamiento UTC. IRMind conserva
+la precisión temporal y admite etiquetas con y sin PID. Facility y severity
+quedan ausentes porque este formato de fichero carece de campo de prioridad.
+
 RFC 3164 abre un formulario temporal antes de ingerir. Confirma el año del primer registro, el desplazamiento UTC fijo, si diciembre → enero incrementa el año y si la elección se aplica a un fichero o a toda la ingesta. Los campos empiezan vacíos. Otras fuentes verificadas del mismo host pueden sugerir el año y la zona; debes confirmarlos. IRMind nunca usa el reloj del equipo ni la fecha de modificación. Otros retrocesos de mes cuentan como registros inválidos. La elección queda firmada con la fuente. Consulta [el contrato y los límites de syslog](../development/syslog-parser.md).
 
 ### Exportaciones de Linux
 
 Auth.log/secure clásico usa el mismo formulario temporal por ingesta que syslog. Journald conserva el instante original en microsegundos. Auditd agrupa registros acotados con el mismo nodo, instante y serial; los grupos incompletos se marcan como parciales. Los formatos de acceso HTTP estándar no incluyen el host del servidor: IRMind lo deja desconocido. Para formatos propios, adapta el [ejemplo declarativo de exportación HTTP](../examples/parsers/nginx-apache-custom.toml). El [contrato de Linux](../development/linux-parser.md) detalla los límites y los campos mapeados.
+
+En los logs ENRICHED de `auditd`, el separador de grupo ASCII marca el inicio
+de los campos traducidos. IRMind conserva la traducción como texto no fiable
+junto a los campos originales del kernel que utiliza el mapeo.
+[Especificación de enriquecimiento de audit](https://github.com/linux-audit/audit-documentation/wiki/SPEC-Audit-Event-Enrichment).
 
 ### Windows EVTX
 

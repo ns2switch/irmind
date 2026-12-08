@@ -221,3 +221,38 @@ fn generic_syslog_with_pri_stays_with_its_existing_module() {
             .is_none()
     );
 }
+#[test]
+fn mixed_rsyslog_auth_log_uses_existing_auth_decoder() {
+    let raw = b"2026-11-01T00:00:00.123456-03:00 sample-host other: startup\n2026-11-01T00:00:01.654321-03:00 sample-host sshd[42]: Accepted publickey for sample-user from 203.0.113.1 port 3099 ssh2\n";
+    assert!(LinuxParser.detect("auth.log.1", raw).is_some());
+    assert!(LinuxParser.detect("syslog", raw).is_none());
+    let time = LinuxParser
+        .time_context_requirement("auth.log.1", raw)
+        .unwrap()
+        .unwrap();
+    assert!(!time.required);
+}
+
+#[test]
+fn enriched_auditd_preserves_kernel_fields_and_keeps_interpretation_separate() {
+    let raw = b"type=SYSCALL msg=audit(1793494800.123456:1): uid=1000 comm=\"synthetic\"\x1dUID=\"sample-user\" SYSCALL=openat\ntype=EOE msg=audit(1793494800.123456:1):\n";
+    assert!(LinuxParser.detect("audit.log", raw).is_some());
+    let (report, rows) = read(raw, None, &CancellationToken::new()).unwrap();
+    assert_eq!((report.accepted, report.rejected), (1, 0));
+    let Some(SourceValue::Array(records)) = rows[0].fields().field("records") else {
+        unreachable!("group should contain both audit lines");
+    };
+    assert_eq!(
+        records[0].field("uid").and_then(SourceValue::as_text),
+        Some("1000")
+    );
+    assert_eq!(
+        records[0]
+            .field("auditd_interpreted")
+            .and_then(SourceValue::as_text),
+        Some(r#"UID="sample-user" SYSCALL=openat"#)
+    );
+    let invalid =
+        b"type=SYSCALL msg=audit(1793494800.123456:1): uid=1000 comm=\"synthetic\"\x1duid=0\n";
+    assert!(LinuxParser.detect("audit.log", invalid).is_none());
+}

@@ -43,13 +43,20 @@ impl LogParser for LinuxParser {
     fn description(&self) -> &'static str {
         "Linux auth, auditd, journald and HTTP access logs"
     }
-    fn detect(&self, _: &str, sample: &[u8]) -> Option<ParserConfidence> {
-        let line = sample[..sample.len().min(65_536)]
-            .split(|byte| *byte == b'\n')
-            .next()?;
+    fn detect(&self, source: &str, sample: &[u8]) -> Option<ParserConfidence> {
+        let mut lines = sample[..sample.len().min(65_536)].split(|byte| *byte == b'\n');
+        let line = lines.next()?;
         let line = std::str::from_utf8(line).ok()?.trim_end_matches('\r');
-        let recognized =
-            auth::detect(line) || audit::detect(line) || journal::detect(line) || web::detect(line);
+        let recognized = auth::detect(line)
+            || audit::detect(line)
+            || journal::detect(line)
+            || web::detect(line)
+            || (auth_log_name(source)
+                && auth::file_header(line)
+                && lines.take(31).any(|line| {
+                    std::str::from_utf8(line)
+                        .is_ok_and(|text| auth::file_header(text) && auth::detect(text))
+                }));
         recognized.then(|| ParserConfidence::new(95).ok()).flatten()
     }
     fn time_context_requirement(
@@ -65,6 +72,21 @@ impl LogParser for LinuxParser {
     ) -> Result<Arc<dyn LogParser>, AppError> {
         source_log_parser().with_time_context(context)
     }
+}
+
+fn auth_log_name(source: &str) -> bool {
+    let basename = source.rsplit(['/', '\\']).next().unwrap_or(source);
+    let basename = basename.strip_suffix(".gz").unwrap_or(basename);
+    let basename = basename
+        .rsplit_once('.')
+        .map_or(basename, |(stem, suffix)| {
+            if !suffix.is_empty() && suffix.bytes().all(|byte| byte.is_ascii_digit()) {
+                stem
+            } else {
+                basename
+            }
+        });
+    matches!(basename, "auth.log" | "secure")
 }
 
 impl StreamingEventParser for LinuxParser {

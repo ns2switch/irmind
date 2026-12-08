@@ -87,3 +87,25 @@ fn numeric_offset_is_preserved_as_an_instant_not_a_wall_clock_guess() {
         Some(IndexedTime::from_rfc3339("2026-11-01T00:02:03.123456Z", false).unwrap())
     );
 }
+
+#[test]
+fn rsyslog_file_has_neither_facility_nor_severity() {
+    let (report, rows) =
+        sources(b"2026-11-01T02:03:04.123456+02:00 sample-host kernel[42]: synthetic message\n");
+    assert_eq!((report.accepted, report.rejected), (1, 0));
+    let mapped = SyslogExtractionMapping::new()
+        .unwrap()
+        .map(&rows[0])
+        .unwrap();
+    let record = &mapped.record().indexed.record;
+    assert_eq!(record.event, "kernel");
+    assert!(record.text.contains(r#""host":"sample-host""#));
+    assert!(record.text.contains(r#""pid":"42""#));
+    for field in ["pri", "facility", "severity"] {
+        assert!(!record.text.contains(&format!("\"{field}\":")));
+    }
+    assert_eq!(
+        mapped.record().common.event().outcome(),
+        EventOutcome::Unknown
+    );
+}
