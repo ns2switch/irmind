@@ -149,6 +149,22 @@ pub fn seal_inventory(
     entries: &[SignedEntry],
     evidence: &[String],
 ) -> Result<Vec<String>, AppError> {
+    build_seal_inventory(entries, evidence, false)
+}
+
+/// Only used after validating the exact supplied catalog and source links.
+pub(crate) fn seal_inventory_for_verified_catalog(
+    entries: &[SignedEntry],
+    evidence: &[String],
+) -> Result<Vec<String>, AppError> {
+    build_seal_inventory(entries, evidence, true)
+}
+
+fn build_seal_inventory(
+    entries: &[SignedEntry],
+    evidence: &[String],
+    catalog_verified: bool,
+) -> Result<Vec<String>, AppError> {
     use irmind_domain::AuditEventKind;
     if !entries.iter().any(|entry| {
         matches!(
@@ -158,13 +174,17 @@ pub fn seal_inventory(
     }) {
         return Ok(evidence.to_vec());
     }
-    let mut catalog = ArtifactCatalogBuilder::default();
+    let mut catalog = (!catalog_verified).then(ArtifactCatalogBuilder::default);
     let mut inventory = SealInventoryBuilder::default();
     for entry in entries {
-        catalog.accept(entry)?;
+        if let Some(catalog) = &mut catalog {
+            catalog.accept(entry)?;
+        }
         inventory.accept(entry)?;
     }
-    catalog.validate()?;
+    if let Some(catalog) = catalog {
+        catalog.validate()?;
+    }
     for hash in evidence {
         inventory.add_evidence(hash)?;
     }

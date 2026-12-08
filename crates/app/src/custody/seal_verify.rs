@@ -240,7 +240,12 @@ impl Engine<'_> {
                 && seal.analyst_key_fingerprint != hex(&sha256(&last.public_key)))
             || last.kind != irmind_domain::AuditEventKind::CaseSealed
             || last.actor != Actor::Analyst
-            || last.payload != crate::seal_inventory(entries, evidence_hashes)?.join(",")
+            || last.payload
+                != crate::artifact_catalog::seal_inventory_for_verified_catalog(
+                    entries,
+                    evidence_hashes,
+                )?
+                .join(",")
         {
             return Err(AppError::InvalidChain(last.seq));
         }
