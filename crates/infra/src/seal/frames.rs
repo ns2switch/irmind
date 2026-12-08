@@ -4,7 +4,7 @@ use sha2::{Digest, Sha256};
 use std::fs::File;
 use std::io::Read;
 
-pub(super) fn read_frame(input: &mut File) -> Result<Vec<u8>, AppError> {
+pub(super) fn read_frame(input: &mut impl Read) -> Result<Vec<u8>, AppError> {
     let length = read_u64(input)?;
     if length == 0 || length > MAX_FRAME_BYTES {
         return Err(storage_reason("invalid export metadata frame length"));
@@ -14,7 +14,7 @@ pub(super) fn read_frame(input: &mut File) -> Result<Vec<u8>, AppError> {
     Ok(bytes)
 }
 
-pub(super) fn read_u64(input: &mut File) -> Result<u64, AppError> {
+pub(super) fn read_u64(input: &mut impl Read) -> Result<u64, AppError> {
     let mut bytes = [0u8; 8];
     input.read_exact(&mut bytes).map_err(storage)?;
     Ok(u64::from_be_bytes(bytes))

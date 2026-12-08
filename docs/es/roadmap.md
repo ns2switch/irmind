@@ -1,4 +1,4 @@
-Traducción de docs/development/roadmap.md en el commit 49d3419a622da753aa38efa0f6b0454b27e9b015; si hay diferencias, prevalece la versión en inglés.
+Traducción de docs/development/roadmap.md en el commit 1ec058387bb0dd48a32b981b9cc39c53541cb000; si hay diferencias, prevalece la versión en inglés.
 
 # Hoja de ruta
 
@@ -14,6 +14,15 @@ creó el caso o reingiere los originales verificados.
 
 El [CHANGELOG](../../CHANGELOG.md) recoge las versiones publicadas y los cambios
 de formato. Esta sección resume las capacidades incluidas en esas versiones.
+
+### v0.8.2
+
+La [primera versión estable de la serie 0.8](https://github.com/ns2switch/irmind/releases/tag/v0.8.2) incluye
+el formato de caso 8 y la exportación V12, la API local del motor por stdio
+con aprobación por frase de paso del llavero de archivos, consultas en origen
+acotadas para subagentes de nube, y MCP local y hooks WebAssembly firmados en
+Linux. También recupera registros válidos de EVTX dirty y registra el resultado
+por fichero en las importaciones de carpetas mixtas.
 
 ### v0.7.x
 
@@ -159,27 +168,20 @@ La fase 0 consolida el [formato de caso 7 y la exportación V11](development/cas
   [Windows 11 #189](https://github.com/ns2switch/irmind/issues/189) ·
   [H5 #340](https://github.com/ns2switch/irmind/issues/340).
 
-## v0.8.1 · Cobertura forense EVTX
+### Versiones de mantenimiento
 
-- Publicar los nueve mapeos aprobados de SCM, Firewall y Programador de tareas y
-  las correcciones de Security 4688 y campos opcionales tras la versión estable v0.8.0. Medir cobertura total y
-  forense en las cohortes fijas del caso de referencia y dc-real. Se mantienen el caso 8 y
-  la exportación V12.
-- La siguiente tanda de mapeos y la etiqueta de diagnóstico u operativo
-  están aprobadas para un parche separado.
-  [Cobertura, resultados y propuesta de mapeos](../development/evtx-v081-mapping-proposal.md).
-
-## Parche de seguimiento de EVTX
-
-- Publicar por separado la siguiente tanda aprobada y la etiqueta informativa
-  para SystemDataArchiver 2049 y 2050 después de v0.8.1. No depende de PCAP.
-- Asignar el siguiente número de parche disponible cuando esté listo.
-  [Milestone de seguimiento EVTX](https://github.com/ns2switch/irmind/milestone/18).
-
-## PCAP · v0.8.2 provisional
-
-- Mantener B0–B3, el formato de caso 8 y la exportación V12. Si el seguimiento
-  de EVTX está listo primero, PCAP recibirá el siguiente número disponible.
+- **v0.8.3** recupera el acceso a casos grandes de CloudTrail y reanuda las
+  ingestas interrumpidas. Comprueba los ordinales de `raw_records` contra el
+  recuento autenticado, añade la cobertura EVTX aprobada y mantiene abierta
+  la entrada del auxiliar al morir el lanzador de aislamiento.
+  [EVTX #478](https://github.com/ns2switch/irmind/pull/478) · [Aislamiento #481](https://github.com/ns2switch/irmind/pull/481).
+- **v0.8.4** aborda el rendimiento de CloudTrail y la reserva global, añade
+  un diagnóstico de almacenamiento y los logs de Linux modernos, e incluye
+  la consulta estructurada de EVTX, la comprobación de respaldo de citas, los mapeos
+  forenses de la siguiente tanda y las etiquetas de eventos operativos. [EVTX #480](https://github.com/ns2switch/irmind/pull/480).
+- **v0.8.5** añade la ingesta de PCAP y PCAPNG desde fichero con el formato de
+  caso 8 y la exportación V12, según el contrato aprobado y su validación.
+  [PCAP #479](https://github.com/ns2switch/irmind/pull/479).
 
 ## v0.9: evidencia nativa de Windows, detección e intercambio
 

@@ -14,6 +14,14 @@ executable or re-ingest the verified originals.
 The [CHANGELOG](../../CHANGELOG.md) records published releases and format
 changes. The entries below describe capabilities shipped in those releases.
 
+### v0.8.2
+
+The [first stable release in the 0.8 series](https://github.com/ns2switch/irmind/releases/tag/v0.8.2) ships
+case format 8 and export V12, the local stdio engine API with file-keystore
+passphrase approval, scoped source queries for cloud subagents, and local
+MCP and signed WebAssembly hooks on Linux. It also recovers valid records
+from dirty EVTX and records outcomes for mixed folder imports.
+
 ### v0.7.x
 
 - Native mapping identities use the V2 production dependency manifest.
@@ -153,25 +161,19 @@ Phase 0 consolidates [case format 7 and export V11](case-7-export-v11-contract.m
   [Windows 11 #189](https://github.com/ns2switch/irmind/issues/189) ·
   [H5 #340](https://github.com/ns2switch/irmind/issues/340).
 
-## v0.8.1 · EVTX forensic coverage
+### Maintenance releases
 
-- Ship the nine approved SCM, Windows Firewall and Task Scheduler mappings and
-  the Security 4688 and optional-field corrections after the stable v0.8.0 release. Track total and
-  forensic coverage on the fixed reference and dc-real cohorts. Keep case format 8 and export V12.
-- The next mappings and the diagnostic or operational label are approved
-  for the separately versioned patch. [Coverage, results and mapping proposals](evtx-v081-mapping-proposal.md).
-
-## EVTX follow-up patch
-
-- Ship the next approved mappings and the informational SystemDataArchiver
-  2049/2050 label together, in a separate patch after v0.8.1. PCAP is independent.
-- Assign the next unused patch number when the release is ready.
-  [EVTX follow-up milestone](https://github.com/ns2switch/irmind/milestone/18).
-
-## PCAP · provisional v0.8.2
-
-- Keep B0–B3, case format 8, and export V12. If the EVTX follow-up is ready
-  first, assign PCAP the next available patch number.
+- **v0.8.3** restores access to large CloudTrail cases and resumes interrupted
+  ingestion. It bounds `raw_records` by the authenticated source record count,
+  adds approved EVTX coverage, and keeps the worker input open across
+  containment launcher death. [EVTX #478](https://github.com/ns2switch/irmind/pull/478) · [Containment #481](https://github.com/ns2switch/irmind/pull/481).
+- **v0.8.4** targets CloudTrail throughput and global space reservation,
+  adds a storage diagnostic and modern Linux log support, and includes the
+  structured EVTX query, citation support checks, follow-up EVTX mappings
+  and operational event labels. [EVTX #480](https://github.com/ns2switch/irmind/pull/480).
+- **v0.8.5** adds offline PCAP and PCAPNG ingestion under case format 8 and
+  export V12, subject to the approved contract and validation.
+  [PCAP #479](https://github.com/ns2switch/irmind/pull/479).
 
 ## v0.9: Native Windows evidence, detection and interchange
 

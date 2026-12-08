@@ -2,11 +2,9 @@
 
 [English](../../development/storage-diagnostics.md)
 
-Comando propuesto para v0.8.3. La CLI actual todavía no lo implementa.
-
-```text
-irmind --home <DIRECTORIO_DE_DATOS> doctor storage --evidence-scratch <TEMPORAL_EN_EL_VOLUMEN_DE_EVIDENCIAS>
-```
+Diseño del diagnóstico de almacenamiento previsto para v0.8.4. Recibirá
+el directorio de datos de IRMind y un directorio temporal controlado por
+el analista en el volumen de evidencias.
 
 Usa el mismo sistema de ficheros y la misma configuración de montaje que
 la ingesta real. Elige un directorio temporal controlado por el analista
