@@ -12,6 +12,23 @@ use std::{
     path::{Path, PathBuf},
 };
 
+#[derive(Debug)]
+pub(crate) struct IngestUnsupported;
+
+impl std::fmt::Display for IngestUnsupported {
+    fn fmt(&self, out: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        out.write_str(
+            "ingestion completed with unsupported inputs; review the summary and signed log",
+        )
+    }
+}
+
+impl std::error::Error for IngestUnsupported {}
+
+fn invalid_argument(error: impl std::fmt::Display) -> clap::Error {
+    clap::Error::raw(clap::error::ErrorKind::ValueValidation, error.to_string())
+}
+
 #[derive(Clone, Copy)]
 struct PlanExecution<'a> {
     id: &'a CaseId,
@@ -49,13 +66,15 @@ impl AutomationContext<'_, '_> {
                 utc_offset,
                 no_year_rollover,
             } => {
-                let id = parse_id(&case_id)?;
+                let id = parse_id(&case_id).map_err(invalid_argument)?;
                 let time_context = irmind_app::command_time_context(
                     year.as_deref(),
                     utc_offset.as_deref(),
                     !no_year_rollover,
-                )?;
-                let cluster_context = irmind_app::command_cluster_context(cluster.as_deref())?;
+                )
+                .map_err(invalid_argument)?;
+                let cluster_context = irmind_app::command_cluster_context(cluster.as_deref())
+                    .map_err(invalid_argument)?;
                 engine.verify_cancelable(&id, cancel)?;
                 if store.get_case(&id)?.sealed {
                     return Err(anyhow!("case is sealed"));
@@ -93,6 +112,9 @@ impl AutomationContext<'_, '_> {
                         return Err(anyhow!(
                             "folder ingestion completed with failures; review the summary and signed dispositions"
                         ));
+                    }
+                    if result.unsupported != 0 {
+                        return Err(IngestUnsupported.into());
                     }
                     return Ok(false);
                 }
@@ -267,14 +289,18 @@ fn plan_ingest(input: IngestPlanInput<'_>) -> Result<Vec<(String, ResolvedParser
                 let safe = input.engine.guard.screen(&source)?.text;
                 eprintln!("Skipped {}: {kind}", terminal_safe_path(Path::new(&safe)));
             }
-            Err(
-                error @ (irmind_app::AppError::ParserUnavailable { .. }
-                | irmind_app::AppError::UnsupportedCompressedSource { .. }),
-            ) => {
+            Err(error @ irmind_app::AppError::ParserUnavailable { .. }) => {
                 input
                     .engine
                     .record_parser_selection_required(input.id, "unsupported")?;
                 return Err(error.into());
+            }
+            Err(error @ irmind_app::AppError::UnsupportedCompressedSource { .. }) => {
+                input
+                    .engine
+                    .record_parser_selection_required(input.id, "unsupported")?;
+                eprintln!("{error}");
+                return Err(IngestUnsupported.into());
             }
             Err(error @ irmind_app::AppError::ParserClusterContextRequired { .. }) => {
                 input
@@ -300,6 +326,10 @@ fn plan_ingest(input: IngestPlanInput<'_>) -> Result<Vec<(String, ResolvedParser
                 input
                     .engine
                     .record_parser_selection_required(input.id, reason)?;
+                if reason == "unsupported" {
+                    eprintln!("{error}");
+                    return Err(IngestUnsupported.into());
+                }
                 return Err(error.into());
             }
             Err(error) => return Err(error.into()),

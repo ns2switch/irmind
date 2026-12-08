@@ -34,6 +34,15 @@ For automation, the scope argument uses `v2;sources=...;accounts=...;projects=..
 | `irmind dismiss-finding <CASE_ID> <FINDING_ID> <REASON>` | Dismiss it. |
 | `irmind report <CASE_ID>` | Generate a report from confirmed findings. |
 
+## Ingestion exit status
+
+| Code | Meaning |
+| --- | --- |
+| `0` | Complete import, including expected checksum, signature and other recognised companions. |
+| `1` | Ingestion failed, including checksum mismatches, unavailable pipelines or missing parser selection or context. Failure takes precedence over unsupported inputs. |
+| `2` | Invalid command arguments. |
+| `3` | Completed with one or more skipped unsupported inputs. Successfully ingested sources remain in the case. |
+
 ## Investigation and approvals
 
 | Command | Purpose |

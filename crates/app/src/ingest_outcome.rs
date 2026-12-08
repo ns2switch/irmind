@@ -357,6 +357,66 @@ pub fn fingerprint_file(
     }
 }
 
+/// A presentation hint. It does not change the recorded disposition or admit a file.
+#[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
+pub enum OmittedFormatHint {
+    Registry,
+    Prefetch,
+    Mft,
+    Shortcut,
+    Ad1,
+    Gzip,
+    Compressed(&'static str),
+    Unknown,
+}
+
+impl OmittedFormatHint {
+    pub fn from_detection(path: &str, sample: &[u8], compression: Option<&'static str>) -> Self {
+        match compression {
+            Some("gzip") => Self::Gzip,
+            Some(format) => Self::Compressed(format),
+            None if sample.starts_with(b"regf") => Self::Registry,
+            None if sample.get(4..8) == Some(b"SCCA") => Self::Prefetch,
+            None => Self::from_filename(path),
+        }
+    }
+
+    fn from_filename(path: &str) -> Self {
+        let name = path.rsplit('/').next().unwrap_or(path).to_ascii_lowercase();
+        let extension = name.rsplit_once('.').map(|(_, suffix)| suffix);
+        match (name.as_str(), extension) {
+            ("$mft", _) | (_, Some("mft")) => Self::Mft,
+            ("system" | "software" | "sam" | "security" | "default", _)
+            | (_, Some("hve" | "hiv")) => Self::Registry,
+            (_, Some("pf")) => Self::Prefetch,
+            (_, Some("lnk")) => Self::Shortcut,
+            (_, Some("ad1")) => Self::Ad1,
+            (_, Some("gz" | "tgz")) => Self::Gzip,
+            (_, Some("zip")) => Self::Compressed("ZIP"),
+            _ => Self::Unknown,
+        }
+    }
+
+    pub fn guidance(self) -> (&'static str, &'static str) {
+        match self {
+            Self::Registry => ("Windows registry", "export CSV with RECmd"),
+            Self::Prefetch => ("Prefetch", "export CSV with PECmd"),
+            Self::Mft => ("MFT", "export CSV with MFTECmd"),
+            Self::Shortcut => ("Windows shortcut", "export CSV with LECmd"),
+            Self::Ad1 => (
+                "AD1",
+                "extract selected members with a forensic image reader",
+            ),
+            Self::Gzip => (
+                "gzip without a recognized input format",
+                "inspect the contents outside IRMind",
+            ),
+            Self::Compressed(format) => (format, "inspect the contents outside IRMind"),
+            Self::Unknown => ("unknown", "check the source format and available parsers"),
+        }
+    }
+}
+
 #[derive(Default)]
 pub struct FileOutcomeReview {
     pub skipped: usize,
@@ -472,6 +532,23 @@ impl FileOutcomeReview {
             }
         }
         Ok(review)
+    }
+
+    pub(crate) fn omitted_format_hints(&self) -> BTreeMap<OmittedFormatHint, usize> {
+        let mut counts = BTreeMap::new();
+        for notice in &self.limitations {
+            if let IngestFileOutcome::Disposition {
+                path,
+                reason: FileReason::NoParserSelected | FileReason::AnalystSkipped,
+                ..
+            } = &notice.outcome
+            {
+                *counts
+                    .entry(OmittedFormatHint::from_filename(path))
+                    .or_default() += 1;
+            }
+        }
+        counts
     }
 
     pub fn summary(&self) -> String {

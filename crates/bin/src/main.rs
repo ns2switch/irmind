@@ -725,7 +725,23 @@ fn format_sigma_run(summary: irmind_app::v10_proofs::SigmaExecutionSummary) -> S
     }
     text
 }
-fn main() -> Result<()> {
+fn main() -> std::process::ExitCode {
+    use std::process::{ExitCode, Termination as _};
+
+    match run() {
+        Err(error) if error.is::<cli::IngestUnsupported>() => {
+            eprintln!("{error}");
+            ExitCode::from(3)
+        }
+        Err(error) if error.is::<clap::Error>() => {
+            eprintln!("{error}");
+            ExitCode::from(2)
+        }
+        other => other.report(),
+    }
+}
+
+fn run() -> Result<()> {
     #[cfg(all(
         target_os = "linux",
         any(target_arch = "x86_64", target_arch = "aarch64")

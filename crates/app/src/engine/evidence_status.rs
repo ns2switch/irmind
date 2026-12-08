@@ -50,6 +50,14 @@ impl Engine<'_> {
             failures.len(),
             folder.summary()
         );
+        let hints = folder.omitted_format_hints();
+        if !hints.is_empty() {
+            report.push_str("\nOmitted evidence · format hints from signed filenames:");
+            for (hint, count) in hints {
+                let (format, guidance) = hint.guidance();
+                let _ = write!(report, "\n  {format}: {count} · {guidance}");
+            }
+        }
         for manifest in sources.iter().take(DISPLAYED_FILES) {
             self.append_source_status(&mut report, manifest, &evtx)?;
         }
