@@ -173,6 +173,10 @@ La fase 0 consolida el [formato de caso 7 y la exportación V11](development/cas
 - **v0.8.3** comprueba los ordinales de `raw_records` contra el recuento
   autenticado de registros de la fuente, añade la cobertura EVTX aprobada y
   mantiene abierta la entrada del auxiliar al morir el lanzador de aislamiento.
+  También conserva las coordenadas autenticadas del registro cuando ContentGuard
+  filtra un extracto, comprueba la reserva de entrada y salida antes de cada
+  llamada al modelo y agrupa por tipo los ficheros sin parser con indicaciones
+  de procesamiento.
   [EVTX #478](https://github.com/ns2switch/irmind/pull/478) · [Aislamiento #481](https://github.com/ns2switch/irmind/pull/481).
 - **v0.8.4** añade los mapeos forenses EVTX de la siguiente tanda y las etiquetas
   de eventos operativos. [EVTX #480](https://github.com/ns2switch/irmind/pull/480).
