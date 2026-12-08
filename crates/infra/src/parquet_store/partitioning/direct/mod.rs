@@ -272,7 +272,21 @@ impl ParquetStore {
             let mut file = open_group_source(request.source_root, source)?;
             self.normalized_allowance(&mut file, request.parser, source, cancel)
         };
-        if workers == 1 || request.relative_paths.len() == 1 {
+        let concurrent = |source: &str| {
+            request
+                .parser
+                .source_parallelism(source)
+                .map(|mode| mode == irmind_app::SourceParallelism::Concurrent)
+        };
+        if workers == 1
+            || request.relative_paths.len() == 1
+            || !request
+                .relative_paths
+                .iter()
+                .try_fold(true, |all, source| {
+                    concurrent(source).map(|mode| all && mode)
+                })?
+        {
             return request
                 .relative_paths
                 .iter()
