@@ -312,3 +312,24 @@ publication, and in a separate run immediately after the signed commit.
 Reopening preserved the signed prefix byte for byte and verified every
 committed artifact. These tests exercise process interruption. The
 throughput target is at least 8.5 MB/s.
+
+### Signed report completion on 80,000 sources
+
+Publishing from the TUI completes after both the durable receipt and the
+case view refresh. In the v0.8.3 candidate, Markdown took 65.49–71.37 s
+and PDF took 89.95–91.64 s across three runs. All six receipts verified.
+The separate CLI report command took 11.07 s at the median.
+
+One instrumented run measured 10.55 s for the authenticated planning
+input and 15.83 s for publication and commit for Markdown. For PDF,
+after the Markdown report was in the ledger, those phases took 16.70 s
+and 22.29 s. Rendering itself accounted for 0.53 s and 0.22 s. The
+completion path also authenticated the case separately for approvals and
+for findings before refreshing the audit view.
+
+In the trial, one authenticated case snapshot supplies the refreshed
+approvals, findings and audit history. Median publication times fell
+from 70.31 to 51.75 s for Markdown and from 90.44 to 71.93 s for PDF
+with the same existing case and four logical CPUs. All six reports
+verified. The timings still include complete authentication during both
+planning and publication.

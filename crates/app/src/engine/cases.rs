@@ -14,6 +14,19 @@ pub struct CaseWorkspaceSnapshot {
     pub operations: Vec<crate::SignedOperation>,
 }
 
+impl From<crate::custody::VerifiedCase> for CaseWorkspaceSnapshot {
+    fn from(snapshot: crate::custody::VerifiedCase) -> Self {
+        Self {
+            case: snapshot.case,
+            approvals: snapshot.approvals,
+            findings: snapshot.findings,
+            hashes: snapshot.evidence_hashes,
+            audit: snapshot.entries,
+            operations: snapshot.operations,
+        }
+    }
+}
+
 impl<'a> Engine<'a> {
     pub fn source_query_allocation(
         &self,
@@ -50,14 +63,21 @@ impl<'a> Engine<'a> {
         if cancel.is_cancelled() {
             return Err(AppError::Cancelled);
         }
-        Ok(CaseWorkspaceSnapshot {
-            case: snapshot.case,
-            approvals: snapshot.approvals,
-            findings: snapshot.findings,
-            hashes: snapshot.evidence_hashes,
-            audit: snapshot.entries,
-            operations: snapshot.operations,
-        })
+        Ok(snapshot.into())
+    }
+
+    /// Refresh the active UI from one authenticated case snapshot.
+    pub fn refresh_case_workspace(
+        &self,
+        id: &CaseId,
+        cancel: &crate::CancellationToken,
+    ) -> Result<CaseWorkspaceSnapshot, AppError> {
+        let _case_lock = self.repo.lock_case(id)?;
+        let snapshot = self.verified_case_unlocked(id, cancel)?;
+        if cancel.is_cancelled() {
+            return Err(AppError::Cancelled);
+        }
+        Ok(snapshot.into())
     }
 
     fn open_case_unlocked(
