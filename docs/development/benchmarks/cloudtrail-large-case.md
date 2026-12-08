@@ -213,3 +213,48 @@ verification with the expected analyst fingerprint took 6.46 s for 21,525
 signed entries. The combined build verified recorded originals and parent
 artifacts on the 30,000-source v0.8.2 recovery case and published 35 layout
 bundles in 17.49 s.
+
+## v0.8.3 reliability qualification
+
+Three independent release-mode executions per operation with four logical
+CPUs. Values are wall seconds, including startup for CLI commands.
+`/evidence` measures from submitting the command to its response. Search
+uses a term absent from the dataset. Opening uses distinct sealed and
+unsealed fixtures. The 10,000-file profile averages 193.5 KB per gzip.
+
+| Operation | Default scan limit or qualification target | 80,000 runs | 80,000 median | 10,000 volume runs | 10,000 median |
+| --- | ---: | --- | ---: | --- | ---: |
+| Open unsealed | 15 s target | 12.80 / 12.56 / 13.26 | 12.80 | 1.39 / 1.39 / 1.38 | 1.39 |
+| Open sealed | 15 s target | 12.83 / 13.95 / 15.55 | 13.95 | 1.59 / 1.59 / 1.59 | 1.59 |
+| Evidence summary | 25 s target | 16.03 / 15.02 / 13.30 | 15.02 | 1.52 / 1.52 / 1.52 | 1.52 |
+| Search, no match | 30 s limit | 14.96 / 14.01 / 11.36 | 14.01 | 8.43 / 8.36 / 8.35 | 8.36 |
+| Timeline | 20 s limit | 11.25 / 11.95 / 9.72 | 11.25 | 2.34 / 2.33 / 2.32 | 2.33 |
+| Indexed record | 20 s limit | 10.75 / 11.17 / 8.96 | 10.75 | 1.15 / 1.16 / 1.16 | 1.16 |
+| Report | 20 s target | 12.83 / 14.04 / 11.59 | 12.83 | 1.46 / 1.45 / 1.46 | 1.46 |
+| Seal | 30 s target | 19.59 / 21.54 / 18.97 | 19.59 | 3.43 / 2.39 / 2.42 | 2.42 |
+| Verify export | 30 s target | 19.67 / 19.78 / 19.63 | 19.67 | 5.67 / 5.78 / 5.50 | 5.67 |
+
+Targets for evidence summary, report, seal and export verification are
+qualification targets. The CLI has no hard deadline on those custody
+operations. The configured scan deadlines apply to Parquet work. All runs
+finished. The medians for the timed scans have at least 30% headroom even
+against end-to-end time. One sealed opening took 15.55 s. Queries and the
+independent export verifier were measured on `4c0c42a0`. The follow-up
+`157709a0` changes what the seal does with its already verified inventory.
+Its seal median improved from 24.59 s to 19.59 s. Report text, signed case
+formats and export verification rules stay unchanged.
+
+On a private 1 GiB temporary filesystem, a 550 MiB test allocation left
+enough space for the first 128 CloudTrail files. The next group stopped with
+exit 1, reporting 796,356,208 bytes required and 494,940,160 available. The
+operational log recorded the capacity failure and no temporary files remained.
+After releasing the allocation, exactly 128 new source manifests were added.
+The original signed prefix was byte-for-byte unchanged. All 256 originals,
+the seal and independent V12 verification passed.
+
+A separate v0.8.2 process received SIGINT after the database showed 384
+committed sources out of 4,096. On v0.8.3, `case reindex` verified the signed
+history and originals. The compact fixture needed no layout replacements.
+`ingest` added only the missing 3,712 sources. The signed prefix remained
+identical. Full source verification, seal and independent V12 verification
+passed. The earlier 30,000-source trial also exercised layout replacements.
