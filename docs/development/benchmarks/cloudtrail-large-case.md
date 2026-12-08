@@ -176,6 +176,25 @@ This sample indicates that a smaller number of ledger signatures alone
 cannot close the performance gap. The fixture uses the CloudTrail mapping
 profile directly and does not include interactive planning.
 
+A second 1,000-file run used the ordinary CLI, and classified each
+successful `read` and `pread64` by the open Linux file descriptor. It
+completed in 51.34 s. Descriptor instrumentation adds overhead and these
+figures describe byte volumes, not a clean throughput comparison.
+
+| File class | Bytes read |
+| --- | ---: |
+| Original gzip files | 698,462,183 |
+| Parquet | 1,419,364,439 |
+| Spool and sort runs | 50,111,184 |
+| SQLite | 30,045,320 |
+| Other | 1,158 |
+| Total | 2,197,984,284 |
+
+With 194,733,307 compressed bytes, originals accounted for 3.59× and
+Parquet for 7.29×. A target below 3× for all filesystem reads requires
+reducing Parquet reads as well as avoiding redundant original probes. The
+descriptor counts do not distinguish individual Parquet verification passes.
+
 ### Combined candidate
 
 The local combined build includes the approved field guard, signed ingest
