@@ -4,9 +4,7 @@ use super::super::super::{
     AppError, BATCH_BYTES, BATCH_ROWS, CancellationToken, ParquetStore, ParseReport, RecordRow,
     SourceManifestV1, invalid_source,
 };
-use super::super::staging::{
-    Input, MAX_STAGED_ROW, no_space, normalized_source_limit, source_sample,
-};
+use super::super::staging::{Input, MAX_STAGED_ROW, no_space, normalized_source_limit};
 use irmind_app::MappedIngestRequest;
 use std::io::Write;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -62,7 +60,7 @@ impl ParquetStore {
             .map(|p| p.measure(super::super::super::PartitionPhase::Stage));
         let value = irmind_domain::EvidenceHash::parse(&irmind_app::hex(&hash))
             .map_err(|_| invalid_source())?;
-        let sample = source_sample(&mut input.file)?;
+        let sample = input.source_sample()?;
         let mut rows = RowBuffer::new(
             sender,
             input.budget,

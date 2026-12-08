@@ -313,6 +313,36 @@ Reopening preserved the signed prefix byte for byte and verified every
 committed artifact. These tests exercise process interruption. The
 throughput target is at least 8.5 MB/s.
 
+### Reuse the gzip admission prefix
+
+The gzip admission pass now retains the existing 64 KiB format sample while
+it hashes the compressed bytes and verifies the CRC. The sample is used only
+after a successful admission. A group can retain up to 8 MiB of prefixes
+within its coordinator allowance. The decoder and publication stages
+still verify the complete original. A regression test changes the gzip
+timestamp after admission without changing the size, CRC or decoded bytes.
+The ingest fails with a source hash mismatch.
+
+The same 1,000-file release-mode phase harness ran three times per variant
+in alternating order, on four CPUs, with read and pread64 instrumentation.
+It exercises custody and the Parquet writer. Folder detection is outside
+the harness and may read a separate sample.
+
+| Metric | Before | With admission prefix |
+| --- | ---: | ---: |
+| Wall time, three runs | 40.73 / 36.45 / 45.82 s | 36.55 / 40.35 / 38.42 s |
+| Median time | 40.73 s | 38.42 s |
+| Compressed throughput at the median | 4.78 MB/s | 5.07 MB/s |
+| Decoded throughput at the median | 58.21 MB/s | 61.71 MB/s |
+| Originals read | 641,331,052 B | 584,199,921 B |
+| Parquet read | 711,724,238 B | 711,724,238 B |
+| Total bytes read per compressed input byte | 7.25 | 6.96 |
+
+Every trial saved exactly 57,131,131 bytes of original probes, the sum of
+the bounded prefixes. The time ranges overlap. The original bytes account
+for exactly three full passes in this harness. Reaching the total-read and
+throughput targets also requires work on Parquet and the ingestion pipeline.
+
 ### Signed report completion on 80,000 sources
 
 Publishing from the TUI completes after both the durable receipt and the

@@ -256,18 +256,23 @@ fn json_crc_admission_hash_is_rechecked_when_decoding() {
         limits: irmind_app::PartitionLimits::default(),
     };
     let reservations = store.preflight_direct_group(&request, 4, &cancel).unwrap();
-    assert_eq!(
-        reservations[name].admitted_hash,
-        Some(irmind_app::sha256(&gzip))
-    );
+    let original = gzip.clone();
 
     // A changed gzip timestamp leaves size, decoded bytes and CRC intact.
     // Decoding must still reject the changed physical bytes.
     gzip[4] ^= 1;
     fs::write(&source, gzip).unwrap();
-    let inputs = store
+    let mut inputs = store
         .direct_inputs(&request, &paths, 4, &reservations, &cancel)
         .unwrap();
+    assert_eq!(
+        inputs[0].initial_hash(&cancel, None).unwrap().1,
+        irmind_app::sha256(&original)
+    );
+    assert_eq!(
+        inputs[0].source_sample().unwrap().as_ref(),
+        original.as_slice()
+    );
     let identity = request.parser.identity_for_source(name).unwrap();
     let routes = crate::parquet_store::mapped::projection_routes_for_direct(&catalog)
         .unwrap()

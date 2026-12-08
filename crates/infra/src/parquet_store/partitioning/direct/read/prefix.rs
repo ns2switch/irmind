@@ -1,7 +1,7 @@
 //! Keep a small prefix in memory so a short order break can spill in one pass.
 use super::{
     AppError, CancellationToken, EvidenceHash, Initial, Input, MappedIngestRequest, ParquetStore,
-    Plan, RecordRow, StagedSource, VerifiedInput, invalid_source, source_sample,
+    Plan, RecordRow, StagedSource, VerifiedInput, invalid_source,
 };
 use crate::parquet_store::{
     BATCH_BYTES, BATCH_ROWS, local::verify_source_unchanged, partitioning::staging::RowSpool,
@@ -19,7 +19,7 @@ pub(super) fn plan_source(
         .profile
         .as_ref()
         .map(|p| p.measure(crate::parquet_store::PartitionPhase::Stage));
-    let sample = source_sample(&mut input.file)?;
+    let sample = input.source_sample()?;
     let mut prefix = Prefix {
         rows: Some(Vec::new()),
         bytes: 0,

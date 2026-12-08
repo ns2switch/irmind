@@ -1,6 +1,6 @@
 mod prefix;
 use super::super::super::local::stream::VerifiedInput;
-use super::super::staging::{Input, MAX_STAGED_ROW, StagedSource, source_sample};
+use super::super::staging::{Input, MAX_STAGED_ROW, StagedSource};
 use super::{AppError, CancellationToken, MappedIngestRequest, ParquetStore, invalid_source};
 use crate::parquet_store::writer::direct::DirectWriting;
 use crate::parquet_store::{RecordRow, storage};

@@ -7,19 +7,29 @@ use super::temporary::DiskLease;
 use irmind_app::source_mapping::{
     DecodeBudget, NormalizedExpansionProfile, NormalizedSourceBudget,
 };
-use std::io::{Read, Seek, SeekFrom};
+use std::{
+    io::{Read, Seek, SeekFrom},
+    sync::Arc,
+};
 mod row_spool;
 pub(super) use row_spool::RowSpool;
 
 const EXPANSION_RESERVATION: u64 = 16;
 const MARGIN: u64 = 64 * 1024 * 1024;
+const SOURCE_SAMPLE_BYTES: usize = 64 * 1024;
 pub(super) const MAX_STAGED_ROW: u64 = 64 * 1024 * 1024;
 
-#[derive(Clone, Copy)]
+#[derive(Clone)]
+struct AdmittedSource {
+    hash: [u8; 32],
+    sample: Arc<[u8]>,
+}
+
+#[derive(Clone)]
 pub(super) struct SourceReservation {
     pub(super) normalized_bytes: u64,
     pub(super) decoded_byte_ceiling: Option<u64>,
-    pub(super) admitted_hash: Option<[u8; 32]>,
+    admitted: Option<AdmittedSource>,
 }
 
 pub(super) struct Input {
@@ -27,7 +37,7 @@ pub(super) struct Input {
     pub path: String,
     pub budget: u64,
     pub(super) decode_budget: irmind_app::source_mapping::DecodeBudget,
-    pub(super) admitted_hash: Option<[u8; 32]>,
+    admitted: Option<AdmittedSource>,
 }
 
 impl Input {
@@ -39,12 +49,19 @@ impl Input {
         if cancel.is_cancelled() {
             return Err(AppError::Cancelled);
         }
-        if let Some(hash) = self.admitted_hash {
+        if let Some(admitted) = &self.admitted {
             let metadata = self.file.metadata().map_err(storage)?;
             let size = metadata.len();
-            return Ok((metadata, hash, size));
+            return Ok((metadata, admitted.hash, size));
         }
         stream::initial_hash(&mut self.file, cancel, profile)
+    }
+
+    pub(super) fn source_sample(&mut self) -> Result<Arc<[u8]>, AppError> {
+        if let Some(admitted) = &self.admitted {
+            return Ok(admitted.sample.clone());
+        }
+        source_sample(&mut self.file).map(Arc::from)
     }
 }
 
@@ -86,11 +103,11 @@ impl ParquetStore {
             let file = Self::open_source(root, path)?;
             let physical = file.metadata().map_err(storage)?.len();
             let reservation = match budgets {
-                Some(budgets) => *budgets.get(path).ok_or_else(invalid_source)?,
+                Some(budgets) => budgets.get(path).ok_or_else(invalid_source)?.clone(),
                 None => SourceReservation {
                     normalized_bytes: standard_allowance(physical)?,
                     decoded_byte_ceiling: None,
-                    admitted_hash: None,
+                    admitted: None,
                 },
             };
             required = required
@@ -102,7 +119,7 @@ impl ParquetStore {
                 budget: reservation.normalized_bytes,
                 decode_budget: DecodeBudget::sequential()
                     .with_decoded_byte_ceiling(reservation.decoded_byte_ceiling),
-                admitted_hash: reservation.admitted_hash,
+                admitted: reservation.admitted,
             });
         }
         let dir = self.spool_dir(case)?;
@@ -128,15 +145,25 @@ impl ParquetStore {
             .decoder(id.name, id.version)
             .map_err(AppError::from)?;
         file.rewind().map_err(storage)?;
-        let mut admitted_hash = None;
+        let mut admitted = None;
         let result = if matches!((id.name, id.version), ("parser-json", "json-source-v1")) {
             let mut reader = super::super::HashingReader::new(&mut *file);
-            match decoder.normalized_source_budget_from_reader(&mut reader, physical, cancel) {
+            let mut sample = Vec::new();
+            let mut sampled = SampleReader {
+                inner: &mut reader,
+                sample: &mut sample,
+            };
+            match decoder.normalized_source_budget_from_reader(&mut sampled, physical, cancel) {
                 Ok(Some(_)) if reader.io_failed || reader.bytes != physical => {
                     Err(AppError::Fixed(irmind_app::FixedAppError::SourceFormat))
                 }
                 Ok(Some(budget)) => {
-                    admitted_hash = Some(reader.finish());
+                    // This prefix belongs to the same compressed bytes as the
+                    // admitted hash. Decode and publication still recheck it.
+                    admitted = Some(AdmittedSource {
+                        hash: reader.finish(),
+                        sample: Arc::from(sample),
+                    });
                     Ok(Some(budget))
                 }
                 Ok(None) => {
@@ -156,7 +183,7 @@ impl ParquetStore {
         }
         let reservation = match declared {
             Some(budget) => SourceReservation {
-                admitted_hash,
+                admitted,
                 ..reserve_profile(id, budget)?
             },
             None => SourceReservation {
@@ -168,7 +195,7 @@ impl ParquetStore {
                     ("parser-json", "json-source-v1")
                 )
                 .then_some(physical),
-                admitted_hash: None,
+                admitted: None,
             },
         };
         Ok((physical, reservation))
@@ -204,7 +231,7 @@ impl ParquetStore {
             .map(|p| p.measure(super::super::PartitionPhase::Stage));
         let value = irmind_domain::EvidenceHash::parse(&irmind_app::hex(&hash))
             .map_err(|_| invalid_source())?;
-        let sample = source_sample(&mut input.file)?;
+        let sample = input.source_sample()?;
         let mut spool = RowSpool::new(self, case, input.budget)?;
         let mut position = None;
         let mut needs_sort = false;
@@ -250,10 +277,24 @@ impl ParquetStore {
     }
 }
 
-pub(super) fn source_sample(file: &mut File) -> Result<Vec<u8>, AppError> {
+struct SampleReader<'a, R> {
+    inner: R,
+    sample: &'a mut Vec<u8>,
+}
+
+impl<R: Read> Read for SampleReader<'_, R> {
+    fn read(&mut self, output: &mut [u8]) -> std::io::Result<usize> {
+        let count = self.inner.read(output)?;
+        let keep = count.min(SOURCE_SAMPLE_BYTES - self.sample.len());
+        self.sample.extend_from_slice(&output[..keep]);
+        Ok(count)
+    }
+}
+
+fn source_sample(file: &mut File) -> Result<Vec<u8>, AppError> {
     file.seek(SeekFrom::Start(0)).map_err(storage)?;
     let mut sample = Vec::new();
-    file.take(64 * 1024)
+    file.take(SOURCE_SAMPLE_BYTES as u64)
         .read_to_end(&mut sample)
         .map_err(storage)?;
     Ok(sample)
@@ -310,7 +351,7 @@ fn reserve_profile(
     Ok(SourceReservation {
         normalized_bytes: budget.allowance()?,
         decoded_byte_ceiling,
-        admitted_hash: None,
+        admitted: None,
     })
 }
 
