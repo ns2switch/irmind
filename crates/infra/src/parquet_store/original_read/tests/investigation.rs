@@ -63,7 +63,9 @@ impl LlmPort for CitingModel {
             assert!(result.content.contains(&citation));
             if let Some(view) = self.filtered_view {
                 assert!(result.content.contains(view));
-                assert!(result.content.contains("[UNTRUSTED_INSTRUCTION_REMOVED]"));
+                assert!(result.content.contains("[UNTRUSTED_FIELD_REMOVED]"));
+                assert!(result.content.contains("ConsoleLogin"));
+                assert!(result.content.contains("requestParameters.reference"));
                 assert!(!result.content.contains("https://example.invalid"));
             } else {
                 assert!(

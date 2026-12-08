@@ -8,6 +8,8 @@ mod remote;
 mod result_source;
 
 pub use raw_record_output::split_raw_record_display;
+mod structured_json;
+pub use structured_json::{StructuredRecord, StructuredRecordError};
 
 use crate::{
     AppError, AuditEventKind, AuthorizedCall, BTreeMap, CancellationToken, Case, CaseId, Decision,
@@ -499,6 +501,17 @@ impl Engine<'_> {
         evidence: Option<&str>,
     ) -> Result<Screened, AppError> {
         let screened = self.guard.screen(text)?;
+        self.audit_screening(id, source, evidence, &screened)?;
+        Ok(screened)
+    }
+
+    fn audit_screening(
+        &self,
+        id: &CaseId,
+        source: &str,
+        evidence: Option<&str>,
+        screened: &Screened,
+    ) -> Result<(), AppError> {
         let mut counts = BTreeMap::<&str, usize>::new();
         for rule in &screened.detections {
             *counts.entry(rule).or_default() += 1;
@@ -512,7 +525,7 @@ impl Engine<'_> {
                 evidence,
             )?;
         }
-        Ok(screened)
+        Ok(())
     }
 
     pub(crate) fn screen_model_result(
@@ -555,11 +568,29 @@ impl Engine<'_> {
         while !text.is_char_boundary(preview_end) {
             preview_end -= 1;
         }
-        let excerpt = self
-            .screen_and_audit(id, &text[..preview_end], source, evidence)?
-            .text;
-        let mut visible = format!("{prefix}{excerpt}");
         let limit = self.policy.max_model_result_bytes;
+        let structured = if let Some((hash, _)) = pointer {
+            !prefix.is_empty()
+                && preview_end == text.len()
+                && !text.ends_with(" [truncated]")
+                && self.verified_json_record_origin(id, hash)?
+        } else {
+            false
+        };
+        let excerpt = if structured {
+            let screened = self.guard.screen_structured_record(text)?;
+            if screened.text.len() <= limit.saturating_sub(prefix.len()) {
+                self.audit_screening(id, source, evidence, &screened)?;
+                screened.text
+            } else {
+                self.screen_and_audit(id, text, source, evidence)?;
+                "[STRUCTURED_RECORD_LIMIT]".into()
+            }
+        } else {
+            self.screen_and_audit(id, &text[..preview_end], source, evidence)?
+                .text
+        };
+        let mut visible = format!("{prefix}{excerpt}");
         if preview_end < text.len() || visible.len() > limit {
             let hint = "[TRUNCATED]";
             if limit.saturating_sub(hint.len()) < prefix.len() || limit <= hint.len() {
@@ -576,6 +607,26 @@ impl Engine<'_> {
             visible.push_str(hint);
         }
         Ok(visible)
+    }
+
+    fn verified_json_record_origin(&self, id: &CaseId, hash: &str) -> Result<bool, AppError> {
+        use irmind_domain::SourceManifestV2;
+
+        // Only raw-record dispatch reaches this check, after a verified read
+        // and while the authenticated case operation still owns its lock.
+        for entry in self.audit_log.entries(id)? {
+            if entry.kind == AuditEventKind::SourceManifestV2 {
+                let manifest = SourceManifestV2::decode(&entry.payload)
+                    .map_err(|_| AppError::InvalidChain(entry.seq))?;
+                if manifest.source.sha256.as_str().eq_ignore_ascii_case(hash) {
+                    return Ok(matches!(
+                        manifest.parser_id.as_str(),
+                        "parser-evtx" | "parser-json"
+                    ));
+                }
+            }
+        }
+        Ok(false)
     }
 
     pub(crate) fn completed_calls_unlocked(&self, id: &CaseId) -> Result<usize, AppError> {
