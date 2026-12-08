@@ -138,3 +138,78 @@ rate requires about 60 minutes for the extrapolated size. Reducing the number
 of source signatures with case 9 and V13 can cut custody overhead. The measured
 rate also needs a faster record-processing and Parquet pipeline. At the
 sample's 12.17:1 expansion, 15 compressed MB/s implies about 183 decoded MB/s.
+
+### Read phases and measured stage times
+
+For this ordered gzip corpus, each complete compressed pass accounts for
+1,935,022,600 bytes. The two 64 KiB format samples account for 573,057,356
+bytes each, limited by each file's size. The candidate reads 6,951,182,512
+source bytes by this accounting. The combined CRC and first hash,
+parser and second hash, and independent source recheck each read a complete
+pass. The remaining 14,928,307,331 bytes in the aggregate syscall count
+include artifact verification, SQLite and temporary-file reads. The syscall
+counter does not distinguish those categories.
+
+A release-mode phase harness sampled 1,000 files from the same directory,
+acquired 194,733,307 compressed bytes and took 48.36 s across four logical
+CPUs. It uses the actual decoder and CloudTrail mapping with timings on the
+read and row callbacks and the existing custody and Parquet counters.
+
+| Stage or counter | Accumulated seconds |
+| --- | ---: |
+| Gzip admission with CRC, deducting read and hash calls | 1.174 |
+| Gzip admission read and hash calls | 0.112 |
+| Decode including gzip and JSON, excluding the row callback | 16.988 |
+| Read and hash within decode | 0.128 |
+| Validating and mapping inputs | 13.063 |
+| Projection | 8.982 |
+| Encoding and writing Parquet | 10.249 |
+| Parquet artifact hash | 0.491 |
+| File synchronization | 22.729 |
+| Ledger signing | 0.026 |
+| Ledger append | 0.126 |
+
+Timers are inclusive where one stage calls another and can overlap across
+threads. The gzip-only CRC pass is measured separately. The JSON framing
+and parse share the second gzip stream and are not an isolated CPU timer.
+This sample indicates that a smaller number of ledger signatures alone
+cannot close the performance gap. The fixture uses the CloudTrail mapping
+profile directly and does not include interactive planning.
+
+A second 1,000-file run used the ordinary CLI, and classified each
+successful `read` and `pread64` by the open Linux file descriptor. It
+completed in 51.34 s. Descriptor instrumentation adds overhead and these
+figures describe byte volumes, not a clean throughput comparison.
+
+| File class | Bytes read |
+| --- | ---: |
+| Original gzip files | 698,462,183 |
+| Parquet | 1,419,364,439 |
+| Spool and sort runs | 50,111,184 |
+| SQLite | 30,045,320 |
+| Other | 1,158 |
+| Total | 2,197,984,284 |
+
+With 194,733,307 compressed bytes, originals accounted for 3.59× and
+Parquet for 7.29×. A target below 3× for all filesystem reads requires
+reducing Parquet reads as well as avoiding redundant original probes. The
+descriptor counts do not distinguish individual Parquet verification passes.
+
+### Combined candidate
+
+The local combined build includes the approved field guard, signed ingest
+exit results, preventive model budget, exact-record bounds, #478 and #481.
+Selected local tests passed for those changes. The selected Linux build
+opened the pre-existing 80,000-file sealed case in 13.86 s and 11.59 s. The
+unsealed case opened in 11.69 s, then in 9.97 s and 9.98 s on repeat runs.
+It does not consistently meet the 10 s opening target. `/evidence` took
+11.08 s. The no-match search completed in
+17.24 s with the default 30 s scan budget. The sealed volume case opened in
+6.62 s and completed the same no-match search in 9.46 s. Operation timings
+are single runs. Full distribution qualification remains pending.
+
+The volume fixture sealed in 4.67 s. V12 export took 97.42 s and independent
+verification with the expected analyst fingerprint took 6.46 s for 21,525
+signed entries. The combined build verified recorded originals and parent
+artifacts on the 30,000-source v0.8.2 recovery case and published 35 layout
+bundles in 17.49 s.

@@ -1,7 +1,7 @@
 use super::{
     AppError, ArrayRef, ArrowWriter, BTreeMap, CancellationToken, Compression, EvidenceHash,
-    OpenOptions, ParquetStore, Path, PathBuf, RecordBatch, StringArray, UInt64Array,
-    WriterProperties, fs, invalid_source, storage,
+    OpenOptions, Path, PathBuf, RecordBatch, StringArray, UInt64Array, WriterProperties, fs,
+    invalid_source, storage,
 };
 #[cfg(test)]
 use irmind_app::GraphRecord;
@@ -201,31 +201,23 @@ impl ArtifactSink {
         parser: irmind_app::ParserIdentity<'_>,
         cancel: &CancellationToken,
     ) -> Result<StagedArtifact, AppError> {
-        let writer = self.writer.take().ok_or_else(invalid_source)?;
+        if cancel.is_cancelled() {
+            return Err(AppError::Cancelled);
+        }
+        let mut writer = self.writer.take().ok_or_else(invalid_source)?;
         let started = self.profile.as_ref().map(|_| std::time::Instant::now());
-        let metadata = writer.close().map_err(storage)?;
+        let metadata = writer.finish().map_err(storage)?;
         if let (Some(profile), Some(started)) = (&self.profile, started) {
             profile.record_concurrency(super::profile::ConcurrencyPhase::Encode, started.elapsed());
         }
-        let temporary = self.temporary.as_ref().ok_or_else(invalid_source)?;
-        // Windows FlushFileBuffers requires a writable handle.
-        let mut file = OpenOptions::new()
-            .read(true)
-            .write(true)
-            .open(temporary)
-            .map_err(storage)?;
-        let started = self.profile.as_ref().map(|_| std::time::Instant::now());
-        file.sync_all().map_err(storage)?;
-        if let (Some(profile), Some(started)) = (&self.profile, started) {
-            profile.record_concurrency(super::profile::ConcurrencyPhase::Sync, started.elapsed());
+        if cancel.is_cancelled() {
+            return Err(AppError::Cancelled);
         }
         let started = self.profile.as_ref().map(|_| std::time::Instant::now());
-        let (digest, size) = ParquetStore::hash_reader(&mut file, cancel)?;
+        let (digest, size) = writer.inner().sync_and_identify().map_err(storage)?;
+        drop(writer);
         if let (Some(profile), Some(started)) = (&self.profile, started) {
-            profile.record_concurrency(
-                super::profile::ConcurrencyPhase::ArtifactHash,
-                started.elapsed(),
-            );
+            profile.record_concurrency(super::profile::ConcurrencyPhase::Sync, started.elapsed());
         }
         let manifest = precise::manifest(&self, hash, parser, size, &digest)?;
         Ok(StagedArtifact {
