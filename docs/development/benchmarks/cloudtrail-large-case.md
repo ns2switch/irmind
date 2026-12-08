@@ -195,6 +195,14 @@ Parquet for 7.29×. A target below 3× for all filesystem reads requires
 reducing Parquet reads as well as avoiding redundant original probes. The
 descriptor counts do not distinguish individual Parquet verification passes.
 
+After hashing Parquet as it is written, the same sample on the combined
+build `954123cb` finished in 49.57 s. Total reads fell to 1,490,344,083 bytes
+(7.65×). Parquet reads fell to 711,724,238 bytes. The exact reduction was
+707,640,201 bytes. All 192 Parquet outputs matched their previous relative
+paths and SHA-256 digests. Verification of 2,211 signed entries and all 1,000
+originals passed. IRMind still independently verifies the published files
+before committing custody. The 10,000-file timing above predates this change.
+
 ### Combined candidate
 
 The local combined build includes the approved field guard, signed ingest
