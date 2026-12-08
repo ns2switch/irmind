@@ -67,8 +67,11 @@ impl Engine<'_> {
         if cancel.is_cancelled() {
             return Err(AppError::Cancelled);
         }
-        let manifest =
-            crate::seal_inventory(&snapshot.entries, &snapshot.evidence_hashes)?.join(",");
+        let manifest = crate::artifact_catalog::seal_inventory_for_verified_catalog(
+            &snapshot.entries,
+            &snapshot.evidence_hashes,
+        )?
+        .join(",");
         let entry = self.signed_entry_after(
             id,
             snapshot.entries.last(),
@@ -99,8 +102,11 @@ impl Engine<'_> {
         let snapshot = self.verified_case_unlocked(&id, &CancellationToken::new())?;
         self.require_no_active_subagents(&id)?;
         let last = snapshot.entries.last().ok_or(AppError::InvalidChain(0))?;
-        let manifest =
-            crate::seal_inventory(&snapshot.entries, &snapshot.evidence_hashes)?.join(",");
+        let manifest = crate::artifact_catalog::seal_inventory_for_verified_catalog(
+            &snapshot.entries,
+            &snapshot.evidence_hashes,
+        )?
+        .join(",");
         if Some(preview.entry.seq) != last.seq.checked_add(1)
             || preview.entry.prev != last.hash
             || preview.entry.payload != manifest

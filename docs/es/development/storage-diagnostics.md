@@ -2,7 +2,7 @@
 
 [English](../../development/storage-diagnostics.md)
 
-Comando propuesto para v0.8.3. La CLI actual todavía no lo implementa.
+Comando propuesto para v0.8.4. La CLI actual todavía no lo implementa.
 
 ```text
 irmind --home <DIRECTORIO_DE_DATOS> doctor storage --evidence-scratch <TEMPORAL_EN_EL_VOLUMEN_DE_EVIDENCIAS>

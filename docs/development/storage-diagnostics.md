@@ -2,7 +2,7 @@
 
 [Español](../es/development/storage-diagnostics.md)
 
-Proposed command for v0.8.3. The current CLI does not implement this command.
+Proposed command for v0.8.4. The current CLI does not implement this command.
 
 ```text
 irmind --home <DATA_DIR> doctor storage --evidence-scratch <SCRATCH_ON_EVIDENCE_VOLUME>
