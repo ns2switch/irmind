@@ -3,8 +3,8 @@ use irmind_app::{
     AppError, CancellationToken, CaseId, Engine, FixedAppError, LargeCaseUseCases,
     ParserTimeContext, SourceClusterContext, StreamingEventParser,
     ingest_outcome::{
-        FileFingerprint, FileIdentity, FileReason, IngestFileOutcome, fingerprint_file,
-        validate_local_reference,
+        FileFingerprint, FileIdentity, FileReason, IngestFileOutcome, OmittedFormatHint,
+        fingerprint_file, validate_local_reference,
     },
     modules::{ParserCatalog, ParserSelectionRequest, ResolvedParserSelection},
 };
@@ -80,6 +80,9 @@ pub struct FolderPass {
     pub matches: usize,
     pub mismatches: usize,
     pub warnings: usize,
+    pub unsupported: usize,
+    omitted_formats: BTreeMap<OmittedFormatHint, usize>,
+    unresolved_selection: usize,
     invalid_paths: usize,
     pub(crate) pending: Vec<PendingFile>,
     details: Vec<String>,
@@ -87,7 +90,10 @@ pub struct FolderPass {
 
 impl FolderPass {
     pub fn has_failures(&self) -> bool {
-        self.failed != 0 || self.mismatches != 0 || self.invalid_paths != 0
+        self.failed != 0
+            || self.mismatches != 0
+            || self.invalid_paths != 0
+            || self.unresolved_selection != 0
     }
 
     pub fn summary(&self) -> String {
@@ -97,6 +103,27 @@ impl FolderPass {
         );
         if self.mismatches != 0 {
             result.push_str("\nWARNING: SHA-256 MISMATCH");
+        }
+        if self.unsupported != 0 {
+            let _ = write!(
+                result,
+                "\n{} skipped: no supported input format.",
+                self.unsupported
+            );
+        }
+        if !self.omitted_formats.is_empty() {
+            result.push_str("\nOmitted evidence · format hints:");
+            for (hint, count) in &self.omitted_formats {
+                let (format, guidance) = hint.guidance();
+                let _ = write!(result, "\n  {format}: {count} · {guidance}");
+            }
+        }
+        if self.unresolved_selection != 0 {
+            let _ = write!(
+                result,
+                "\n{} skipped: parser selection or source context required.",
+                self.unresolved_selection
+            );
         }
         if self.warnings != 0 {
             let _ = write!(
@@ -129,6 +156,11 @@ impl FolderPass {
         self.matches += pass.matches;
         self.mismatches += pass.mismatches;
         self.warnings += pass.warnings;
+        self.unsupported += pass.unsupported;
+        for (hint, count) in pass.omitted_formats {
+            *self.omitted_formats.entry(hint).or_default() += count;
+        }
+        self.unresolved_selection += pass.unresolved_selection;
         self.invalid_paths += pass.invalid_paths;
         self.details.extend(
             pass.details
@@ -211,6 +243,8 @@ pub fn import_folder(
     for source in &inventory {
         cancelled(req.cancel)?;
         if req.skipped.contains(source) {
+            let hint = OmittedFormatHint::from_detection(source, &[], None);
+            *result.omitted_formats.entry(hint).or_default() += 1;
             outcomes.push(disposition(req, source, FileReason::AnalystSkipped)?);
             continue;
         }
@@ -301,6 +335,20 @@ pub fn import_folder(
                         prompt: error,
                     });
                 } else {
+                    if matches!(&error, AppError::UnsupportedCompressedSource { .. })
+                        || matches!(&error, AppError::ParserSelection { candidates, .. }
+                            if candidates.iter().all(|(_, confidence)| *confidence == 0))
+                    {
+                        result.unsupported += 1;
+                        let compression = match error {
+                            AppError::UnsupportedCompressedSource { format } => Some(format),
+                            _ => None,
+                        };
+                        let hint = OmittedFormatHint::from_detection(source, &sample, compression);
+                        *result.omitted_formats.entry(hint).or_default() += 1;
+                    } else {
+                        result.unresolved_selection += 1;
+                    }
                     outcomes.push(disposition(req, source, FileReason::NoParserSelected)?);
                 }
             }

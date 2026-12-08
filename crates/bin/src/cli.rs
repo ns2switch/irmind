@@ -6,6 +6,8 @@ use super::{
 };
 use graph_filter::GraphFilterArgs;
 
+pub(crate) use ingest::IngestUnsupported;
+
 #[derive(Parser, Clone)]
 #[command(version, about = "IRMind: local, signed incident investigation")]
 #[allow(clippy::struct_excessive_bools)]
