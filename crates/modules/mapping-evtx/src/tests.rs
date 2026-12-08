@@ -136,6 +136,62 @@ fn missing_audit_state_is_unknown_and_no_network_address_is_invented() {
     }
 }
 #[test]
+fn process_creation_keeps_classification_when_optional_text_is_empty() {
+    let events = sources("security");
+    let offset = SecurityMapping::EVENT_IDS
+        .iter()
+        .position(|id| *id == 4688)
+        .unwrap();
+    let mut raw = original(&events[offset]);
+    let mapper = SecurityMapping::new(4688).unwrap();
+    raw["Event"]["System"]["Version"] = json!(2);
+    raw["Event"]["EventData"]["CommandLine"] = json!("");
+    for (index, parent) in ["synthetic-parent.exe", ""].into_iter().enumerate() {
+        raw["Event"]["EventData"]["ParentProcessName"] = json!(parent);
+        raw["Event"]["EventData"]["ProcessId"] = json!("0x0");
+        let source = source(index as u64, &raw);
+        let output = mapper.map(&source).unwrap();
+        let event = &output.record().common;
+        assert_eq!(
+            event.event().categories().bits(),
+            irmind_domain::CategorySet::new([irmind_domain::EventCategory::Process]).bits()
+        );
+        assert_eq!(event.event().outcome(), EventOutcome::Success);
+        assert!(event.context().get(F::ProcessPid).is_some());
+        assert!(event.context().get(F::ProcessCommandLine).is_none());
+        assert!(event.context().get(F::ProcessParentPid).is_none());
+        assert_eq!(
+            event.context().get(F::ProcessParentExecutable).is_none(),
+            parent.is_empty()
+        );
+        assert_eq!(event.origin(), source.origin());
+        assert_eq!(
+            serde_json::from_str::<Value>(&output.record().indexed.record.text).unwrap(),
+            raw
+        );
+    }
+}
+
+#[test]
+fn explicit_credentials_keep_unknown_logon_outcome_after_audit_success() {
+    let events = sources("security");
+    let offset = SecurityMapping::EVENT_IDS
+        .iter()
+        .position(|id| *id == 4648)
+        .unwrap();
+    let mut raw = original(&events[offset]);
+    raw["Event"]["System"]["Keywords"] = json!("0x8020000000000000");
+    let output = SecurityMapping::new(4648)
+        .unwrap()
+        .map(&source(0, &raw))
+        .unwrap();
+    assert_eq!(
+        output.record().common.event().outcome(),
+        EventOutcome::Unknown
+    );
+}
+
+#[test]
 fn documented_dash_markers_omit_only_projected_values() {
     let mut raw = original(&sources("security")[1]);
     for key in [
@@ -307,5 +363,258 @@ fn dns_analytical_ids_use_the_same_roles_and_keep_original_wire_metadata() {
         );
         assert_eq!(normalized.common.origin(), record.origin());
         assert!(normalized.indexed.record.text.contains("PacketData"));
+    }
+}
+
+#[test]
+fn approved_operations_map_only_reviewed_events_and_preserve_every_citation() {
+    let events: Vec<Value> = serde_json::from_str(include_str!(
+        "../../../testkit/fixtures/parser-evtx/proposed-v081/candidate-events.json"
+    ))
+    .unwrap();
+    let mapping = OperationsMapping::new().unwrap();
+    assert_eq!(mapping.manifest().selectors().len(), 9);
+    assert_eq!(events.len(), 10);
+    for (index, fixture) in events.iter().enumerate() {
+        let row = source(index as u64, &json!({"Event": fixture["Event"]}));
+        let result = mapping.map(&row).unwrap();
+        let event = &result.record().common;
+        let id = fixture["Event"]["System"]["EventID"].as_u64().unwrap();
+        let data = &fixture["Event"]["EventData"];
+        let baseline = MappingOutput::unclassified(
+            &row,
+            irmind_mapping_contracts::source_mapping::MappingDiagnostic::Unclassified,
+        )
+        .unwrap();
+        assert_eq!(event.origin(), row.origin());
+        assert_eq!(
+            result.record().indexed.source_offset,
+            baseline.record().indexed.source_offset
+        );
+        assert_eq!(
+            result.record().indexed.record.text,
+            baseline.record().indexed.record.text
+        );
+        assert_eq!(
+            result.record().indexed.record.index,
+            baseline.record().indexed.record.index
+        );
+        assert_eq!(
+            event.event().categories().bits(),
+            irmind_domain::CategorySet::new([irmind_domain::EventCategory::Configuration]).bits()
+        );
+        let expected = !(id == 7036 || id == 200 || id == 201 && data["ResultCode"] != json!(0));
+        assert_eq!(
+            event.event().outcome(),
+            if expected {
+                EventOutcome::Success
+            } else {
+                EventOutcome::Unknown
+            }
+        );
+        let observations = event.observations().values();
+        assert!(
+            observations
+                .iter()
+                .any(|o| o.field() == F::HostName && o.role() == EntityRole::Observer)
+        );
+        let actors = observations
+            .iter()
+            .filter(|o| o.role() == EntityRole::Actor)
+            .collect::<Vec<_>>();
+        let actor = match id {
+            2004..=2006 => Some((F::UserId, data["ModifyingUser"].as_str().unwrap())),
+            106 => Some((F::UserName, data["UserContext"].as_str().unwrap())),
+            140 | 141 => Some((F::UserName, data["UserName"].as_str().unwrap())),
+            _ => None,
+        };
+        if let Some((field, value)) = actor {
+            assert_eq!(actors.len(), 1);
+            assert_eq!(actors[0].field(), field);
+            assert_eq!(actors[0].entity().value(), value);
+            assert!(matches!(
+                actors[0].entity().scope(),
+                EntityIdentityScope::SourceRecord { .. }
+            ));
+        } else {
+            assert!(actors.is_empty());
+        }
+    }
+}
+
+#[test]
+fn operations_reject_forged_selectors_and_do_not_infer_missing_outcomes_or_actor_ids() {
+    let events: Vec<Value> = serde_json::from_str(include_str!(
+        "../../../testkit/fixtures/parser-evtx/proposed-v081/candidate-events.json"
+    ))
+    .unwrap();
+    let mapping = OperationsMapping::new().unwrap();
+    let task = events
+        .iter()
+        .find(|r| r["Event"]["System"]["EventID"] == 201)
+        .unwrap();
+    for change in ["provider", "channel", "template"] {
+        let mut row = task.clone();
+        match change {
+            "provider" => {
+                row["Event"]["System"]["Provider"]["#attributes"]["Name"] = json!("Other");
+            }
+            "channel" => row["Event"]["System"]["Channel"] = json!("Other"),
+            _ => row["Event"]["EventData"]["#attributes"]["Name"] = json!("Other"),
+        }
+        assert!(mapping.map(&source(0, &row)).is_err());
+    }
+    for value in [Value::Null, json!("0"), json!(-1), json!({}), json!(false)] {
+        let mut row = task.clone();
+        row["Event"]["EventData"]["ResultCode"] = value;
+        let result = mapping.map(&source(0, &row)).unwrap();
+        assert_eq!(
+            result.record().common.event().outcome(),
+            EventOutcome::Unknown
+        );
+    }
+    let firewall = events
+        .iter()
+        .find(|r| r["Event"]["System"]["EventID"] == 2004)
+        .unwrap();
+    for invalid in [
+        json!("alice"),
+        json!("S-1-0-0"),
+        json!("S-1-5-4294967296"),
+        json!(42),
+        json!({}),
+    ] {
+        let mut row = firewall.clone();
+        row["Event"]["EventData"]["ModifyingUser"] = invalid;
+        row["Event"]["EventData"]["ModifyingApplication"] = json!(42);
+        let result = mapping.map(&source(0, &row)).unwrap();
+        assert_eq!(
+            result.record().common.event().outcome(),
+            EventOutcome::Success
+        );
+        assert!(
+            result
+                .record()
+                .common
+                .observations()
+                .values()
+                .iter()
+                .all(|o| o.role() != EntityRole::Actor)
+        );
+    }
+}
+
+#[test]
+fn optional_windows_placeholders_keep_classification_and_original_in_each_table() {
+    let mut fixtures: Vec<(Box<dyn SourceMapper>, SourceRecordV1)> = SecurityMapping::EVENT_IDS
+        .iter()
+        .copied()
+        .zip(sources("security"))
+        .map(|(id, event)| (Box::new(SecurityMapping::new(id).unwrap()) as Box<_>, event))
+        .collect();
+    fixtures.extend([
+        (
+            Box::new(SystemMapping::new().unwrap()) as Box<dyn SourceMapper>,
+            sources("system").remove(0),
+        ),
+        (
+            Box::new(PowerShellMapping::new().unwrap()),
+            sources("powershell").remove(0),
+        ),
+        (
+            Box::new(SysmonMapping::new().unwrap()),
+            sources("sysmon").remove(0),
+        ),
+        (
+            Box::new(DnsAnalyticalMapping::new().unwrap()),
+            source(
+                256,
+                &json!({
+                    "Event": {"System": {
+                        "Provider": {"#attributes": {"Name": "Microsoft-Windows-DNSServer"}},
+                        "Channel": "Microsoft-Windows-DNSServer/Analytical",
+                        "EventID": 256, "Computer": "synthetic-dns"
+                    }, "EventData": {"Source": "192.0.2.1", "QNAME": "example.test."}}
+                }),
+            ),
+        ),
+    ]);
+    for (mapper, fixture) in fixtures {
+        let baseline = mapper.map(&fixture).unwrap();
+        assert_ne!(baseline.record().common.event().categories().bits(), 0);
+        for marker in ["", "-", "N/A", "%%1793"] {
+            let mut fields = original(&fixture);
+            fields["Event"]["System"]["Computer"] = json!(marker);
+            if fields["Event"]["System"]["Channel"] == "Security" {
+                fields["Event"]["EventData"]["SubjectDomainName"] = json!(marker);
+                fields["Event"]["EventData"]["TargetDomainName"] = json!(marker);
+                fields["Event"]["EventData"]["SubjectUserSid"] = json!("NULL SID");
+                fields["Event"]["EventData"]["TargetUserSid"] = json!("S-1-0-0");
+            }
+            let row = source(0, &fields);
+            let result = mapper.map(&row);
+            assert!(
+                result.is_ok(),
+                "{} with {marker:?}: {:?}",
+                mapper.manifest().identity().id(),
+                result.as_ref().err()
+            );
+            let projected = result.unwrap();
+            assert_eq!(
+                projected.record().common.event(),
+                baseline.record().common.event()
+            );
+            assert!(projected.partition().host().is_empty());
+            assert_eq!(projected.record().common.origin(), row.origin());
+            assert_eq!(
+                serde_json::from_str::<Value>(&projected.record().indexed.record.text).unwrap(),
+                fields
+            );
+            assert!(
+                projected
+                    .record()
+                    .common
+                    .observations()
+                    .values()
+                    .iter()
+                    .all(|item| {
+                        !matches!(
+                            item.entity().value(),
+                            "" | "-" | "N/A" | "%%1793" | "NULL SID" | "S-1-0-0"
+                        )
+                    })
+            );
+        }
+    }
+}
+
+#[test]
+fn operations_keep_classification_when_optional_identifiers_are_unavailable() {
+    let events: Vec<Value> = serde_json::from_str(include_str!(
+        "../../../testkit/fixtures/parser-evtx/proposed-v081/candidate-events.json"
+    ))
+    .unwrap();
+    let mapping = OperationsMapping::new().unwrap();
+    for (index, fixture) in events.iter().enumerate() {
+        let mut raw = json!({"Event": fixture["Event"]});
+        let baseline = mapping.map(&source(index as u64, &raw)).unwrap();
+        raw["Event"]["System"]["Computer"] = json!("N/A");
+        for key in ["UserContext", "UserName", "ModifyingUser"] {
+            if let Some(value) = raw["Event"]["EventData"].get_mut(key) {
+                *value = json!("NULL SID");
+            }
+        }
+        let row = source(index as u64, &raw);
+        let output = mapping.map(&row).unwrap();
+        assert_eq!(
+            output.record().common.event(),
+            baseline.record().common.event()
+        );
+        assert!(output.record().common.observations().values().is_empty());
+        assert_eq!(output.record().common.origin(), row.origin());
+        assert_eq!(
+            serde_json::from_str::<Value>(&output.record().indexed.record.text).unwrap(),
+            raw
+        );
     }
 }

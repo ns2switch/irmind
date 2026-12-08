@@ -223,10 +223,15 @@ fn parallel_proposals_settle_in_place_and_interruption_is_rendered_locally() {
     let mut session = demo_session::DemoSession::spawn_sized(&command, 150, 46).unwrap();
     session.expect("Ask about the case").unwrap();
     session.send("Show me the case events\r").unwrap();
-    session
-        .expect("Investigation interrupted. The model request or response failed.")
+    let summary = "Investigation interrupted. The model request or response failed.";
+    let guard_notice = "Se detectó un fragmento con forma de instrucción en el resultado";
+    // The interruption can render while the worker is still ending. The audit
+    // notice is projected after the join and must be present in this snapshot.
+    let screen = session
+        .expect_screen_matching("interruption and ContentGuard notice", |screen| {
+            screen.contains(summary) && screen.contains(guard_notice)
+        })
         .unwrap();
-    let screen = session.screen_text();
     assert_eq!(screen.matches("⏺ graph summary").count(), 1, "{screen}");
     assert_eq!(screen.matches("⏺ raw records").count(), 1, "{screen}");
     assert_eq!(
@@ -234,10 +239,7 @@ fn parallel_proposals_settle_in_place_and_interruption_is_rendered_locally() {
         2,
         "{screen}"
     );
-    assert!(
-        screen.contains("Se detectó un fragmento con forma de instrucción en el resultado"),
-        "{screen}"
-    );
+    assert!(screen.contains(guard_notice), "{screen}");
     assert!(!screen.contains("source=ToolResult;rule="), "{screen}");
     assert!(!screen.contains("waiting for policy decision"), "{screen}");
     session.send("/quit\r\r").unwrap();

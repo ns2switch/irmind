@@ -153,6 +153,26 @@ Phase 0 consolidates [case format 7 and export V11](case-7-export-v11-contract.m
   [Windows 11 #189](https://github.com/ns2switch/irmind/issues/189) ·
   [H5 #340](https://github.com/ns2switch/irmind/issues/340).
 
+## v0.8.1 · EVTX forensic coverage
+
+- Ship the nine approved SCM, Windows Firewall and Task Scheduler mappings and
+  the Security 4688 and optional-field corrections after the stable v0.8.0 release. Track total and
+  forensic coverage on the fixed reference and dc-real cohorts. Keep case format 8 and export V12.
+- The next mappings and the diagnostic or operational label are approved
+  for the separately versioned patch. [Coverage, results and mapping proposals](evtx-v081-mapping-proposal.md).
+
+## EVTX follow-up patch
+
+- Ship the next approved mappings and the informational SystemDataArchiver
+  2049/2050 label together, in a separate patch after v0.8.1. PCAP is independent.
+- Assign the next unused patch number when the release is ready.
+  [EVTX follow-up milestone](https://github.com/ns2switch/irmind/milestone/18).
+
+## PCAP · provisional v0.8.2
+
+- Keep B0–B3, case format 8, and export V12. If the EVTX follow-up is ready
+  first, assign PCAP the next available patch number.
+
 ## v0.9: Native Windows evidence, detection and interchange
 
 - Add isolated native decoders for Windows registry hives, `$MFT`, Prefetch,

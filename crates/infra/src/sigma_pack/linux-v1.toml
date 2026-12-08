@@ -5,7 +5,7 @@ category = "authentication"
 parser_id = "parser-linux"
 parser_version = "linux-source-v1"
 mapping_id = "mapping-linux-sshd"
-mapping_version = "linux-sshd-tables-v1"
+mapping_version = "linux-sshd-tables-v2"
 dataset = "sshd"
 events = [
   { column = "event.action", equals = "sshd" },
@@ -32,7 +32,7 @@ category = "authentication"
 parser_id = "parser-linux"
 parser_version = "linux-source-v1"
 mapping_id = "mapping-linux-sudo"
-mapping_version = "linux-sudo-tables-v1"
+mapping_version = "linux-sudo-tables-v2"
 dataset = "sudo"
 events = [
   { column = "event.action", equals = "sudo" },
@@ -56,7 +56,7 @@ category = "process_creation"
 parser_id = "parser-linux"
 parser_version = "linux-source-v1"
 mapping_id = "mapping-linux-sudo"
-mapping_version = "linux-sudo-tables-v1"
+mapping_version = "linux-sudo-tables-v2"
 dataset = "sudo"
 events = [
   { column = "event.action", equals = "sudo" },
@@ -81,7 +81,7 @@ category = "authentication"
 parser_id = "parser-linux"
 parser_version = "linux-source-v1"
 mapping_id = "mapping-linux-su"
-mapping_version = "linux-su-tables-v1"
+mapping_version = "linux-su-tables-v2"
 dataset = "su"
 events = [
   { column = "event.action", equals = "su" },

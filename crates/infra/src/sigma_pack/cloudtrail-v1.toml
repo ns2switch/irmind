@@ -4,7 +4,7 @@ service = "cloudtrail"
 parser_id = "parser-json"
 parser_version = "json-source-v1"
 mapping_id = "mapping-cloudtrail"
-mapping_version = "cloudtrail-tables-v1"
+mapping_version = "cloudtrail-tables-v2"
 dataset = "cloudtrail"
 
 [[variants.events]]

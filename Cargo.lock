@@ -2788,6 +2788,7 @@ name = "irmind-mod-mapping-evtx"
 version = "0.1.0"
 dependencies = [
  "irmind-app",
+ "irmind-build-manifest",
  "irmind-domain",
  "irmind-mapping-contracts",
  "irmind-mapping-tables",

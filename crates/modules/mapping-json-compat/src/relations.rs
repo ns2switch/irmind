@@ -1,4 +1,4 @@
-use super::view::LegacyView;
+use super::{classifier::missing_identity, view::LegacyView};
 use irmind_mapping_contracts::{GraphRelation, source_mapping::SourceValue as Value};
 
 pub(super) fn cloudtrail_relations(
@@ -110,7 +110,11 @@ fn add_relation(
     relation: &str,
     to: (&str, &str),
 ) {
-    if from.1.is_empty() || to.1.is_empty() || from.1.len() > 512 || to.1.len() > 512 || from == to
+    if missing_identity(from.1)
+        || missing_identity(to.1)
+        || from.1.len() > 512
+        || to.1.len() > 512
+        || from == to
     {
         return;
     }

@@ -216,3 +216,30 @@ fn unrelated_root_fields_never_assign_authentication_or_process_roles() {
     }
     assert!(output.record().indexed.record.text.contains("bob"));
 }
+
+#[test]
+fn placeholders_in_optional_fields_preserve_evidence_and_other_roles() {
+    let bytes = std::str::from_utf8(SAMPLE)
+        .unwrap()
+        .replacen("203.0.113.77", "-", 1)
+        .replace("synthetic-host", "N/A")
+        .replace("alice", "NULL SID");
+    let row = records(bytes.as_bytes()).remove(0);
+    let output = OcsfMapping::new().unwrap().map(&row).unwrap();
+    let common = &output.record().common;
+    assert_eq!(common.event().outcome(), EventOutcome::Failure);
+    assert!(common.context().get(F::SourceIp).is_none());
+    assert!(common.context().get(F::UserName).is_none());
+    assert!(common.context().get(F::DestinationIp).is_some());
+    assert!(output.partition().host().is_empty());
+    assert!(
+        !output
+            .record()
+            .indexed
+            .record
+            .entities
+            .iter()
+            .any(|(_, value)| { matches!(value.as_str(), "-" | "N/A" | "NULL SID") })
+    );
+    assert!(output.record().indexed.record.text.contains("NULL SID"));
+}

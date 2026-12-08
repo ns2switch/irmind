@@ -1,6 +1,6 @@
 interpreter = "irmind-mapping-tables-v2"
 id = "mde-csv-deviceregistryevents"
-version = "defender-tables-v1"
+version = "defender-tables-v2"
 target_schema = "irmind-common-event-v1"
 source_contract = "irmind-source-record-v1"
 parser = "parser-defender"
@@ -16,7 +16,7 @@ host = ["DeviceId"]
 [[fields]]
 source = ["DeviceId"]
 target = "host.id"
-omit_text = ["", "-"]
+omit_text = ["", "-", "N/A", "%%1793"]
 observation = { kind = "host", role = "observer", scope = { kind = "host", path = ["DeviceId"] } }
 
 [[fields]]
@@ -27,18 +27,18 @@ omit_text = ["", "-"]
 [[fields]]
 source = ["InitiatingProcessAccountName"]
 target = "user.name"
-omit_text = ["", "-"]
+omit_text = ["", "-", "N/A", "%%1793"]
 observation = { kind = "user", role = "actor", scope = { kind = "source_record" } }
 
 [[fields]]
 source = ["InitiatingProcessAccountDomain"]
 target = "user.domain"
-omit_text = ["", "-"]
+omit_text = ["", "-", "N/A", "%%1793"]
 
 [[fields]]
 source = ["InitiatingProcessId"]
 target = "process.pid"
-omit_text = ["", "-"]
+omit_text = ["", "-", "N/A", "%%1793"]
 conversion = "decimal"
 observation = { kind = "process", role = "subject", scope = { kind = "source_record" } }
 
@@ -55,7 +55,7 @@ omit_text = ["", "-"]
 [[fields]]
 source = ["InitiatingProcessParentId"]
 target = "process.parent.pid"
-omit_text = ["", "-"]
+omit_text = ["", "-", "N/A", "%%1793"]
 conversion = "decimal"
 observation = { kind = "process", role = "parent", scope = { kind = "source_record" } }
 
@@ -67,7 +67,7 @@ omit_text = ["", "-"]
 [[fields]]
 source = ["RegistryKey"]
 target = "registry.key"
-omit_text = ["", "-"]
+omit_text = ["", "-", "N/A", "%%1793"]
 observation = { kind = "registry", role = "target", scope = { kind = "source_record" } }
 
 [[fields]]

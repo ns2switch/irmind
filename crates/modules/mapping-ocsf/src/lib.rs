@@ -79,7 +79,10 @@ impl SourceMapper for OcsfMapping {
             observations,
         )
         .map_err(|_| MappingError::UnsupportedSourceValue)?;
-        let host = view.text("device.hostname")?.unwrap_or("");
+        let host = view
+            .text("device.hostname")?
+            .filter(|value| !view::missing_projection_text("device.hostname", value))
+            .unwrap_or("");
         let record = projection::project(source, &view)?;
         if record.text.len() > irmind_domain::SOURCE_MAX_BYTES {
             return Err(MappingError::UnsupportedSourceValue);

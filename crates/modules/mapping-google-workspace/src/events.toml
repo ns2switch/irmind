@@ -1,6 +1,6 @@
 interpreter = "irmind-mapping-tables-v2"
 id = "google-workspace-native-events"
-version = "google-workspace-tables-v1"
+version = "google-workspace-tables-v2"
 target_schema = "irmind-common-event-v1"
 source_contract = "irmind-source-record-v1"
 parser = "parser-google-workspace"
@@ -12,10 +12,12 @@ action = ["event", "name"]
 [[fields]]
 source = ["activity", "id", "applicationName"]
 target = "cloud.service.name"
+omit_text = [""]
 
 [[fields]]
 source = ["activity", "id", "customerId"]
 target = "cloud.account.id"
+omit_text = [""]
 
 [[fields]]
 source = ["activity", "actor", "email"]
