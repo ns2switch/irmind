@@ -7,6 +7,10 @@ const DISPLAYED_FILES: usize = 50;
 
 impl Engine<'_> {
     /// A read-only snapshot for the analyst. Content stays inside the case UI.
+    #[allow(
+        clippy::too_many_lines,
+        reason = "Render all counts and dispositions from one verified case snapshot."
+    )]
     pub fn case_evidence_status(
         &self,
         id: &CaseId,
