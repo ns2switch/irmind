@@ -1,6 +1,9 @@
 use super::support::*;
 use super::*;
-use irmind_app::ingest_outcome::{FileFingerprint, FileIdentity, FileReason, IngestFileOutcome};
+use irmind_app::{
+    EvidenceGraph as _,
+    ingest_outcome::{FileFingerprint, FileIdentity, FileReason, IngestFileOutcome},
+};
 
 #[test]
 #[allow(clippy::too_many_lines)]
@@ -360,12 +363,14 @@ fn evidence_questions_read_the_case_even_when_the_model_refuses() {
     ] {
         let status = tui.investigate(&id, question).unwrap();
         assert!(status.contains("synthetic.json"));
-        assert!(status.contains("Parquet records=1"));
+        assert!(status.contains("Records committed by source decoders: 1"));
         assert!(status.contains("1 skipped · 1 failed"));
         assert!(status.contains("unrecognized.bin"));
         assert!(status.contains("damaged.json.gz"));
-        assert!(status.contains("2026-10-23T10:10:00"));
     }
+    let graph = store.graph_summary(&id).unwrap();
+    assert!(graph.starts_with("Parquet records=1;"), "{graph}");
+    assert!(graph.contains("2026-10-23T10:10:00"));
     assert_eq!(store.entries(&id).unwrap().len(), before);
     assert_eq!(model.0.load(Ordering::SeqCst), 0);
 }
