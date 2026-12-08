@@ -35,6 +35,8 @@ pub use case_lifecycle::{
     PreparedCaseDeletion, VerifiedCaseDeletion,
 };
 pub mod catalog;
+mod citation_support;
+pub use citation_support::{AccountCreationClaim, CitationSupport};
 mod configuration;
 pub use case_budget::{CaseBudgetLimits, CaseBudgetStatus, CaseBudgetUsage, case_budget_usage};
 pub use engine::budget_status;

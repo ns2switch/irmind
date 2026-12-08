@@ -217,4 +217,48 @@ mod tests {
             assert!(EvtxQuery::parse(&args).is_err(), "missing {required}");
         }
     }
+
+    #[test]
+    fn evtx_query_scope_validates_case_and_organization_time_bounds() {
+        use crate::{
+            Case, CaseId, CaseScope, Decision, ExecutionMode, PolicyRules, ProposedCall, Severity,
+            Tool, evaluate_with_rules,
+        };
+        let scope = "v2;sources=local;accounts=;projects=;hosts=fixture-host;from=2026-01-02T00:00:00Z;to=2026-01-10T00:00:00Z";
+        let case = Case {
+            id: CaseId::parse("00000000-0000-0000-0000-000000000018").unwrap(),
+            title: "EVTX query scope".into(),
+            severity: Severity::Medium,
+            scope: scope.into(),
+            sealed: false,
+        };
+        let proposal = ProposedCall {
+            tool: Tool::EvtxQuery,
+            args: query_args(),
+        };
+        let default = PolicyRules::default();
+        let evaluate = |case: &Case, proposal: ProposedCall, rules: &PolicyRules| {
+            evaluate_with_rules(case, proposal, 1, ExecutionMode::Attended, 0, rules)
+        };
+        assert!(matches!(
+            evaluate(&case, proposal.clone(), &default),
+            Decision::Allow(_)
+        ));
+        let restricted = PolicyRules {
+            scope: Some(CaseScope::parse(&scope.replace("2026-01-10", "2026-01-07")).unwrap()),
+            ..PolicyRules::default()
+        };
+        assert!(matches!(
+            evaluate(&case, proposal.clone(), &restricted),
+            Decision::Deny(_)
+        ));
+        let restricted_case = Case {
+            scope: scope.replace("2026-01-02", "2026-01-04"),
+            ..case
+        };
+        assert!(matches!(
+            evaluate(&restricted_case, proposal, &default),
+            Decision::Deny(_)
+        ));
+    }
 }

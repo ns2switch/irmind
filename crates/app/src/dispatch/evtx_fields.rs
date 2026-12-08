@@ -33,12 +33,15 @@ impl EvtxFields {
         u16::try_from(integer(self.system("EventID"))?).ok()
     }
 
-    pub fn time(&self) -> Option<IndexedTime> {
-        let value = string(field_path(
+    pub fn timestamp_text(&self) -> Option<&str> {
+        string(field_path(
             self.system("TimeCreated"),
             &["#attributes", "SystemTime"],
-        ))?;
-        IndexedTime::from_rfc3339(value, false).ok()
+        ))
+    }
+
+    pub fn time(&self) -> Option<IndexedTime> {
+        IndexedTime::from_rfc3339(self.timestamp_text()?, false).ok()
     }
 
     pub fn data_string(&self, name: &str) -> Option<&str> {
