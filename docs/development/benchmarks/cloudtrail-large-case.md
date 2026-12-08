@@ -259,6 +259,13 @@ history and originals. The compact fixture needed no layout replacements.
 identical. Full source verification, seal and independent V12 verification
 passed. The earlier 30,000-source trial also exercised layout replacements.
 
+A process interruption test stopped a child after Parquet publication and
+in a separate run after the signed commit. Both cases reopened and verified
+their committed artifacts. After an interruption before the commit, reindex
+and ingest signed only the pending source once its regenerated Parquet
+matched the existing file by path, size and SHA-256. A changed byte in the
+unsigned file stopped the retry and left the signed prefix intact.
+
 ## v0.8.4 worker baseline
 
 The release-mode phase harness processed the same representative 1,000

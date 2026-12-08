@@ -168,7 +168,7 @@ Phase 0 consolidates [case format 7 and export V11](case-7-export-v11-contract.m
   adds approved EVTX coverage, and keeps the worker input open across
   containment launcher death. [EVTX #478](https://github.com/ns2switch/irmind/pull/478) · [Containment #481](https://github.com/ns2switch/irmind/pull/481).
 - **v0.8.4** targets CloudTrail throughput and global space reservation,
-  adds `irmind doctor storage` and modern Linux log support, and includes the
+  adds a storage diagnostic and modern Linux log support, and includes the
   structured EVTX query, citation support checks, follow-up EVTX mappings
   and operational event labels. [EVTX #480](https://github.com/ns2switch/irmind/pull/480).
 - **v0.8.5** adds offline PCAP and PCAPNG ingestion under case format 8 and

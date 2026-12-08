@@ -265,7 +265,7 @@ fn process_cut_preserves_every_committed_artifact() {
             .status()
             .unwrap();
         assert_eq!(exit.code(), Some(91), "{phase}");
-        let (store, engine, _) = fixture(root.path());
+        let (store, engine, catalog) = fixture(root.path());
         let entries = store.entries(&case.id).unwrap();
         assert_eq!(
             serde_json::to_vec(&entries[..prefix.len()]).unwrap(),
@@ -286,7 +286,54 @@ fn process_cut_preserves_every_committed_artifact() {
         for artifact in &artifacts.all {
             store.verify_artifact(&case.id, artifact, &cancel).unwrap();
         }
+        if phase == "before-commit" {
+            let parser = catalog
+                .decoder_selection("parser-json", "json-source-v1")
+                .unwrap();
+            let large = LargeCaseUseCases {
+                engine: &engine,
+                store: store.as_ref(),
+                parser: &parser,
+            };
+            check_uncommitted_artifact_retry(
+                &large,
+                &store,
+                &case.id,
+                root.path(),
+                &artifacts.all,
+                prefix.len(),
+                &cancel,
+            );
+        }
     }
+}
+
+fn check_uncommitted_artifact_retry(
+    large: &LargeCaseUseCases<'_, '_>,
+    store: &LocalStore,
+    id: &CaseId,
+    root: &Path,
+    committed: &[ParquetArtifact],
+    prefix_len: usize,
+    cancel: &CancellationToken,
+) {
+    large.reindex_local_case(id, root, cancel).unwrap();
+    let case_dir = store.parquet.case_dir(id).unwrap();
+    let unmatched = artifact_files(&case_dir)
+        .into_iter()
+        .find(|path| !committed.iter().any(|a| case_dir.join(a.path()) == *path))
+        .unwrap();
+    let correct = fs::read(&unmatched).unwrap();
+    let mut damaged = correct.clone();
+    damaged[0] ^= 0x01;
+    fs::write(&unmatched, &damaged).unwrap();
+    let resume = || large.ingest_local_batch(id, root, &["next.json".into()], true, cancel);
+    assert!(matches!(resume(), Err(AppError::EvidenceMismatch(_))));
+    assert_eq!(fs::read(&unmatched).unwrap(), damaged);
+    assert_eq!(store.entries(id).unwrap().len(), prefix_len);
+    fs::write(&unmatched, &correct).unwrap();
+    assert_eq!(resume().unwrap().len(), 1);
+    large.engine.verify(id).unwrap();
 }
 
 fn artifact_files(root: &Path) -> Vec<PathBuf> {
