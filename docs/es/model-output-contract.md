@@ -1,5 +1,7 @@
 Traducción de docs/development/model-output-contract.md en el commit da9fe0dea299241944e2a14920b2fcf65df0c491; si hay diferencias, prevalece la versión en inglés.
 
+Histórico. La reserva previa del caso de v0.8.3 sustituye la admisión y los límites que se describen abajo. Véase [salida del modelo vigente](configuration.md#salida-del-modelo).
+
 # Respuestas completas y presupuesto entre peticiones
 
 Propuesta de contrato; todavía no cambia código ni bytes firmados. La [versión

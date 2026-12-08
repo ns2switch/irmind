@@ -95,7 +95,7 @@ impl Engine<'_> {
         let rounds = self
             .shared_round_number(id, turn, (1, self.policy.max_model_rounds_per_turn))
             .await?;
-        if remaining == 0 || rounds.0 > rounds.1 {
+        if remaining == 0 || rounds.0 > rounds.1 || matches!(limit, TurnLimit::ModelTokens) {
             let summary = self.completed_work_summary(id).await?;
             return self
                 .finish_answer(id, &format!("{summary}\n\n{notice} {hint}"))
@@ -112,9 +112,25 @@ impl Engine<'_> {
             round: self.policy.max_model_rounds_per_turn,
             limit: self.policy.max_model_rounds_per_turn,
         });
-        let (answer, usage) = self
-            .complete_model_request(id, model, request, cancel, on_text)
-            .await?;
+        let (answer, usage) = match self
+            .complete_model_request(
+                id,
+                model,
+                request,
+                "tool-free limit summary",
+                cancel,
+                on_text,
+            )
+            .await
+        {
+            Err(AppError::Fixed(crate::FixedAppError::PolicyModelRequestExceedsBudget)) => {
+                let summary = self.completed_work_summary(id).await?;
+                return self
+                    .finish_answer(id, &format!("{summary}\n\n{notice} {hint}"))
+                    .await;
+            }
+            other => other?,
+        };
         if !answer.calls.is_empty() {
             return Err(AppError::Model(
                 "provider returned tools when none were offered".into(),

@@ -5,8 +5,10 @@ use crate::{
 mod cache;
 pub(crate) mod output;
 mod profile;
+mod request_budget;
 pub use cache::{CacheUsage, CacheWriteLifetime};
 pub use profile::*;
+pub use request_budget::ModelRequestBounds;
 pub struct ModelResponse {
     pub text: String,
     pub calls: Vec<ModelToolCall>,
@@ -335,6 +337,29 @@ pub trait LlmPort: Send + Sync {
 
     fn output_profile(&self) -> ModelOutputProfile {
         ModelOutputProfile::default()
+    }
+
+    /// External adapters must size and cap the outgoing case request before
+    /// egress. The default is for in-process offline and test models.
+    fn case_request_bounds(
+        &self,
+        _request: &CompletionRequest,
+    ) -> Result<Option<ModelRequestBounds>, AppError> {
+        Ok(None)
+    }
+
+    async fn complete_case_request(
+        &self,
+        request: CompletionRequest,
+        bounds: Option<ModelRequestBounds>,
+        cancel: &CancellationToken,
+    ) -> Result<ModelStream, AppError> {
+        if bounds.is_some() {
+            return Err(AppError::Model(
+                "model adapter did not apply the reserved output limit".into(),
+            ));
+        }
+        self.complete(request, cancel).await
     }
 
     async fn complete(

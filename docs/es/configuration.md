@@ -6,10 +6,12 @@ Esta página es para quienes preparan una evaluación controlada. Explica el alc
 
 ## Salida del modelo
 
-IRMind no fija un tope propio de tokens de salida para el agente principal,
-subagentes, resúmenes ni compactación. Envía el máximo nativo conocido del modelo;
-si es desconocido y opcional, omite el parámetro. Si la API lo exige, no inicia la
-petición y explica cómo configurarlo en `/settings model`.
+Las peticiones del caso reservan entrada y salida antes de enviar una llamada
+del agente principal, un subagente, un resumen o una compactación. El adaptador
+envía el menor valor entre el máximo nativo documentado y 16.384 tokens de
+salida en el parámetro del proveedor. Si la API exige un máximo nativo
+configurado y falta, muestra `/settings model`. La prueba de conexión se
+ejecuta fuera de un caso y usa el perfil nativo.
 
 En la revisión de `/settings model`, **Model output profile** permite escribir el
 máximo nativo y elegir si la API compatible/local exige el parámetro. Vacío
@@ -20,12 +22,16 @@ Los perfiles incluidos solo se aplican al proveedor y modelo exactos, nunca a un
 modelo local que reutilice el nombre. La ventana de contexto no es el máximo de
 salida.
 
-El presupuesto se comprueba entre peticiones. Con saldo positivo, la respuesta
-termina aunque lo supere; se registra todo el consumo informado y la siguiente
-petición queda bloqueada. `/budget` permite revisar o ampliar la asignación
-firmada dentro del techo de la organización. El hijo reserva antes de empezar
-la entrada acotada más el máximo conocido del modelo. Si no cabe o se desconoce,
-no empieza; una respuesta en curso no se recorta para ajustarla al saldo.
+Antes del envío, IRMind compara el uso firmado, las reservas activas de
+subagentes, la estimación conservadora de entrada y el tope de salida con la
+asignación. La estimación usa el tamaño real de la petición JSON, 512 tokens
+de margen por petición y 64 por mensaje o herramienta. Presupone tokenización
+con alternativa por bytes y el margen indicado. El objetivo de exceso cero
+depende de que el proveedor respete ambas cotas. Se liquida con el uso firmado.
+Una liquidación ausente o un exceso observado en una llamada principal bloquea
+más envíos del caso. Se conserva el uso informado, incluido el exceso del
+proveedor que incumple su cota. Revisa la asignación en `/budget`. Una petición
+bloqueada no genera recibo de envío.
 
 Cuando el proveedor termina por `length` o `max_tokens`, se muestra **The model
 reached its maximum output** y se intenta una sola continuación sin herramientas,

@@ -2,7 +2,7 @@
 
 use irmind_app::{
     AppError, CancellationToken, CompletionMessage, CompletionRequest, LlmPort, MessageRole,
-    ModelEvent, ModelStream, async_trait,
+    ModelEvent, ModelRequestBounds, ModelStream, async_trait,
     modules::{ConfigField, Module, ModuleConfig, ModuleManifest, ModulePort, ModuleRegistry},
 };
 use secrecy::{ExposeSecret, SecretString};
@@ -158,8 +158,15 @@ impl Anthropic {
     }
 
     fn body(&self, request: &CompletionRequest) -> Result<serde_json::Value, AppError> {
+        self.body_with_limit(request, self.output.parameter_value()?)
+    }
+
+    fn body_with_limit(
+        &self,
+        request: &CompletionRequest,
+        maximum: Option<u32>,
+    ) -> Result<serde_json::Value, AppError> {
         request.validate()?;
-        let maximum = self.output.parameter_value()?;
         let mut allowed = request.tools.iter().collect::<Vec<_>>();
         allowed.sort_by_key(|tool| tool.name);
         let mut tools = allowed
@@ -292,6 +299,44 @@ impl LlmPort for Anthropic {
             return Err(AppError::Cancelled);
         }
         let body = self.body(&request)?;
+        self.send(body, cancel).await
+    }
+
+    fn case_request_bounds(
+        &self,
+        request: &CompletionRequest,
+    ) -> Result<Option<ModelRequestBounds>, AppError> {
+        let limit = ModelRequestBounds::output_limit(self.output)?;
+        let body = self.body_with_limit(request, Some(limit.get()))?;
+        ModelRequestBounds::for_json(&body, request, limit).map(Some)
+    }
+
+    async fn complete_case_request(
+        &self,
+        request: CompletionRequest,
+        bounds: Option<ModelRequestBounds>,
+        cancel: &CancellationToken,
+    ) -> Result<ModelStream, AppError> {
+        let bounds = bounds.ok_or_else(|| AppError::Model("missing case request bounds".into()))?;
+        if cancel.is_cancelled() {
+            return Err(AppError::Cancelled);
+        }
+        if bounds.output_tokens > ModelRequestBounds::output_limit(self.output)? {
+            return Err(AppError::Model("invalid case output limit".into()));
+        }
+        let body = self.body_with_limit(&request, Some(bounds.output_tokens.get()))?;
+        ModelRequestBounds::for_json(&body, &request, bounds.output_tokens)?
+            .require_available(0, bounds.total()?)?;
+        self.send(body, cancel).await
+    }
+}
+
+impl Anthropic {
+    async fn send(
+        &self,
+        body: serde_json::Value,
+        cancel: &CancellationToken,
+    ) -> Result<ModelStream, AppError> {
         let response = tokio::select! {
             biased;
             () = cancel.cancelled() => return Err(AppError::Cancelled),
@@ -339,6 +384,27 @@ impl LlmPort for Anthropic {
 #[allow(clippy::unwrap_used)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn case_bounds_use_the_actual_native_max_tokens_field() {
+        let client = Anthropic::new("claude-sonnet-4-6", "synthetic".into()).unwrap();
+        let request = CompletionRequest {
+            messages: vec![CompletionMessage::text(
+                MessageRole::User,
+                "Synthetic request".into(),
+            )],
+            tools: Vec::new(),
+        };
+        let bound = client.case_request_bounds(&request).unwrap().unwrap();
+        let body = client
+            .body_with_limit(&request, Some(bound.output_tokens.get()))
+            .unwrap();
+        assert_eq!(body["max_tokens"], 16_384);
+        assert_eq!(
+            bound.input_tokens,
+            u64::try_from(serde_json::to_vec(&body).unwrap().len()).unwrap() + 512 + 64
+        );
+    }
 
     #[test]
     fn trusted_tool_schema_prefix_is_canonical_even_with_insertion_ordered_json() {

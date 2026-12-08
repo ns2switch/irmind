@@ -18,9 +18,9 @@ pub use local::{
 };
 pub use model::{
     CacheUsage, CacheWriteLifetime, CompletionMessage, CompletionRequest, LlmPort, MessageRole,
-    ModelEvent, ModelOutputProfile, ModelPricing, ModelProgress, ModelResponse, ModelStream,
-    ModelToolCall, ModelUsage, OutputParameterRequirement, TurnToolOutcome, UsageEvent,
-    collect_model_stream, collect_model_stream_with_progress, screen_model_preview,
+    ModelEvent, ModelOutputProfile, ModelPricing, ModelProgress, ModelRequestBounds, ModelResponse,
+    ModelStream, ModelToolCall, ModelUsage, OutputParameterRequirement, TurnToolOutcome,
+    UsageEvent, collect_model_stream, collect_model_stream_with_progress, screen_model_preview,
     single_completion_stream, summarize_usage,
 };
 pub use object_source::{ObjectEntry, ObjectSource, ObjectSourceOutput, ObjectStream};

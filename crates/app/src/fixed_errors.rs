@@ -202,6 +202,16 @@ pub enum FixedAppError {
     PolicyModelCostOverflow,
     #[error("remaining model allocation cannot cover history compaction; review /budget")]
     PolicyModelBudgetCannotCompact,
+    #[error("the next model request does not fit the remaining case token budget; review /budget")]
+    PolicyModelRequestExceedsBudget,
+    #[error(
+        "a previous model request has no signed usage settlement; model requests for this case are blocked"
+    )]
+    PolicyModelUsageUnsettled,
+    #[error(
+        "the provider exceeded its case request bounds; further model requests for this case are blocked"
+    )]
+    PolicyModelRequestBoundViolated,
     #[error("policy denied: model proposed an unadvertised tool")]
     PolicyModelProposedUnadvertisedTool,
     #[error("policy denied: model token count overflow")]

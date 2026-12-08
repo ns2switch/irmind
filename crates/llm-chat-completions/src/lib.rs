@@ -2,7 +2,7 @@
 
 use irmind_app::{
     AppError, CancellationToken, CompletionMessage, CompletionRequest, LlmPort, MessageRole,
-    ModelEvent, ModelStream, async_trait,
+    ModelEvent, ModelRequestBounds, ModelStream, async_trait,
 };
 use secrecy::{ExposeSecret, SecretString};
 use serde_json::json;
@@ -161,6 +161,19 @@ fn output_profile(
 
 impl ChatCompletionsClient {
     fn request_body(&self, request: &CompletionRequest) -> serde_json::Value {
+        self.request_body_with_limit(
+            request,
+            self.output
+                .maximum_output_tokens
+                .map(std::num::NonZeroU32::get),
+        )
+    }
+
+    fn request_body_with_limit(
+        &self,
+        request: &CompletionRequest,
+        limit: Option<u32>,
+    ) -> serde_json::Value {
         let mut allowed = request.tools.iter().collect::<Vec<_>>();
         allowed.sort_by_key(|tool| tool.name);
         let tools = allowed
@@ -178,10 +191,6 @@ impl ChatCompletionsClient {
             .iter()
             .map(encode_message)
             .collect::<Vec<_>>();
-        let limit = self
-            .output
-            .maximum_output_tokens
-            .map(std::num::NonZeroU32::get);
         let mut body = json!({"model":self.model,"messages":messages,"stream":true,
             "stream_options":{"include_usage":true}});
         if !tools.is_empty() {
@@ -277,6 +286,46 @@ impl LlmPort for ChatCompletionsClient {
         self.output.parameter_value()?;
         request.validate()?;
         let body = self.request_body(&request);
+        self.send(body, cancel).await
+    }
+
+    fn case_request_bounds(
+        &self,
+        request: &CompletionRequest,
+    ) -> Result<Option<ModelRequestBounds>, AppError> {
+        request.validate()?;
+        let limit = ModelRequestBounds::output_limit(self.output)?;
+        let body = self.request_body_with_limit(request, Some(limit.get()));
+        ModelRequestBounds::for_json(&body, request, limit).map(Some)
+    }
+
+    async fn complete_case_request(
+        &self,
+        request: CompletionRequest,
+        bounds: Option<ModelRequestBounds>,
+        cancel: &CancellationToken,
+    ) -> Result<ModelStream, AppError> {
+        let bounds = bounds.ok_or_else(|| AppError::Model("missing case request bounds".into()))?;
+        if cancel.is_cancelled() {
+            return Err(AppError::Cancelled);
+        }
+        request.validate()?;
+        if bounds.output_tokens > ModelRequestBounds::output_limit(self.output)? {
+            return Err(AppError::Model("invalid case output limit".into()));
+        }
+        let body = self.request_body_with_limit(&request, Some(bounds.output_tokens.get()));
+        ModelRequestBounds::for_json(&body, &request, bounds.output_tokens)?
+            .require_available(0, bounds.total()?)?;
+        self.send(body, cancel).await
+    }
+}
+
+impl ChatCompletionsClient {
+    async fn send(
+        &self,
+        body: serde_json::Value,
+        cancel: &CancellationToken,
+    ) -> Result<ModelStream, AppError> {
         let mut http_request = self.async_client.post(self.endpoint.clone());
         if let Some(key) = &self.key {
             http_request = http_request.bearer_auth(key.expose_secret());
@@ -331,6 +380,32 @@ mod tests {
     use super::*;
     use std::io::{Read as _, Write as _};
     use std::net::TcpListener;
+
+    #[test]
+    fn case_bounds_measure_the_payload_with_the_native_limit_applied() {
+        let client = ChatCompletionsClient::new_with_profile(
+            "https://api.deepseek.com/",
+            "deepseek-flash",
+            Some("synthetic-test-key".into()),
+            ChatProfile::DeepSeek,
+        )
+        .unwrap();
+        let request = CompletionRequest {
+            messages: vec![CompletionMessage::text(
+                MessageRole::User,
+                "Synthetic request é".into(),
+            )],
+            tools: Vec::new(),
+        };
+        let bound = client.case_request_bounds(&request).unwrap().unwrap();
+        let body = client.request_body_with_limit(&request, Some(bound.output_tokens.get()));
+        assert_eq!(body["max_tokens"], 16_384);
+        assert_eq!(
+            bound.input_tokens,
+            u64::try_from(serde_json::to_vec(&body).unwrap().len()).unwrap() + 512 + 64
+        );
+        assert_eq!(client.request_body(&request)["max_tokens"], 393_216);
+    }
 
     #[test]
     fn trusted_tool_schema_prefix_is_canonical_even_with_insertion_ordered_json() {
