@@ -529,6 +529,11 @@ pub trait ContentGuard: Send + Sync {
     fn fingerprint(&self) -> String;
     fn self_test(&self) -> Result<(), AppError>;
     fn screen(&self, input: &str) -> Result<Screened, AppError>;
+
+    /// Call only for the complete structured text of a verified evidence row.
+    fn screen_structured_record(&self, input: &str) -> Result<Screened, AppError> {
+        self.screen(input)
+    }
 }
 
 pub fn startup_check(guard: &dyn ContentGuard) -> Result<(), AppError> {

@@ -225,11 +225,21 @@ impl Engine<'_> {
                     Some(&hash),
                 )?;
                 local.index_remote_result(&id, &call_owned, &raw, &cancel)?;
-                let screened = local.screen_model_result(
+                let record_pointer = if call_owned.tool() == &Tool::RawRecords {
+                    call_owned.arg("hash").zip(
+                        call_owned
+                            .arg("index")
+                            .and_then(|index| index.parse::<u64>().ok()),
+                    )
+                } else {
+                    None
+                };
+                let screened = local.screen_model_result_with_record_pointer(
                     &id,
                     &raw,
                     AuditEventKind::ToolResult.as_str(),
                     Some(&hash),
+                    record_pointer,
                 )?;
                 Ok((screened, hash))
             })
