@@ -4,10 +4,43 @@ A case contains its signed journal, evidence references, Parquet graph, skill
 snapshots and subagent branches. Originals outside IRMind's data directory remain
 at their recorded locations. Sealing makes a case immutable.
 
+## Reopening a large case and consolidating its index
+
+Opening a case authenticates its custody history. The sidebar loads its timeline
+when you display it and shows progress while it runs. A preview timeout affects
+the timeline alone. Use `/evidence` for the committed decoder record count and
+`/graph` for indexed coverage and exact time bounds.
+
+For an unsealed case created by v0.8.2, run
+`irmind case reindex <CASE_ID> --source-root <ROOT>` with the original
+folder layout and the corresponding IRMind home. The command verifies the
+signed chain, original hashes, and signed Parquet artifacts before it writes
+a layout bundle. It preserves the original files and the existing signed
+Parquet parents. Each active replacement carries the existing
+`ParquetArtifactV3` digest, schema, partition, source and mapping bindings
+and row count, plus a `ParquetLayoutV1` receipt linking the exact parents.
+Run `irmind verify-graph <CASE_ID> --source-root <ROOT>` to reconstruct and
+compare with the signed artifacts, including the layout.
+
+Run `irmind ingest <CASE_ID> <ROOT>` against the same folder to resume
+ingestion. The signed inventory identifies committed sources and IRMind
+verifies their originals before skipping them. Keep enough free space for both
+the existing files and the new layout. If an original or signed artifact has
+changed, recover its verified bytes before compacting. Sealed cases remain
+read-only and their signed proof can be checked with the original source root.
+
+A query that reaches its scan budget leaves the case open. Use the launch
+options `--timeline-scan-seconds`, `--search-scan-seconds`,
+`--graph-scan-seconds` and `--record-scan-seconds` to set the budget for
+the corresponding local Parquet scans. Each defaults to 10 seconds and
+accepts 1 to 30. Chain verification and original record replay have separate
+controls. The options preserve the row, file and memory limits.
+
 ## Check the evidence in a case
 
 Run `/evidence` or ask “What have we ingested?” to see the signed source list,
-known failed attempts and the indexed event count and time range. IRMind
+known failed attempts and the committed decoder record count. Use `/graph`
+for the indexed event coverage and time range. IRMind
 answers these questions locally. `/evidence <hash>` continues to display a
 stored evidence blob.
 

@@ -6,9 +6,9 @@ use crate::{
     AppError, CancellationToken, CaseId, ParseReport, PartitionLimits, StreamingEventParser,
 };
 pub use binding::{BoundMappedGroup, PreparedMappedGroup};
-use irmind_domain::{ParquetArtifact, SourceManifestV1};
+use irmind_domain::{EvidenceHash, ParquetArtifact, SourceManifestV1};
 pub use rejection::{RejectedSource, SourceFailureReason};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
 pub const MAPPED_GROUP_SOURCES: usize = 128;
@@ -31,17 +31,31 @@ pub struct MappedIngestRequest<'a> {
 pub enum CommittedArtifacts<'a> {
     Slice(&'a [ParquetArtifact]),
     Indexed(&'a BTreeMap<String, ParquetArtifact>),
+    IndexedWithSources {
+        artifacts: &'a BTreeMap<String, ParquetArtifact>,
+        sources: &'a BTreeSet<EvidenceHash>,
+    },
 }
 impl<'a> CommittedArtifacts<'a> {
     pub fn iter(self) -> impl Iterator<Item = &'a ParquetArtifact> {
         let (slice, indexed) = match self {
             Self::Slice(values) => (Some(values.iter()), None),
-            Self::Indexed(values) => (None, Some(values.values())),
+            Self::Indexed(values)
+            | Self::IndexedWithSources {
+                artifacts: values, ..
+            } => (None, Some(values.values())),
         };
         slice
             .into_iter()
             .flatten()
             .chain(indexed.into_iter().flatten())
+    }
+
+    pub fn contains_source(self, hash: &EvidenceHash) -> bool {
+        match self {
+            Self::IndexedWithSources { sources, .. } => sources.contains(hash),
+            other => other.iter().any(|a| a.source_hashes().contains(hash)),
+        }
     }
 }
 impl MappedIngestRequest<'_> {

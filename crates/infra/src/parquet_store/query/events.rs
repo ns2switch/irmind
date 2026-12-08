@@ -1,6 +1,6 @@
 use super::{
-    AppError, CancellationToken, CaseId, GraphQueryFilter, Instant, ParquetArtifact, Predicate,
-    QUERY_DEADLINE, QueryStore, ScanFlow, ScanSpec, complete, text, time_rules,
+    AppError, CancellationToken, CaseId, GraphQueryFilter, ParquetArtifact, Predicate, QueryStore,
+    ScanFlow, ScanSpec, complete, text, time_rules,
 };
 
 impl QueryStore<'_> {
@@ -40,7 +40,7 @@ impl QueryStore<'_> {
                 schema: "irmind-events-v4",
                 columns: &["event_time", "event", "source_hash", "record_index"],
                 predicates: &rules,
-                deadline: Instant::now() + QUERY_DEADLINE,
+                deadline: super::deadline(&self.store.query_limits.search),
                 cancel,
             },
             |batch| {
@@ -97,7 +97,7 @@ impl QueryStore<'_> {
                     Predicate::Equal("source_hash", hash.into()),
                     Predicate::Index(u64::try_from(index).map_err(super::super::storage)?),
                 ],
-                deadline: Instant::now() + QUERY_DEADLINE,
+                deadline: super::deadline(&self.store.query_limits.record),
                 cancel,
             },
             |batch| {
@@ -141,7 +141,7 @@ impl QueryStore<'_> {
                 schema: "irmind-events-v4",
                 columns: &["event_time", "event_category_bits", "event_outcome"],
                 predicates: &[],
-                deadline: Instant::now() + QUERY_DEADLINE,
+                deadline: super::deadline(&self.store.query_limits.graph),
                 cancel,
             },
             |batch| {

@@ -1,10 +1,11 @@
 #![allow(clippy::unwrap_used)]
-use super::super::ordered;
+use super::super::{QUERY_DEADLINE, ordered};
 use super::*;
 use crate::parquet_store::ParquetStore;
 use crate::parquet_store::query::complete;
 use crate::parquet_store::scan::ScanFlow;
 use irmind_app::LargeCaseStore as _;
+use std::time::Instant;
 
 #[test]
 fn an_expired_timeline_scan_returns_typed_partial_rows_and_the_legacy_wrapper_still_errors() {

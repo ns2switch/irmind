@@ -36,10 +36,23 @@ impl EvidenceGraph for LocalStore {
         filter: &GraphQueryFilter,
         limit: usize,
     ) -> Result<Vec<TimelineEvent>, AppError> {
+        self.timeline_filtered_cancelable(id, filter, limit, &CancellationToken::new())
+    }
+
+    fn timeline_filtered_cancelable(
+        &self,
+        id: &CaseId,
+        filter: &GraphQueryFilter,
+        limit: usize,
+        cancel: &CancellationToken,
+    ) -> Result<Vec<TimelineEvent>, AppError> {
+        if cancel.is_cancelled() {
+            return Err(AppError::Cancelled);
+        }
         let artifacts = self.query_artifacts(id, filter)?;
         self.parquet
             .queries(&artifacts.source_names)
-            .timeline_native(id, &artifacts, filter, limit, &CancellationToken::new())
+            .timeline_native(id, &artifacts, filter, limit, cancel)
     }
 
     fn entity_lookup_filtered(

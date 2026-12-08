@@ -3,7 +3,63 @@ use crate::parquet_store::scan::{Predicate, ScanFlow, ScanSpec, ScanStatus};
 use arrow_array::RecordBatch;
 use arrow_array::{StringArray, UInt64Array};
 use irmind_domain::GraphQueryFilter;
-use std::time::{Duration, Instant};
+use std::{
+    sync::atomic::{AtomicU8, Ordering},
+    time::{Duration, Instant},
+};
+
+pub(super) struct QueryLimits {
+    timeline: AtomicU8,
+    search: AtomicU8,
+    graph: AtomicU8,
+    record: AtomicU8,
+}
+
+impl Default for QueryLimits {
+    fn default() -> Self {
+        Self {
+            timeline: AtomicU8::new(10),
+            search: AtomicU8::new(10),
+            graph: AtomicU8::new(10),
+            record: AtomicU8::new(10),
+        }
+    }
+}
+
+impl crate::LocalStore {
+    /// Sets local scan budgets before the session starts. Custody verification
+    /// and sequential replay of an original keep their own controls.
+    pub fn set_query_scan_seconds(
+        &self,
+        timeline: u8,
+        search: u8,
+        graph: u8,
+        record: u8,
+    ) -> Result<(), AppError> {
+        if [timeline, search, graph, record]
+            .into_iter()
+            .any(|value| !(1..=30).contains(&value))
+        {
+            return Err(AppError::Policy(
+                "query scan seconds must be between 1 and 30".into(),
+            ));
+        }
+        let limits = &self.parquet.query_limits;
+        for (limit, value) in [
+            (&limits.timeline, timeline),
+            (&limits.search, search),
+            (&limits.graph, graph),
+            (&limits.record, record),
+        ] {
+            limit.store(value, Ordering::Relaxed);
+        }
+        Ok(())
+    }
+}
+
+fn deadline(limit: &AtomicU8) -> Instant {
+    Instant::now() + Duration::from_secs(u64::from(limit.load(Ordering::Relaxed)))
+}
 
 pub(crate) struct QueryStore<'a> {
     store: &'a ParquetStore,
@@ -108,6 +164,7 @@ mod source_tests;
 mod timeline;
 use coobservations::coobservation_available;
 
+#[cfg(test)]
 pub(super) const QUERY_DEADLINE: Duration = Duration::from_secs(10);
 pub(super) const MAX_NEIGHBOR_RECORDS: usize = 4096;
 

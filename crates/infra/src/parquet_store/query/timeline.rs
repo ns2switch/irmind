@@ -1,6 +1,6 @@
 use super::{
-    AppError, CancellationToken, CaseId, EventHit, GraphQueryFilter, Instant, ParquetArtifact,
-    QUERY_DEADLINE, QueryStore, ScanSpec, time_rules,
+    AppError, CancellationToken, CaseId, EventHit, GraphQueryFilter, ParquetArtifact, QueryStore,
+    ScanSpec, time_rules,
 };
 use irmind_app::TimelineEvent;
 
@@ -33,7 +33,7 @@ impl QueryStore<'_> {
                 schema: "irmind-events-v4",
                 columns: &["event_time", "event", "source_hash", "record_index"],
                 predicates: &rules,
-                deadline: Instant::now() + QUERY_DEADLINE,
+                deadline: super::deadline(&self.store.query_limits.timeline),
                 cancel,
             },
             limit.min(100),

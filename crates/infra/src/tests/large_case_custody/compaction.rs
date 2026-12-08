@@ -33,9 +33,24 @@ fn signed_bundles_replace_base_files_for_queries_and_rebuild_exactly() {
     }
     let before = engine.verify(&case.id).unwrap();
     assert_eq!(store.timeline(&case.id, 10).unwrap().len(), 2);
+    let cancel = CancellationToken::new();
+    let first = source_root.join("a.json");
+    let original = fs::read(&first).unwrap();
+    let modified = first.metadata().unwrap().modified().unwrap();
+    fs::write(&first, b"altered synthetic evidence").unwrap();
+    assert!(matches!(
+        large.reindex_local_case(&case.id, &source_root, &cancel),
+        Err(AppError::EvidenceMismatch(_))
+    ));
+    assert_eq!(engine.verify(&case.id).unwrap(), before);
+    fs::write(&first, original).unwrap();
+    fs::File::open(&first)
+        .unwrap()
+        .set_times(fs::FileTimes::new().set_modified(modified))
+        .unwrap();
     assert_eq!(
         large
-            .compact_case_with_threshold(&case.id, 2, &CancellationToken::new())
+            .reindex_local_case(&case.id, &source_root, &cancel)
             .unwrap(),
         3
     );

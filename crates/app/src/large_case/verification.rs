@@ -38,16 +38,24 @@ impl LargeCaseUseCases<'_, '_> {
                 missing_or_changed.push(source.sha256.as_str().to_owned());
             }
         }
+        let mut original_authorization_limited = false;
         if !authorized.is_empty()
             && let Some(reader) = &self.engine.source_evidence_reader
         {
-            reader.authorize_local_root(id, source_root, &authorized)?;
+            match reader.authorize_local_root(id, source_root, &authorized) {
+                Ok(()) => {}
+                Err(error) if super::original_authorization_limited(&error) => {
+                    original_authorization_limited = true;
+                }
+                Err(error) => return Err(error),
+            }
         }
         Ok(SourceCheckReport {
             total,
             checked,
             missing_or_changed,
             unchecked: total - checked,
+            original_authorization_limited,
         })
     }
 

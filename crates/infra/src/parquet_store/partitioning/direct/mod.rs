@@ -171,8 +171,7 @@ impl ParquetStore {
                 && (!unique.insert(source.manifest.sha256.clone())
                     || request
                         .committed_artifacts
-                        .iter()
-                        .any(|a| a.source_hashes().contains(&source.manifest.sha256)))
+                        .contains_source(&source.manifest.sha256))
             {
                 return Err(AppError::Fixed(
                     irmind_app::FixedAppError::PolicyMappedSourceAlreadyIndexed,

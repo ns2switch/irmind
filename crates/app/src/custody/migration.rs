@@ -238,7 +238,7 @@ impl Engine<'_> {
         &self,
         id: &CaseId,
         cancel: &CancellationToken,
-    ) -> Result<(), AppError> {
+    ) -> Result<Vec<crate::SignedOperation>, AppError> {
         let operations = self.audit_log.operations(id)?;
         let mut previous = [0u8; 32];
         for (index, operation) in operations.iter().enumerate() {
@@ -258,6 +258,6 @@ impl Engine<'_> {
                 .map_err(|_| AppError::InvalidChain(operation.seq))?;
             previous = operation.hash;
         }
-        Ok(())
+        Ok(operations)
     }
 }

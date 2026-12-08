@@ -1,6 +1,7 @@
 pub(super) mod hook_footer;
 mod input;
 mod presentation;
+pub(super) mod timeline;
 use super::CaseExit;
 use super::demo_guide::DemoEvent;
 use super::state::{CaseMessage, CaseState, update};
@@ -36,6 +37,7 @@ pub(super) struct CaseRuntime<'scope, 'env, 'ports> {
     pub status_bar: irmind_app::StatusBarTemplate,
     pub status_data: crate::status_bar::StatusData,
     pub hook_footer: hook_footer::HookFooter<'scope>,
+    pub(super) timeline_refresh: timeline::TimelineRefresh<'scope>,
     pub last_hook_receipt_warning: Option<u64>,
     pub query_status: (Option<[u8; 32]>, crate::status_bar::StatusData),
     pub data_directory: Option<std::path::PathBuf>,
@@ -59,6 +61,14 @@ impl<'scope> CaseRuntime<'scope, '_, '_> {
             self.finish_task()?;
             self.refresh()?;
             self.presentation_tick()?;
+            self.timeline_refresh.tick(
+                self.scope,
+                self.engine,
+                self.id,
+                self.shutdown,
+                &mut self.state,
+                self.active.is_none(),
+            );
             if self.state.case.sealed {
                 self.hook_footer.stop();
                 self.hook_footer.text = None;
@@ -97,6 +107,7 @@ impl<'scope> CaseRuntime<'scope, '_, '_> {
             }
         }
         self.hook_footer.stop();
+        self.timeline_refresh.stop();
         if let Some((cancel, task, label)) = self.active.take() {
             cancel.cancel();
             if let Ok(Err(irmind_app::AppError::Cancelled)) = task.join() {
@@ -213,6 +224,7 @@ impl<'scope> CaseRuntime<'scope, '_, '_> {
                 }
                 self.state.conversation.finish_turn_tools();
             }
+            let evidence_snapshot = label == "Case evidence" && matches!(&result, Ok(Ok(_)));
             match result {
                 Ok(Ok(text)) => self.finish_success(label, text)?,
                 Ok(Err(irmind_app::AppError::Cancelled)) => {
@@ -241,7 +253,13 @@ impl<'scope> CaseRuntime<'scope, '_, '_> {
                     update(&mut self.state, CaseMessage::TaskFinished(message));
                 }
             }
-            let refreshed = self.refresh_after_task();
+            // /evidence already authenticated the case under its lock, and
+            // does not change approvals, findings or the audit head.
+            let refreshed = if evidence_snapshot {
+                Ok(())
+            } else {
+                self.refresh_after_task()
+            };
             if let Some(summary) = self.interrupted_summary.take() {
                 if refreshed.and_then(|()| self.refresh()).is_err() {
                     return Err(anyhow::anyhow!(
@@ -495,7 +513,6 @@ impl<'scope> CaseRuntime<'scope, '_, '_> {
             self.state.instance_sources =
                 irmind_app::recorded_instance_sources(&self.state.entries)?;
             self.state.operations = self.engine.audit_log.operations(self.id)?;
-            self.state.timeline = self.engine.graph.timeline(self.id, 30)?;
             if !super::no_case_evidence(
                 self.state.hashes.is_empty(),
                 self.state.entries.iter().map(|entry| entry.kind),

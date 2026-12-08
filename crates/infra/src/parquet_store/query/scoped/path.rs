@@ -1,7 +1,7 @@
 use super::super::QueryAnswer;
 use super::{
     AppError, CancellationToken, CaseId, GraphQueryFilter, Instant, Node, ParquetArtifact,
-    QUERY_DEADLINE, QueryStore, ScanStatus, Selection, spec,
+    QueryStore, ScanStatus, Selection, spec,
 };
 use irmind_app::subagents::TaskQueryPartialReason as Reason;
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
@@ -25,7 +25,7 @@ impl QueryStore<'_> {
                 from.0, from.1
             )));
         }
-        let deadline = Instant::now() + QUERY_DEADLINE;
+        let deadline = super::super::deadline(&self.store.query_limits.graph);
         let first = self.scoped_candidates(
             spec(id, artifacts, filter, cancel, deadline),
             Selection {

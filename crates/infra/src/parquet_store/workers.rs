@@ -28,6 +28,10 @@ impl WorkerSettings {
 }
 
 impl LocalStore {
+    pub(crate) fn independent_verification_workers(&self) -> usize {
+        self.parquet.workers.count()
+    }
+
     /// Set the execution cap from the verified session configuration.
     pub fn set_parallel_worker_limit(&self, limit: Option<NonZeroU16>) {
         self.parquet.workers.set_limit(limit);

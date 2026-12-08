@@ -7,6 +7,11 @@ use std::path::Path;
 pub trait CaseLock: Send {}
 
 pub trait Repository: Send + Sync {
+    /// Parallel checks of independent signatures use the local worker budget.
+    fn custody_worker_limit(&self) -> usize {
+        1
+    }
+
     fn lock_case(&self, id: &CaseId) -> Result<Box<dyn CaseLock>, AppError>;
     fn get_case(&self, id: &CaseId) -> Result<Case, AppError>;
     fn list_cases(&self) -> Result<Vec<Case>, AppError>;
@@ -43,6 +48,22 @@ pub trait EvidenceGraph: Send + Sync {
     ) -> Result<Vec<TimelineEvent>, AppError>;
     fn entity_lookup(&self, id: &CaseId, kind: &str, value: &str) -> Result<String, AppError> {
         self.entity_lookup_filtered(id, &GraphQueryFilter::default(), kind, value)
+    }
+    fn timeline_filtered_cancelable(
+        &self,
+        id: &CaseId,
+        filter: &GraphQueryFilter,
+        limit: usize,
+        cancel: &CancellationToken,
+    ) -> Result<Vec<TimelineEvent>, AppError> {
+        if cancel.is_cancelled() {
+            return Err(AppError::Cancelled);
+        }
+        let result = self.timeline_filtered(id, filter, limit)?;
+        if cancel.is_cancelled() {
+            return Err(AppError::Cancelled);
+        }
+        Ok(result)
     }
     fn entity_lookup_filtered(
         &self,

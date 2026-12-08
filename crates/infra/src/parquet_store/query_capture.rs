@@ -43,6 +43,7 @@ impl ParquetStore {
             root: self.root.clone(),
             finish_lock: self.finish_lock.clone(),
             workers: self.workers.clone(),
+            query_limits: self.query_limits.clone(),
             profile: self.profile.clone(),
             mapping_catalog: self.mapping_catalog.clone(),
             capture_origin: Some(origin),
@@ -179,6 +180,30 @@ impl ParquetStore {
             bytes,
             cancel,
         )
+    }
+
+    pub(super) fn may_need_case_cleanup(&self, case: &CaseId) -> Result<bool, AppError> {
+        let root = self.owned_case_path(case);
+        for name in ["spool", "queries"] {
+            let path = root.join(name);
+            match fs::symlink_metadata(&path) {
+                Err(error) if error.kind() == io::ErrorKind::NotFound => continue,
+                Err(error) => return Err(storage(error)),
+                Ok(_) => {}
+            }
+            check_directory(&root)?;
+            check_directory(&path)?;
+            if fs::read_dir(&path)
+                .map_err(storage)?
+                .next()
+                .transpose()
+                .map_err(storage)?
+                .is_some()
+            {
+                return Ok(true);
+            }
+        }
+        Ok(false)
     }
 
     pub(super) fn clean_orphan_query_captures(

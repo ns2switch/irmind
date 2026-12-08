@@ -101,6 +101,11 @@ impl AutomationContext<'_, '_> {
                 report.checked - report.missing_or_changed.len(),
                 report.missing_or_changed.len()
             );
+            if report.original_authorization_limited {
+                println!(
+                    "Originals checked; the session's original-view capacity was reached. Use indexed raw_records."
+                );
+            }
             if !report.missing_or_changed.is_empty() {
                 return Err(anyhow!(
                     "one or more original sources are missing or changed"

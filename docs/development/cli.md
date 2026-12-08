@@ -26,6 +26,7 @@ For automation, the scope argument uses `v2;sources=...;accounts=...;projects=..
 | `irmind case list` | List cases. |
 | `irmind case show <CASE_ID>` | Show case details. |
 | `irmind case scope <CASE_ID> <SCOPE>` | Sign a new scope. |
+| `irmind case reindex <CASE_ID> --source-root <ROOT>` | Verify all originals and consolidate compatible signed Parquet in an unsealed case. |
 | `irmind ingest <CASE_ID> <PATH> [--copy-original]` | Hash originals in place and index JSON as Parquet. Copy originals only when requested. Symlinks are rejected. |
 | `irmind evidence <CASE_ID> <HASH> [--output <PATH>]` | Display or save original evidence. |
 | `irmind findings <CASE_ID>` | List proposed and confirmed findings. |

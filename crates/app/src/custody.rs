@@ -1,6 +1,52 @@
 use crate::{AppError, CancellationToken, CaseId, CaseSeal, Engine, SignedEntry};
 use std::path::Path;
 
+/// Verify disjoint ranges of the same immutable prefix. Each entry checks
+/// its recorded predecessor against the adjacent entry, including joins.
+#[doc(hidden)]
+pub fn check_case_prefix_entries(
+    entries: &[SignedEntry],
+    workers: usize,
+    cancel: &CancellationToken,
+    check: impl Sync + Fn(usize, [u8; 32], &SignedEntry) -> Result<(), AppError>,
+) -> Result<(), AppError> {
+    let check_range = |offset: usize, range: &[SignedEntry]| {
+        let mut previous = if offset == 0 {
+            [0; 32]
+        } else {
+            entries[offset - 1].hash
+        };
+        for (index, entry) in range.iter().enumerate() {
+            if index.is_multiple_of(256) && cancel.is_cancelled() {
+                return Err(AppError::Cancelled);
+            }
+            check(offset + index, previous, entry)?;
+            previous = entry.hash;
+        }
+        Ok(())
+    };
+    if workers < 2 || entries.len() < 4_096 {
+        return check_range(0, entries);
+    }
+    let size = entries.len().div_ceil(workers.min(7));
+    std::thread::scope(|scope| {
+        let check_range = &check_range;
+        let jobs = entries
+            .chunks(size)
+            .enumerate()
+            .map(|(index, chunk)| scope.spawn(move || check_range(index * size, chunk)))
+            .collect::<Vec<_>>();
+        let mut result = Ok(());
+        for job in jobs {
+            let checked = job.join().unwrap_or(Err(AppError::InvalidChain(0)));
+            if result.is_ok() {
+                result = checked;
+            }
+        }
+        result
+    })
+}
+
 pub fn verify_export(
     verifier: &dyn crate::ExportVerifier,
     path: &Path,
@@ -85,4 +131,5 @@ impl SealPreview {
 pub(crate) mod incremental;
 mod migration;
 mod seal_verify;
+pub(crate) use seal_verify::VerifiedCase;
 pub use seal_verify::VerifiedCaseNotices;

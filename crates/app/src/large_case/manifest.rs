@@ -7,12 +7,11 @@ use irmind_domain::{EvtxIngestSummaryV1, SourceManifestV2};
 pub(crate) fn read_manifest_index(
     entries: &[crate::SignedEntry],
 ) -> Result<ManifestIndex, AppError> {
-    crate::artifact_catalog(entries)?;
+    let artifacts = crate::artifact_catalog(entries)?.all;
+    let mut artifact_order = artifacts.iter();
     let mut sources = Vec::new();
-    let mut artifacts = Vec::new();
     let mut source_hashes = BTreeSet::new();
     let mut source_names = BTreeSet::new();
-    let mut artifact_paths = BTreeSet::new();
     let mut parser_selections = BTreeMap::new();
     for entry in entries {
         match entry.kind {
@@ -29,11 +28,9 @@ pub(crate) fn read_manifest_index(
                 if entry.evidence.is_some() {
                     return Err(AppError::InvalidChain(entry.seq));
                 }
-                let artifact = ParquetArtifact::decode(entry.kind, &entry.payload)
-                    .map_err(|_| AppError::InvalidChain(entry.seq))?;
-                if !artifact_paths.insert(artifact.path().to_owned()) {
-                    return Err(AppError::InvalidChain(entry.seq));
-                }
+                let artifact = artifact_order
+                    .next()
+                    .ok_or(AppError::InvalidChain(entry.seq))?;
                 if artifact
                     .source_hashes()
                     .iter()
@@ -41,7 +38,6 @@ pub(crate) fn read_manifest_index(
                 {
                     return Err(AppError::InvalidChain(entry.seq));
                 }
-                artifacts.push(artifact);
             }
             _ => {}
         }
@@ -107,6 +103,21 @@ fn validate_manifest_links(
             entries.last().map_or(0, |entry| entry.seq),
         ));
     }
+    let parser_bindings = artifacts
+        .iter()
+        .filter(|artifact| {
+            artifact.source_hashes().len() == 1
+                || matches!(artifact, ParquetArtifact::V3(mapped)
+                    if mapped.core().builder_version == irmind_domain::COMMON_EVENT_DIRECT_BUILDER)
+        })
+        .flat_map(|artifact| {
+            let version = artifact.parser_version();
+            artifact
+                .source_hashes()
+                .iter()
+                .map(move |hash| (hash, version))
+        })
+        .collect::<BTreeSet<_>>();
     for (_, (selection, seq)) in parser_selections {
         let id = selection
             .identity()
@@ -114,13 +125,8 @@ fn validate_manifest_links(
         if empty_manifests.contains(&id) {
             continue;
         }
-        if !artifacts.iter().any(|artifact| {
-            (artifact.source_hashes().len() == 1
-                || matches!(artifact, ParquetArtifact::V3(mapped)
-                    if mapped.core().builder_version == irmind_domain::COMMON_EVENT_DIRECT_BUILDER))
-                && artifact.source_hashes().contains(&selection.source.sha256)
-                && artifact.parser_version() == selection.parser_version
-        }) {
+        if !parser_bindings.contains(&(&selection.source.sha256, selection.parser_version.as_str()))
+        {
             return Err(AppError::InvalidChain(seq));
         }
     }

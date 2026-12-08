@@ -40,7 +40,8 @@ impl LocalStore {
             return Err(AppError::InvalidChain(seq));
         }
         self.verify_installed_mapping_metadata(&entries)?;
-        let contents = collect_signed_artifacts(&entries, Vec::new(), id, last)?;
+        let contents =
+            collect_signed_artifacts(&entries, Vec::new(), id, last, self.custody_worker_limit())?;
         Ok(super::QueryCatalog {
             artifacts: contents.artifacts.unwrap_or_default(),
             source_names: contents.source_names,
@@ -111,7 +112,7 @@ impl LocalStore {
         } = {
             let entries = self.entries(id)?;
             self.verify_installed_mapping_metadata(&entries)?;
-            collect_signed_artifacts(&entries, operations, id, &last)?
+            collect_signed_artifacts(&entries, operations, id, &last, self.custody_worker_limit())?
         };
         self.graph_catalog.lock().map_err(storage)?.insert(
             id.clone(),
@@ -135,28 +136,35 @@ fn collect_signed_artifacts(
     operations: Vec<SignedOperation>,
     id: &CaseId,
     last: &irmind_app::SignedEntry,
+    workers: usize,
 ) -> Result<CatalogContents, AppError> {
+    irmind_app::check_case_prefix_entries(
+        entries,
+        workers,
+        &irmind_app::CancellationToken::new(),
+        |index, previous, entry| {
+            if entry.seq != index as u64 + 1
+                || entry.case_id != id.as_str()
+                || entry.prev != previous
+                || irmind_app::sha256(&entry.canonical()) != entry.hash
+            {
+                return Err(AppError::InvalidChain(entry.seq));
+            }
+            crate::signing::verify_signature(&entry.public_key, &entry.hash, &entry.sig)
+        },
+    )?;
     let mut source_names = BTreeMap::new();
-    let mut previous = [0u8; 32];
-    let mut seen = 0u64;
     let mut analyst_key = None;
-    for (index, entry) in entries.iter().enumerate() {
-        if entry.seq != index as u64 + 1
-            || entry.case_id != id.as_str()
-            || entry.prev != previous
-            || irmind_app::sha256(&entry.canonical()) != entry.hash
-        {
-            return Err(AppError::InvalidChain(entry.seq));
-        }
-        crate::signing::verify_signature(&entry.public_key, &entry.hash, &entry.sig)?;
+    for entry in entries {
         check_analyst_key(entry, &mut analyst_key)?;
-        previous = entry.hash;
-        seen = entry.seq;
         if entry.kind == AuditEventKind::SourceManifestV2 {
             record_source_name(entry, &mut source_names)?;
         }
     }
-    if seen != last.seq || previous != last.hash {
+    if entries
+        .last()
+        .is_none_or(|entry| entry.seq != last.seq || entry.hash != last.hash)
+    {
         return Err(AppError::InvalidChain(last.seq));
     }
     verify_operations(id, operations)?;

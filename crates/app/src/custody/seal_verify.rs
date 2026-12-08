@@ -1,8 +1,17 @@
 use super::SealPreview;
 use crate::{
     Actor, AppError, CancellationToken, Case, CaseId, CaseMutation, CaseSeal, Engine, SignedEntry,
-    hex, seal_challenge, sha256, summarize_usage, verify_case_metadata,
+    SignedOperation, hex, seal_challenge, sha256, summarize_usage, verify_case_metadata,
 };
+
+pub(crate) struct VerifiedCase {
+    pub case: Case,
+    pub entries: Vec<SignedEntry>,
+    pub operations: Vec<SignedOperation>,
+    pub evidence_hashes: Vec<String>,
+    pub approvals: Vec<crate::ApprovalRequest>,
+    pub findings: Vec<crate::Finding>,
+}
 
 pub struct VerifiedCaseNotices {
     pub count: usize,
@@ -199,7 +208,12 @@ impl Engine<'_> {
         verify_case_metadata(&case.title, case.severity, &case.scope, &entries)?;
         self.verify_source_query_journal(&entries, cancel, false)?;
         crate::large_case::read_manifest_index(&entries)?;
-        self.verify_seal_metadata(id, &case, &entries)?;
+        self.verify_seal_metadata(
+            id,
+            &case,
+            &entries,
+            &self.evidence_store.evidence_hashes(id)?,
+        )?;
         self.pending_requests_unlocked(&case, &entries)?;
         self.findings_unlocked(id, &entries)?;
         summarize_usage(&entries)?;
@@ -212,6 +226,7 @@ impl Engine<'_> {
         id: &CaseId,
         case: &Case,
         entries: &[SignedEntry],
+        evidence_hashes: &[String],
     ) -> Result<(), AppError> {
         if !case.sealed {
             return Ok(());
@@ -225,12 +240,7 @@ impl Engine<'_> {
                 && seal.analyst_key_fingerprint != hex(&sha256(&last.public_key)))
             || last.kind != irmind_domain::AuditEventKind::CaseSealed
             || last.actor != Actor::Analyst
-            || last.payload
-                != crate::seal_inventory(
-                    &self.audit_log.entries(id)?,
-                    &self.evidence_store.evidence_hashes(id)?,
-                )?
-                .join(",")
+            || last.payload != crate::seal_inventory(entries, evidence_hashes)?.join(",")
         {
             return Err(AppError::InvalidChain(last.seq));
         }
@@ -252,16 +262,26 @@ impl Engine<'_> {
         id: &CaseId,
         cancel: &CancellationToken,
     ) -> Result<usize, AppError> {
+        Ok(self.verified_case_unlocked(id, cancel)?.entries.len())
+    }
+
+    pub(crate) fn verified_case_unlocked(
+        &self,
+        id: &CaseId,
+        cancel: &CancellationToken,
+    ) -> Result<VerifiedCase, AppError> {
         self.clear_verified_checkpoint(id)?;
         let case = self.repo.get_case(id)?;
         let entries = self.audit_log.entries(id)?;
-        let mut prev = [0u8; 32];
-        for (index, entry) in entries.iter().enumerate() {
-            if index % 256 == 0 && cancel.is_cancelled() {
-                return Err(AppError::Cancelled);
-            }
-            prev = self.verify_chain_entry(id, index, prev, entry)?;
-        }
+        crate::check_case_prefix_entries(
+            &entries,
+            self.repo.custody_worker_limit(),
+            cancel,
+            |index, previous, entry| {
+                self.verify_chain_entry(id, index, previous, entry)
+                    .map(|_| ())
+            },
+        )?;
         crate::mcp::McpJournal::verify_local(&entries, self, cancel)?;
         crate::hooks::HookJournal::verify_local(&entries, self, cancel)?;
         crate::ingest_outcome::FileOutcomeReview::read(&entries)?;
@@ -288,43 +308,64 @@ impl Engine<'_> {
             .iter()
             .any(|entry| entry.kind == crate::AuditEventKind::ReportPublishedV1);
         let checked_skills = self.checked_skill_receipts(&entries, cancel, has_reports)?;
-        let manifest = crate::large_case::read_manifest_index(&entries)?;
+        let evidence_hashes = self.verify_bound_evidence(id, &entries, cancel)?;
+        self.verify_seal_metadata(id, &case, &entries, &evidence_hashes)?;
+        let approvals = self.pending_requests_unlocked(&case, &entries)?;
+        let findings = self.findings_unlocked(id, &entries)?;
+        if has_reports {
+            self.verify_report_publications(&case, &entries, &checked_skills, cancel)?;
+        }
+        summarize_usage(&entries)?;
+        let operations = self.verify_operations_unlocked(id, cancel)?;
+        self.remember_verified_checkpoint(id, entries.last())?;
+        Ok(VerifiedCase {
+            case,
+            entries,
+            operations,
+            evidence_hashes,
+            approvals,
+            findings,
+        })
+    }
+
+    fn verify_bound_evidence(
+        &self,
+        id: &CaseId,
+        entries: &[SignedEntry],
+        cancel: &CancellationToken,
+    ) -> Result<Vec<String>, AppError> {
+        let manifest = crate::large_case::read_manifest_index(entries)?;
         let source_hashes = manifest
             .sources
             .iter()
             .map(|source| source.sha256.as_str())
             .collect::<std::collections::HashSet<_>>();
         let evidence_hashes = self.evidence_store.evidence_hashes(id)?;
-        for entry in &entries {
+        let copied_hashes = evidence_hashes
+            .iter()
+            .map(String::as_str)
+            .collect::<std::collections::HashSet<_>>();
+        for entry in entries {
             if cancel.is_cancelled() {
                 return Err(AppError::Cancelled);
             }
             if let Some(hash) = &entry.evidence
-                && !evidence_hashes.contains(hash)
+                && !copied_hashes.contains(hash.as_str())
                 && !source_hashes.contains(hash.as_str())
             {
                 return Err(AppError::EvidenceMismatch(hash.clone()));
             }
         }
-        for hash in evidence_hashes {
+        for hash in &evidence_hashes {
             if cancel.is_cancelled() {
                 return Err(AppError::Cancelled);
             }
-            let bytes = self.evidence_store.get_evidence(id, &hash)?;
-            if hex(&sha256(&bytes)) != hash {
-                return Err(AppError::EvidenceMismatch(hash));
+            let bytes = self.evidence_store.get_evidence(id, hash)?;
+            if hex(&sha256(&bytes)) != *hash {
+                return Err(AppError::EvidenceMismatch(hash.clone()));
             }
         }
-        self.verify_seal_metadata(id, &case, &entries)?;
-        self.pending_requests_unlocked(&case, &entries)?;
-        self.findings_unlocked(id, &entries)?;
-        if has_reports {
-            self.verify_report_publications(&case, &entries, &checked_skills, cancel)?;
-        }
-        summarize_usage(&entries)?;
-        self.verify_operations_unlocked(id, cancel)?;
-        self.remember_verified_checkpoint(id, entries.last())?;
-        Ok(entries.len())
+        Ok(evidence_hashes)
     }
 
     pub(crate) fn verify_source_query_journal(

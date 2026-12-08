@@ -34,6 +34,7 @@ pub struct SourceCheckReport {
     pub checked: usize,
     pub missing_or_changed: Vec<String>,
     pub unchecked: usize,
+    pub original_authorization_limited: bool,
 }
 
 pub(crate) struct ManifestIndex {
@@ -68,6 +69,26 @@ impl LargeCaseUseCases<'_, '_> {
         small_file_threshold: usize,
         cancel: &CancellationToken,
     ) -> Result<usize, AppError> {
+        self.compact_case_impl(id, small_file_threshold, None, cancel)
+    }
+
+    /// Compact only after authenticating the case and every recorded original.
+    pub fn reindex_local_case(
+        &self,
+        id: &CaseId,
+        source_root: &Path,
+        cancel: &CancellationToken,
+    ) -> Result<usize, AppError> {
+        self.compact_case_impl(id, 2, Some(source_root), cancel)
+    }
+
+    fn compact_case_impl(
+        &self,
+        id: &CaseId,
+        small_file_threshold: usize,
+        source_root: Option<&Path>,
+        cancel: &CancellationToken,
+    ) -> Result<usize, AppError> {
         if !(2..=4096).contains(&small_file_threshold) {
             return Err(AppError::Policy(
                 "invalid small-file maintenance threshold".into(),
@@ -78,8 +99,34 @@ impl LargeCaseUseCases<'_, '_> {
         if self.engine.repo.get_case(id)?.sealed {
             return Err(AppError::Sealed);
         }
-        self.engine.verify_ingest_checkpoint(id, cancel)?;
-        let index = crate::artifact_catalog(&self.engine.audit_log.entries(id)?)?.active;
+        if source_root.is_some() {
+            self.engine.verify_unlocked_cancelable(id, cancel)?;
+        } else {
+            self.engine.verify_ingest_checkpoint(id, cancel)?;
+        }
+        let entries = self.engine.audit_log.entries(id)?;
+        if let Some(root) = source_root {
+            let manifest = read_manifest_index(&entries)?;
+            for source in &manifest.sources {
+                if cancel.is_cancelled() {
+                    return Err(AppError::Cancelled);
+                }
+                if source.copied {
+                    self.store.verify_copied_source(id, source, cancel)?;
+                } else {
+                    self.store.verify_local_source(root, source, cancel)?;
+                }
+            }
+            // The compact writer verifies parents as it reads them. Verify
+            // inactive and otherwise ineligible signed files as well.
+            for artifact in &manifest.artifacts {
+                if cancel.is_cancelled() {
+                    return Err(AppError::Cancelled);
+                }
+                self.store.verify_artifact(id, artifact, cancel)?;
+            }
+        }
+        let index = crate::artifact_catalog(&entries)?.active;
         let known = index
             .into_iter()
             .map(|a| (a.path().to_owned(), a))
@@ -156,11 +203,15 @@ impl LargeCaseUseCases<'_, '_> {
         }
         let index = read_manifest_index(&self.engine.audit_log.entries(id)?)?;
         let mut empty_evtx_sources = index.empty_evtx_sources;
-        let mut known_artifacts = index
+        let mut known_artifacts: BTreeMap<String, ParquetArtifact> = index
             .artifacts
             .into_iter()
             .map(|artifact| (artifact.path().to_owned(), artifact))
             .collect::<BTreeMap<_, _>>();
+        let known_indexed_hashes = known_artifacts
+            .values()
+            .flat_map(|artifact| artifact.source_hashes().iter().cloned())
+            .collect();
         let known_sources = index
             .sources
             .into_iter()
@@ -174,6 +225,7 @@ impl LargeCaseUseCases<'_, '_> {
                 copy_original,
                 selections,
                 known_artifacts: &mut known_artifacts,
+                known_indexed_hashes,
                 empty_evtx_sources: &mut empty_evtx_sources,
                 known_sources: &known_sources,
                 cancel,
@@ -186,9 +238,17 @@ impl LargeCaseUseCases<'_, '_> {
                 .iter()
                 .map(|(_, hash)| hash.clone())
                 .collect::<Vec<_>>();
-            reader.authorize_local_root(id, source_root, &hashes).map_err(|error| AppError::Storage(
-                format!("Evidence ingestion committed, but original-record access is unavailable: {error}. Use indexed queries or explicitly select originals with /verify <source-root>")
-            ))?;
+            match reader.authorize_local_root(id, source_root, &hashes) {
+                Ok(()) => {}
+                Err(error) if original_authorization_limited(&error) => {
+                    tracing::warn!(target: "irmind::operations", sources = hashes.len(), "Evidence committed; original-record authorization reached its session capacity. Indexed records remain available.");
+                }
+                Err(error) => {
+                    return Err(AppError::Storage(format!(
+                        "Evidence ingestion committed, but original-record access is unavailable: {error}. Use indexed queries or explicitly select originals with /verify <source-root>"
+                    )));
+                }
+            }
         }
         Ok(ingested)
     }
@@ -196,4 +256,13 @@ impl LargeCaseUseCases<'_, '_> {
 
 fn invalid_manifest() -> AppError {
     AppError::Policy("invalid signed source or Parquet manifest".into())
+}
+
+fn original_authorization_limited(error: &AppError) -> bool {
+    matches!(
+        error,
+        AppError::Fixed(crate::FixedAppError::AdapterPolicy(
+            crate::AdapterPolicyError::OriginalSourceAuthorizationCapacity
+        ))
+    )
 }

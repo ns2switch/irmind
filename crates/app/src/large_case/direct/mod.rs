@@ -8,6 +8,7 @@ use super::{
 };
 use crate::mapped_ingest::{MAPPED_GROUP_EXCLUSIONS, MAPPED_GROUP_SOURCES};
 use crate::{MappedIngestRequest, RejectedSource};
+use std::collections::VecDeque;
 pub(super) struct Request<'a> {
     pub id: &'a CaseId,
     pub source_root: &'a Path,
@@ -15,6 +16,7 @@ pub(super) struct Request<'a> {
     pub copy_original: bool,
     pub selections: &'a BTreeMap<String, ParserSelection>,
     pub known_artifacts: &'a mut BTreeMap<String, ParquetArtifact>,
+    pub known_indexed_hashes: std::collections::BTreeSet<EvidenceHash>,
     pub empty_evtx_sources: &'a mut std::collections::BTreeSet<EvidenceHash>,
     pub known_sources: &'a BTreeMap<String, SourceManifestV1>,
     pub cancel: &'a CancellationToken,
@@ -122,14 +124,14 @@ impl LargeCaseUseCases<'_, '_> {
         request: &Request<'_>,
         paths: &[String],
         source: RejectedSource,
-        pending: &mut Vec<String>,
+        pending: &mut VecDeque<String>,
         rejected: &mut Vec<RejectedSource>,
     ) -> Result<(), AppError> {
-        if !paths.iter().any(|p| p == source.source()) {
+        let Some(position) = paths.iter().position(|p| p == source.source()) else {
             self.audit_rejections(request.id, rejected)?;
             return Err(invalid_manifest());
-        }
-        pending.retain(|p| p != source.source());
+        };
+        pending.remove(position);
         rejected.push(source);
         if rejected.len() > MAPPED_GROUP_EXCLUSIONS {
             self.audit_rejections(request.id, rejected)?;
@@ -186,9 +188,10 @@ impl LargeCaseUseCases<'_, '_> {
                 relative_paths: paths,
                 copy_original: request.copy_original,
                 parser: self.parser,
-                committed_artifacts: crate::mapped_ingest::CommittedArtifacts::Indexed(
-                    request.known_artifacts,
-                ),
+                committed_artifacts: crate::mapped_ingest::CommittedArtifacts::IndexedWithSources {
+                    artifacts: request.known_artifacts,
+                    sources: &request.known_indexed_hashes,
+                },
                 limits: crate::PartitionLimits::default(),
             },
             request.cancel,
@@ -238,28 +241,30 @@ fn rejection_events(
 
 fn record_accepted(
     request: &mut Request<'_>,
-    pending: &mut Vec<String>,
+    pending: &mut VecDeque<String>,
     ingested: &mut Vec<(String, EvidenceHash)>,
     accepted: Vec<commit::Accepted>,
 ) {
-    let accepted_paths = accepted
-        .iter()
-        .map(|(path, _, _)| path.clone())
-        .collect::<std::collections::BTreeSet<_>>();
+    // The commit validates that its source manifests match the prefix of this queue.
+    pending.drain(..accepted.len());
     for (path, hash, artifacts) in accepted {
         ingested.push((path, hash));
+        request.known_indexed_hashes.extend(
+            artifacts
+                .iter()
+                .flat_map(|(_, artifact)| artifact.source_hashes().iter().cloned()),
+        );
         request.known_artifacts.extend(artifacts);
     }
-    pending.retain(|path| !accepted_paths.contains(path));
 }
 
-fn pending_paths(request: &Request<'_>) -> Vec<String> {
+fn pending_paths(request: &Request<'_>) -> VecDeque<String> {
     request
         .ordered
         .iter()
         .filter(|path| !request.known_sources.contains_key(*path))
         .cloned()
-        .collect::<Vec<_>>()
+        .collect()
 }
 
 fn cancelled_source_error(error: AppError, cancel: &CancellationToken) -> AppError {

@@ -13,8 +13,8 @@ impl Engine<'_> {
         cancel: &CancellationToken,
     ) -> Result<String, AppError> {
         let _lock = self.repo.lock_case(id)?;
-        self.verify_unlocked_cancelable(id, cancel)?;
-        let entries = self.audit_log.entries(id)?;
+        let snapshot = self.verified_case_unlocked(id, cancel)?;
+        let entries = &snapshot.entries;
         let sources = entries
             .iter()
             .filter(|entry| entry.kind == AuditEventKind::SourceManifestV2)
@@ -23,7 +23,7 @@ impl Engine<'_> {
                     .map_err(|_| AppError::InvalidChain(entry.seq))
             })
             .collect::<Result<Vec<_>, _>>()?;
-        let evtx = evtx_notices(&entries)?;
+        let evtx = evtx_notices(entries)?;
         let failures = entries
             .iter()
             .filter(|entry| entry.origin == "system")
@@ -32,11 +32,18 @@ impl Engine<'_> {
             .into_iter()
             .flatten()
             .collect::<Vec<_>>();
-        let folder = crate::ingest_outcome::FileOutcomeReview::read(&entries)?;
-        let local_blobs = self.evidence_store.evidence_hashes(id)?.len();
-        let totals = self.graph.graph_summary(id).unwrap_or_else(|_| {
-            "Indexed event count and time range unavailable; use /verify for details.".to_owned()
-        });
+        let folder = crate::ingest_outcome::FileOutcomeReview::read(entries)?;
+        let local_blobs = snapshot.evidence_hashes.len();
+        let records = entries
+            .iter()
+            .filter(|entry| entry.kind == AuditEventKind::SourceRecordSetV1)
+            .try_fold(0u64, |total, entry| {
+                let set = irmind_domain::SourceRecordSetV1::decode(&entry.payload)
+                    .map_err(|_| AppError::InvalidChain(entry.seq))?;
+                total
+                    .checked_add(set.records())
+                    .ok_or(AppError::InvalidChain(entry.seq))
+            })?;
         let rejected_records = sources.iter().try_fold(0u64, |total, source| {
             total
                 .checked_add(source.rejected_records)
@@ -45,7 +52,7 @@ impl Engine<'_> {
                 ))
         })?;
         let mut report = format!(
-            "Case evidence\nSources: {} · Local evidence blobs: {local_blobs}\nRejected source attempts: {} · Rejected records in accepted sources: {rejected_records}\n{totals}\nFolder outcomes (folder imports only): {}",
+            "Case evidence\nSources: {} · Local evidence blobs: {local_blobs}\nRejected source attempts: {} · Rejected records in accepted sources: {rejected_records}\nRecords committed by source decoders: {records} · Use /graph for indexed event coverage and time range.\nFolder outcomes (folder imports only): {}",
             sources.len(),
             failures.len(),
             folder.summary()

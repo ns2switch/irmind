@@ -2,8 +2,8 @@ use crate::{WorkspaceIo, workflow::CaseWorkflow};
 use anyhow::Result;
 use crossterm::event::{self, Event, KeyCode, KeyModifiers};
 use irmind_app::{
-    AppError, AuditEventKind, CancellationToken, CaseId, Engine, FindingKind, LlmPort,
-    SourceManifestV2, case_budget_usage,
+    AppError, AuditEventKind, CancellationToken, CaseId, CaseWorkspaceSnapshot, Engine,
+    FindingKind, LlmPort, SourceManifestV2, case_budget_usage,
 };
 use ratatui::widgets::Paragraph;
 use ratatui::{Terminal, backend::CrosstermBackend};
@@ -89,23 +89,6 @@ fn initial_demo_guide(io_ops: &dyn WorkspaceIo) -> Result<Option<demo_guide::Dem
         .transpose()
 }
 
-struct CaseEvidence {
-    hashes: Vec<String>,
-    entries: Vec<irmind_app::SignedEntry>,
-    operations: Vec<irmind_app::SignedOperation>,
-    timeline: Vec<irmind_app::TimelineEvent>,
-}
-
-fn load_case_evidence(engine: &Engine<'_>, id: &CaseId) -> Result<CaseEvidence> {
-    let _case_lock = engine.repo.lock_case(id)?;
-    Ok(CaseEvidence {
-        hashes: engine.evidence_store.evidence_hashes(id)?,
-        entries: engine.audit_log.entries(id)?,
-        operations: engine.audit_log.operations(id)?,
-        timeline: engine.graph.timeline(id, 30)?,
-    })
-}
-
 fn initial_context_hints(
     conversation: &mut Conversation,
     io_ops: &dyn WorkspaceIo,
@@ -131,23 +114,22 @@ fn initial_context_hints(
 )]
 fn initial_state(
     engine: &Engine<'_>,
-    id: &CaseId,
+    snapshot: CaseWorkspaceSnapshot,
     model: Option<&dyn LlmPort>,
     io_ops: &dyn WorkspaceIo,
     resumed: bool,
 ) -> Result<CaseState> {
-    let case = engine.repo.get_case(id)?;
+    let CaseWorkspaceSnapshot {
+        case,
+        approvals,
+        findings,
+        hashes,
+        audit: entries,
+        operations,
+    } = snapshot;
     let (mut conversation, keystore_profile) =
         welcome_conversation(engine, &case, model, io_ops, resumed)?;
-    let approvals = engine.pending_approvals(id)?;
-    let approval_sources = load_approval_sources(engine, id, &approvals)?;
-    let findings = engine.findings(id)?;
-    let CaseEvidence {
-        hashes,
-        entries,
-        operations,
-        timeline,
-    } = load_case_evidence(engine, id)?;
+    let approval_sources = load_approval_sources(engine, &case.id, &approvals)?;
     initial_context_hints(
         &mut conversation,
         io_ops,
@@ -214,7 +196,7 @@ fn initial_state(
         hashes,
         entries,
         operations,
-        timeline,
+        timeline: Ok(Vec::new()),
         needs_refresh: false,
         running_since: None,
         progress_status: None,
@@ -348,10 +330,13 @@ pub(crate) fn run_case(
     presentation: CasePresentation<'_>,
 ) -> Result<CaseExit> {
     let _session = engine.open_case_session(id)?;
-    if let Some(reason) = verify_case_before_open(terminal, engine, id, shutdown)? {
-        return run_signed_history_only(terminal, engine, id, shutdown, &reason);
-    }
-    let mut state = initial_state(engine, id, model, io_ops, presentation.resumed)?;
+    let snapshot = match verify_case_before_open(terminal, engine, id, shutdown)? {
+        CaseOpening::Verified(snapshot) => snapshot,
+        CaseOpening::SignedHistory(reason) => {
+            return run_signed_history_only(terminal, engine, id, shutdown, &reason);
+        }
+    };
+    let mut state = initial_state(engine, snapshot, model, io_ops, presentation.resumed)?;
     if let Some(notice) = engine.orphan_cleanup_notice(id) {
         state
             .conversation
@@ -402,6 +387,7 @@ pub(crate) fn run_case(
             status_bar: presentation.status_bar.cloned().unwrap_or_default(),
             status_data: crate::status_bar::StatusData::default(),
             hook_footer: runtime::hook_footer::HookFooter::default(),
+            timeline_refresh: runtime::timeline::TimelineRefresh::default(),
             last_hook_receipt_warning: None,
             query_status: (None, crate::status_bar::StatusData::default()),
             data_directory: presentation.data_directory.map(std::path::Path::to_owned),
@@ -411,16 +397,21 @@ pub(crate) fn run_case(
     })
 }
 
+enum CaseOpening {
+    Verified(CaseWorkspaceSnapshot),
+    SignedHistory(String),
+}
+
 fn verify_case_before_open(
     terminal: &mut Terminal<CrosstermBackend<io::Stdout>>,
     engine: &Engine<'_>,
     id: &CaseId,
     shutdown: &CancellationToken,
-) -> Result<Option<String>> {
+) -> Result<CaseOpening> {
     let cancel = shutdown.child_token();
-    std::thread::scope(|scope| -> Result<Option<String>> {
+    std::thread::scope(|scope| -> Result<CaseOpening> {
         let worker_cancel = cancel.clone();
-        let worker = scope.spawn(move || engine.open_case_verified(id, &worker_cancel));
+        let worker = scope.spawn(move || engine.open_case_workspace(id, &worker_cancel));
         let started = Instant::now();
         while !worker.is_finished() {
             terminal.draw(|frame| {
@@ -455,10 +446,12 @@ fn verify_case_before_open(
             return Err(irmind_app::AppError::Cancelled.into());
         }
         match verified {
-            Ok(_) => Ok(None),
+            Ok(snapshot) => Ok(CaseOpening::Verified(snapshot)),
             Err(error) => {
                 engine.inspect_signed_chain_only(id, &cancel)?;
-                Ok(Some(engine.guard.screen(&error.to_string())?.text))
+                Ok(CaseOpening::SignedHistory(
+                    engine.guard.screen(&error.to_string())?.text,
+                ))
             }
         }
     })
