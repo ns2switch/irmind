@@ -155,6 +155,17 @@ Phase 0 consolidates [case format 7 and export V11](case-7-export-v11-contract.m
 
 ## v0.9: Native Windows evidence, detection and interchange
 
+- Prioritize local Microsoft Graph sign-in exports and Microsoft Defender XDR
+  advanced hunting exports. For Graph, qualify the sign-in identity, application,
+  client and typed status fields first. For Defender XDR, qualify device process,
+  network, device-event and DNS tables. The mapping proposals will specify source
+  fields, entity roles and outcomes by table and action. Preserve the table or
+  resource discriminator when a file contains only a subset of columns.
+  [Microsoft Graph sign-ins](https://learn.microsoft.com/en-us/graph/api/resources/signin?view=graph-rest-1.0)
+  · [Defender XDR table reference](https://learn.microsoft.com/en-us/defender-xdr/advanced-hunting-schema-tables).
+- Admit remaining structured JSON, JSONL and CSV through the bounded generic
+  fallback with exact row citations and inferred field hints. Provider-specific
+  classifications remain in reviewed mappings. [Generic structured decoder](generic-structured-export-review.md).
 - Add isolated native decoders for Windows registry hives, `$MFT`, Prefetch,
   LNK, Amcache and SRUM.
 - Add local YARA scanning with bounded rule admission and execution, following

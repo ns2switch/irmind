@@ -161,6 +161,19 @@ La fase 0 consolida el [formato de caso 7 y la exportación V11](development/cas
 
 ## v0.9: evidencia nativa de Windows, detección e intercambio
 
+- Priorizar las exportaciones locales de inicios de sesión de Microsoft Graph
+  y de búsqueda avanzada de Microsoft Defender XDR. En Graph se validarán
+  primero los campos de identidad, aplicación, cliente y estado tipado. En
+  Defender XDR se validarán las tablas de procesos, conexiones, eventos de
+  equipo y DNS. Las propuestas de mapeo especificarán campos de origen, roles
+  de entidad y resultados por tabla y acción. Se conservará el discriminador
+  de tabla o recurso cuando un fichero solo incluya algunas columnas.
+  [Inicios de sesión de Microsoft Graph](https://learn.microsoft.com/en-us/graph/api/resources/signin?view=graph-rest-1.0)
+  · [Referencia de tablas de Defender XDR](https://learn.microsoft.com/en-us/defender-xdr/advanced-hunting-schema-tables).
+- Admitir los demás JSON, JSONL y CSV estructurados con el lector genérico
+  acotado, citas por fila y pistas de campos inferidos. Las categorías de
+  cada proveedor seguirán en sus mapeos revisados.
+  [Decodificador genérico](development/generic-structured-export-review.md).
 - Añadir decodificadores nativos aislados para el registro de Windows, `$MFT`,
   Prefetch, LNK, Amcache y SRUM.
 - Añadir escaneo local con YARA y admisión y evaluación acotadas de reglas,
