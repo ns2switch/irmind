@@ -14,6 +14,14 @@ executable or re-ingest the verified originals.
 The [CHANGELOG](../../CHANGELOG.md) records published releases and format
 changes. The entries below describe capabilities shipped in those releases.
 
+### v0.8.2
+
+The [first stable release in the 0.8 series](https://github.com/ns2switch/irmind/releases/tag/v0.8.2) ships
+case format 8 and export V12, the local stdio engine API with file-keystore
+passphrase approval, scoped source queries for cloud subagents, and local
+MCP and signed WebAssembly hooks on Linux. It also recovers valid records
+from dirty EVTX and records outcomes for mixed folder imports.
+
 ### v0.7.x
 
 - Native mapping identities use the V2 production dependency manifest.
@@ -152,6 +160,17 @@ Phase 0 consolidates [case format 7 and export V11](case-7-export-v11-contract.m
   [Elastic #63](https://github.com/ns2switch/irmind/issues/63) ·
   [Windows 11 #189](https://github.com/ns2switch/irmind/issues/189) ·
   [H5 #340](https://github.com/ns2switch/irmind/issues/340).
+
+### Maintenance releases
+
+- **v0.8.3** checks `raw_records` ordinals against the authenticated source
+  record count, adds approved EVTX coverage, and keeps the worker input open
+  across containment launcher death. [EVTX #478](https://github.com/ns2switch/irmind/pull/478) · [Containment #481](https://github.com/ns2switch/irmind/pull/481).
+- **v0.8.4** adds the follow-up forensic EVTX mappings and operational event
+  labels. [EVTX #480](https://github.com/ns2switch/irmind/pull/480).
+- **v0.8.5** adds offline PCAP and PCAPNG ingestion under case format 8 and
+  export V12, subject to the approved contract and validation.
+  [PCAP #479](https://github.com/ns2switch/irmind/pull/479).
 
 ## v0.9: Native Windows evidence, detection and interchange
 
