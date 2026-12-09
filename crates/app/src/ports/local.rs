@@ -2,7 +2,7 @@ use crate::{
     Actor, AppError, CancellationToken, Case, CaseId, CaseSeal, GraphQueryFilter, SignedEntry,
     SignedOperation, TimelineEvent,
 };
-use irmind_domain::{ParquetArtifact, SourceManifestV1};
+use irmind_domain::{EvidenceHash, ParquetArtifact, SourceManifestV1};
 use std::path::Path;
 pub trait CaseLock: Send {}
 
@@ -21,6 +21,27 @@ pub trait Repository: Send + Sync {
 
 /// Maximum source size eligible for the whole-evidence reader.
 pub const MAX_COPIED_EVIDENCE_BYTES: u64 = 50_000_000;
+
+/// A case prefix the engine verified while holding the case lock.
+pub struct VerifiedIndexedCase<'a> {
+    pub(crate) id: &'a CaseId,
+    pub(crate) entries: &'a [SignedEntry],
+    pub(crate) operations: &'a [SignedOperation],
+}
+
+impl VerifiedIndexedCase<'_> {
+    pub fn id(&self) -> &CaseId {
+        self.id
+    }
+
+    pub fn entries(&self) -> &[SignedEntry] {
+        self.entries
+    }
+
+    pub fn operation_head(&self) -> Option<(u64, [u8; 32])> {
+        self.operations.last().map(|entry| (entry.seq, entry.hash))
+    }
+}
 
 pub trait EvidenceStore: Send + Sync {
     fn put_evidence(&self, id: &CaseId, hash: &str, bytes: &[u8]) -> Result<(), AppError>;
@@ -132,6 +153,14 @@ pub trait EvidenceGraph: Send + Sync {
         limit: usize,
     ) -> Result<String, AppError>;
     fn raw_record(&self, id: &CaseId, hash: &str, index: usize) -> Result<String, AppError>;
+    fn raw_record_from_verified_case(
+        &self,
+        case: &VerifiedIndexedCase<'_>,
+        hash: &EvidenceHash,
+        index: usize,
+    ) -> Result<String, AppError> {
+        self.raw_record(case.id(), hash.as_str(), index)
+    }
 }
 
 pub enum CaseMutation {

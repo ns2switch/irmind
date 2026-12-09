@@ -14,7 +14,7 @@ pub use local::{
     EvidenceStore, EvtxDecodeSummary, ExportVerification, ExportVerifier, LargeCaseExporter,
     LargeCaseStore, LogParser, MAX_COPIED_EVIDENCE_BYTES, ParseReport, ParserConfidence,
     ParserIdentity, Repository, Screened, Signer, SourceParallelism, StreamingEventParser,
-    Verifier, startup_check,
+    VerifiedIndexedCase, Verifier, startup_check,
 };
 pub use model::{
     CacheUsage, CacheWriteLifetime, CompletionMessage, CompletionRequest, LlmPort, MessageRole,
