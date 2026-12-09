@@ -240,6 +240,16 @@ pub(super) fn recoverable_tool_failure(error: &AppError) -> Option<&'static str>
         AppError::Fixed(Fixed::PolicyToolResultExceeds5MB) => {
             "The tool result exceeded its size limit. Narrow the request."
         }
+        AppError::Fixed(
+            Fixed::PolicyInvalidFindingType
+            | Fixed::PolicyInvalidFindingValue
+            | Fixed::PolicyMissingFindingKind
+            | Fixed::PolicyMissingFindingValue
+            | Fixed::PolicyMissingFindingEvidence
+            | Fixed::PolicyFindingEvidenceIsAbsentFromCase,
+        ) => {
+            "The case did not record a finding. Review the finding arguments and cite evidence in this case, or answer without proposing a finding."
+        }
         AppError::RemoteTool => {
             "The remote tool failed. Review the source configuration or try a narrower request."
         }
