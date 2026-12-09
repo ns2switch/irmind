@@ -570,10 +570,12 @@ impl Engine<'_> {
         }
         let limit = self.policy.max_model_result_bytes;
         let structured = if let Some((hash, _)) = pointer {
-            !prefix.is_empty()
-                && preview_end == text.len()
-                && !text.ends_with(" [truncated]")
-                && self.verified_json_record_origin(id, hash)?
+            preview_end == text.len()
+                && raw_record_output::complete_structured_candidate(prefix, text)
+                && raw_record_output::verified_json_record_origin(
+                    &self.audit_log.entries(id)?,
+                    hash,
+                )?
         } else {
             false
         };
@@ -607,26 +609,6 @@ impl Engine<'_> {
             visible.push_str(hint);
         }
         Ok(visible)
-    }
-
-    fn verified_json_record_origin(&self, id: &CaseId, hash: &str) -> Result<bool, AppError> {
-        use irmind_domain::SourceManifestV2;
-
-        // Only raw-record dispatch reaches this check, after a verified read
-        // and while the authenticated case operation still owns its lock.
-        for entry in self.audit_log.entries(id)? {
-            if entry.kind == AuditEventKind::SourceManifestV2 {
-                let manifest = SourceManifestV2::decode(&entry.payload)
-                    .map_err(|_| AppError::InvalidChain(entry.seq))?;
-                if manifest.source.sha256.as_str().eq_ignore_ascii_case(hash) {
-                    return Ok(matches!(
-                        manifest.parser_id.as_str(),
-                        "parser-evtx" | "parser-json"
-                    ));
-                }
-            }
-        }
-        Ok(false)
     }
 
     pub(crate) fn completed_calls_unlocked(&self, id: &CaseId) -> Result<usize, AppError> {
