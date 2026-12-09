@@ -98,10 +98,18 @@ fn raw_record_coordinate_survives_content_guard_on_cloudtrail_documentation_url(
     );
     let hash = hex(&sha256(file.as_bytes()));
     let output = cli(&home, &["raw-records", case.trim(), &hash, "0"]);
-    assert_eq!(
-        output.trim(),
-        format!("source={hash}#0 [UNTRUSTED_INSTRUCTION_REMOVED]")
-    );
+    let output = output.trim();
+    let (coordinate_and_opening, body) = output.split_once('\n').unwrap();
+    let opening = coordinate_and_opening
+        .strip_prefix(&format!("source={hash}#0 <"))
+        .and_then(|opening| opening.strip_suffix('>'))
+        .unwrap();
+    assert!(opening.starts_with("UNTRUSTED_"));
+    assert!(body.ends_with(&format!("</{opening}>")));
+    assert!(body.contains(r#""eventName":"ConsoleLogin""#));
+    assert!(body.contains(r#""documentation":"[UNTRUSTED_FIELD_REMOVED]""#));
+    assert!(body.contains("requestParameters.documentation"));
+    assert!(!body.contains("https://example.invalid/cloudtrail/reference"));
 }
 
 #[cfg(all(feature = "parser-evtx", feature = "mapping-evtx"))]
