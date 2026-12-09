@@ -51,6 +51,51 @@ struct EvtxQueryModel {
     requests: AtomicUsize,
 }
 
+impl EvtxQueryModel {
+    fn assert_query_results(&self, messages: &[irmind_app::CompletionMessage]) {
+        for (id, hash, fields) in [
+            (
+                "firewall",
+                &self.firewall,
+                ["fixture-a", "RuleName", "Direction"],
+            ),
+            (
+                "task",
+                &self.task,
+                ["TaskContent", "notepad.exe", "synthetic.txt"],
+            ),
+        ] {
+            let result = messages
+                .iter()
+                .find(|msg| msg.tool_call_id.as_deref() == Some(id))
+                .unwrap();
+            assert!(result.content.contains("<UNTRUSTED_"), "{}", result.content);
+            assert!(
+                result.content.contains("1 hits returned"),
+                "{}",
+                result.content
+            );
+            assert!(result.content.contains("complete;"), "{}", result.content);
+            assert!(
+                result
+                    .content
+                    .contains(&format!("source={}#0", hash.as_str())),
+                "{}",
+                result.content
+            );
+            for field in fields {
+                assert!(
+                    result.content.contains(field),
+                    "missing {field}: {}",
+                    result.content
+                );
+            }
+            assert!(!result.content.contains("fixture-b"));
+            assert!(!result.content.contains("fixture-end"));
+        }
+    }
+}
+
 #[irmind_app::async_trait]
 impl LlmPort for EvtxQueryModel {
     async fn complete(
@@ -61,11 +106,7 @@ impl LlmPort for EvtxQueryModel {
         let first = self.requests.fetch_add(1, Ordering::SeqCst) == 0;
         let calls = if first {
             assert!(request.tools.iter().any(|tool| tool.name == "evtx_query"));
-            assert!(
-                request.messages[0]
-                    .content
-                    .contains("use evtx_query before text_search")
-            );
+            assert!(request.messages[0].content.contains("use evtx_query first"));
             ["firewall", "task"]
                 .into_iter()
                 .zip(query_args())
@@ -80,47 +121,7 @@ impl LlmPort for EvtxQueryModel {
                 })
                 .collect::<Result<Vec<_>, _>>()?
         } else {
-            for (id, hash, fields) in [
-                (
-                    "firewall",
-                    &self.firewall,
-                    ["fixture-a", "RuleName", "Direction"],
-                ),
-                (
-                    "task",
-                    &self.task,
-                    ["TaskContent", "notepad.exe", "synthetic.txt"],
-                ),
-            ] {
-                let result = request
-                    .messages
-                    .iter()
-                    .find(|msg| msg.tool_call_id.as_deref() == Some(id))
-                    .unwrap();
-                assert!(result.content.contains("<UNTRUSTED_"), "{}", result.content);
-                assert!(
-                    result.content.contains("1 hits returned"),
-                    "{}",
-                    result.content
-                );
-                assert!(result.content.contains("complete;"), "{}", result.content);
-                assert!(
-                    result
-                        .content
-                        .contains(&format!("source={}#0", hash.as_str())),
-                    "{}",
-                    result.content
-                );
-                for field in fields {
-                    assert!(
-                        result.content.contains(field),
-                        "missing {field}: {}",
-                        result.content
-                    );
-                }
-                assert!(!result.content.contains("fixture-b"));
-                assert!(!result.content.contains("fixture-end"));
-            }
+            self.assert_query_results(&request.messages);
             Vec::new()
         };
         let text = if first {
