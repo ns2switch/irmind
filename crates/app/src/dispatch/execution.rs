@@ -33,7 +33,7 @@ impl Engine<'_> {
         }
         .await;
         crate::diagnostics::tool_finished(call.tool(), result.is_ok(), started.elapsed());
-        result
+        result.map_err(super::public_tool_error)
     }
 
     async fn execute_authorized_inner(
