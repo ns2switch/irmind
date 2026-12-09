@@ -27,12 +27,18 @@ use crate::{
 pub enum AnalystToolOutcome {
     Result(String),
     PolicyNotice(String),
+    ReportPublished {
+        text: String,
+        snapshot: Box<crate::CaseWorkspaceSnapshot>,
+    },
 }
 
 impl AnalystToolOutcome {
     pub fn into_text(self) -> String {
         match self {
-            Self::Result(text) | Self::PolicyNotice(text) => text,
+            Self::Result(text) | Self::PolicyNotice(text) | Self::ReportPublished { text, .. } => {
+                text
+            }
         }
     }
 }

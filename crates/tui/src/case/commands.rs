@@ -903,7 +903,7 @@ impl<'env, 'ports> CaseRuntime<'_, 'env, 'ports> {
                     English
                 };
                 let format = if format == "pdf" { Pdf } else { Markdown };
-                self.start_task("Publish report", move |cancel| {
+                self.start_tool_task("Publish report", move |cancel| {
                     io.publish_cited_report(engine, id, language, format, &cancel)
                 });
             }
