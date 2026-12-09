@@ -2,16 +2,28 @@ use crate::{AppError, AuditEventKind, CancellationToken, CaseId, Engine, Rejecte
 use irmind_domain::{EvidenceHash, EvtxIngestSummaryV1, SourceManifestV2};
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
+use std::time::{Duration, Instant};
 
 const DISPLAYED_FILES: usize = 50;
+const EVIDENCE_STATUS_BUDGET: Duration = Duration::from_secs(25);
 
 impl Engine<'_> {
     /// A read-only snapshot for the analyst. Content stays inside the case UI.
+    pub fn case_evidence_status(
+        &self,
+        id: &CaseId,
+        cancel: &CancellationToken,
+    ) -> Result<String, AppError> {
+        within_evidence_budget(cancel, EVIDENCE_STATUS_BUDGET, |cancel| {
+            self.read_evidence_status(id, cancel)
+        })
+    }
+
     #[allow(
         clippy::too_many_lines,
         reason = "Render all counts and dispositions from one verified case snapshot."
     )]
-    pub fn case_evidence_status(
+    fn read_evidence_status(
         &self,
         id: &CaseId,
         cancel: &CancellationToken,
@@ -146,6 +158,39 @@ impl Engine<'_> {
     }
 }
 
+fn within_evidence_budget<T>(
+    cancel: &CancellationToken,
+    budget: Duration,
+    read: impl FnOnce(&CancellationToken) -> Result<T, AppError>,
+) -> Result<T, AppError> {
+    let started = Instant::now();
+    let worker_cancel = cancel.child_token();
+    let result = std::thread::scope(|scope| {
+        let (done, completion) = std::sync::mpsc::channel::<()>();
+        let deadline_cancel = worker_cancel.clone();
+        scope.spawn(move || {
+            if completion.recv_timeout(budget.saturating_sub(started.elapsed()))
+                == Err(std::sync::mpsc::RecvTimeoutError::Timeout)
+            {
+                deadline_cancel.cancel();
+            }
+        });
+        let result = read(&worker_cancel);
+        let elapsed = started.elapsed();
+        drop(done);
+        (result, elapsed)
+    });
+    match result {
+        (Ok(_) | Err(AppError::Cancelled), _) if cancel.is_cancelled() => Err(AppError::Cancelled),
+        (Ok(_) | Err(AppError::Cancelled), elapsed) if elapsed >= budget => Err(AppError::Fixed(
+            crate::FixedAppError::EvidenceStatusDeadline {
+                seconds: budget.as_secs(),
+            },
+        )),
+        (result, _) => result,
+    }
+}
+
 /// A bounded view of authenticated EVTX receipts, keyed by signed source name.
 pub(crate) fn evtx_notices(
     entries: &[crate::SignedEntry],
@@ -192,4 +237,38 @@ fn visible_source(value: &str) -> String {
         }
     }
     safe
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn evidence_timeout_is_distinct_from_cancellation_and_custody_failure() {
+        let cancel = CancellationToken::new();
+        let timeout = within_evidence_budget(&cancel, Duration::ZERO, |child| {
+            let started = Instant::now();
+            while !child.is_cancelled() && started.elapsed() < Duration::from_secs(2) {
+                std::thread::yield_now();
+            }
+            assert!(child.is_cancelled());
+            Err::<(), _>(AppError::Cancelled)
+        });
+        assert!(matches!(
+            timeout,
+            Err(AppError::Fixed(
+                crate::FixedAppError::EvidenceStatusDeadline { seconds: 0 }
+            ))
+        ));
+        assert!(!cancel.is_cancelled());
+
+        let invalid = within_evidence_budget(&cancel, Duration::ZERO, |_| {
+            Err::<(), _>(AppError::InvalidChain(1))
+        });
+        assert!(matches!(invalid, Err(AppError::InvalidChain(1))));
+
+        cancel.cancel();
+        let cancelled = within_evidence_budget(&cancel, Duration::ZERO, |_| Ok(()));
+        assert!(matches!(cancelled, Err(AppError::Cancelled)));
+    }
 }

@@ -43,8 +43,10 @@ controls. The options preserve the row, file and memory limits.
 Run `/evidence` or ask “What have we ingested?” to see the signed source list,
 known failed attempts and the committed decoder record count. Use `/graph`
 for the indexed event coverage and time range. IRMind
-answers these questions locally. `/evidence <hash>` continues to display a
-stored evidence blob.
+answers these questions locally. The summary has a 25-second budget for
+custody verification and counting. If it reaches the budget, the case stays
+open and you can rerun `/evidence`. `/evidence <hash>` displays a stored
+evidence blob.
 
 When IRMind answers a question about the evidence, look for the full source
 SHA-256 and the zero-based record index in `[source-sha256#record-index]`.

@@ -176,7 +176,16 @@ impl Engine<'_> {
         if let Err(error) = &result {
             let reason = match error {
                 AppError::Cancelled => "The investigation was cancelled.",
-                AppError::Model(_) => "The model request or response failed.",
+                AppError::ProviderRejectedWithUsage {
+                    reason: crate::AdapterModelError::InvalidProviderToolIndex,
+                    ..
+                }
+                | AppError::Fixed(crate::FixedAppError::AdapterModel(
+                    crate::AdapterModelError::InvalidProviderToolIndex,
+                )) => "The provider sent an invalid tool index. IRMind rejected that response.",
+                AppError::Model(_) | AppError::ProviderRejectedWithUsage { .. } => {
+                    "The model request or response failed."
+                }
                 AppError::InvalidChain(_)
                 | AppError::EvidenceMismatch(_)
                 | AppError::Signature(_) => "The engine could not verify case custody.",

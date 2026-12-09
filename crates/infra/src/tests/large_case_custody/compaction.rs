@@ -43,11 +43,14 @@ fn signed_bundles_replace_base_files_for_queries_and_rebuild_exactly() {
         Err(AppError::EvidenceMismatch(_))
     ));
     assert_eq!(engine.verify(&case.id).unwrap(), before);
-    fs::write(&first, original).unwrap();
-    fs::File::open(&first)
-        .unwrap()
-        .set_times(fs::FileTimes::new().set_modified(modified))
-        .unwrap();
+    {
+        use std::io::Write as _;
+
+        let mut file = fs::File::create(&first).unwrap();
+        file.write_all(&original).unwrap();
+        file.set_times(fs::FileTimes::new().set_modified(modified))
+            .unwrap();
+    }
     assert_eq!(
         large
             .reindex_local_case(&case.id, &source_root, &cancel)

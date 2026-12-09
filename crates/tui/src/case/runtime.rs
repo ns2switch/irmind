@@ -224,7 +224,14 @@ impl<'scope> CaseRuntime<'scope, '_, '_> {
                 }
                 self.state.conversation.finish_turn_tools();
             }
-            let evidence_snapshot = label == "Case evidence" && matches!(&result, Ok(Ok(_)));
+            let evidence_snapshot = label == "Case evidence"
+                && matches!(
+                    &result,
+                    Ok(Ok(_)
+                        | Err(irmind_app::AppError::Fixed(
+                            irmind_app::FixedAppError::EvidenceStatusDeadline { .. }
+                        )))
+                );
             match result {
                 Ok(Ok(text)) => self.finish_success(label, text)?,
                 Ok(Err(irmind_app::AppError::Cancelled)) => {
@@ -253,8 +260,8 @@ impl<'scope> CaseRuntime<'scope, '_, '_> {
                     update(&mut self.state, CaseMessage::TaskFinished(message));
                 }
             }
-            // /evidence already authenticated the case under its lock, and
-            // does not change approvals, findings or the audit head.
+            // /evidence does not change approvals, findings or the audit head.
+            // Avoid another custody traversal if the summary timed out.
             let refreshed = if evidence_snapshot {
                 Ok(())
             } else {

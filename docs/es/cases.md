@@ -49,8 +49,10 @@ y memoria.
 Ejecuta `/evidence` o pregunta «¿Qué hemos ingerido?» para ver la lista firmada
 de fuentes, los intentos fallidos registrados y cuántos registros comprometieron
 los decodificadores. Usa `/graph` para ver la cobertura del índice y su intervalo
-temporal. IRMind responde en local. `/evidence <hash>` sigue
-abriendo una copia de evidencia guardada.
+temporal. IRMind responde en local. El resumen tiene un plazo de 25 segundos
+para verificar la custodia y contar los registros. Si se agota, el caso sigue
+abierto y puedes repetir `/evidence`. `/evidence <hash>` abre una copia de
+evidencia guardada.
 
 Cuando IRMind responde sobre la evidencia, comprueba el SHA-256 completo de la
 fuente y el índice del registro, que empieza en cero, en
