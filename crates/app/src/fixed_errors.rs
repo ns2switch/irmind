@@ -62,6 +62,10 @@ pub enum FixedAppError {
     EvtxSourceFormat(EvtxSourceFormatError),
     #[error("source record limit exceeded")]
     SourceLimit,
+    #[error(
+        "the evidence summary exceeded its {seconds}-second custody and summary budget; the case remains open"
+    )]
+    EvidenceStatusDeadline { seconds: u64 },
     #[error("policy denied: common event projection is invalid or inconsistent with its source")]
     PolicyInvalidCommonEvent,
 
