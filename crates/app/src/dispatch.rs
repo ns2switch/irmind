@@ -1,3 +1,4 @@
+mod error;
 mod evtx_fields;
 mod evtx_result;
 mod execution;
@@ -9,6 +10,7 @@ mod raw_record_output;
 mod remote;
 mod result_source;
 
+pub(crate) use error::public_tool_error;
 pub use evtx_fields::{EvtxFieldResult, EvtxFields};
 pub use evtx_result::{EvtxQueryAnswer, EvtxQueryRow, EvtxQueryStatus};
 pub use raw_record_output::split_raw_record_display;
@@ -77,6 +79,7 @@ impl Engine<'_> {
         cancel: &CancellationToken,
     ) -> Result<String, AppError> {
         crate::run_async(self.request_tool_as_analyst_cancelable(id, proposal, cancel))
+            .map_err(public_tool_error)
     }
 
     pub fn request_tool_as_analyst_outcome(
@@ -86,6 +89,7 @@ impl Engine<'_> {
         cancel: &CancellationToken,
     ) -> Result<AnalystToolOutcome, AppError> {
         crate::run_async(self.request_tool_as_analyst_outcome_cancelable(id, proposal, cancel))
+            .map_err(public_tool_error)
     }
 
     pub async fn request_tool_as_analyst_cancelable(
@@ -97,6 +101,7 @@ impl Engine<'_> {
         self.request_tool_as_analyst_outcome_cancelable(id, proposal, cancel)
             .await
             .map(AnalystToolOutcome::into_text)
+            .map_err(public_tool_error)
     }
 
     async fn request_tool_as_analyst_outcome_cancelable(
@@ -156,6 +161,7 @@ impl Engine<'_> {
     ) -> Result<ToolFeedback, AppError> {
         self.execute_proposal_from_origin(case, proposal, crate::AuditOrigin::Model, cancel)
             .await
+            .map_err(public_tool_error)
     }
 
     async fn execute_proposal_from_origin(
