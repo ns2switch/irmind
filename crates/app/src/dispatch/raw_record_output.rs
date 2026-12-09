@@ -1,4 +1,56 @@
-use irmind_domain::EvidenceHash;
+use crate::{AppError, AuditEventKind, CaseId, Engine, SignedEntry};
+use irmind_domain::{EvidenceHash, SourceManifestV2};
+
+impl Engine<'_> {
+    /// Read a record for the analyst without writing a tool or guard receipt.
+    pub fn guarded_indexed_record(
+        &self,
+        id: &CaseId,
+        hash: &str,
+        index: usize,
+    ) -> Result<String, AppError> {
+        let _lock = self.repo.lock_case(id)?;
+        let snapshot = self.verified_case_unlocked(id, &crate::CancellationToken::new())?;
+        let rendered = self.graph.raw_record(id, hash, index)?;
+        let (prefix, body) = split_raw_record_display(&rendered, hash, index as u64);
+        let screened = if complete_structured_candidate(prefix, body)
+            && verified_json_record_origin(&snapshot.entries, hash)?
+        {
+            self.guard.screen_structured_record(body)?
+        } else {
+            self.guard.screen(body)?
+        };
+        let nonce = uuid::Uuid::new_v4();
+        Ok(format!(
+            "{prefix}<UNTRUSTED_{nonce}>\n{}\n</UNTRUSTED_{nonce}>",
+            crate::isolate_untrusted(&screened.text, &nonce)
+        ))
+    }
+}
+
+pub(super) fn complete_structured_candidate(prefix: &str, body: &str) -> bool {
+    !prefix.is_empty() && !body.ends_with(" [truncated]")
+}
+
+pub(super) fn verified_json_record_origin(
+    entries: &[SignedEntry],
+    hash: &str,
+) -> Result<bool, AppError> {
+    for entry in entries
+        .iter()
+        .filter(|entry| entry.kind == AuditEventKind::SourceManifestV2)
+    {
+        let manifest = SourceManifestV2::decode(&entry.payload)
+            .map_err(|_| AppError::InvalidChain(entry.seq))?;
+        if manifest.source.sha256.as_str().eq_ignore_ascii_case(hash) {
+            return Ok(matches!(
+                manifest.parser_id.as_str(),
+                "parser-evtx" | "parser-json"
+            ));
+        }
+    }
+    Ok(false)
+}
 
 /// Separate the renderer's authenticated coordinate from an untrusted excerpt.
 /// The caller supplies the requested pointer. A pointer found in the excerpt
