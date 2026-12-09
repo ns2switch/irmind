@@ -152,7 +152,7 @@ mod evtx_query;
 mod scope;
 mod siem_query;
 mod validation;
-pub use evtx_query::{EvtxFieldPredicate, EvtxMatch, EvtxQuery};
+pub use evtx_query::{EvtxFieldPredicate, EvtxMatch, EvtxProjectionField, EvtxQuery};
 use scope::{in_scope, scope_gate};
 pub use siem_query::{SiemAggregation, SiemField, SiemOperator, SiemQuery};
 pub use validation::valid_entity;

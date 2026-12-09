@@ -13,6 +13,7 @@ const ARGUMENTS: &[&str] = &[
     "data_field",
     "data_op",
     "data_value",
+    "fields",
     "order",
     "limit",
 ];
@@ -25,8 +26,15 @@ pub struct EvtxQuery {
     pub event_id: Option<u16>,
     pub system: Option<EvtxFieldPredicate>,
     pub event_data: Option<EvtxFieldPredicate>,
+    pub fields: Vec<EvtxProjectionField>,
     pub descending: bool,
     pub limit: usize,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct EvtxProjectionField {
+    pub section: &'static str,
+    pub name: String,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -85,10 +93,65 @@ impl EvtxQuery {
             event_id,
             system: predicate(args, ["system_field", "system_op", "system_value"], true)?,
             event_data: predicate(args, ["data_field", "data_op", "data_value"], false)?,
+            fields: projection(args.get("fields"))?,
             descending,
             limit,
         })
     }
+}
+
+fn projection(value: Option<&String>) -> Result<Vec<EvtxProjectionField>, DomainError> {
+    let Some(value) = value else {
+        return Ok(Vec::new());
+    };
+    if value.len() > 512 || value.split(',').count() > 8 {
+        return Err(DomainError::InvalidScope);
+    }
+    let mut fields = Vec::new();
+    for field in value.split(',') {
+        let (section, name) = field
+            .trim()
+            .split_once('.')
+            .ok_or(DomainError::InvalidScope)?;
+        let section = match section {
+            "System"
+                if matches!(
+                    name,
+                    "EventID"
+                        | "Channel"
+                        | "Provider"
+                        | "EventRecordID"
+                        | "Computer"
+                        | "Level"
+                        | "Task"
+                        | "Opcode"
+                        | "Keywords"
+                        | "Security"
+                        | "TimeCreated"
+                        | "UserID"
+                ) =>
+            {
+                "System"
+            }
+            "EventData"
+                if !name.is_empty()
+                    && name.len() <= 64
+                    && name.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_') =>
+            {
+                "EventData"
+            }
+            _ => return Err(DomainError::InvalidScope),
+        };
+        let field = EvtxProjectionField {
+            section,
+            name: name.into(),
+        };
+        if fields.contains(&field) {
+            return Err(DomainError::InvalidScope);
+        }
+        fields.push(field);
+    }
+    Ok(fields)
 }
 
 fn utc_nanos(value: &str) -> Result<i128, DomainError> {
@@ -188,6 +251,33 @@ mod tests {
             query.event_data.unwrap().matcher,
             EvtxMatch::Contains("\\demonstration".into())
         );
+    }
+
+    #[test]
+    fn evtx_display_projection_accepts_only_bounded_literal_fields() {
+        let mut args = query_args();
+        args.insert(
+            "fields".into(),
+            "System.EventID,EventData.TaskContent".into(),
+        );
+        let query = EvtxQuery::parse(&args).unwrap();
+        assert_eq!(
+            query.fields[1],
+            EvtxProjectionField {
+                section: "EventData",
+                name: "TaskContent".into()
+            }
+        );
+        for value in [
+            "System.Provider.Name",
+            "EventData../TaskName",
+            "EventData.*",
+            "EventData.TaskName,EventData.TaskName",
+            "",
+        ] {
+            args.insert("fields".into(), value.into());
+            assert!(EvtxQuery::parse(&args).is_err());
+        }
     }
 
     #[test]

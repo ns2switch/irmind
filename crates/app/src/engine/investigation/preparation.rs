@@ -53,7 +53,8 @@ impl Engine<'_> {
             self.screen_and_audit(id_owned, alert_owned, AuditEventKind::Prompt.as_str(), None)?;
         let title = self.screen_and_audit(id_owned, &case.title, "CaseTitle", None)?;
         let scope = self.screen_and_audit(id_owned, &case.scope, "CaseScope", None)?;
-        let timeline_text = match self.graph.timeline(id_owned, 20) {
+        let timeline_limit = if has_indexed_evtx { 6 } else { 20 };
+        let timeline_text = match self.graph.timeline(id_owned, timeline_limit) {
             Ok(events) => events
                 .iter()
                 .map(|event| {

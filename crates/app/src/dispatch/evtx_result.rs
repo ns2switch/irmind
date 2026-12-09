@@ -1,5 +1,5 @@
 use crate::{AppError, AuditEventKind, AuthorizedCall, CancellationToken, CaseId, Engine};
-use irmind_domain::{EvidenceHash, EvtxQuery, IndexedTime};
+use irmind_domain::{EvidenceHash, EvtxProjectionField, EvtxQuery, IndexedTime};
 use serde::{Deserialize, Serialize};
 
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
@@ -67,7 +67,7 @@ impl EvtxQueryStatus {
     fn label(self) -> &'static str {
         match self {
             Self::Complete => "complete",
-            Self::RowLimit => "truncated at the row limit",
+            Self::RowLimit => "truncated at the row limit; more matching rows exist",
             Self::ScanLimit => "partial due to the scan limit",
             Self::Deadline => "partial due to the time limit",
             Self::Unavailable => "partial because verified fields or sources are unavailable",
@@ -97,6 +97,7 @@ impl Engine<'_> {
         hash: &str,
     ) -> Result<String, AppError> {
         let result: EvtxQueryAnswer = serde_json::from_slice(raw).map_err(|_| invalid_result())?;
+        let query = EvtxQuery::parse(call.proposal_args()).map_err(|_| invalid_result())?;
         let max = self.policy.max_model_result_bytes;
         let from = call.arg("from").ok_or_else(invalid_result)?;
         let to = call.arg("to").ok_or_else(invalid_result)?;
@@ -114,12 +115,17 @@ impl Engine<'_> {
                 Some(hash),
                 &screened,
             )?;
+            let body = if query.fields.is_empty() {
+                screened.text
+            } else {
+                project_screened_fields(&screened.text, &query.fields)?
+            };
             let line = format!(
                 "{} source={}#{} {}\n",
                 time.to_rfc3339(),
                 source.as_str(),
                 row.record_index,
-                screened.text
+                body
             );
             // Reserve the fixed metadata and keep each row and coordinate intact.
             if lines.len() + line.len() > max.saturating_sub(256) {
@@ -148,6 +154,58 @@ impl Engine<'_> {
     }
 }
 
+fn project_screened_fields(text: &str, fields: &[EvtxProjectionField]) -> Result<String, AppError> {
+    let (body, notice) = text.split_once("\nContentGuard: ").unwrap_or((text, ""));
+    let Ok(value) = serde_json::from_str::<serde_json::Value>(body) else {
+        // The guard can omit a whole row. Never select fields from raw input.
+        return Ok(match body {
+            "[UNTRUSTED_INSTRUCTION_REMOVED]" | "[STRUCTURED_RECORD_LIMIT]" => body,
+            _ => "[STRUCTURED_RECORD_FORMAT_UNAVAILABLE]",
+        }
+        .into());
+    };
+    let mut projection = serde_json::Map::new();
+    for field in fields {
+        let key = format!("{}.{}", field.section, field.name);
+        let selected = value
+            .get("Event")
+            .and_then(|event| event.get(field.section))
+            .and_then(|section| section.get(&field.name))
+            .cloned()
+            .unwrap_or(serde_json::Value::Null);
+        projection.insert(key, selected);
+    }
+    let mut body = serde_json::to_string(&projection).map_err(|_| invalid_result())?;
+    if !notice.is_empty() {
+        use std::fmt::Write as _;
+        let _ = write!(body, "\nContentGuard: {notice}");
+    }
+    Ok(body)
+}
+
 fn invalid_result() -> AppError {
     AppError::Fixed(crate::FixedAppError::PolicyInvalidLocalTool)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn projection_keeps_guard_decision_and_returns_only_requested_fields() {
+        let fields = [EvtxProjectionField {
+            section: "EventData",
+            name: "TaskName".into(),
+        }];
+        let guard_output = r#"{"Event":{"EventData":{"TaskName":"ExampleTask","Other":"unused"}}}
+ContentGuard: Event record.Event.attributes.xmlns · instruction-in-evidence · 1"#;
+        let result = project_screened_fields(guard_output, &fields).unwrap_or_default();
+        assert!(result.starts_with(r#"{"EventData.TaskName":"ExampleTask"}"#));
+        assert!(result.contains("instruction-in-evidence"));
+        assert!(!result.contains("Other"));
+        assert_eq!(
+            project_screened_fields("[UNTRUSTED_INSTRUCTION_REMOVED]", &fields).unwrap_or_default(),
+            "[UNTRUSTED_INSTRUCTION_REMOVED]"
+        );
+    }
 }
