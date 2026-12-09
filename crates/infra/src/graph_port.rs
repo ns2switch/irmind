@@ -199,30 +199,6 @@ impl EvidenceGraph for LocalStore {
         let catalog = self.query_catalog_from_verified_case(case)?;
         self.raw_record_in_catalog(case.id(), &catalog, hash, index)
     }
-}
-
-impl LocalStore {
-    fn raw_record_in_catalog(
-        &self,
-        id: &CaseId,
-        catalog: &QueryCatalog,
-        hash: &EvidenceHash,
-        index: usize,
-    ) -> Result<String, AppError> {
-        let not_indexed = irmind_app::FixedAppError::AdapterPolicy(
-            irmind_app::AdapterPolicyError::RecordPointerIsNotIndexedInThisCase,
-        );
-        if !catalog.contains_record_ordinal(hash, index as u64) {
-            return Err(not_indexed.into());
-        }
-        let raw = self
-            .parquet
-            .queries(&catalog.source_names)
-            .raw_native(id, catalog, hash.as_str(), index, &CancellationToken::new())?
-            .ok_or(not_indexed)?;
-        Ok(format_raw(hash.as_str(), index, &raw))
-    }
-
     fn indexed_citation_record(
         &self,
         id: &CaseId,
@@ -352,6 +328,27 @@ fn format_raw(hash: &str, index: usize, raw: &str) -> String {
 }
 
 impl LocalStore {
+    fn raw_record_in_catalog(
+        &self,
+        id: &CaseId,
+        catalog: &QueryCatalog,
+        hash: &EvidenceHash,
+        index: usize,
+    ) -> Result<String, AppError> {
+        let not_indexed = irmind_app::FixedAppError::AdapterPolicy(
+            irmind_app::AdapterPolicyError::RecordPointerIsNotIndexedInThisCase,
+        );
+        if !catalog.contains_record_ordinal(hash, index as u64) {
+            return Err(not_indexed.into());
+        }
+        let raw = self
+            .parquet
+            .queries(&catalog.source_names)
+            .raw_native(id, catalog, hash.as_str(), index, &CancellationToken::new())?
+            .ok_or(not_indexed)?;
+        Ok(format_raw(hash.as_str(), index, &raw))
+    }
+
     fn query_artifacts(
         &self,
         id: &CaseId,
