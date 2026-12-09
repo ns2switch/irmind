@@ -90,6 +90,13 @@ pub(super) fn classic(body: &str, context: LegacyTimestamp) -> Result<Header<'_>
 pub(super) fn file_format(line: &str) -> Result<(&str, Header<'_>), AppError> {
     let (time, rest) = line.split_once(' ').ok_or_else(invalid)?;
     let resolved = timestamp::explicit(time)?;
+    let (_, tag_and_message) = rest.split_once(' ').ok_or_else(invalid)?;
+    let (_, message) = tag_and_message.split_once(':').ok_or_else(invalid)?;
+    // RSYSLOG_FileFormat inserts a space before a nonempty message. In access
+    // logs the same colon can delimit an endpoint's address and port.
+    if !message.is_empty() && !message.starts_with(' ') {
+        return Err(invalid());
+    }
     let header = tagged(resolved, rest)?;
     let (_, host, app, pid, ..) = &header;
     if app.is_empty()
