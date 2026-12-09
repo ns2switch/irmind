@@ -388,6 +388,42 @@ The runs overlapped and the Parquet encoding time was steady. The smaller
 groups increased Parquet reads by 0.6%. Keep the existing limit while
 qualifying storage changes with lower synchronization variance.
 
+### Scan JSON frames in bounded chunks
+
+Frame discovery scans buffered bytes in chunks capped by the existing
+4 KiB cancellation interval. Quote, escape and nesting state carry across
+chunks. The frame prefix is still capped at 4 MiB plus one byte. Its exact
+bytes, source offset and oversize flag are passed to the existing decoder.
+
+The paired release-mode comparison used the 1,000-file sample with four
+CPUs. The final implementation ran on ext4. An earlier build with an
+equivalent bounded integer conversion also ran on tmpfs to isolate the
+effect of file synchronization.
+
+| Metric | Baseline | Scan buffered frame chunks |
+| --- | ---: | ---: |
+| ext4 wall time, three runs | 39.94 / 44.06 / 40.50 s | 33.83 / 40.64 / 39.42 s |
+| ext4 median time | 40.50 s | 39.42 s |
+| ext4 median compressed throughput | 4.81 MB/s | 4.94 MB/s |
+| ext4 median decoded throughput | 58.55 MB/s | 60.15 MB/s |
+| ext4 cumulative decode time excluding callbacks | 19.05 s | 13.88 s |
+| ext4 cumulative file synchronization | 20.30 s | 17.66 s |
+| tmpfs median time | 34.19 s | 32.47 s |
+| tmpfs cumulative decode time excluding callbacks | 19.31 s | 13.93 s |
+
+Each configuration read 584,199,921 original bytes and 711,724,238 Parquet
+bytes per run. The decode phase fell 27% on both filesystems. The full
+ext4 times overlapped, with substantial variation in synchronization.
+The four-CPU target remains at least 8.5 compressed MB/s.
+
+A local differential check compared 20,708 synthetic inputs against the
+previous framer, including truncated inputs, short reads and escapes at
+buffer boundaries. The frame bytes, offsets, oversize flags and errors
+were identical. The mapped pipeline suite preserved its signed output
+across worker counts. The existing parser fuzz target completed 71,709
+executions in 181 seconds with AddressSanitizer and no findings. No schema
+or dependency changed.
+
 ### Signed report completion on 80,000 sources
 
 Publishing from the TUI completes after both the durable receipt and the

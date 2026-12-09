@@ -6,6 +6,7 @@ use std::{
 };
 
 const MAX_RECORD: usize = 4 * 1024 * 1024;
+const CANCEL_INTERVAL: u64 = 4096;
 
 pub struct JsonFrame {
     bytes: Vec<u8>,
@@ -36,6 +37,12 @@ impl Capture {
         } else {
             self.1 = true;
         }
+    }
+
+    fn extend(&mut self, bytes: &[u8]) {
+        let keep = bytes.len().min(MAX_RECORD + 1 - self.0.len());
+        self.0.extend_from_slice(&bytes[..keep]);
+        self.1 |= keep != bytes.len();
     }
 }
 #[derive(Clone, Copy)]
@@ -270,24 +277,40 @@ impl<'a> JsonFrames<'a> {
             return Ok(());
         }
         loop {
-            let byte = self.byte()?;
-            output.push(byte);
-            if quoted {
-                if escaped {
-                    escaped = false;
-                } else if byte == b'\\' {
-                    escaped = true;
-                } else if byte == b'"' {
-                    quoted = false;
+            self.check_cancel()?;
+            let until_check = usize::try_from(CANCEL_INTERVAL - self.position % CANCEL_INTERVAL)
+                .map_err(|_| invalid())?;
+            let available = self.input.fill_buf().map_err(|_| invalid())?;
+            if available.is_empty() {
+                return Err(invalid());
+            }
+            let bytes = &available[..available.len().min(until_check)];
+            let mut used = 0;
+            for &byte in bytes {
+                used += 1;
+                if quoted {
+                    if escaped {
+                        escaped = false;
+                    } else if byte == b'\\' {
+                        escaped = true;
+                    } else if byte == b'"' {
+                        quoted = false;
+                    }
+                } else {
+                    match byte {
+                        b'"' => quoted = true,
+                        b'{' | b'[' => depth = depth.checked_add(1).ok_or_else(invalid)?,
+                        b'}' | b']' => depth = depth.checked_sub(1).ok_or_else(invalid)?,
+                        _ => {}
+                    }
                 }
-            } else {
-                match byte {
-                    b'"' => quoted = true,
-                    b'{' | b'[' => depth = depth.checked_add(1).ok_or_else(invalid)?,
-                    b'}' | b']' => depth = depth.checked_sub(1).ok_or_else(invalid)?,
-                    _ => {}
+                if depth == 0 && !quoted {
+                    break;
                 }
             }
+            output.extend(&bytes[..used]);
+            self.input.consume(used);
+            self.position = self.position.checked_add(used as u64).ok_or_else(invalid)?;
             if depth == 0 && !quoted {
                 return Ok(());
             }
@@ -303,13 +326,17 @@ impl<'a> JsonFrames<'a> {
         Ok(())
     }
     fn peek(&mut self) -> Result<Option<u8>, AppError> {
-        if self.position.is_multiple_of(4096) && self.cancel.is_cancelled() {
-            return Err(AppError::Cancelled);
-        }
+        self.check_cancel()?;
         self.input
             .fill_buf()
             .map(|v| v.first().copied())
             .map_err(|_| invalid())
+    }
+    fn check_cancel(&self) -> Result<(), AppError> {
+        if self.position.is_multiple_of(CANCEL_INTERVAL) && self.cancel.is_cancelled() {
+            return Err(AppError::Cancelled);
+        }
+        Ok(())
     }
     fn byte(&mut self) -> Result<u8, AppError> {
         let byte = self.peek()?.ok_or_else(invalid)?;
