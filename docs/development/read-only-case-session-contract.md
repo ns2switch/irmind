@@ -20,7 +20,9 @@ case deletion in progress also stops the query.
 
 Bind the reader to the case UUID, verified audit head and operation head, and
 the authenticated artifact inventory. Obtain those reads from one database
-snapshot. Retain the snapshot and verified immutable file handles for the query.
+snapshot. Retain the snapshot and verified file handles for the query. Verify
+the artifact bytes used by the query against that inventory, so an open
+descriptor alone cannot make a subsequent file modification trusted.
 If the required artifact set changes, either use the exact still-verifiable
 snapshot or return a fixed retry message. Apply case scope and ContentGuard as
 usual. Label results with their snapshot head. Keep private storage paths out
