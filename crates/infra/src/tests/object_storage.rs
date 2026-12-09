@@ -371,7 +371,10 @@ fn assert_scoped_object_custody(bytes: &[u8]) {
 #[test]
 fn cloud_object_without_a_unique_high_confidence_parser_is_not_converted() {
     let (error, _) = rejected_cloud_object(br#"{"unrecognized":"format"}"#);
-    assert!(matches!(error, AppError::ParserSelection { .. }));
+    assert!(matches!(
+        error,
+        AppError::Policy(message) if message == "the tool's source needs analyst confirmation"
+    ));
 }
 
 #[test]
