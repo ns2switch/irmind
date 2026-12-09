@@ -1,4 +1,4 @@
-name: Verify the v0.8.2 Linux ARM installer
+name: Verify the v0.8.3 Linux ARM installer
 on:
   workflow_dispatch:
 permissions:
@@ -6,13 +6,13 @@ permissions:
   attestations: read
 jobs:
   verify_install_linux_arm64:
-    if: github.repository == 'ns2switch/irmind' && github.ref == 'refs/heads/ci/v082-arm-installer-verification'
+    if: github.repository == 'ns2switch/irmind' && github.ref == 'refs/heads/ci/v083-arm-installer-verification'
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
-          ref: 015dc4dc25c97612075e8ca573077b988bbd8f35
+          ref: 9f769f3385dde0d05b5510c41414958080051c27
           persist-credentials: false
       - uses: sigstore/cosign-installer@6f9f17788090df1f26f669e9d70d6ae9567deba6
         with: {cosign-release: 'v3.1.4'}
@@ -22,18 +22,18 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          test "$(git rev-parse HEAD)" = '015dc4dc25c97612075e8ca573077b988bbd8f35'
+          test "$(git rev-parse HEAD)" = '9f769f3385dde0d05b5510c41414958080051c27'
           test "$(uname -m)" = 'aarch64'
-          test "$(gh api repos/ns2switch/irmind/releases/latest --jq .tag_name)" = 'v0.8.2'
+          test "$(gh api repos/ns2switch/irmind/releases/latest --jq .tag_name)" = 'v0.8.3'
           gh attestation verify --help >/dev/null
-          install_dir=$(mktemp -d "$HOME/irmind-v082-arm-install.XXXXXXXX")
+          install_dir=$(mktemp -d "$HOME/irmind-v083-arm-install.XXXXXXXX")
           trap 'rm -rf -- "$install_dir"' EXIT
           sh install.sh latest "$install_dir"
           test -x "$install_dir/irmind-evtx"
-          test "$("$install_dir/irmind" --version)" = 'irmind 0.8.2'
+          test "$("$install_dir/irmind" --version)" = 'irmind 0.8.3'
           for executable in irmind irmind-evtx; do
             gh attestation verify "$install_dir/$executable" -R ns2switch/irmind \
               --signer-workflow ns2switch/irmind/.github/workflows/ci.yml \
-              --source-ref refs/tags/v0.8.2 \
-              --source-digest 015dc4dc25c97612075e8ca573077b988bbd8f35
+              --source-ref refs/tags/v0.8.3 \
+              --source-digest 9f769f3385dde0d05b5510c41414958080051c27
           done
