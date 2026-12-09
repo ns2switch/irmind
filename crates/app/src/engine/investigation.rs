@@ -564,7 +564,7 @@ impl Engine<'_> {
             let reviewed = crate::citation_support::review_answer(&screened.text, |hash, index| {
                 local
                     .graph
-                    .indexed_evtx_record(&owned, hash, index, deadline, &cancel)
+                    .indexed_citation_record(&owned, hash, index, deadline, &cancel)
             });
             local.audit_model_text(&owned, AuditEventKind::FinalAnswer, &reviewed)
         })

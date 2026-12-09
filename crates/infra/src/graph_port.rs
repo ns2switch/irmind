@@ -207,14 +207,14 @@ impl EvidenceGraph for LocalStore {
         Ok(format_raw(hash.as_str(), index, &raw))
     }
 
-    fn indexed_evtx_record(
+    fn indexed_citation_record(
         &self,
         id: &CaseId,
         source: &EvidenceHash,
         index: u64,
         deadline: std::time::Instant,
         cancel: &CancellationToken,
-    ) -> Result<Option<irmind_app::EvtxFields>, AppError> {
+    ) -> Result<Option<irmind_app::CitationEvidence>, AppError> {
         if cancel.is_cancelled() {
             return Err(AppError::Cancelled);
         }
@@ -229,18 +229,48 @@ impl EvidenceGraph for LocalStore {
         };
         let scope = CaseScope::parse(&case.scope).map_err(out_of_scope)?;
         let catalog = self.query_catalog(id)?;
-        if !catalog.evtx_sources.contains(source) || !catalog.contains_record_ordinal(source, index)
-        {
+        if !catalog.contains_record_ordinal(source, index) {
             return Ok(None);
         }
+        let windows = catalog.evtx_sources.contains(source);
+        let linux_artifacts;
+        let artifacts = if windows {
+            catalog.artifacts.as_slice()
+        } else if matches!(scope, CaseScope::LocalOnly) {
+            linux_artifacts = catalog
+                .iter()
+                .filter(|ParquetArtifact::V3(artifact)| {
+                    artifact.bindings().iter().any(|binding| {
+                        binding.input().source() == source
+                            && binding.decoder().id() == "parser-linux"
+                            && binding.decoder().version() == "linux-source-v1"
+                            && binding.mapping().is_some_and(|mapping| {
+                                mapping.id() == "mapping-linux-auth-extraction"
+                            })
+                    })
+                })
+                .cloned()
+                .collect::<Vec<_>>();
+            if linux_artifacts.is_empty() {
+                return Ok(None);
+            }
+            linux_artifacts.as_slice()
+        } else {
+            return Ok(None);
+        };
         let index = usize::try_from(index).map_err(storage)?;
         let Some((raw, time)) = self
             .parquet
             .queries(&catalog.source_names)
-            .raw_native_until(id, &catalog, source.as_str(), index, deadline, cancel)?
+            .raw_native_until(id, artifacts, source.as_str(), index, deadline, cancel)?
         else {
             return Ok(None);
         };
+        if !windows {
+            return Ok(
+                time.and_then(|time| irmind_app::CitationEvidence::linux_user_add(&raw, time))
+            );
+        }
         let Ok(fields) = irmind_app::EvtxFields::parse_indexed(&raw, time) else {
             return Ok(None);
         };
@@ -260,7 +290,7 @@ impl EvidenceGraph for LocalStore {
                 return Ok(None);
             }
         }
-        Ok(Some(fields))
+        Ok(Some(irmind_app::CitationEvidence::Evtx(fields)))
     }
 
     fn query_indexed_evtx(

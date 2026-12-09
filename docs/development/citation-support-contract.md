@@ -26,6 +26,15 @@ establish the same relationship. Split composite claims before checking.
 Comparisons, causality, speculative motives, ambiguous roles and unsupported
 cross-row joins are not checkable.
 
+For a local-only case, a Linux account-creation claim can also use an
+row with signed `parser-linux` and `mapping-linux-auth-extraction` bindings,
+`syslog.appname=useradd`, a message
+beginning with `new user: name=<account>, UID=<decimal>` and the explicit
+timestamp from the same row. The original timestamp and the indexed time
+must agree. Linux account names match case-sensitively. A similar message
+from another program, an inferred timestamp or a row from an unregistered
+decoder provides no support for this relation.
+
 Resolve every citation by the recorded source SHA-256 and exact record
 index. Check case scope and provenance and verify the row by the usual
 custody path. Limit the first profile to 32 checkable claims, eight
