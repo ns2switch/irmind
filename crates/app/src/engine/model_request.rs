@@ -251,8 +251,13 @@ impl Engine<'_> {
             } => answer,
         };
         crate::diagnostics::model_finished(result.is_ok(), started.elapsed());
-        if let (Some((bounds, used, limit)), Ok((answer, Some(usage)))) = (accounting, &result)
-            && !bounds.covers(*usage)
+        let reported = match &result {
+            Ok((_, usage)) => *usage,
+            Err(AppError::ProviderRejectedWithUsage { usage, .. }) => Some(*usage),
+            Err(_) => None,
+        };
+        if let (Some((bounds, used, limit)), Some(usage)) = (accounting, reported)
+            && !bounds.covers(usage)
         {
             self.audit_local(
                 id,
@@ -262,9 +267,11 @@ impl Engine<'_> {
                 None,
             )
             .await?;
-            self.record_model_usage(id, Some(*usage), used, limit)
+            self.record_model_usage(id, Some(usage), used, limit)
                 .await?;
-            self.record_model_reply(id, &answer.raw).await?;
+            if let Ok((answer, _)) = &result {
+                self.record_model_reply(id, &answer.raw).await?;
+            }
             return Err(FixedAppError::PolicyModelRequestBoundViolated.into());
         }
         match result {
@@ -289,6 +296,12 @@ impl Engine<'_> {
                     None,
                 )
                 .await?;
+                if let (AppError::ProviderRejectedWithUsage { usage, .. }, Some((_, used, limit))) =
+                    (&error, accounting)
+                {
+                    self.record_model_usage(id, Some(*usage), used, limit)
+                        .await?;
+                }
                 Err(error)
             }
         }

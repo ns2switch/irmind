@@ -12,6 +12,8 @@ This file records user-visible changes. IRMind remains a pre-release for evaluat
 - Preserve authenticated citations through ContentGuard and reserve model
   tokens before dispatch. Bound exact record reads using the authenticated
   source count.
+- Reject invalid provider tool indices without losing a valid terminal usage
+  report for the case budget.
 - Expand Windows service, firewall and task scheduler coverage and treat
   optional placeholders as absent.
 
