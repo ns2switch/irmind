@@ -4,6 +4,19 @@ This file records user-visible changes. IRMind remains a pre-release for evaluat
 
 ## Unreleased
 
+## 0.8.4
+
+- Query indexed Windows events by channel, provider, event ID, time and bounded
+  fields. Results carry exact source and record citations.
+- Check whether citations support account-creation claims using the cited records.
+- Apply field-level ContentGuard screening to authenticated CLI record output.
+  Tool diagnostics use fixed messages that omit internal filesystem locations.
+- Accept ISO 8601 rsyslog file headers without PRI and auditd enrichment.
+- Reuse the authenticated case snapshot when signing and refreshing reports.
+- Explain encrypted keystore contention and update two yanked dependencies.
+
+## 0.8.3 — 2026-12-09
+
 - Open and recover large CloudTrail cases independently of the timeline scan.
   Verify and consolidate the existing layout with `case reindex`, then resume
   folder ingestion from the signed source inventory.
