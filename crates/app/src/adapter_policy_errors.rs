@@ -17,6 +17,10 @@ pub enum AdapterPolicyError {
         "Google SecOps detection reads are unavailable in event-account scope: this API cannot enforce that account filter"
     )]
     ChronicleDetectionScopeUnsupported,
+    #[error(
+        "policy denied: Chronicle instance scope requires an explicit organization policy ceiling"
+    )]
+    ChronicleInstanceScopeRequiresOrganizationCeiling,
 
     #[error("policy denied: AWS credential account differs from case scope")]
     AWSCredentialAccountDiffersFromCaseScope,
