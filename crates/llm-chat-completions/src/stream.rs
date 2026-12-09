@@ -316,13 +316,12 @@ impl StreamState {
         }
         let truncated = self.finish_reason == Some(FinishReason::Length);
         let usage = self.usage.finish();
+        let terminal_usage = usage.filter(|_| self.terminal_usage);
         if self.invalid_tool_index {
-            let reason = AdapterModelError::InvalidProviderToolIndex;
-            return Err(if let Some(usage) = usage.filter(|_| self.terminal_usage) {
-                AppError::ProviderRejectedWithUsage { reason, usage }
-            } else {
-                model_error(reason)
-            });
+            return Err(rejected(
+                AdapterModelError::InvalidProviderToolIndex,
+                terminal_usage,
+            ));
         }
         let mut calls = Vec::with_capacity(self.tools.len());
         for (expected, (index, tool)) in self.tools.into_iter().enumerate() {
@@ -339,7 +338,18 @@ impl StreamState {
                 .ok_or(AppError::Fixed(irmind_app::FixedAppError::AdapterModel(
                     irmind_app::AdapterModelError::IncompleteProviderToolCall,
                 )))?;
-            let proposal = parse_tool(&tool.name, &tool.arguments)?;
+            let proposal = parse_tool(&tool.name, &tool.arguments).map_err(|error| {
+                if matches!(
+                    error,
+                    AppError::Fixed(FixedAppError::AdapterModel(
+                        AdapterModelError::UnknownProviderTool
+                    ))
+                ) {
+                    rejected(AdapterModelError::UnknownProviderTool, terminal_usage)
+                } else {
+                    error
+                }
+            })?;
             calls.push(ModelToolCall::new(id, proposal, tool.arguments)?);
         }
         Ok((
@@ -354,12 +364,16 @@ impl StreamState {
     }
 }
 
+fn rejected(reason: AdapterModelError, usage: Option<ModelUsage>) -> AppError {
+    match usage {
+        Some(usage) => AppError::ProviderRejectedWithUsage { reason, usage },
+        None => model_error(reason),
+    }
+}
+
 fn parse_tool(name: &str, arguments: &str) -> Result<ProposedCall, AppError> {
-    let tool = Tool::parse(name).map_err(|_| {
-        AppError::Fixed(irmind_app::FixedAppError::AdapterPolicy(
-            irmind_app::AdapterPolicyError::UnknownProviderTool,
-        ))
-    })?;
+    let tool =
+        Tool::parse(name).map_err(|_| model_error(AdapterModelError::UnknownProviderTool))?;
     let value: Value = serde_json::from_str(arguments)
         .map_err(|error| AppError::Model(format!("invalid provider tool arguments: {error}")))?;
     let object = value.as_object().ok_or({
@@ -387,6 +401,39 @@ fn parse_tool(name: &str, arguments: &str) -> Result<ProposedCall, AppError> {
 #[allow(clippy::unwrap_used)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn unknown_tool_rejects_all_calls_and_only_settles_terminal_usage() {
+        let body = concat!(
+            "data: {\"id\":\"req\",\"choices\":[{\"index\":0,\"delta\":{\"tool_calls\":[",
+            "{\"index\":0,\"id\":\"known\",\"function\":{\"name\":\"graph_summary\",\"arguments\":\"{}\"}},",
+            "{\"index\":1,\"id\":\"unknown\",\"function\":{\"name\":\"unsupported_synthetic_tool\",\"arguments\":\"{}\"}}",
+            "]},\"finish_reason\":\"tool_calls\"}]}\n\n"
+        );
+        let usage = concat!(
+            "data: {\"id\":\"req\",\"choices\":[],",
+            "\"usage\":{\"prompt_tokens\":40,\"completion_tokens\":12}}\n\n"
+        );
+        let terminal = format!("{body}{usage}data: [DONE]\n\n");
+        assert!(matches!(
+            parse_profile(terminal.as_bytes(), UsageProfile::DeepSeek),
+            Err(AppError::ProviderRejectedWithUsage {
+                reason: AdapterModelError::UnknownProviderTool,
+                usage: ModelUsage {
+                    input_tokens: 40,
+                    output_tokens: 12,
+                    ..
+                },
+            })
+        ));
+        let interim_only = format!("{usage}{body}data: [DONE]\n\n");
+        assert!(matches!(
+            parse_profile(interim_only.as_bytes(), UsageProfile::DeepSeek),
+            Err(AppError::Fixed(FixedAppError::AdapterModel(
+                AdapterModelError::UnknownProviderTool
+            )))
+        ));
+    }
 
     #[test]
     fn invalid_tool_index_discards_the_response_and_requires_terminal_usage() {
