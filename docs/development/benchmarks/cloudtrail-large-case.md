@@ -265,3 +265,22 @@ their committed artifacts. After an interruption before the commit, reindex
 and ingest signed only the pending source once its regenerated Parquet
 matched the existing file by path, size and SHA-256. A changed byte in the
 unsigned file stopped the retry and left the signed prefix intact.
+
+## CLI record display with field screening
+
+The measured command reads one indexed record from the sealed 80,000-source
+fixture on four logical CPUs. Trials alternated the binaries and each process
+opened the same case afresh.
+
+| Implementation | Three runs | Median |
+| --- | --- | --- |
+| v0.8.3 CLI | 8.41 s, 8.35 s, 8.26 s | 8.35 s |
+| Authenticated field screening | 8.05 s, 8.02 s, 8.00 s | 8.02 s |
+
+The first field-screening trial authenticated the full case and then
+independently rebuilt the signed query catalog. It took 18.38 s at the median.
+The final reader authenticates the signed ledger and operation prefix, checks
+the case and seal head, and uses that prefix to resolve the committed artifact
+and exact row. The displayed source hash and ordinal stay outside the
+nonce-delimited untrusted body. A regression test changes signed source
+metadata in a synthetic case and verifies rejection.

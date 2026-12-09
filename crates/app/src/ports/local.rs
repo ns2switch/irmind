@@ -22,6 +22,27 @@ pub trait Repository: Send + Sync {
 /// Maximum source size eligible for the whole-evidence reader.
 pub const MAX_COPIED_EVIDENCE_BYTES: u64 = 50_000_000;
 
+/// A case prefix the engine verified while holding the case lock.
+pub struct VerifiedIndexedCase<'a> {
+    pub(crate) id: &'a CaseId,
+    pub(crate) entries: &'a [SignedEntry],
+    pub(crate) operations: &'a [SignedOperation],
+}
+
+impl VerifiedIndexedCase<'_> {
+    pub fn id(&self) -> &CaseId {
+        self.id
+    }
+
+    pub fn entries(&self) -> &[SignedEntry] {
+        self.entries
+    }
+
+    pub fn operation_head(&self) -> Option<(u64, [u8; 32])> {
+        self.operations.last().map(|entry| (entry.seq, entry.hash))
+    }
+}
+
 pub trait EvidenceStore: Send + Sync {
     fn put_evidence(&self, id: &CaseId, hash: &str, bytes: &[u8]) -> Result<(), AppError>;
     fn get_evidence(&self, id: &CaseId, hash: &str) -> Result<Vec<u8>, AppError>;
@@ -153,6 +174,14 @@ pub trait EvidenceGraph: Send + Sync {
         _cancel: &CancellationToken,
     ) -> Result<Option<crate::EvtxFields>, AppError> {
         Ok(None)
+    }
+    fn raw_record_from_verified_case(
+        &self,
+        case: &VerifiedIndexedCase<'_>,
+        hash: &EvidenceHash,
+        index: usize,
+    ) -> Result<String, AppError> {
+        self.raw_record(case.id(), hash.as_str(), index)
     }
 }
 

@@ -1,7 +1,7 @@
 use crate::{
     AppError, AuditLog, CaseId, EvidenceGraph, LocalStore, Repository, TimelineEvent, storage,
 };
-use irmind_app::CancellationToken;
+use irmind_app::{CancellationToken, VerifiedIndexedCase};
 use irmind_domain::{CaseScope, EvidenceHash, GraphQueryFilter, ParquetArtifact};
 
 pub(crate) struct QueryCatalog {
@@ -187,22 +187,38 @@ impl EvidenceGraph for LocalStore {
         }
         let hash = EvidenceHash::parse(&hash.to_ascii_lowercase()).map_err(|_| invalid())?;
         let catalog = self.query_catalog(id)?;
+        self.raw_record_in_catalog(id, &catalog, &hash, index)
+    }
+
+    fn raw_record_from_verified_case(
+        &self,
+        case: &VerifiedIndexedCase<'_>,
+        hash: &EvidenceHash,
+        index: usize,
+    ) -> Result<String, AppError> {
+        let catalog = self.query_catalog_from_verified_case(case)?;
+        self.raw_record_in_catalog(case.id(), &catalog, hash, index)
+    }
+}
+
+impl LocalStore {
+    fn raw_record_in_catalog(
+        &self,
+        id: &CaseId,
+        catalog: &QueryCatalog,
+        hash: &EvidenceHash,
+        index: usize,
+    ) -> Result<String, AppError> {
         let not_indexed = irmind_app::FixedAppError::AdapterPolicy(
             irmind_app::AdapterPolicyError::RecordPointerIsNotIndexedInThisCase,
         );
-        if !catalog.contains_record_ordinal(&hash, index as u64) {
+        if !catalog.contains_record_ordinal(hash, index as u64) {
             return Err(not_indexed.into());
         }
         let raw = self
             .parquet
             .queries(&catalog.source_names)
-            .raw_native(
-                id,
-                &catalog,
-                hash.as_str(),
-                index,
-                &CancellationToken::new(),
-            )?
+            .raw_native(id, catalog, hash.as_str(), index, &CancellationToken::new())?
             .ok_or(not_indexed)?;
         Ok(format_raw(hash.as_str(), index, &raw))
     }

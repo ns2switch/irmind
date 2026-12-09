@@ -1,4 +1,4 @@
-use crate::{AppError, AuditEventKind, CaseId, Engine, SignedEntry};
+use crate::{AppError, AuditEventKind, CaseId, Engine, SignedEntry, VerifiedIndexedCase};
 use irmind_domain::{EvidenceHash, SourceManifestV2};
 
 impl Engine<'_> {
@@ -9,12 +9,23 @@ impl Engine<'_> {
         hash: &str,
         index: usize,
     ) -> Result<String, AppError> {
+        let hash = EvidenceHash::parse(&hash.to_ascii_lowercase()).map_err(|_| {
+            crate::FixedAppError::AdapterPolicy(crate::AdapterPolicyError::InvalidRawRecordPointer)
+        })?;
         let _lock = self.repo.lock_case(id)?;
-        let snapshot = self.verified_case_unlocked(id, &crate::CancellationToken::new())?;
-        let rendered = self.graph.raw_record(id, hash, index)?;
-        let (prefix, body) = split_raw_record_display(&rendered, hash, index as u64);
+        let (entries, operations) =
+            self.verify_indexed_read_prefix(id, &crate::CancellationToken::new())?;
+        let verified = VerifiedIndexedCase {
+            id,
+            entries: &entries,
+            operations: &operations,
+        };
+        let rendered = self
+            .graph
+            .raw_record_from_verified_case(&verified, &hash, index)?;
+        let (prefix, body) = split_raw_record_display(&rendered, hash.as_str(), index as u64);
         let screened = if complete_structured_candidate(prefix, body)
-            && verified_json_record_origin(&snapshot.entries, hash)?
+            && verified_json_record_origin(&entries, hash.as_str())?
         {
             self.guard.screen_structured_record(body)?
         } else {

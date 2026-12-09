@@ -221,6 +221,27 @@ fn guarded_cli_read_redacts_a_namespace_and_preserves_a_4688_command_line() {
     assert!(body.contains("example.exe --version"));
     assert!(!body.contains("https://docs.example/event"));
     assert_eq!(fixture.engine.verify(&fixture.case).unwrap(), count);
+
+    let db = fixture.store.conn().unwrap();
+    db.execute_batch("DROP TRIGGER audit_no_update").unwrap();
+    let changed = db
+        .execute(
+            "UPDATE audit SET payload = ?1 WHERE case_id = ?2 AND kind = ?3",
+            (
+                "changed source metadata",
+                fixture.case.as_str(),
+                irmind_app::AuditEventKind::SourceManifestV2.as_str(),
+            ),
+        )
+        .unwrap();
+    assert_eq!(changed, 1);
+    drop(db);
+    assert!(matches!(
+        fixture
+            .engine
+            .guarded_indexed_record(&fixture.case, fixture.hash.as_str(), 0),
+        Err(irmind_app::AppError::InvalidChain(_))
+    ));
 }
 
 #[test]
