@@ -343,6 +343,28 @@ the bounded prefixes. The time ranges overlap. The original bytes account
 for exactly three full passes in this harness. Reaching the total-read and
 throughput targets also requires work on Parquet and the ingestion pipeline.
 
+### Parquet dictionary trial for event text
+
+The trial disabled dictionary encoding for the `text` column of the
+event artifacts. Snappy, row-group sizes, the entity and co-observation
+writers, synchronization and custody checks used their baseline settings.
+The four-CPU release harness processed 1,000 sources with 194,733,307
+compressed bytes and 2,370,837,087 decoded bytes. Three runs per configuration
+alternated order within each pair.
+
+| Metric | Baseline | Event text without dictionary |
+| --- | ---: | ---: |
+| Wall time, three runs | 38.66 / 36.28 / 44.40 s | 41.86 / 42.92 / 41.62 s |
+| Median time | 38.66 s | 41.86 s |
+| Compressed throughput at the median | 5.04 MB/s | 4.65 MB/s |
+| Decoded throughput at the median | 61.33 MB/s | 56.63 MB/s |
+| Median cumulative Parquet encoding and I/O | 10.96 s | 11.24 s |
+| Median cumulative file synchronization | 12.52 s | 23.80 s |
+
+All six ingests completed. The median wall time rose 8.3%, with overlapping
+ranges and variable file synchronization. Keep dictionary encoding for event
+text. This trial leaves the writer and mapping identities unchanged.
+
 ### Signed report completion on 80,000 sources
 
 Publishing from the TUI completes after both the durable receipt and the
