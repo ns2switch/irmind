@@ -252,13 +252,20 @@ fn admit(case: &ReleaseCase, runtime: &str, program: &str) -> String {
     terminal
         .send(format!("{}\r", hex(&approved.identity().unwrap())))
         .unwrap();
-    let bytes = terminal.expect("MCP admission SHA-256").unwrap();
-    terminal.expect_exit().unwrap();
-    String::from_utf8_lossy(&bytes)
-        .lines()
-        .find_map(|line| {
-            line.split_once("MCP admission SHA-256 ")
-                .map(|(_, remainder)| remainder[..64].to_owned())
+    let screen = terminal
+        .expect_screen_matching("the full signed MCP admission digest", |screen| {
+            printed_admission_digest(screen).is_some()
         })
-        .unwrap()
+        .unwrap();
+    terminal.expect_exit().unwrap();
+    printed_admission_digest(&screen).unwrap().to_owned()
+}
+
+fn printed_admission_digest(screen: &str) -> Option<&str> {
+    screen.lines().find_map(|line| {
+        let (_, digest) = line.split_once("MCP admission SHA-256 ")?;
+        let digest = digest.trim_end();
+        (digest.len() == 64 && digest.bytes().all(|byte| byte.is_ascii_hexdigit()))
+            .then_some(digest)
+    })
 }

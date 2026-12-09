@@ -178,7 +178,9 @@ pub enum AdapterPolicyError {
     InvalidGraphFilter,
     #[error("graph filter outside case scope")]
     GraphFilterOutsideCaseScope,
-    #[error("Parquet query exceeded 10-second budget")]
+    #[error(
+        "Parquet scan reached its time limit. Retry with a narrower time window or configure this operation's scan budget."
+    )]
     GraphQueryDeadline,
     #[error(
         "Original record unavailable. Use indexed raw_records, or authorize the source directory with /verify <root>."
@@ -188,6 +190,10 @@ pub enum AdapterPolicyError {
         "The original is not authorized in this session. Use /verify <root> to authorize local originals."
     )]
     OriginalRecordNotAuthorized,
+    #[error(
+        "The session cannot authorize more original sources. Use indexed raw_records for ingested records."
+    )]
+    OriginalSourceAuthorizationCapacity,
     #[error(
         "The original-record read reached its time or concurrency limit. Retry later or use indexed raw_records."
     )]

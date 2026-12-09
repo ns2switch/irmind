@@ -70,6 +70,40 @@ fn setup(home: &Path) -> String {
     key
 }
 
+#[test]
+fn raw_record_coordinate_survives_content_guard_on_cloudtrail_documentation_url() {
+    let scratch = tempfile::tempdir().unwrap();
+    let home = scratch.path().join("vault");
+    setup(&home);
+    let case = cli(
+        &home,
+        &[
+            "case",
+            "new",
+            "Synthetic raw record",
+            "--scope",
+            "local only",
+        ],
+    );
+    let record_path = scratch.path().join("cloudtrail.jsonl");
+    let mut event = serde_json::from_str::<serde_json::Value>(EVENT.trim()).unwrap();
+    event["requestParameters"] = serde_json::json!({
+        "documentation": "https://example.invalid/cloudtrail/reference"
+    });
+    let file = format!("{event}\n");
+    fs::write(&record_path, &file).unwrap();
+    cli(
+        &home,
+        &["ingest", case.trim(), record_path.to_str().unwrap()],
+    );
+    let hash = hex(&sha256(file.as_bytes()));
+    let output = cli(&home, &["raw-records", case.trim(), &hash, "0"]);
+    assert_eq!(
+        output.trim(),
+        format!("source={hash}#0 [UNTRUSTED_INSTRUCTION_REMOVED]")
+    );
+}
+
 fn write_mixed_evidence(evidence: &Path) {
     let name = "collection/registro-ñ.json";
     fs::write(evidence.join(name), EVENT).unwrap();
@@ -111,6 +145,76 @@ fn write_mixed_evidence(evidence: &Path) {
     let crc = corrupt.len() - 8;
     corrupt[crc] ^= 1;
     fs::write(evidence.join("malformed.json.gz"), corrupt).unwrap();
+}
+
+#[test]
+fn ingest_exit_codes_distinguish_unsupported_inputs_from_failures_and_arguments() {
+    let scratch = tempfile::tempdir().unwrap();
+    let home = scratch.path().join("vault");
+    setup(&home);
+    let evidence = scratch.path().join("delivery");
+    fs::create_dir(&evidence).unwrap();
+    let case = cli(
+        &home,
+        &["case", "new", "Ingestion status", "--scope", "local only"],
+    );
+    let root = evidence.to_str().unwrap();
+    let ingest = ["ingest", case.trim(), root];
+
+    fs::write(evidence.join("event.json"), EVENT).unwrap();
+    fs::write(evidence.join("event.sig"), "expected companion").unwrap();
+    assert_eq!(run_cli(&home, &ingest).status.code(), Some(0));
+
+    let unsupported = evidence.join("opaque.bin");
+    fs::write(&unsupported, b"\0\x01unsupported artifact").unwrap();
+    fs::write(evidence.join("test-hive.bin"), b"regf synthetic hive").unwrap();
+    let mut gzip = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::fast());
+    gzip.write_all(b"synthetic unrelated binary format")
+        .unwrap();
+    fs::write(
+        evidence.join("no-event-container.bin"),
+        gzip.finish().unwrap(),
+    )
+    .unwrap();
+    let partial = run_cli(&home, &ingest);
+    assert_eq!(partial.status.code(), Some(3));
+    let summary = String::from_utf8_lossy(&partial.stdout);
+    assert!(summary.contains("no supported input format"));
+    assert!(summary.contains("Windows registry: 1 · export CSV with RECmd"));
+    assert!(summary.contains("gzip without a recognized input format: 1"));
+    assert_eq!(
+        run_cli(
+            &home,
+            &["ingest", case.trim(), unsupported.to_str().unwrap()]
+        )
+        .status
+        .code(),
+        Some(3)
+    );
+
+    assert_eq!(
+        run_cli(&home, &["ingest", "not-a-uuid", root])
+            .status
+            .code(),
+        Some(2)
+    );
+    assert_eq!(
+        run_cli(&home, &["ingest", case.trim(), root, "--year", "2026"])
+            .status
+            .code(),
+        Some(2)
+    );
+    fs::write(evidence.join("event.json.sha256"), "0".repeat(64)).unwrap();
+    assert_eq!(run_cli(&home, &ingest).status.code(), Some(1));
+    assert_eq!(
+        Command::new(env!("CARGO_BIN_EXE_irmind"))
+            .arg("ingest")
+            .output()
+            .unwrap()
+            .status
+            .code(),
+        Some(2)
+    );
 }
 
 #[test]

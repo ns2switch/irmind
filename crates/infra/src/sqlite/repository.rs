@@ -4,6 +4,10 @@ use super::{
 };
 
 impl Repository for LocalStore {
+    fn custody_worker_limit(&self) -> usize {
+        self.independent_verification_workers()
+    }
+
     fn lock_case(&self, id: &CaseId) -> Result<Box<dyn CaseLock>, AppError> {
         let session = self.session_file(id, true)?;
         let operation = self.lease_file(id.as_str(), false, true)?;

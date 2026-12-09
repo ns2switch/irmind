@@ -2,8 +2,10 @@ use crate::{AppError, AuditEventKind, CancellationToken, CaseId, Engine, Rejecte
 use irmind_domain::{EvidenceHash, EvtxIngestSummaryV1, SourceManifestV2};
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
+use std::time::{Duration, Instant};
 
 const DISPLAYED_FILES: usize = 50;
+const EVIDENCE_STATUS_BUDGET: Duration = Duration::from_secs(25);
 
 impl Engine<'_> {
     /// A read-only snapshot for the analyst. Content stays inside the case UI.
@@ -12,9 +14,23 @@ impl Engine<'_> {
         id: &CaseId,
         cancel: &CancellationToken,
     ) -> Result<String, AppError> {
+        within_evidence_budget(cancel, EVIDENCE_STATUS_BUDGET, |cancel| {
+            self.read_evidence_status(id, cancel)
+        })
+    }
+
+    #[allow(
+        clippy::too_many_lines,
+        reason = "Render all counts and dispositions from one verified case snapshot."
+    )]
+    fn read_evidence_status(
+        &self,
+        id: &CaseId,
+        cancel: &CancellationToken,
+    ) -> Result<String, AppError> {
         let _lock = self.repo.lock_case(id)?;
-        self.verify_unlocked_cancelable(id, cancel)?;
-        let entries = self.audit_log.entries(id)?;
+        let snapshot = self.verified_case_unlocked(id, cancel)?;
+        let entries = &snapshot.entries;
         let sources = entries
             .iter()
             .filter(|entry| entry.kind == AuditEventKind::SourceManifestV2)
@@ -23,7 +39,7 @@ impl Engine<'_> {
                     .map_err(|_| AppError::InvalidChain(entry.seq))
             })
             .collect::<Result<Vec<_>, _>>()?;
-        let evtx = evtx_notices(&entries)?;
+        let evtx = evtx_notices(entries)?;
         let failures = entries
             .iter()
             .filter(|entry| entry.origin == "system")
@@ -32,11 +48,18 @@ impl Engine<'_> {
             .into_iter()
             .flatten()
             .collect::<Vec<_>>();
-        let folder = crate::ingest_outcome::FileOutcomeReview::read(&entries)?;
-        let local_blobs = self.evidence_store.evidence_hashes(id)?.len();
-        let totals = self.graph.graph_summary(id).unwrap_or_else(|_| {
-            "Indexed event count and time range unavailable; use /verify for details.".to_owned()
-        });
+        let folder = crate::ingest_outcome::FileOutcomeReview::read(entries)?;
+        let local_blobs = snapshot.evidence_hashes.len();
+        let records = entries
+            .iter()
+            .filter(|entry| entry.kind == AuditEventKind::SourceRecordSetV1)
+            .try_fold(0u64, |total, entry| {
+                let set = irmind_domain::SourceRecordSetV1::decode(&entry.payload)
+                    .map_err(|_| AppError::InvalidChain(entry.seq))?;
+                total
+                    .checked_add(set.records())
+                    .ok_or(AppError::InvalidChain(entry.seq))
+            })?;
         let rejected_records = sources.iter().try_fold(0u64, |total, source| {
             total
                 .checked_add(source.rejected_records)
@@ -45,11 +68,19 @@ impl Engine<'_> {
                 ))
         })?;
         let mut report = format!(
-            "Case evidence\nSources: {} · Local evidence blobs: {local_blobs}\nRejected source attempts: {} · Rejected records in accepted sources: {rejected_records}\n{totals}\nFolder outcomes (folder imports only): {}",
+            "Case evidence\nSources: {} · Local evidence blobs: {local_blobs}\nRejected source attempts: {} · Rejected records in accepted sources: {rejected_records}\nRecords committed by source decoders: {records} · Use /graph for indexed event coverage and time range.\nFolder outcomes (folder imports only): {}",
             sources.len(),
             failures.len(),
             folder.summary()
         );
+        let hints = folder.omitted_format_hints();
+        if !hints.is_empty() {
+            report.push_str("\nOmitted evidence · format hints from signed filenames:");
+            for (hint, count) in hints {
+                let (format, guidance) = hint.guidance();
+                let _ = write!(report, "\n  {format}: {count} · {guidance}");
+            }
+        }
         for manifest in sources.iter().take(DISPLAYED_FILES) {
             self.append_source_status(&mut report, manifest, &evtx)?;
         }
@@ -127,6 +158,39 @@ impl Engine<'_> {
     }
 }
 
+fn within_evidence_budget<T>(
+    cancel: &CancellationToken,
+    budget: Duration,
+    read: impl FnOnce(&CancellationToken) -> Result<T, AppError>,
+) -> Result<T, AppError> {
+    let started = Instant::now();
+    let worker_cancel = cancel.child_token();
+    let result = std::thread::scope(|scope| {
+        let (done, completion) = std::sync::mpsc::channel::<()>();
+        let deadline_cancel = worker_cancel.clone();
+        scope.spawn(move || {
+            if completion.recv_timeout(budget.saturating_sub(started.elapsed()))
+                == Err(std::sync::mpsc::RecvTimeoutError::Timeout)
+            {
+                deadline_cancel.cancel();
+            }
+        });
+        let result = read(&worker_cancel);
+        let elapsed = started.elapsed();
+        drop(done);
+        (result, elapsed)
+    });
+    match result {
+        (Ok(_) | Err(AppError::Cancelled), _) if cancel.is_cancelled() => Err(AppError::Cancelled),
+        (Ok(_) | Err(AppError::Cancelled), elapsed) if elapsed >= budget => Err(AppError::Fixed(
+            crate::FixedAppError::EvidenceStatusDeadline {
+                seconds: budget.as_secs(),
+            },
+        )),
+        (result, _) => result,
+    }
+}
+
 /// A bounded view of authenticated EVTX receipts, keyed by signed source name.
 pub(crate) fn evtx_notices(
     entries: &[crate::SignedEntry],
@@ -173,4 +237,38 @@ fn visible_source(value: &str) -> String {
         }
     }
     safe
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn evidence_timeout_is_distinct_from_cancellation_and_custody_failure() {
+        let cancel = CancellationToken::new();
+        let timeout = within_evidence_budget(&cancel, Duration::ZERO, |child| {
+            let started = Instant::now();
+            while !child.is_cancelled() && started.elapsed() < Duration::from_secs(2) {
+                std::thread::yield_now();
+            }
+            assert!(child.is_cancelled());
+            Err::<(), _>(AppError::Cancelled)
+        });
+        assert!(matches!(
+            timeout,
+            Err(AppError::Fixed(
+                crate::FixedAppError::EvidenceStatusDeadline { seconds: 0 }
+            ))
+        ));
+        assert!(!cancel.is_cancelled());
+
+        let invalid = within_evidence_budget(&cancel, Duration::ZERO, |_| {
+            Err::<(), _>(AppError::InvalidChain(1))
+        });
+        assert!(matches!(invalid, Err(AppError::InvalidChain(1))));
+
+        cancel.cancel();
+        let cancelled = within_evidence_budget(&cancel, Duration::ZERO, |_| Ok(()));
+        assert!(matches!(cancelled, Err(AppError::Cancelled)));
+    }
 }

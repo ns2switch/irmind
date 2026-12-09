@@ -26,52 +26,69 @@ impl DemoSession {
     }
 
     pub(super) fn expect_screen(&mut self, needle: &str, present: bool) -> Result<Vec<u8>, String> {
-        let started = Instant::now();
+        self.expect_screen_matching(&format!("{needle} present={present}"), |screen| {
+            screen.contains(needle) == present
+        })?;
+        Ok(self.seen.clone())
+    }
+
+    pub(super) fn expect_screen_matching(
+        &mut self,
+        description: &str,
+        matches: impl Fn(&str) -> bool,
+    ) -> Result<String, String> {
+        use std::sync::mpsc::RecvTimeoutError;
+
+        let deadline = Instant::now() + self.timeout;
         loop {
-            if !self.sent && self.screen.text().contains(needle) == present {
-                return Ok(self.seen.clone());
+            let screen = self.screen.text();
+            if !self.sent && matches(&screen) {
+                return Ok(screen);
             }
-            if started.elapsed() > self.timeout {
-                return Err(format!(
-                    "no matching screen within {:?}: {needle} present={present}; screen: {}",
-                    self.timeout,
-                    self.screen.text()
-                ));
-            }
-            if !self.poll()? {
-                std::thread::sleep(Duration::from_millis(5));
+            let remaining = deadline.saturating_duration_since(Instant::now());
+            let next = if remaining.is_zero() {
+                Err(RecvTimeoutError::Timeout)
+            } else {
+                self.driver.output.recv_timeout(remaining)
+            };
+            match next {
+                Ok(bytes) => self.apply_output(&bytes?)?,
+                Err(error) => {
+                    return Err(format!(
+                        "waiting for {description} ({error}); screen: {screen}"
+                    ));
+                }
             }
         }
     }
 
-    #[allow(
-        dead_code,
-        reason = "Only tests counting terminal cards need the full screen."
-    )]
-    pub(super) fn screen_text(&self) -> String {
-        self.screen.text()
-    }
-
-    pub(super) fn poll(&mut self) -> Result<bool, String> {
+    fn poll(&mut self) -> Result<(), String> {
         let mut buffer = [0u8; 8192];
         let read = self.driver.read(&mut buffer)?;
-        if read == 0 {
-            return Ok(false);
+        if read > 0 {
+            self.apply_output(&buffer[..read])?;
         }
-        if self.seen.len().saturating_add(read) > 8 * 1024 * 1024 {
+        Ok(())
+    }
+
+    fn apply_output(&mut self, bytes: &[u8]) -> Result<(), String> {
+        if self.seen.len().saturating_add(bytes.len()) > 8 * 1024 * 1024 {
             return Err("PTY output exceeded its test bound".into());
         }
-        self.screen.feed(&buffer[..read]);
-        self.seen.extend_from_slice(&buffer[..read]);
-        for _ in buffer[..read]
+        self.screen.feed(bytes);
+        // A terminal cursor query can straddle two PTY reads.
+        let start = self.seen.len().saturating_sub(3);
+        self.seen.extend_from_slice(bytes);
+        for _ in self.seen[start..]
             .windows(4)
             .filter(|bytes| *bytes == b"\x1b[6n")
         {
             self.driver.send(b"\x1b[1;1R")?;
         }
         self.sent = false;
-        Ok(true)
+        Ok(())
     }
+
     #[allow(
         dead_code,
         reason = "Shared support; only exit-lifecycle tests need the child status."

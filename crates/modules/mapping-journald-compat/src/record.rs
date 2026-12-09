@@ -37,16 +37,17 @@ pub(super) fn project(source: &SourceRecordV1) -> Result<GraphRecord, MappingErr
     let time = source.timestamp().ok_or(MappingError::InvalidOutput)?;
     let fields = source.fields();
     let text = |key| fields.field(key).and_then(SourceValue::as_text);
+    let identifier = |key| text(key).filter(|value| !matches!(*value, "" | "-"));
     let record = Record {
         timestamp: timestamp(time),
         timestamp_inferred: false,
-        host: text("_HOSTNAME"),
-        user: text("_UID"),
-        auid: text("_AUDIT_LOGINUID"),
-        process: text("_EXE")
-            .or_else(|| text("_COMM"))
-            .or_else(|| text("SYSLOG_IDENTIFIER")),
-        pid: text("_PID"),
+        host: identifier("_HOSTNAME"),
+        user: identifier("_UID"),
+        auid: identifier("_AUDIT_LOGINUID").filter(|value| !matches!(*value, "4294967295" | "-1")),
+        process: identifier("_EXE")
+            .or_else(|| identifier("_COMM"))
+            .or_else(|| identifier("SYSLOG_IDENTIFIER")),
+        pid: identifier("_PID"),
         command_line: text("_CMDLINE"),
         authentication_method: None,
         url: None,

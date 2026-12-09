@@ -488,7 +488,7 @@ mod tests {
         let baseline = include_str!("cloudtrail-v1.toml");
         let native = baseline
             .replace("mapping-cloudtrail", "mapping-json-compat")
-            .replace("cloudtrail-tables-v1", "@json-compat-v1-");
+            .replace("cloudtrail-tables-v2", "@json-compat-v1-");
         let absent = native
             .replace("@json-compat-v1-", "@outdated-recipe-")
             .replace("dataset = \"cloudtrail\"", "dataset = \"retired\"");

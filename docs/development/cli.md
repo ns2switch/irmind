@@ -26,6 +26,7 @@ For automation, the scope argument uses `v2;sources=...;accounts=...;projects=..
 | `irmind case list` | List cases. |
 | `irmind case show <CASE_ID>` | Show case details. |
 | `irmind case scope <CASE_ID> <SCOPE>` | Sign a new scope. |
+| `irmind case reindex <CASE_ID> --source-root <ROOT>` | Verify all originals and consolidate compatible signed Parquet in an unsealed case. |
 | `irmind ingest <CASE_ID> <PATH> [--copy-original]` | Hash originals in place and index JSON as Parquet. Copy originals only when requested. Symlinks are rejected. |
 | `irmind evidence <CASE_ID> <HASH> [--output <PATH>]` | Display or save original evidence. |
 | `irmind findings <CASE_ID>` | List proposed and confirmed findings. |
@@ -33,6 +34,15 @@ For automation, the scope argument uses `v2;sources=...;accounts=...;projects=..
 | `irmind confirm-finding <CASE_ID> <FINDING_ID>` | Confirm it with the analyst key. |
 | `irmind dismiss-finding <CASE_ID> <FINDING_ID> <REASON>` | Dismiss it. |
 | `irmind report <CASE_ID>` | Generate a report from confirmed findings. |
+
+## Ingestion exit status
+
+| Code | Meaning |
+| --- | --- |
+| `0` | Complete import, including expected checksum, signature and other recognised companions. |
+| `1` | Ingestion failed, including checksum mismatches, unavailable pipelines or missing parser selection or context. Failure takes precedence over unsupported inputs. |
+| `2` | Invalid command arguments. |
+| `3` | Completed with one or more skipped unsupported inputs. Successfully ingested sources remain in the case. |
 
 ## Investigation and approvals
 

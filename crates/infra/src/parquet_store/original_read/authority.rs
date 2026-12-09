@@ -5,6 +5,13 @@ use std::{
     path::PathBuf,
 };
 
+fn capacity_exceeded() -> AppError {
+    irmind_app::FixedAppError::AdapterPolicy(
+        irmind_app::AdapterPolicyError::OriginalSourceAuthorizationCapacity,
+    )
+    .into()
+}
+
 #[derive(Default)]
 pub(super) struct Authority {
     case: Option<CaseId>,
@@ -57,9 +64,7 @@ impl Authority {
             .collect::<BTreeSet<_>>()
             .len();
         if root_id >= 16 || self.sources.len() + additional > 16_384 {
-            return Err(unavailable(
-                "Original-source authorization capacity reached (16 roots, 16384 hashes); no additional root was authorized",
-            ));
+            return Err(capacity_exceeded());
         }
         if root_id == self.roots.len() {
             self.roots.push(root);
@@ -86,7 +91,7 @@ impl OriginalReader {
             return Ok(());
         }
         if hashes.len() > 16_384 {
-            return Err(unavailable("Too many original source authorizations"));
+            return Err(capacity_exceeded());
         }
         let metadata = std::fs::symlink_metadata(root).map_err(|_| {
             unavailable("Originals directory is unavailable; select a readable local directory")

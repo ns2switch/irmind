@@ -2,6 +2,12 @@
 
 This page helps analysts choose a local log parser and test a custom format before ingestion. All current parsers are experimental and have synthetic test coverage. An analyst has also reported a [partial investigation with a real model and locally ingested public CloudTrail data](development/manual-validation.md#partial-real-model-investigation-2026-11-17); this does not validate every parser, a remote connector or real-incident use. See [modules](modules.md) for individual formats and [configuration](configuration.md) for the data directory.
 
+## Ingestion exit status
+
+For automation, `irmind ingest` returns **0** for a complete import, including expected companions such as checksums and signatures. It returns **1** for an ingestion failure, **2** for invalid command arguments, or **3** for a completed import with unsupported inputs skipped. Failure takes precedence over unsupported inputs. A status of 3 preserves the sources that were successfully ingested. See the [CLI reference](development/cli.md#ingestion-exit-status).
+
+Folder summaries group omitted evidence using recognized compression, some artifact signatures and filename hints. `/evidence` can still show groups after reopening a case, using the signed filenames as hints. Confirm the type before external processing. The signed disposition remains the record of why a file was left out.
+
 ## How a parser is selected
 
 The registry passes at most the first 64 KiB to every compiled detector. A filename is a hint, never proof. One unique match at 80% confidence or higher selects the parser automatically. Low-confidence matches and ties require analyst confirmation. Unattended ingestion does not choose an ambiguous parser. The selected identity, version, confidence and selection mode enter the signed source manifest.

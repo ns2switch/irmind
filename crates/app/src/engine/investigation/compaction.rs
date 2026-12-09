@@ -32,7 +32,10 @@ impl Engine<'_> {
             .await
         {
             Ok(()) => Ok(None),
-            Err(AppError::Fixed(crate::FixedAppError::PolicyModelBudgetCannotCompact)) => {
+            Err(AppError::Fixed(
+                crate::FixedAppError::PolicyModelBudgetCannotCompact
+                | crate::FixedAppError::PolicyModelRequestExceedsBudget,
+            )) => {
                 self.audit_local(
                     id,
                     AuditOrigin::Policy,
@@ -176,16 +179,15 @@ impl Engine<'_> {
             tools: Vec::new(),
 
         };
-        self.audit_local(
-            id,
-            AuditOrigin::System,
-            AuditEventKind::ModelRequest,
-            "conversation compaction",
-            None,
-        )
-        .await?;
         let (answer, usage) = self
-            .complete_model_request(id, model, request, cancel, &|_| {})
+            .complete_model_request(
+                id,
+                model,
+                request,
+                "conversation compaction",
+                cancel,
+                &|_| {},
+            )
             .await?;
         self.record_model_reply(id, &answer.text).await?;
         let used = self.used_model_tokens(id).await?;

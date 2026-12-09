@@ -18,13 +18,13 @@ use super::Splunk;
 use super::VirusTotal;
 use super::policy_config::LoadedPolicy;
 use super::{
-    Arc, AuditLog, BTreeMap, CancellationToken, Cli, Command, ConfigurationStore, Context,
-    CryptoPorts, DEFAULT_LLM_MODULE, Engine, EnginePorts, ExecutionMode, JsonParser,
-    LocalExportVerifier, LocalStore, LocalVerifier, MandatoryGuard, ModuleRegistry, ModuleStatus,
-    OpenAiCompatible, Parser, PathBuf, PersistentConfig, ProjectDirs, Repository, Result,
-    RootWorkspaceIo, SecretBackend, SignerBackend, SystemClock, TomlConfigurationStore, anyhow,
-    cli, compiled_credential_fields, configuration, configuration_issue, keystore,
-    load_module_config, load_policy, load_pricing,
+    Arc, BTreeMap, CancellationToken, Cli, Command, ConfigurationStore, Context, CryptoPorts,
+    DEFAULT_LLM_MODULE, Engine, EnginePorts, ExecutionMode, JsonParser, LocalExportVerifier,
+    LocalStore, LocalVerifier, MandatoryGuard, ModuleRegistry, ModuleStatus, OpenAiCompatible,
+    Parser, PathBuf, PersistentConfig, ProjectDirs, Repository, Result, RootWorkspaceIo,
+    SecretBackend, SignerBackend, SystemClock, TomlConfigurationStore, anyhow, cli,
+    compiled_credential_fields, configuration, configuration_issue, keystore, load_module_config,
+    load_policy, load_pricing,
 };
 use irmind_app::ContentGuard as _;
 
@@ -300,6 +300,12 @@ impl PreparedStartup {
                 .max_parallel_workers
                 .and_then(std::num::NonZeroU16::new),
         );
+        self.store.set_query_scan_seconds(
+            self.cli.timeline_scan_seconds,
+            self.cli.search_scan_seconds,
+            self.cli.graph_scan_seconds,
+            self.cli.record_scan_seconds,
+        )?;
         Ok(catalog)
     }
 
@@ -718,21 +724,8 @@ fn trusted_verifier(
     signer_backend: &dyn SignerBackend,
 ) -> Result<LocalVerifier> {
     let mut verifier = LocalVerifier::from_signer(signer);
-    for case in store.list_cases()? {
-        let actors = store
-            .entries(&case.id)?
-            .into_iter()
-            .map(|entry| entry.actor)
-            .chain(
-                store
-                    .operations(&case.id)?
-                    .into_iter()
-                    .map(|entry| entry.actor),
-            );
-        for actor in actors {
-            if actor == signer.actor() {
-                continue;
-            }
+    for actor in store.case_audit_actors()? {
+        if actor != signer.actor() {
             let key = signer_backend
                 .public_key_for_actor(&actor)
                 .with_context(|| format!("load trusted public key for {}", actor.as_storage()))?;

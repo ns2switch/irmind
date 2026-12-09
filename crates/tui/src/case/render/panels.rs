@@ -6,17 +6,19 @@ use std::collections::BTreeMap;
 
 pub(super) fn panel_text(state: &CaseState) -> String {
     match state.tab {
-        0 => state
-            .timeline
-            .iter()
-            .map(|event| {
-                format!(
-                    "{} {}\n{}#{}",
-                    event.at, event.event, event.evidence_hash, event.record_index
-                )
-            })
-            .collect::<Vec<_>>()
-            .join("\n\n"),
+        0 => match &state.timeline {
+            Ok(events) => events
+                .iter()
+                .map(|event| {
+                    format!(
+                        "{} {}\n{}#{}",
+                        event.at, event.event, event.evidence_hash, event.record_index
+                    )
+                })
+                .collect::<Vec<_>>()
+                .join("\n\n"),
+            Err(notice) => notice.clone(),
+        },
         1 => format!(
             "{} evidence items\n\n{}",
             state.hashes.len(),

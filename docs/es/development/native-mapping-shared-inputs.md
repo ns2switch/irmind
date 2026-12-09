@@ -20,6 +20,21 @@ compartida de roles. Cambiaron las 19 identidades. ECS y OCSF también
 cambiaron sus propios ficheros. El inventario de la etiqueta coincide byte a
 byte con el del ensayo. [Inventario firmado](https://github.com/ns2switch/irmind/releases/download/v0.8.0-alpha.1/NATIVE-MAPPING-INPUTS.json).
 
+## Ejemplo de v0.8.1
+
+Retirar el tope fijo de ordinales de `raw_records` cambia
+`crates/domain/src/policy/validation.rs`, una entrada de compilación común
+a los 19 cierres nativos en los cinco destinos de distribución. La
+política comprueba la sintaxis de entero sin signo y el adaptador de
+consulta coteja el ordinal con la fuente autenticada. Este cambio conserva
+el comportamiento de los mapeos y las codificaciones de caso 8 y
+exportación V12. La entrada de compilación cambia las 19 identidades.
+La release compara los manifiestos con los cambios de mapeo EVTX
+aprobados en la misma comparación. Conserva el binario v0.8.0 para
+reconstruir sus artefactos mapeados de forma exacta. Después de separar
+los crates, repite el cambio de política como prueba de aislamiento y
+exige que cada identidad nativa se mantenga.
+
 ## Reducir el cierre en v0.9
 
 Concentrar en una base estable los registros de origen, los tipos y códigos

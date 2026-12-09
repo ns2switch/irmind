@@ -8,7 +8,7 @@ use irmind_app::{ExportVerification, SignedEntry, SignedOperation, Verifier};
 use irmind_domain::{Actor, AuditEventKind, SourceManifestV2};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs::File;
-use std::io::{Seek as _, SeekFrom};
+use std::io::{BufReader, Seek as _, SeekFrom};
 
 const MAX_AUDIT_ENTRIES: u64 = 5_000_000;
 const MAX_SOURCE_MANIFESTS: usize = 1_000_000;
@@ -50,11 +50,7 @@ fn verify_open_export_with_catalog(
     }
     let audit_start = input.stream_position().map_err(storage)?;
     let mut chain = ChainState::new();
-    for index in 0..count {
-        let entry: SignedEntry =
-            serde_json::from_slice(&read_frame(&mut input)?).map_err(storage)?;
-        chain.accept(&id, index, entry)?;
-    }
+    read_audit(&mut input, count, &id, &mut chain)?;
     chain.verify_seal(&id, &header)?;
     let fingerprint = hex(&sha256(&header.seal.public_key));
     if expected_key.is_some_and(|key| !key.eq_ignore_ascii_case(&fingerprint)) {
@@ -118,6 +114,52 @@ fn verify_open_export_with_catalog(
         .filter_map(|receipt| receipt.limit_notice())
         .collect();
     Ok(result)
+}
+
+fn read_audit(
+    input: &mut File,
+    count: u64,
+    id: &CaseId,
+    chain: &mut ChainState,
+) -> Result<(), AppError> {
+    const BATCH_ENTRIES: usize = 4_096;
+    const BATCH_BYTES: usize = 16 * 1024 * 1024;
+    let cancel = irmind_app::CancellationToken::new();
+    let workers = std::thread::available_parallelism().map_or(1, |n| n.get().min(4));
+    let mut stream = BufReader::with_capacity(128 * 1024, input);
+    let mut ordinal = 0;
+    let mut batch: Vec<SignedEntry> = Vec::new();
+    while ordinal < count {
+        let mut bytes = 0;
+        while batch.len() < BATCH_ENTRIES
+            && ordinal + (batch.len() as u64) < count
+            && bytes < BATCH_BYTES
+        {
+            let frame = read_frame(&mut stream)?;
+            bytes += frame.len();
+            batch.push(serde_json::from_slice(&frame).map_err(storage)?);
+        }
+        irmind_app::check_case_prefix_entries(&batch, workers, &cancel, |_, _, entry| {
+            if sha256(&entry.canonical()) != entry.hash {
+                return Err(AppError::InvalidChain(entry.seq));
+            }
+            chain
+                .verifier
+                .verify(&entry.public_key, &entry.hash, &entry.sig)
+                .map_err(|_| AppError::InvalidChain(entry.seq))
+        })?;
+        for entry in batch.drain(..) {
+            chain.accept(id, ordinal, entry)?;
+            ordinal += 1;
+        }
+    }
+    // Return the file to the first non-audit byte if buffering read ahead.
+    let end = stream.stream_position().map_err(storage)?;
+    stream
+        .into_inner()
+        .seek(SeekFrom::Start(end))
+        .map_err(storage)?;
+    Ok(())
 }
 
 fn read_header(input: &mut File) -> Result<(ExportHeader, CaseId), AppError> {
@@ -381,7 +423,6 @@ impl ChainState {
         if entry.case_id != id.as_str()
             || entry.seq != index + 1
             || entry.prev != self.previous
-            || sha256(&entry.canonical()) != entry.hash
             || (index == 0 && entry.kind != AuditEventKind::CaseCreated)
             || (index > 0 && entry.kind == AuditEventKind::CaseCreated)
             || self
@@ -391,9 +432,6 @@ impl ChainState {
         {
             return Err(AppError::InvalidChain(entry.seq));
         }
-        self.verifier
-            .verify(&entry.public_key, &entry.hash, &entry.sig)
-            .map_err(|_| AppError::InvalidChain(entry.seq))?;
         self.verifier = self
             .verifier
             .clone()

@@ -116,6 +116,18 @@ impl Engine<'_> {
         let (text, partial) = match response {
             Ok(value) => query::text(value)?,
             Err(AppError::Hook(reason)) => (reason.to_string(), true),
+            Err(AppError::Fixed(crate::FixedAppError::AdapterPolicy(
+                crate::AdapterPolicyError::OriginalRecordReadLimited,
+            ))) => (
+                "The original-record read reached its time or concurrency limit. Use indexed raw_records.".into(),
+                true,
+            ),
+            Err(AppError::Fixed(crate::FixedAppError::AdapterPolicy(
+                crate::AdapterPolicyError::RecordPointerIsNotIndexedInThisCase,
+            ))) => (
+                "No indexed event matches this source hash and record index in the task's signed view.".into(),
+                true,
+            ),
             Err(AppError::SourceQuery(reason))
                 if effect.call.tool == crate::Tool::SourceQuery.as_str() =>
             {

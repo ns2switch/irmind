@@ -78,7 +78,9 @@ struct StreamState {
     raw: String,
     text: String,
     tools: BTreeMap<usize, ToolDelta>,
+    invalid_tool_index: bool,
     usage: UsageSnapshots,
+    terminal_usage: bool,
     finish_reason: Option<FinishReason>,
     done: bool,
     bytes_read: usize,
@@ -194,6 +196,8 @@ impl StreamState {
         if let Some(choice) = choices.first() {
             self.apply_choice(choice)?;
         }
+        self.terminal_usage |= self.finish_reason.is_some()
+            && chunk.get("usage").is_some_and(|usage| !usage.is_null());
         Ok(())
     }
 
@@ -242,9 +246,22 @@ impl StreamState {
         if let Some(part) = delta.get("content").and_then(Value::as_str) {
             self.text.push_str(part);
         }
-        if let Some(calls) = delta.get("tool_calls").and_then(Value::as_array) {
+        if !self.invalid_tool_index
+            && let Some(calls) = delta.get("tool_calls").and_then(Value::as_array)
+        {
             for call in calls {
-                self.apply_tool_delta(call)?;
+                match self.apply_tool_delta(call) {
+                    Err(AppError::Fixed(FixedAppError::AdapterModel(
+                        AdapterModelError::InvalidProviderToolIndex,
+                    ))) => {
+                        // Discard the whole response. A valid terminal usage
+                        // record can still settle the already sent request.
+                        self.invalid_tool_index = true;
+                        self.tools.clear();
+                        break;
+                    }
+                    other => other?,
+                }
             }
         }
         self.finish_reason = finish_reason;
@@ -299,6 +316,14 @@ impl StreamState {
         }
         let truncated = self.finish_reason == Some(FinishReason::Length);
         let usage = self.usage.finish();
+        if self.invalid_tool_index {
+            let reason = AdapterModelError::InvalidProviderToolIndex;
+            return Err(if let Some(usage) = usage.filter(|_| self.terminal_usage) {
+                AppError::ProviderRejectedWithUsage { reason, usage }
+            } else {
+                model_error(reason)
+            });
+        }
         let mut calls = Vec::with_capacity(self.tools.len());
         for (expected, (index, tool)) in self.tools.into_iter().enumerate() {
             if truncated {
@@ -362,6 +387,94 @@ fn parse_tool(name: &str, arguments: &str) -> Result<ProposedCall, AppError> {
 #[allow(clippy::unwrap_used)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn invalid_tool_index_discards_the_response_and_requires_terminal_usage() {
+        let terminal = concat!(
+            "data: {\"id\":\"req\",\"choices\":[],",
+            "\"usage\":{\"prompt_tokens\":40,\"completion_tokens\":12}}\n\n"
+        );
+        for index in ["\"index\":16,", "\"index\":null,", "\"index\":1.0,", ""] {
+            let body = format!(
+                "data: {{\"id\":\"req\",\"choices\":[{{\"index\":0,\"delta\":{{\"tool_calls\":[\
+                {{\"index\":0,\"id\":\"synthetic\",\"function\":{{\"name\":\"graph_summary\",\"arguments\":\"{{}}\"}}}},\
+                {{{index}\"id\":\"invalid\",\"function\":{{\"name\":\"graph_summary\",\"arguments\":\"{{}}\"}}}}\
+                ]}},\"finish_reason\":\"tool_calls\"}}]}}\n\n"
+            );
+            let complete = format!("{body}{terminal}data: [DONE]\n\n");
+            let rejected = parse_profile(complete.as_bytes(), UsageProfile::DeepSeek).unwrap_err();
+            assert!(matches!(
+                rejected,
+                AppError::ProviderRejectedWithUsage {
+                    reason: AdapterModelError::InvalidProviderToolIndex,
+                    usage: ModelUsage {
+                        input_tokens: 40,
+                        output_tokens: 12,
+                        ..
+                    },
+                }
+            ));
+
+            let interim_only = format!("{terminal}{body}data: [DONE]\n\n");
+            assert!(matches!(
+                parse_profile(interim_only.as_bytes(), UsageProfile::DeepSeek).unwrap_err(),
+                AppError::Fixed(FixedAppError::AdapterModel(
+                    AdapterModelError::InvalidProviderToolIndex
+                ))
+            ));
+            let regressed_usage = format!(
+                "{terminal}{body}{}data: [DONE]\n\n",
+                terminal.replace("\"completion_tokens\":12", "\"completion_tokens\":11")
+            );
+            assert!(matches!(
+                parse_profile(regressed_usage.as_bytes(), UsageProfile::DeepSeek).unwrap_err(),
+                AppError::Fixed(FixedAppError::AdapterModel(
+                    AdapterModelError::InvalidProviderToolIndex
+                ))
+            ));
+            let incomplete = format!("{body}{terminal}");
+            assert!(matches!(
+                parse_profile(incomplete.as_bytes(), UsageProfile::DeepSeek).unwrap_err(),
+                AppError::Fixed(FixedAppError::AdapterModel(
+                    AdapterModelError::ProviderStreamIncomplete
+                ))
+            ));
+        }
+    }
+
+    #[test]
+    fn provider_number_normalization_preserves_raw_record_policy_rejections() {
+        use irmind_domain::{Case, CaseId, Decision, ExecutionMode, Severity, evaluate};
+
+        let case = Case {
+            id: CaseId::parse("00000000-0000-0000-0000-000000000001").unwrap(),
+            title: "Synthetic raw record case".into(),
+            severity: Severity::Medium,
+            scope: "local".into(),
+            sealed: false,
+        };
+        let hash = "a".repeat(64);
+        for (index, accepted) in [
+            ("100000", true),
+            ("-0", false),
+            ("-1", false),
+            ("100000.0", false),
+            ("1e5", false),
+            ("18446744073709551616", false),
+        ] {
+            let arguments = format!(r#"{{"hash":"{hash}","index":{index}}}"#);
+            let proposal = parse_tool("raw_records", &arguments).unwrap();
+            let decision = evaluate(&case, proposal, 1, ExecutionMode::Attended, 1_700_000_000);
+            if accepted {
+                assert!(matches!(decision, Decision::Allow(_)), "{index}");
+            } else {
+                assert!(
+                    matches!(decision, Decision::Deny("invalid tool arguments")),
+                    "{index}"
+                );
+            }
+        }
+    }
 
     #[test]
     fn preview_emits_only_complete_text_frames() {

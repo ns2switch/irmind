@@ -49,9 +49,12 @@ pub use common_event::{
     CommonGraphRecord, decode_common_event, encode_common_event, validate_common_record,
 };
 mod custody;
+pub use custody::check_case_prefix_entries;
 mod diagnostics;
 mod dispatch;
-pub use dispatch::AnalystToolOutcome;
+pub use dispatch::{
+    AnalystToolOutcome, StructuredRecord, StructuredRecordError, split_raw_record_display,
+};
 mod engine;
 pub mod engine_rpc;
 pub use adapter_storage_errors::AdapterStorageError;
@@ -118,7 +121,7 @@ pub use custody::{
     SealPreview, VerifiedCaseNotices, export_case, export_case_with_originals, verify_export,
     verify_export_details,
 };
-pub use engine::{CryptoPorts, Engine, EnginePorts, verify_case_metadata};
+pub use engine::{CaseWorkspaceSnapshot, CryptoPorts, Engine, EnginePorts, verify_case_metadata};
 pub use ingest::TimelineEvent;
 pub use irmind_mapping_contracts::common_event::cluster_audit;
 pub use irmind_mapping_contracts::{

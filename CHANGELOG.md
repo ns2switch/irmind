@@ -4,6 +4,28 @@ This file records user-visible changes. IRMind remains a pre-release for evaluat
 
 ## Unreleased
 
+- Open and recover large CloudTrail cases independently of the timeline scan.
+  Verify and consolidate the existing layout with `case reindex`, then resume
+  folder ingestion from the signed source inventory.
+- Display folder-ingestion progress in files and bytes with rate and ETA.
+  Distinguish unsupported inputs from failures in the exit status.
+- Preserve authenticated citations through ContentGuard and reserve model
+  tokens before dispatch. Bound exact record reads using the authenticated
+  source count.
+- Reject invalid provider tool indices without losing a valid terminal usage
+  report for the case budget.
+- Expand Windows service, firewall and task scheduler coverage and treat
+  optional placeholders as absent.
+
+## 0.8.2 — 2026-12-07
+
+- Update serde_json to 1.0.157 for [RUSTSEC-2026-0649](https://rustsec.org/advisories/RUSTSEC-2026-0649.html)
+  and [RUSTSEC-2026-0650](https://rustsec.org/advisories/RUSTSEC-2026-0650.html).
+  The update changes all 19 native mapping identities.
+- The v0.8.0 and v0.8.1 tags exist without published releases. Two serde_json security advisories blocked v0.8.0, and a GitHub Actions infrastructure failure blocked v0.8.1. v0.8.2 is the first stable release in the 0.8 series.
+
+### v0.8 changes
+
 - Recover intact records from dirty or partly truncated EVTX files and accept
   valid empty logs. The signed `evtx-ingest-summary-v1` receipt records file
   flags, header CRC and chunk/record counts. Case marker 8 and export V12 stay

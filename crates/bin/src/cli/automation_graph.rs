@@ -101,6 +101,11 @@ impl AutomationContext<'_, '_> {
                 report.checked - report.missing_or_changed.len(),
                 report.missing_or_changed.len()
             );
+            if report.original_authorization_limited {
+                println!(
+                    "Originals checked; the session's original-view capacity was reached. Use indexed raw_records."
+                );
+            }
             if !report.missing_or_changed.is_empty() {
                 return Err(anyhow!(
                     "one or more original sources are missing or changed"
@@ -267,9 +272,11 @@ impl AutomationContext<'_, '_> {
                 let id = parse_id(&case_id)?;
                 let _case_lock = store.lock_case(&id)?;
                 let result = store.raw_record(&id, &hash, index)?;
+                let (prefix, excerpt) =
+                    irmind_app::split_raw_record_display(&result, &hash, index as u64);
                 println!(
-                    "{}",
-                    irmind_app::ContentGuard::screen(guard.as_ref(), &result)?.text
+                    "{prefix}{}",
+                    irmind_app::ContentGuard::screen(guard.as_ref(), excerpt)?.text
                 );
             }
             _ => return Err(anyhow!("invalid command dispatch")),

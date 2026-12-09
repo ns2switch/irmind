@@ -139,6 +139,21 @@ crates/mapping-contracts/src/source_mapping/structured_roles.rs
 
 </details>
 
+## v0.8.1 example
+
+Removing the fixed `raw_records` ordinal ceiling changes
+`crates/domain/src/policy/validation.rs`, a shared compiler input in all
+19 native mapping closures on each of the five release targets. The
+policy now checks the unsigned integer syntax and the query adapter
+checks the ordinal against the authenticated source. Although this
+changes neither mapping behavior nor the case 8 and export V12
+encodings, the compiler input changes each implementation identity.
+The release compares the combined manifests with the approved EVTX
+mapping changes in the same comparison. Retain the v0.8.0 binary to
+reconstruct its mapped artifacts exactly. After the crate split,
+repeat the policy edit as an isolation test and require every native
+mapping identity to stay equal.
+
 ## Narrow the compiler boundary in v0.9
 
 Keep the source record, CommonEvent types and codes, mapping identities,

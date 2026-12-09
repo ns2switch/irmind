@@ -79,7 +79,7 @@ fn local_catalog() -> Vec<ToolSpec> {
         ToolSpec {
             name: "raw_records",
             description: "Read the indexed record first. It includes the source hash and record index for citation. Request view=original only when the exact original fields are needed. Without analyst authorization for the local original, the result is explicitly labeled as indexed.",
-            parameters: json!({"type":"object","properties":{"hash":{"type":"string"},"index":{"type":"integer","minimum":0,"maximum":99999},"view":{"type":"string","enum":["indexed","original"],"default":"indexed"}},"required":["hash","index"],"additionalProperties":false}),
+            parameters: json!({"type":"object","properties":{"hash":{"type":"string"},"index":{"type":"integer","minimum":0,"description":"Zero-based index in the authenticated source. Use unsigned decimal digits without a sign or exponent."},"view":{"type":"string","enum":["indexed","original"],"default":"indexed"}},"required":["hash","index"],"additionalProperties":false}),
         },
         ToolSpec {
             name: "case_add_finding",

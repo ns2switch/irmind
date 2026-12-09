@@ -119,6 +119,10 @@ impl LargeCaseStore for crate::LocalStore {
         use irmind_app::{AuditLog as _, Repository as _};
         use irmind_domain::{AuditEventKind, EvidenceHash};
 
+        if !self.parquet.may_need_case_cleanup(case_id)? {
+            return Ok(0);
+        }
+
         // The engine has verified the complete chain with trusted keys while
         // holding the case lock. Check the storage inventory before deleting.
         self.signed_parquet_artifacts(case_id)?;

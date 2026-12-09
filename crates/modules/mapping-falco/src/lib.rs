@@ -42,13 +42,13 @@ table_module!(
     HostMapping,
     "mapping-falco-host",
     "host.toml",
-    "000c426da8641a51750f3a7ebc18e2881d1d3c56c4062e6b9c9deddc62d5ed31"
+    "a3799688d4a7e9720071c2a58a40dea5eddcc6ae4f51b34a994adb00a4967682"
 );
 table_module!(
     KubernetesMapping,
     "mapping-falco-kubernetes",
     "kubernetes.toml",
-    "cc16f78e9c2ffe4ebf767ef58296d66a7d88ab27ec4472781a38aeb74b0701b7"
+    "b914098b40a7dba917312e55fefa096887c6862dd11e60a3f2bb28f9dd12246c"
 );
 table_module!(
     AuditPluginMapping,

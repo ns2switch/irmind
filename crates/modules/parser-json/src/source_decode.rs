@@ -28,6 +28,15 @@ impl SourceDecoder for JsonSourceDecoder {
         crate::gzip::preflight(file, cancel)
     }
 
+    fn normalized_source_budget_from_reader(
+        &self,
+        input: &mut dyn std::io::Read,
+        size: u64,
+        cancel: &CancellationToken,
+    ) -> Result<Option<NormalizedSourceBudget>, AppError> {
+        crate::gzip::preflight_reader(input, size, cancel)
+    }
+
     fn decode_reader(
         &self,
         input: SourceInput<'_>,

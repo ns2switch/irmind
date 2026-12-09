@@ -2,6 +2,7 @@ use super::*;
 use std::time::Instant;
 
 mod azure_flow;
+mod cloudtrail;
 
 #[test]
 #[ignore = "manual release-only single NDJSON source worker sweep"]

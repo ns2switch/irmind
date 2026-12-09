@@ -40,16 +40,12 @@ impl Engine<'_> {
         } else {
             self.child_read_catalog(started, task, state)?
         };
-        let (input, input_bound) = messages::reserved_input(&messages, &tools)?;
-        let available = task.budget.tokens.saturating_sub(state.usage.tokens);
-        if input.len() > 48_000 || input_bound >= available {
-            return Ok(None);
-        }
-        let Some(output_limit) = model_output_bound(model, state, input_bound, available) else {
+        let request = CompletionRequest { messages, tools };
+        let Some(plan) = plan_model_request(model, state, &request, task.budget.tokens)? else {
             return Ok(None);
         };
         let amount = SubagentResources {
-            tokens: input_bound + output_limit,
+            tokens: plan.total,
             rounds: 1,
             calls: 0,
             cloud_bytes: 0,
@@ -72,10 +68,10 @@ impl Engine<'_> {
         let body = SubagentBranchPayload::ModelRequest(BranchModelRequest {
             call_id: format!("model_{}", state.round + 1),
             model: model.descriptor(),
-            messages_sha256: SubagentDigest::from_bytes(crate::sha256(&input)),
+            messages_sha256: plan.messages_sha256,
             reservation_sha256: reservation.identity().map_err(|_| invalid())?,
             round: state.round + 1,
-            output_limit,
+            output_limit: plan.output_limit,
         });
         let entry = self.child_entry(started, task, state.seq + 1, state.previous, body)?;
         let checkpoint = self.publish_child_prefix(
@@ -93,7 +89,8 @@ impl Engine<'_> {
         state.reservations.insert(reservation.operation_id);
         Ok(Some(ModelStep {
             reservation,
-            request: CompletionRequest { messages, tools },
+            request,
+            bounds: plan.bounds,
         }))
     }
 
@@ -263,13 +260,58 @@ impl ModelStep {
             biased;
             () = cancel.cancelled() => Err(AppError::Cancelled),
             result = tokio::time::timeout(std::time::Duration::from_secs(remaining), async {
-                let stream = model.complete(self.request.clone(), &task_cancel).await?;
+                let stream = model.complete_case_request(self.request.clone(), self.bounds, &task_cancel).await?;
                 crate::collect_model_stream(stream, &task_cancel).await
             }) => match result { Ok(response) => response, Err(_) => Err(AppError::Cancelled) },
         };
         task_cancel.cancel();
         response
     }
+}
+
+struct ChildModelBudget {
+    bounds: Option<crate::ModelRequestBounds>,
+    messages_sha256: SubagentDigest,
+    output_limit: u64,
+    total: u64,
+}
+
+fn plan_model_request(
+    model: &dyn LlmPort,
+    state: &mut TaskSession,
+    request: &CompletionRequest,
+    budget: u64,
+) -> Result<Option<ChildModelBudget>, AppError> {
+    let available = budget.saturating_sub(state.usage.tokens);
+    let (input, canonical_input_bound) =
+        messages::reserved_input(&request.messages, &request.tools)?;
+    let bounds = model.case_request_bounds(request)?;
+    let input_bound = bounds.map_or(canonical_input_bound, |bounds| {
+        canonical_input_bound.max(bounds.input_tokens)
+    });
+    if input.len() > 48_000 || input_bound >= available {
+        return Ok(None);
+    }
+    let output_limit = if let Some(bounds) = bounds {
+        u64::from(bounds.output_tokens.get())
+    } else {
+        let Some(limit) = model_output_bound(model, state, input_bound, available) else {
+            return Ok(None);
+        };
+        limit
+    };
+    let Some(total) = input_bound
+        .checked_add(output_limit)
+        .filter(|total| *total <= available)
+    else {
+        return Ok(None);
+    };
+    Ok(Some(ChildModelBudget {
+        bounds,
+        messages_sha256: SubagentDigest::from_bytes(crate::sha256(&input)),
+        output_limit,
+        total,
+    }))
 }
 
 fn model_output_bound(

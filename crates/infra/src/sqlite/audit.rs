@@ -1,6 +1,30 @@
 use super::codec::{append_entry_tx, map_entry, map_operation};
 use super::*;
 
+impl LocalStore {
+    /// Actor names select keys from the trusted keystore. They never supply
+    /// signing keys or establish the validity of an audit entry.
+    pub fn case_audit_actors(&self) -> Result<Vec<Actor>, AppError> {
+        let conn = self.conn()?;
+        let mut stmt = conn
+            .prepare(
+                "SELECT a.actor FROM audit a JOIN cases c ON a.case_id = c.id
+                   WHERE NOT EXISTS (SELECT 1 FROM case_deletion d WHERE d.case_id = c.id)
+                 UNION
+                 SELECT a.actor FROM operational_audit a JOIN cases c ON a.case_id = c.id
+                   WHERE NOT EXISTS (SELECT 1 FROM case_deletion d WHERE d.case_id = c.id)",
+            )
+            .map_err(storage)?;
+        stmt.query_map([], |row| {
+            let name: String = row.get(0)?;
+            Actor::parse_storage(&name).map_err(|_| rusqlite::Error::InvalidQuery)
+        })
+        .map_err(storage)?
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(storage)
+    }
+}
+
 impl AuditLog for LocalStore {
     fn last_entry(&self, id: &CaseId) -> Result<Option<SignedEntry>, AppError> {
         self.conn()?.query_row("SELECT case_id,seq,at,actor,origin,kind,payload,evidence,prev,hash,sig,public_key FROM audit WHERE case_id=?1 ORDER BY seq DESC LIMIT 1", [id.as_str()], map_entry)

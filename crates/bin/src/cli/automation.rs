@@ -172,6 +172,24 @@ impl AutomationContext<'_, '_> {
                         case.sealed
                     );
                 }
+                CaseCommand::Reindex {
+                    case_id,
+                    source_root,
+                } => {
+                    let large = super::LargeCaseUseCases {
+                        engine,
+                        store: store.as_ref(),
+                        parser: &super::JsonParser,
+                    };
+                    let groups = large.reindex_local_case(
+                        &parse_id(&case_id)?,
+                        &source_root,
+                        self.cancel,
+                    )?;
+                    println!(
+                        "Verified originals and signed Parquet artifacts; published {groups} layout bundles"
+                    );
+                }
                 CaseCommand::Scope { case_id, scope } => {
                     engine.change_scope(&parse_id(&case_id)?, &scope)?;
                     println!("case scope updated and signed");

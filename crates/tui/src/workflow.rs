@@ -297,14 +297,14 @@ impl CaseWorkflow<'_, '_> {
                 ),
             )));
         }
-        self.verify_with_query_notices(
-            id,
-            cancel,
-            &format!(
-                "Verified {} of {} original sources; {} were not sampled",
-                report.checked, report.total, report.unchecked
-            ),
-        )
+        let mut summary = format!(
+            "Verified {} of {} original sources; {} were not sampled",
+            report.checked, report.total, report.unchecked
+        );
+        if report.original_authorization_limited {
+            summary.push_str("\nThe session reached its original-view capacity. Indexed records remain available.");
+        }
+        self.verify_with_query_notices(id, cancel, &summary)
     }
 
     pub(crate) fn with_orphan_cleanup_notice(&self, id: &CaseId, mut message: String) -> String {

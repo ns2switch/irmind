@@ -16,7 +16,7 @@ mod status_bar;
 mod theme;
 mod utc_display;
 mod workflow;
-pub use workflow::folder::{FolderImport, FolderPass, import_folder};
+pub use workflow::folder::{FolderImport, FolderPass, FolderProgress, import_folder};
 
 use anyhow::Result;
 use crossterm::{

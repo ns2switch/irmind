@@ -4,6 +4,12 @@ Traducción de docs/parsers.md en el commit 48b33c9efcadb69caa8f39b7e5ff6b5b83f3
 
 Esta página ayuda al analista a elegir un parser local y probar un formato propio antes de ingerirlo. Todos los parsers actuales son experimentales y tienen pruebas con datos sintéticos. Un analista también ha registrado una [investigación parcial con un modelo real y datos públicos de CloudTrail ingeridos localmente](manual-validation.md#investigación-parcial-con-modelo-real-2026-11-17); no valida todos los parsers, un conector remoto ni el uso en incidentes reales. Consulta [módulos](modules.md) para los formatos concretos y [configuración](configuration.md) para el directorio de datos.
 
+## Código de salida de la ingesta
+
+En automatización, `irmind ingest` devuelve **0** para una ingesta completa, incluidos los acompañantes esperados, como sumas de verificación y firmas. Devuelve **1** ante un fallo de ingesta, **2** por argumentos inválidos o **3** cuando termina con omisiones por formato no admitido. Si coinciden fallos y omisiones, prevalece el 1. El código 3 conserva las fuentes que se ingirieron correctamente. Véase la [referencia CLI](../development/cli.md#ingestion-exit-status).
+
+El resumen de carpeta agrupa la evidencia omitida usando la compresión reconocida, algunas firmas de artefacto y pistas del nombre. Tras reabrir el caso, `/evidence` agrupa a partir de los nombres firmados como pistas. Confirma el tipo antes del procesamiento externo. El motivo de la omisión queda en el registro firmado.
+
 ## Cómo se elige el parser
 
 El registro entrega como máximo los primeros 64 KiB a cada detector compilado. El nombre del archivo es una pista, nunca una prueba. Solo se elige automáticamente una coincidencia única con confianza del 80 % o superior. Si hay empate o confianza baja, el analista confirma. La ingesta desatendida no elige un parser ambiguo. El manifiesto firmado guarda identidad, versión, confianza y modo de elección.

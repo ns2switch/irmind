@@ -89,6 +89,20 @@ impl LlmPort for DeepSeek {
     fn descriptor(&self) -> String {
         self.0.descriptor_for(MODULE_ID)
     }
+    fn case_request_bounds(
+        &self,
+        request: &CompletionRequest,
+    ) -> Result<Option<irmind_app::ModelRequestBounds>, AppError> {
+        self.0.case_request_bounds(request)
+    }
+    async fn complete_case_request(
+        &self,
+        request: CompletionRequest,
+        bounds: Option<irmind_app::ModelRequestBounds>,
+        cancel: &irmind_app::CancellationToken,
+    ) -> Result<ModelStream, AppError> {
+        self.0.complete_case_request(request, bounds, cancel).await
+    }
     async fn complete(
         &self,
         request: CompletionRequest,

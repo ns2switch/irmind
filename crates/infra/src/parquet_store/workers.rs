@@ -25,9 +25,23 @@ impl WorkerSettings {
         let configured = NonZeroU16::new(self.0.load(Ordering::Relaxed));
         worker_count(available, configured, OPERATION_BUDGET_MIB)
     }
+
+    fn verification_count(&self) -> usize {
+        let available = std::thread::available_parallelism().map_or(1, usize::from);
+        let configured = NonZeroU16::new(self.0.load(Ordering::Relaxed));
+        let budget =
+            configured.or_else(|| NonZeroU16::new(u16::try_from(available).unwrap_or(u16::MAX)));
+        // The coordinator waits for these workers. Unlike ingestion it does
+        // not run a writer in parallel.
+        worker_count(available, budget, OPERATION_BUDGET_MIB)
+    }
 }
 
 impl LocalStore {
+    pub(crate) fn independent_verification_workers(&self) -> usize {
+        self.parquet.workers.verification_count()
+    }
+
     /// Set the execution cap from the verified session configuration.
     pub fn set_parallel_worker_limit(&self, limit: Option<NonZeroU16>) {
         self.parquet.workers.set_limit(limit);

@@ -1,6 +1,6 @@
 use super::{
-    AppError, CancellationToken, CaseId, GraphQueryFilter, Instant, Node, ParquetArtifact,
-    QUERY_DEADLINE, QueryStore, ScanSpec, spec,
+    AppError, CancellationToken, CaseId, GraphQueryFilter, Node, ParquetArtifact, QueryStore,
+    ScanSpec, spec,
 };
 use crate::parquet_store::query::time_rules;
 use crate::parquet_store::scan::{Predicate, ScanFlow};
@@ -248,7 +248,7 @@ impl QueryStore<'_> {
                     artifacts,
                     filter,
                     cancel,
-                    Instant::now() + QUERY_DEADLINE,
+                    super::super::deadline(&self.store.query_limits.graph),
                 )
             },
             |batch| {

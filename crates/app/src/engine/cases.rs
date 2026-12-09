@@ -4,6 +4,16 @@ use crate::{
     ExecutionMode, ModelPricing, PolicyRules, Severity, startup_check,
 };
 
+/// Coherent UI projection of the case authenticated at session opening.
+pub struct CaseWorkspaceSnapshot {
+    pub case: Case,
+    pub approvals: Vec<crate::ApprovalRequest>,
+    pub findings: Vec<crate::Finding>,
+    pub hashes: Vec<String>,
+    pub audit: Vec<crate::SignedEntry>,
+    pub operations: Vec<crate::SignedOperation>,
+}
+
 impl<'a> Engine<'a> {
     pub fn source_query_allocation(
         &self,
@@ -27,12 +37,39 @@ impl<'a> Engine<'a> {
         cancel: &crate::CancellationToken,
     ) -> Result<Case, AppError> {
         let _case_lock = self.repo.lock_case(id)?;
-        self.verify_unlocked_cancelable(id, cancel)?;
-        let case = self.repo.get_case(id)?;
+        Ok(self.open_case_unlocked(id, cancel)?.case)
+    }
+
+    pub fn open_case_workspace(
+        &self,
+        id: &CaseId,
+        cancel: &crate::CancellationToken,
+    ) -> Result<CaseWorkspaceSnapshot, AppError> {
+        let _case_lock = self.repo.lock_case(id)?;
+        let snapshot = self.open_case_unlocked(id, cancel)?;
         if cancel.is_cancelled() {
             return Err(AppError::Cancelled);
         }
-        if !case.sealed
+        Ok(CaseWorkspaceSnapshot {
+            case: snapshot.case,
+            approvals: snapshot.approvals,
+            findings: snapshot.findings,
+            hashes: snapshot.evidence_hashes,
+            audit: snapshot.entries,
+            operations: snapshot.operations,
+        })
+    }
+
+    fn open_case_unlocked(
+        &self,
+        id: &CaseId,
+        cancel: &crate::CancellationToken,
+    ) -> Result<crate::custody::VerifiedCase, AppError> {
+        let mut snapshot = self.verified_case_unlocked(id, cancel)?;
+        if cancel.is_cancelled() {
+            return Err(AppError::Cancelled);
+        }
+        if !snapshot.case.sealed
             && let Some(store) = &self.large_case_store
         {
             let removed = store.clean_orphan_spools(id)?;
@@ -47,8 +84,13 @@ impl<'a> Engine<'a> {
             }
         }
         self.select_original_case(id)?;
-        self.record_source_scopes_unlocked(&case)?;
-        Ok(case)
+        self.record_source_scopes_unlocked(&snapshot.case)?;
+        if self.audit_log.last_entry(id)?.map(|entry| entry.hash)
+            != snapshot.entries.last().map(|entry| entry.hash)
+        {
+            snapshot = self.verified_case_unlocked(id, cancel)?;
+        }
+        Ok(snapshot)
     }
 
     /// Local diagnostic for this session, never part of the signed case.

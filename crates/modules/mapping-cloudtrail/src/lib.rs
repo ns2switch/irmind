@@ -7,7 +7,7 @@ use irmind_mapping_contracts::{
 };
 use irmind_mapping_tables::TableMapping;
 const DEFINITION: &str = include_str!("cloudtrail.toml");
-const DIGEST: &str = "a1d8d85bd6d8aee0e9246fde59f46d779532066b9310d0e1c7246e812bec2ab5";
+const DIGEST: &str = "90b99c7188ef152de586e1b947733608631c7288853b364cdce51ac5d49c7f43";
 pub struct CloudTrailMapping(TableMapping);
 impl CloudTrailMapping {
     pub fn for_capture() -> Result<Self, MappingError> {

@@ -1,6 +1,6 @@
 use super::{
-    AppError, CancellationToken, CaseId, EventHit, GraphQueryFilter, Instant, ParquetArtifact,
-    QUERY_DEADLINE, QueryStore, ScanSpec, time_rules,
+    AppError, CancellationToken, CaseId, EventHit, GraphQueryFilter, ParquetArtifact, QueryStore,
+    ScanSpec, time_rules,
 };
 use irmind_app::TimelineEvent;
 
@@ -25,7 +25,7 @@ impl QueryStore<'_> {
         cancel: &CancellationToken,
     ) -> Result<super::QueryAnswer<Vec<TimelineEvent>>, AppError> {
         let rules = time_rules(filter);
-        let hits = self.timeline_hits_answer(
+        let hits = self.time_ordered_hits(
             ScanSpec {
                 id,
                 artifacts,
@@ -33,7 +33,7 @@ impl QueryStore<'_> {
                 schema: "irmind-events-v4",
                 columns: &["event_time", "event", "source_hash", "record_index"],
                 predicates: &rules,
-                deadline: Instant::now() + QUERY_DEADLINE,
+                deadline: super::deadline(&self.store.query_limits.timeline),
                 cancel,
             },
             limit.min(100),
@@ -53,7 +53,11 @@ impl QueryStore<'_> {
         })
     }
 
-    fn timeline_hits_answer(
+    #[allow(
+        clippy::too_many_lines,
+        reason = "Keep time ordering, the parallel fallback and the shared deadline and source-unit checks together."
+    )]
+    pub(super) fn time_ordered_hits(
         &self,
         spec: ScanSpec<'_>,
         limit: usize,
@@ -80,7 +84,33 @@ impl QueryStore<'_> {
             .any(|a| a.precise_metadata().is_some());
         let mut hits = Vec::<EventHit>::new();
         let mut units = std::collections::BTreeMap::new();
-        for (bound, artifact) in files {
+        for (position, (bound, artifact)) in files.iter().copied().enumerate() {
+            if position == self.store.workers.count() * 2
+                && hits.len() < limit
+                && spec
+                    .predicates
+                    .iter()
+                    .any(|rule| matches!(rule, super::Predicate::ContainsIgnoreCase(..)))
+            {
+                // Rare terms may require scanning most of the selected rows.
+                // Return to the bounded parallel scanner with the same deadline.
+                let remaining = files[position..]
+                    .iter()
+                    .map(|(_, file)| (*file).clone())
+                    .collect::<Vec<_>>();
+                let status = self.scan_artifacts(
+                    ScanSpec {
+                        artifacts: &remaining,
+                        ..spec
+                    },
+                    |batch| {
+                        super::super::time_cell::validate_source_units(batch, &mut units)?;
+                        super::retained::retain_batch(batch, &mut hits, limit, newest, precise)?;
+                        Ok(super::ScanFlow::Continue)
+                    },
+                )?;
+                return Ok(super::QueryAnswer::scanned(hits, status));
+            }
             if hits.len() >= limit
                 && hits.last().is_some_and(|last| {
                     bound.cannot_beat(last.time.time.map(irmind_app::IndexedTime::instant), newest)

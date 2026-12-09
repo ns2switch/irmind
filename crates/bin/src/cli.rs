@@ -6,6 +6,8 @@ use super::{
 };
 use graph_filter::GraphFilterArgs;
 
+pub(crate) use ingest::IngestUnsupported;
+
 #[derive(Parser, Clone)]
 #[command(version, about = "IRMind: local, signed incident investigation")]
 #[allow(clippy::struct_excessive_bools)]
@@ -19,6 +21,18 @@ pub(super) struct Cli {
     /// Unlock the configured file keystore from an inherited descriptor
     #[arg(long)]
     pub(super) passphrase_fd: Option<u32>,
+    /// Parquet scan budget for timeline queries, in seconds.
+    #[arg(long, default_value_t = 20, value_parser = clap::value_parser!(u8).range(1..=30))]
+    pub(super) timeline_scan_seconds: u8,
+    /// Parquet scan budget for text queries, in seconds.
+    #[arg(long, default_value_t = 30, value_parser = clap::value_parser!(u8).range(1..=30))]
+    pub(super) search_scan_seconds: u8,
+    /// Parquet scan budget for graph and entity queries, in seconds.
+    #[arg(long, default_value_t = 20, value_parser = clap::value_parser!(u8).range(1..=30))]
+    pub(super) graph_scan_seconds: u8,
+    /// Parquet scan budget for indexed record queries, in seconds.
+    #[arg(long, default_value_t = 20, value_parser = clap::value_parser!(u8).range(1..=30))]
+    pub(super) record_scan_seconds: u8,
     #[arg(long)]
     pub(super) enable_virustotal: bool,
     #[arg(long)]
@@ -271,6 +285,12 @@ pub(super) enum CaseCommand {
     Scope {
         case_id: String,
         scope: String,
+    },
+    /// Verify originals and consolidate compatible Parquet in an unsealed case.
+    Reindex {
+        case_id: String,
+        #[arg(long)]
+        source_root: PathBuf,
     },
 }
 

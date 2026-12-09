@@ -57,3 +57,33 @@ impl<'a> View<'a> {
         }
     }
 }
+
+pub(super) fn missing_projection_text(key: &str, value: &str) -> bool {
+    let identifier = key.starts_with("host.")
+        || key.starts_with("user.")
+        || key.starts_with("source.user.")
+        || key.starts_with("destination.user.")
+        || matches!(
+            key,
+            "source.ip"
+                | "destination.ip"
+                | "source.port"
+                | "destination.port"
+                | "source.domain"
+                | "destination.domain"
+                | "process.pid"
+                | "process.parent.pid"
+                | "process.name"
+                | "process.parent.name"
+                | "process.entity_id"
+                | "process.executable"
+                | "file.path"
+                | "file.name"
+        );
+    let user = key.starts_with("user.")
+        || key.starts_with("source.user.")
+        || key.starts_with("destination.user.");
+    value.is_empty()
+        || (identifier && matches!(value, "-" | "N/A" | "%%1793"))
+        || (user && matches!(value, "NULL SID" | "S-1-0-0"))
+}

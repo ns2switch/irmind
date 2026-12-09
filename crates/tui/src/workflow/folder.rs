@@ -3,8 +3,8 @@ use irmind_app::{
     AppError, CancellationToken, CaseId, Engine, FixedAppError, LargeCaseUseCases,
     ParserTimeContext, SourceClusterContext, StreamingEventParser,
     ingest_outcome::{
-        FileFingerprint, FileIdentity, FileReason, IngestFileOutcome, fingerprint_file,
-        validate_local_reference,
+        FileFingerprint, FileIdentity, FileReason, IngestFileOutcome, OmittedFormatHint,
+        fingerprint_file, validate_local_reference,
     },
     modules::{ParserCatalog, ParserSelectionRequest, ResolvedParserSelection},
 };
@@ -13,6 +13,7 @@ use std::{
     fmt::Write as _,
     io::Read as _,
     path::Path,
+    time::Instant,
 };
 
 const SAMPLE_BYTES: usize = 64 * 1024;
@@ -40,6 +41,32 @@ pub struct FolderImport<'a> {
     pub skipped: &'a BTreeSet<String>,
 }
 
+pub struct FolderProgress<'a> {
+    pub files: usize,
+    pub total_files: usize,
+    pub source: &'a str,
+    pub hash: &'a str,
+    bytes: u64,
+    total_bytes: u64,
+    started: Instant,
+}
+
+impl FolderProgress<'_> {
+    pub fn status(&self) -> String {
+        let seconds = self.started.elapsed().as_secs().max(1);
+        let rate = self.bytes / seconds;
+        let remaining = self.total_bytes.saturating_sub(self.bytes);
+        let eta = remaining.checked_div(rate).map_or_else(
+            || "ETA unavailable".into(),
+            |seconds| format!("ETA {seconds} s"),
+        );
+        format!(
+            "Committed {}/{} planned files · {}/{} bytes · {rate} bytes/s · {eta}",
+            self.files, self.total_files, self.bytes, self.total_bytes
+        )
+    }
+}
+
 pub(crate) struct PendingFile {
     pub path: String,
     pub prompt: AppError,
@@ -53,6 +80,9 @@ pub struct FolderPass {
     pub matches: usize,
     pub mismatches: usize,
     pub warnings: usize,
+    pub unsupported: usize,
+    omitted_formats: BTreeMap<OmittedFormatHint, usize>,
+    unresolved_selection: usize,
     invalid_paths: usize,
     pub(crate) pending: Vec<PendingFile>,
     details: Vec<String>,
@@ -60,7 +90,10 @@ pub struct FolderPass {
 
 impl FolderPass {
     pub fn has_failures(&self) -> bool {
-        self.failed != 0 || self.mismatches != 0 || self.invalid_paths != 0
+        self.failed != 0
+            || self.mismatches != 0
+            || self.invalid_paths != 0
+            || self.unresolved_selection != 0
     }
 
     pub fn summary(&self) -> String {
@@ -70,6 +103,27 @@ impl FolderPass {
         );
         if self.mismatches != 0 {
             result.push_str("\nWARNING: SHA-256 MISMATCH");
+        }
+        if self.unsupported != 0 {
+            let _ = write!(
+                result,
+                "\n{} skipped: no supported input format.",
+                self.unsupported
+            );
+        }
+        if !self.omitted_formats.is_empty() {
+            result.push_str("\nOmitted evidence · format hints:");
+            for (hint, count) in &self.omitted_formats {
+                let (format, guidance) = hint.guidance();
+                let _ = write!(result, "\n  {format}: {count} · {guidance}");
+            }
+        }
+        if self.unresolved_selection != 0 {
+            let _ = write!(
+                result,
+                "\n{} skipped: parser selection or source context required.",
+                self.unresolved_selection
+            );
         }
         if self.warnings != 0 {
             let _ = write!(
@@ -102,6 +156,11 @@ impl FolderPass {
         self.matches += pass.matches;
         self.mismatches += pass.mismatches;
         self.warnings += pass.warnings;
+        self.unsupported += pass.unsupported;
+        for (hint, count) in pass.omitted_formats {
+            *self.omitted_formats.entry(hint).or_default() += count;
+        }
+        self.unresolved_selection += pass.unresolved_selection;
         self.invalid_paths += pass.invalid_paths;
         self.details.extend(
             pass.details
@@ -161,8 +220,9 @@ impl FolderPass {
 pub fn import_folder(
     engine: &Engine<'_>,
     req: &FolderImport<'_>,
-    mut progress: impl FnMut(usize, usize, &str, &str),
+    mut progress: impl FnMut(FolderProgress<'_>),
 ) -> Result<FolderPass, AppError> {
+    let started = Instant::now();
     let (inventory, invalid_paths) = inventory(req)?;
     let store = req
         .io
@@ -172,6 +232,7 @@ pub fn import_folder(
     let first_seq = entries.last().map_or(0, |entry| entry.seq);
     let known = manifests(&entries)?;
     let mut plan = Vec::new();
+    let mut total_bytes = 0u64;
     let mut outcomes = Vec::new();
     let mut result = FolderPass {
         invalid_paths,
@@ -182,6 +243,8 @@ pub fn import_folder(
     for source in &inventory {
         cancelled(req.cancel)?;
         if req.skipped.contains(source) {
+            let hint = OmittedFormatHint::from_detection(source, &[], None);
+            *result.omitted_formats.entry(hint).or_default() += 1;
             outcomes.push(disposition(req, source, FileReason::AnalystSkipped)?);
             continue;
         }
@@ -198,13 +261,14 @@ pub fn import_folder(
             }
             continue;
         }
-        let Ok(sample) = req
+        let Ok((sample, size)) = req
             .io
             .open_folder_member(req.root, Path::new(source))
             .and_then(|file| {
+                let size = file.metadata()?.len();
                 let mut bytes = Vec::new();
                 file.take(SAMPLE_BYTES as u64).read_to_end(&mut bytes)?;
-                Ok(bytes)
+                Ok((bytes, size))
             })
         else {
             outcomes.push(disposition(req, source, FileReason::Unavailable)?);
@@ -247,6 +311,9 @@ pub fn import_folder(
         });
         match choice {
             Ok(selection) if req.catalog.can_ingest(&selection.selection.parser_id) => {
+                total_bytes = total_bytes
+                    .checked_add(size)
+                    .ok_or(AppError::Fixed(FixedAppError::SourceLimit))?;
                 plan.push((source.clone(), selection));
             }
             Ok(_) => outcomes.push(disposition(req, source, FileReason::PipelineUnavailable)?),
@@ -268,6 +335,20 @@ pub fn import_folder(
                         prompt: error,
                     });
                 } else {
+                    if matches!(&error, AppError::UnsupportedCompressedSource { .. })
+                        || matches!(&error, AppError::ParserSelection { candidates, .. }
+                            if candidates.iter().all(|(_, confidence)| *confidence == 0))
+                    {
+                        result.unsupported += 1;
+                        let compression = match error {
+                            AppError::UnsupportedCompressedSource { format } => Some(format),
+                            _ => None,
+                        };
+                        let hint = OmittedFormatHint::from_detection(source, &sample, compression);
+                        *result.omitted_formats.entry(hint).or_default() += 1;
+                    } else {
+                        result.unresolved_selection += 1;
+                    }
                     outcomes.push(disposition(req, source, FileReason::NoParserSelected)?);
                 }
             }
@@ -277,6 +358,8 @@ pub fn import_folder(
             Err(error) => return Err(error),
         }
     }
+    let mut files = 0;
+    let mut bytes = 0u64;
     commit_plan(
         engine,
         req,
@@ -284,8 +367,19 @@ pub fn import_folder(
         &plan,
         &mut result,
         &mut outcomes,
-        &mut progress,
-        inventory.len(),
+        &mut |source, hash, size| {
+            files += 1;
+            bytes = bytes.saturating_add(size);
+            progress(FolderProgress {
+                files,
+                total_files: plan.len(),
+                source,
+                hash,
+                bytes,
+                total_bytes,
+                started,
+            });
+        },
     )?;
     let entries = engine.audit_log.entries(req.id)?;
     let mut decoder_errors = BTreeMap::new();
@@ -370,8 +464,7 @@ fn commit_plan(
     plan: &[(String, ResolvedParserSelection)],
     result: &mut FolderPass,
     outcomes: &mut Vec<IngestFileOutcome>,
-    progress: &mut impl FnMut(usize, usize, &str, &str),
-    total: usize,
+    progress: &mut impl FnMut(&str, &str, u64),
 ) -> Result<(), AppError> {
     let mut remaining = plan;
     while let Some((_, first)) = remaining.first() {
@@ -408,19 +501,17 @@ fn commit_plan(
                 .audit_log
                 .last_entry(req.id)?
                 .map_or(0, |entry| entry.seq);
-            match ingest.ingest_local_batch_selected(
+            match ingest.ingest_local_batch_selected_with_progress(
                 req.id,
                 req.root,
                 &sources,
                 req.copy_original,
                 &selections,
                 req.cancel,
+                &mut |source, hash, size| progress(source, hash.as_str(), size),
             ) {
                 Ok(rows) => {
-                    for (path, hash) in rows {
-                        result.ingested += 1;
-                        progress(result.ingested, total, &path, hash.as_str());
-                    }
+                    result.ingested += rows.len();
                 }
                 Err(
                     AppError::Fixed(FixedAppError::PolicyMappedSourceDecoderUnavailable)
@@ -431,9 +522,8 @@ fn commit_plan(
                     }
                 }
                 Err(AppError::Fixed(FixedAppError::PolicyMappedSourceAlreadyIndexed)) => {
-                    discard_completed(engine, req, &mut sources, start, |path, hash| {
+                    discard_completed(engine, req, &mut sources, start, |_, _| {
                         result.ingested += 1;
-                        progress(result.ingested, total, path, hash);
                     })?;
                     match sources.as_slice() {
                         [] => {}
@@ -457,9 +547,8 @@ fn commit_plan(
                 }
                 Err(AppError::SourceGroupExclusionLimit(_)) => {
                     let previous = sources.len();
-                    discard_completed(engine, req, &mut sources, start, |path, hash| {
+                    discard_completed(engine, req, &mut sources, start, |_, _| {
                         result.ingested += 1;
-                        progress(result.ingested, total, path, hash);
                     })?;
                     if sources.len() == previous {
                         return Err(AppError::InvalidChain(start));

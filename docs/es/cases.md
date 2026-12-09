@@ -6,12 +6,53 @@ Un caso contiene su cadena firmada, referencias a evidencia, grafo Parquet,
 snapshots de skills y ramas de subagentes. Los originales externos al directorio
 de datos permanecen en sus ubicaciones registradas. Sellar hace inmutable el caso.
 
+## Reapertura de casos grandes y consolidación del índice
+
+Al abrir un caso se autentica su historial de custodia. El panel lateral carga
+la cronología al mostrarla e indica que está calculando mientras se ejecuta.
+Si se agota su plazo, solo falla la vista previa. Usa `/evidence` para el
+recuento comprometido por los decodificadores y `/graph` para la cobertura
+indexada y los extremos temporales exactos.
+
+En un caso sin sellar creado con v0.8.2, ejecuta
+`irmind case reindex <CASE_ID> --source-root <ROOT>` con la estructura
+original de la carpeta y el directorio de datos correspondiente. El comando
+verifica la cadena firmada, los hashes de los originales y los Parquet
+firmados antes de escribir un lote de consolidación. Conserva los originales
+y los Parquet padre ya firmados. Cada reemplazo activo incluye el hash,
+esquema, partición, vínculos de fuentes y mapeos y recuento de filas de
+`ParquetArtifactV3`, junto con un recibo `ParquetLayoutV1` que enlaza los
+padres exactos. Ejecuta `irmind verify-graph <CASE_ID> --source-root <ROOT>`
+para reconstruir y cotejar los artefactos firmados, incluida la consolidación.
+
+Ejecuta `irmind ingest <CASE_ID> <ROOT>` sobre la misma carpeta para
+reanudar la ingesta. El progreso de carpeta muestra los ficheros y bytes
+comprometidos, la velocidad y la estimación para las fuentes planificadas.
+El inventario firmado identifica las fuentes
+comprometidas e IRMind verifica sus originales antes de saltarlas. Deja
+espacio para los ficheros existentes y el nuevo índice. Si cambia un original
+o un artefacto firmado, recupera los bytes verificados antes de consolidar.
+Un caso sellado es de solo lectura y puedes cotejar su prueba firmada con
+la raíz original.
+
+Una consulta que agota su plazo de escaneo deja el caso abierto. Las opciones
+de inicio `--timeline-scan-seconds`, `--search-scan-seconds`,
+`--graph-scan-seconds` y `--record-scan-seconds` fijan el plazo de los
+escaneos Parquet locales correspondientes. Por defecto, la cronología, el
+grafo y los registros indexados usan 20 segundos, y la búsqueda 30. Todas
+admiten de 1 a 30 segundos. La verificación de custodia y la reproducción de un
+original tienen controles propios. Se mantienen los límites de filas, ficheros
+y memoria.
+
 ## Consultar la evidencia de un caso
 
 Ejecuta `/evidence` o pregunta «¿Qué hemos ingerido?» para ver la lista firmada
-de fuentes, los intentos fallidos registrados, el número de eventos indexados
-y su intervalo temporal. IRMind responde en local. `/evidence <hash>` sigue
-abriendo una copia de evidencia guardada.
+de fuentes, los intentos fallidos registrados y cuántos registros comprometieron
+los decodificadores. Usa `/graph` para ver la cobertura del índice y su intervalo
+temporal. IRMind responde en local. El resumen tiene un plazo de 25 segundos
+para verificar la custodia y contar los registros. Si se agota, el caso sigue
+abierto y puedes repetir `/evidence`. `/evidence <hash>` abre una copia de
+evidencia guardada.
 
 Cuando IRMind responde sobre la evidencia, comprueba el SHA-256 completo de la
 fuente y el índice del registro, que empieza en cero, en
@@ -20,6 +61,11 @@ la respuesta debe indicar qué queda sin verificar. `raw_records` usa por defect
 los campos indexados. Si se pide un original local sin autorización para esa
 sesión, muestra la vista indexada y la identifica como tal. Usa `/verify <raíz>`
 para autorizar los originales verificados durante la sesión.
+
+El índice debe identificar una fila dentro del recuento firmado de la fuente
+autenticada. Ambas vistas y las consultas delegadas usan ese límite. Reproducir
+un original grande puede superar el plazo de 10 segundos. En ese caso, usa
+la vista indexada para consultar la misma cita.
 
 ## Verificar los originales guardados fuera del caso
 

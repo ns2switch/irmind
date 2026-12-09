@@ -5,10 +5,7 @@ mod node;
 mod path;
 mod peers;
 mod scan;
-use super::{
-    AppError, CancellationToken, CaseId, GraphQueryFilter, ParquetArtifact, QUERY_DEADLINE,
-    QueryStore,
-};
+use super::{AppError, CancellationToken, CaseId, GraphQueryFilter, ParquetArtifact, QueryStore};
 use crate::parquet_store::scan::{ScanSpec, ScanStatus};
 use node::Node;
 use scan::Selection;
@@ -58,7 +55,7 @@ impl QueryStore<'_> {
                 artifacts,
                 filter,
                 cancel,
-                Instant::now() + QUERY_DEADLINE,
+                super::deadline(&self.store.query_limits.graph),
             ),
             selected,
         )?;

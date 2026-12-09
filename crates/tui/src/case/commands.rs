@@ -497,10 +497,12 @@ impl<'env, 'ports> CaseRuntime<'_, 'env, 'ports> {
                         members: pending.folder_members.as_ref(),
                         skipped: &pending.folder_skips,
                     },
-                    |done, count, source, _| {
-                        if done <= 5 || done.is_multiple_of(64) || done == count {
-                            let safe = super::escape_display(source);
-                            let _ = progress.send(format!("Processed {done}/{count}: {safe}"));
+                    |committed| {
+                        if committed.files == 1
+                            || committed.files.is_multiple_of(64)
+                            || committed.files == committed.total_files
+                        {
+                            let _ = progress.send(committed.status());
                         }
                     },
                 )?;

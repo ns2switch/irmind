@@ -170,12 +170,15 @@ La fase 0 consolida el [formato de caso 7 y la exportación V11](development/cas
 
 ### Versiones de mantenimiento
 
-- **v0.8.3** comprueba los ordinales de `raw_records` contra el recuento
-  autenticado de registros de la fuente, añade la cobertura EVTX aprobada y
-  mantiene abierta la entrada del auxiliar al morir el lanzador de aislamiento.
+- **v0.8.3** recupera el acceso a casos grandes de CloudTrail y reanuda las
+  ingestas interrumpidas. Comprueba los ordinales de `raw_records` contra el
+  recuento autenticado, añade la cobertura EVTX aprobada y mantiene abierta
+  la entrada del auxiliar al morir el lanzador de aislamiento.
   [EVTX #478](https://github.com/ns2switch/irmind/pull/478) · [Aislamiento #481](https://github.com/ns2switch/irmind/pull/481).
-- **v0.8.4** añade los mapeos forenses EVTX de la siguiente tanda y las etiquetas
-  de eventos operativos. [EVTX #480](https://github.com/ns2switch/irmind/pull/480).
+- **v0.8.4** aborda el rendimiento de CloudTrail y la reserva global, añade
+  un diagnóstico de almacenamiento y los logs de Linux modernos, e incluye
+  la consulta estructurada de EVTX, la comprobación de respaldo de citas, los mapeos
+  forenses de la siguiente tanda y las etiquetas de eventos operativos. [EVTX #480](https://github.com/ns2switch/irmind/pull/480).
 - **v0.8.5** añade la ingesta de PCAP y PCAPNG desde fichero con el formato de
   caso 8 y la exportación V12, según el contrato aprobado y su validación.
   [PCAP #479](https://github.com/ns2switch/irmind/pull/479).

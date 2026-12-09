@@ -30,6 +30,11 @@ pub enum AppError {
     Guard(String),
     #[error("model: {0}")]
     Model(String),
+    #[error("{reason}")]
+    ProviderRejectedWithUsage {
+        reason: crate::AdapterModelError,
+        usage: crate::ModelUsage,
+    },
     #[error("policy denied: {0}")]
     Policy(String),
     #[error("policy denied: {0}")]

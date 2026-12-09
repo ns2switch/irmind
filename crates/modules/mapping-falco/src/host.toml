@@ -1,6 +1,6 @@
 interpreter = "irmind-mapping-tables-v2"
 id = "mapping-falco-host"
-version = "falco-tables-v1"
+version = "falco-tables-v2"
 target_schema = "irmind-common-event-v1"
 source_contract = "irmind-source-record-v1"
 parser = "parser-falco"
@@ -12,59 +12,59 @@ action = ["rule"]
 [[fields]]
 source = ["rule"]
 target = "rule.name"
-omit_text = ["<NA>", "<NONE>"]
+omit_text = ["<NA>", "<NONE>", ""]
 observation = { kind = "rule", role = "subject", scope = { kind = "source_record" } }
 
 [[fields]]
 source = ["output_fields", "proc.name"]
 target = "process.name"
-omit_text = ["<NA>", "<NONE>"]
+omit_text = ["<NA>", "<NONE>", ""]
 observation = { kind = "process", role = "subject", scope = { kind = "source_record" } }
 
 [[fields]]
 source = ["output_fields", "proc.pid"]
 target = "process.pid"
-omit_text = ["<NA>", "<NONE>"]
+omit_text = ["<NA>", "<NONE>", ""]
 
 [[fields]]
 source = ["output_fields", "proc.cmdline"]
 target = "process.command_line"
-omit_text = ["<NA>", "<NONE>"]
+omit_text = ["<NA>", "<NONE>", ""]
 
 [[fields]]
 source = ["output_fields", "proc.pname"]
 target = "process.parent.name"
-omit_text = ["<NA>", "<NONE>"]
+omit_text = ["<NA>", "<NONE>", ""]
 observation = { kind = "process", role = "parent", scope = { kind = "source_record" } }
 
 [[fields]]
 source = ["output_fields", "user.name"]
 target = "user.name"
-omit_text = ["<NA>", "<NONE>"]
+omit_text = ["<NA>", "<NONE>", ""]
 observation = { kind = "user", role = "actor", scope = { kind = "source_record" } }
 
 [[fields]]
 source = ["output_fields", "container.id"]
 target = "container.id"
-omit_text = ["<NA>", "<NONE>"]
+omit_text = ["<NA>", "<NONE>", ""]
 observation = { kind = "container", role = "subject", scope = { kind = "source_record" } }
 
 [[fields]]
 source = ["output_fields", "container.image.repository"]
 target = "container.image.name"
-omit_text = ["<NA>", "<NONE>"]
+omit_text = ["<NA>", "<NONE>", ""]
 observation = { kind = "image", role = "subject", scope = { kind = "source_record" } }
 
 [[fields]]
 source = ["hostname"]
 target = "host.name"
-omit_text = ["<NA>", "<NONE>"]
+omit_text = ["<NA>", "<NONE>", ""]
 observation = { kind = "host", role = "subject", scope = { kind = "source_record" } }
 
 [[fields]]
 source = ["output_fields", "container.privileged"]
 target = "container.security_context.privileged"
-omit_text = ["<NA>", "<NONE>"]
+omit_text = ["<NA>", "<NONE>", ""]
 
 [[rules]]
 kind = "alert"

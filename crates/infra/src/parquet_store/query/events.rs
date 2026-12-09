@@ -1,6 +1,6 @@
 use super::{
-    AppError, CancellationToken, CaseId, GraphQueryFilter, Instant, ParquetArtifact, Predicate,
-    QUERY_DEADLINE, QueryStore, ScanFlow, ScanSpec, complete, text, time_rules,
+    AppError, CancellationToken, CaseId, GraphQueryFilter, ParquetArtifact, Predicate, QueryStore,
+    ScanFlow, ScanSpec, complete, text, time_rules,
 };
 
 impl QueryStore<'_> {
@@ -28,11 +28,9 @@ impl QueryStore<'_> {
         if term.trim().is_empty() || term.len() > 128 || !(1..=20).contains(&limit) {
             return Err(AppError::Policy("invalid Parquet search arguments".into()));
         }
-        let mut hits = Vec::new();
-        let precise = artifacts.iter().any(|a| a.precise_metadata().is_some());
         let mut rules = time_rules(filter);
         rules.push(Predicate::ContainsIgnoreCase("text", term.into()));
-        let status = self.scan_artifacts(
+        self.time_ordered_hits(
             ScanSpec {
                 id,
                 artifacts,
@@ -40,31 +38,26 @@ impl QueryStore<'_> {
                 schema: "irmind-events-v4",
                 columns: &["event_time", "event", "source_hash", "record_index"],
                 predicates: &rules,
-                deadline: Instant::now() + QUERY_DEADLINE,
+                deadline: super::deadline(&self.store.query_limits.search),
                 cancel,
             },
-            |batch| {
-                super::retained::retain_batch(batch, &mut hits, limit, true, precise)?;
-                Ok(ScanFlow::Continue)
-            },
-        )?;
-        if hits.is_empty() {
-            return Ok(super::QueryAnswer::scanned(
-                "no indexed matches".into(),
-                status,
-            ));
-        }
-        Ok(super::QueryAnswer::scanned(
-            hits.into_iter()
+            limit,
+            true,
+        )?
+        .try_map(|hits| {
+            if hits.is_empty() {
+                return Ok("no indexed matches".into());
+            }
+            Ok(hits
+                .into_iter()
                 .map(|hit| {
                     let at = hit.at.chars().take(32).collect::<String>();
                     let event = hit.annotated_event().chars().take(160).collect::<String>();
                     format!("{at} {event} source={}", hit.source())
                 })
                 .collect::<Vec<_>>()
-                .join("\n"),
-            status,
-        ))
+                .join("\n"))
+        })
     }
 
     pub(crate) fn raw_native(
@@ -97,7 +90,7 @@ impl QueryStore<'_> {
                     Predicate::Equal("source_hash", hash.into()),
                     Predicate::Index(u64::try_from(index).map_err(super::super::storage)?),
                 ],
-                deadline: Instant::now() + QUERY_DEADLINE,
+                deadline: super::deadline(&self.store.query_limits.record),
                 cancel,
             },
             |batch| {
@@ -141,7 +134,7 @@ impl QueryStore<'_> {
                 schema: "irmind-events-v4",
                 columns: &["event_time", "event_category_bits", "event_outcome"],
                 predicates: &[],
-                deadline: Instant::now() + QUERY_DEADLINE,
+                deadline: super::deadline(&self.store.query_limits.graph),
                 cancel,
             },
             |batch| {

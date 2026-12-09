@@ -164,7 +164,7 @@ category = "webserver"
 parser_id = "parser-iis-w3c"
 parser_version = "iis-w3c-source-v1"
 mapping_id = "mapping-iis-w3c"
-mapping_version = "iis-w3c-tables-v1"
+mapping_version = "iis-w3c-tables-v2"
 dataset = "iis-w3c"
 events = [{ column = "event.category", equals = "web" }, { column = "event.type", equals = "access" }]
 fields = [
@@ -187,7 +187,7 @@ category = "dns"
 parser_id = "parser-route53"
 parser_version = "route53-source-v1"
 mapping_id = "mapping-route53"
-mapping_version = "route53-tables-v1"
+mapping_version = "route53-tables-v2"
 dataset = "route53-resolver"
 events = [{ column = "event.category", equals = "network" }, { column = "event.type", equals = "protocol" }]
 fields = [
@@ -204,7 +204,7 @@ category = "dns"
 parser_id = "parser-windows-dns"
 parser_version = "windows-dns-source-v1"
 mapping_id = "mapping-windows-dns"
-mapping_version = "windows-dns-tables-v1"
+mapping_version = "windows-dns-tables-v2"
 dataset = "windows-dns-debug"
 events = [{ column = "event.category", equals = "network" }, { column = "event.type", equals = "protocol" }]
 fields = [

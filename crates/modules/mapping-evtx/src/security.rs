@@ -9,7 +9,7 @@ const DEFINITIONS: &[Entry] = &[
     (
         4624,
         include_str!("tables/security-4624.toml"),
-        "20affc8fd4c2b9d508806b45bf36d090552e71aea9470151d38c0415695c5e56",
+        "b938453d5f9630db581a73afded195081c2fc328487d9896dfea30fb1eca3985",
         ModuleManifest {
             id: "mapping-evtx-security-4624",
             version: "0.1.0",
@@ -21,7 +21,7 @@ const DEFINITIONS: &[Entry] = &[
     (
         4625,
         include_str!("tables/security-4625.toml"),
-        "d2780c8595d8ccbfe0eacc252cd4e54c02353fc9b803ed1a69423406d3a36a19",
+        "2624163ce4053108a0922ecd317a69a7212b1de12704e4e91777f7a046f6119a",
         ModuleManifest {
             id: "mapping-evtx-security-4625",
             version: "0.1.0",
@@ -33,7 +33,7 @@ const DEFINITIONS: &[Entry] = &[
     (
         4634,
         include_str!("tables/security-4634.toml"),
-        "74268bc5639842d527ca910ad3c00988382d0f0e92744ccd855fffe966ba25e3",
+        "67d92ebd44951be4e1f40b012d2a3a09dd34512296407e2c6f7f2a13bc6b8915",
         ModuleManifest {
             id: "mapping-evtx-security-4634",
             version: "0.1.0",
@@ -45,7 +45,7 @@ const DEFINITIONS: &[Entry] = &[
     (
         4648,
         include_str!("tables/security-4648.toml"),
-        "4f31007c76887153338df3771d878836dc2a01cb731b2b4419012cba8f46e8f4",
+        "a2079a4c4d2625cca377a9d5821f7e0e68603b7112f9c4fb28a48d3bc4b0d259",
         ModuleManifest {
             id: "mapping-evtx-security-4648",
             version: "0.1.0",
@@ -57,7 +57,7 @@ const DEFINITIONS: &[Entry] = &[
     (
         4672,
         include_str!("tables/security-4672.toml"),
-        "84ae726315285456e0e4dfd0274b7f114d6fc74df38a8fb8374affe0176ad477",
+        "fa4e2054f8f09268d87a0befb1b52f7ab1ae1c17b66cfb59bdb4b47f2814b947",
         ModuleManifest {
             id: "mapping-evtx-security-4672",
             version: "0.1.0",
@@ -69,7 +69,7 @@ const DEFINITIONS: &[Entry] = &[
     (
         4688,
         include_str!("tables/security-4688.toml"),
-        "f039708bb47ecf0aa0626eea5a3bf560b5c1c4462dec40e4d232f844f5248572",
+        "386d4c8a11a58c18b52b2721f4c820d2f6307486748b853809edd0addc24a861",
         ModuleManifest {
             id: "mapping-evtx-security-4688",
             version: "0.1.0",
@@ -81,7 +81,7 @@ const DEFINITIONS: &[Entry] = &[
     (
         4697,
         include_str!("tables/security-4697.toml"),
-        "9ec0d58119538c639f70bc37c1e6135a50765fadb61f71714260cf6ac0b14cf9",
+        "0d2ac4c6d14879a2058bc654b597bdf1354f9ff4f2e54f4d44ff7422172d9178",
         ModuleManifest {
             id: "mapping-evtx-security-4697",
             version: "0.1.0",
@@ -93,7 +93,7 @@ const DEFINITIONS: &[Entry] = &[
     (
         4720,
         include_str!("tables/security-4720.toml"),
-        "3a310d62fea4837215875b9b5601adeead11b4735fc14798f420ef074a455d20",
+        "b5258cdd119062ad10fdbb32e955ee335d28e6c5da1c48a70998dea4f39c7e1d",
         ModuleManifest {
             id: "mapping-evtx-security-4720",
             version: "0.1.0",
@@ -105,7 +105,7 @@ const DEFINITIONS: &[Entry] = &[
     (
         4722,
         include_str!("tables/security-4722.toml"),
-        "832364944b5c7a1618dab64029dc5ef8c8487b052031c213086c5371fbc8f7ea",
+        "b5a8fac521dea64cbc017507d66dca10a122d61de45c9fd3c71c9ab004a692c8",
         ModuleManifest {
             id: "mapping-evtx-security-4722",
             version: "0.1.0",
@@ -117,7 +117,7 @@ const DEFINITIONS: &[Entry] = &[
     (
         4724,
         include_str!("tables/security-4724.toml"),
-        "5f24792310e0873b7c2fa8ad8c052a961bc457b23edcfd889046eefd81a5417d",
+        "1734bbe9f2362f648e344493c5368b53d291c1d21cce84d6fb05b88d1ee4eda1",
         ModuleManifest {
             id: "mapping-evtx-security-4724",
             version: "0.1.0",
@@ -129,7 +129,7 @@ const DEFINITIONS: &[Entry] = &[
     (
         4728,
         include_str!("tables/security-4728.toml"),
-        "379539af4d5003733774c4c39a0db8f59a4489d7d50283a8b423f811fda13965",
+        "f34239fc622a73add5b210a2414db3e9459b5cf215a90756b520384e38ed8b42",
         ModuleManifest {
             id: "mapping-evtx-security-4728",
             version: "0.1.0",
@@ -141,7 +141,7 @@ const DEFINITIONS: &[Entry] = &[
     (
         4732,
         include_str!("tables/security-4732.toml"),
-        "8d8895210ae7c361fc60b2b66de29371f9e47607a31a565c7dc0b1e134e25908",
+        "580300ecb68e2e923d2e5583bd80b4fcc92b8ab6ec17d0a5cf8a102fe5e1a2af",
         ModuleManifest {
             id: "mapping-evtx-security-4732",
             version: "0.1.0",
@@ -153,7 +153,7 @@ const DEFINITIONS: &[Entry] = &[
     (
         4756,
         include_str!("tables/security-4756.toml"),
-        "46f1d36c623989980ce6fded38846f9ddc623d5298906cf7348ce4e88f0228a0",
+        "92a4f8e55325f18301851b8d4bbed96dbea93744277665609a078f84093711c1",
         ModuleManifest {
             id: "mapping-evtx-security-4756",
             version: "0.1.0",
@@ -165,7 +165,7 @@ const DEFINITIONS: &[Entry] = &[
     (
         4768,
         include_str!("tables/security-4768.toml"),
-        "211518b5744815f9b166e4c4071db324012d31f5be5f4571fdd59f9c14f7cbdf",
+        "08928232ff74b6c7a36007c428d8cfcb1b38f2bb586b8c044d3ee27da4171283",
         ModuleManifest {
             id: "mapping-evtx-security-4768",
             version: "0.1.0",
@@ -177,7 +177,7 @@ const DEFINITIONS: &[Entry] = &[
     (
         4769,
         include_str!("tables/security-4769.toml"),
-        "9314c36d5618662561002fa3f473190a1ace2c972f3f9861b1c89c207b93a6ff",
+        "fdbe802acaccc29ef030791099a677ee442c475a146657897a372f1e1c62fca5",
         ModuleManifest {
             id: "mapping-evtx-security-4769",
             version: "0.1.0",
@@ -189,7 +189,7 @@ const DEFINITIONS: &[Entry] = &[
     (
         4771,
         include_str!("tables/security-4771.toml"),
-        "e511dd0e683ed24f95a6078984770de3a78c36bc702c0b0c2d5b05bec7e56ea5",
+        "c4cd7a426c247330b921b1b8504895c55fb2ec85afcf8e9ec241f0924ddcd4e8",
         ModuleManifest {
             id: "mapping-evtx-security-4771",
             version: "0.1.0",
@@ -201,7 +201,7 @@ const DEFINITIONS: &[Entry] = &[
     (
         4776,
         include_str!("tables/security-4776.toml"),
-        "218eb380c267b4b15bf6cee0cbff9de59423fcf1118dcf11c51210696a5e9cae",
+        "84563327a425465800792db5a26dc71e27f276e8407d69f0ae49ce8c19663ed8",
         ModuleManifest {
             id: "mapping-evtx-security-4776",
             version: "0.1.0",
@@ -237,7 +237,7 @@ impl SourceMapper for SecurityMapping {
         self.table.manifest()
     }
     fn map(&self, source: &SourceRecordV1) -> Result<MappingOutput, MappingError> {
-        self.table.map(source)
+        super::optional::windows_table(&self.table, source)
     }
 }
 impl MappingModule for SecurityMapping {

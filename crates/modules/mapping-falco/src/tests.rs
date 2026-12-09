@@ -6,11 +6,11 @@ fn bundled_definitions_have_pinned_identities() {
     let kube = TableMapping::review(include_str!("kubernetes.toml")).unwrap();
     assert_eq!(
         host.identity().implementation().as_str(),
-        "000c426da8641a51750f3a7ebc18e2881d1d3c56c4062e6b9c9deddc62d5ed31"
+        "a3799688d4a7e9720071c2a58a40dea5eddcc6ae4f51b34a994adb00a4967682"
     );
     assert_eq!(
         kube.identity().implementation().as_str(),
-        "cc16f78e9c2ffe4ebf767ef58296d66a7d88ab27ec4472781a38aeb74b0701b7"
+        "b914098b40a7dba917312e55fefa096887c6862dd11e60a3f2bb28f9dd12246c"
     );
     HostMapping::new().unwrap();
     KubernetesMapping::new().unwrap();

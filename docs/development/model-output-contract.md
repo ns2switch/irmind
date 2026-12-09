@@ -1,5 +1,7 @@
 # Complete model output and request-boundary budgets
 
+Historical. The v0.8.3 case request preflight replaces the admission and wire limits below. See [current model output settings](../configuration.md#model-output).
+
 Proposed contract amendment. This document changes no running code or signed
 bytes. It separates the analyst's generation policy from the capability and
 accounting contracts needed to implement it safely.

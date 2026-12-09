@@ -4,10 +4,12 @@ This page is for operators setting up a controlled evaluation. It explains case 
 
 ## Model output
 
-IRMind does not impose an output-token allowance on the main agent, subagents,
-summaries or compaction. Adapters send the selected model's native output maximum
-when known. Unknown optional maxima are omitted; an API requiring an unknown
-maximum fails before dispatch and points to `/settings model`.
+Case requests reserve input and output tokens before the main model, subagents,
+summaries or compaction can dispatch. The adapter sends the smaller of the
+documented native maximum and 16,384 output tokens in its native limit parameter.
+An API that requires a configured native maximum still points to
+`/settings model` if it is missing. The connection probe runs outside of a
+case and uses the model's native profile.
 
 In `/settings model`, select **Model output profile** in the model review. Enter
 the model's documented native output maximum and whether the compatible/local API
@@ -19,13 +21,16 @@ maximum; probing does not persist settings or credentials or sign a configuratio
 operation. Exact built-in profiles apply only to their documented provider endpoint;
 a local model with the same name does not inherit them.
 
-A positive case balance admits a request. Its complete response and actual reported
-usage are retained even if they exceed that balance; the excess is visible in the
-recorded usage. No further request starts at an exhausted balance. Use `/budget`
-to review or increase the signed allocation within the organization ceiling.
-Children reserve their input bound plus the known model maximum before dispatch.
-An unknown maximum or an insufficient child slice prevents that request from
-starting. In-flight calls are not cut short to fit a remaining token allowance.
+Before dispatch, IRMind compares the signed usage, live subagent reservations,
+the adapter's conservative input estimate and its output cap with the case
+allocation. The estimate uses the actual JSON request size, 512 framing tokens
+per request and 64 per message or tool. It assumes byte-fallback tokenization
+and the stated framing margin. The zero-overrun objective is conditional on
+the provider respecting both bounds. Usage is settled from the signed report;
+a missing settlement or observed root-request bound violation stops further
+model dispatch for that case. Actual reported usage is preserved, including
+an excess by an adapter that breaks its bound. Use `/budget` to review the
+allocation. A blocked request writes no dispatch receipt.
 
 A provider `length`/`max_tokens` stop is labelled **The model reached its maximum
 output**. IRMind attempts one tool-free continuation when budget and rounds permit,

@@ -50,6 +50,12 @@ impl CaseRuntime<'_, '_, '_> {
                 let id = self.id.clone();
                 let repo = self.engine.repo.clone();
                 let ceiling = self.engine.policy.scope.clone();
+                let source_count = self
+                    .state
+                    .entries
+                    .iter()
+                    .filter(|entry| entry.kind == irmind_app::AuditEventKind::SourceManifestV2)
+                    .count();
                 self.start_task(title, move |cancel| {
                     if cancel.is_cancelled() {
                         return Err(AppError::Cancelled);
@@ -57,7 +63,15 @@ impl CaseRuntime<'_, '_, '_> {
                     let scope = irmind_app::CaseScope::parse(&repo.get_case(&id)?.scope)
                         .map_err(|_| invalid_graph_arguments())?;
                     validate_scope(&action, &scope, ceiling.as_ref())?;
-                    let result = run_graph_action(graph.as_ref(), &id, &action)?;
+                    let result = run_graph_action(graph.as_ref(), &id, &action, &cancel).map_err(|error| {
+                        if matches!(error, AppError::Fixed(irmind_app::FixedAppError::AdapterPolicy(
+                            irmind_app::AdapterPolicyError::GraphQueryDeadline,
+                        ))) {
+                            AppError::Policy(format!("{title} reached its scan limit in this case ({source_count} sources). The case is open. Retry with a narrower time window or set the scan budget for this operation."))
+                        } else {
+                            error
+                        }
+                    })?;
                     if cancel.is_cancelled() {
                         Err(AppError::Cancelled)
                     } else {
@@ -75,10 +89,11 @@ fn run_graph_action(
     graph: &dyn EvidenceGraph,
     id: &CaseId,
     action: &GraphAction,
+    cancel: &irmind_app::CancellationToken,
 ) -> Result<String, AppError> {
     match action {
         GraphAction::Timeline(filter) => {
-            let events = graph.timeline_filtered(id, filter, 100)?;
+            let events = graph.timeline_filtered_cancelable(id, filter, 100, cancel)?;
             if events.is_empty() {
                 return Ok(filter.coverage_notice().map_or_else(
                     || "No timeline events in the selected partitions".into(),

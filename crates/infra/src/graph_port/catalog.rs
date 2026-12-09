@@ -5,6 +5,7 @@ use std::collections::{BTreeMap, BTreeSet};
 struct CatalogContents {
     artifacts: Option<Vec<ParquetArtifact>>,
     source_names: BTreeMap<String, String>,
+    record_limits: BTreeMap<EvidenceHash, u64>,
     empty_evtx_sources: BTreeSet<EvidenceHash>,
 }
 
@@ -18,6 +19,7 @@ pub(crate) struct CachedCatalog {
     data_version: u64,
     artifacts: Option<Vec<ParquetArtifact>>,
     source_names: BTreeMap<String, String>,
+    record_limits: BTreeMap<EvidenceHash, u64>,
     empty_evtx_sources: BTreeSet<EvidenceHash>,
 }
 
@@ -40,10 +42,12 @@ impl LocalStore {
             return Err(AppError::InvalidChain(seq));
         }
         self.verify_installed_mapping_metadata(&entries)?;
-        let contents = collect_signed_artifacts(&entries, Vec::new(), id, last)?;
+        let contents =
+            collect_signed_artifacts(&entries, Vec::new(), id, last, self.custody_worker_limit())?;
         Ok(super::QueryCatalog {
             artifacts: contents.artifacts.unwrap_or_default(),
             source_names: contents.source_names,
+            record_limits: contents.record_limits,
             empty_evtx_sources: contents.empty_evtx_sources,
         })
     }
@@ -55,6 +59,7 @@ impl LocalStore {
         Ok(super::QueryCatalog {
             artifacts: data.artifacts.clone().unwrap_or_default(),
             source_names: data.source_names.clone(),
+            record_limits: data.record_limits.clone(),
             empty_evtx_sources: data.empty_evtx_sources.clone(),
         })
     }
@@ -107,11 +112,12 @@ impl LocalStore {
         let CatalogContents {
             artifacts: selected,
             source_names,
+            record_limits,
             empty_evtx_sources,
         } = {
             let entries = self.entries(id)?;
             self.verify_installed_mapping_metadata(&entries)?;
-            collect_signed_artifacts(&entries, operations, id, &last)?
+            collect_signed_artifacts(&entries, operations, id, &last, self.custody_worker_limit())?
         };
         self.graph_catalog.lock().map_err(storage)?.insert(
             id.clone(),
@@ -123,6 +129,7 @@ impl LocalStore {
                 data_version,
                 artifacts: selected.clone(),
                 source_names,
+                record_limits,
                 empty_evtx_sources,
             },
         );
@@ -135,28 +142,35 @@ fn collect_signed_artifacts(
     operations: Vec<SignedOperation>,
     id: &CaseId,
     last: &irmind_app::SignedEntry,
+    workers: usize,
 ) -> Result<CatalogContents, AppError> {
+    irmind_app::check_case_prefix_entries(
+        entries,
+        workers,
+        &irmind_app::CancellationToken::new(),
+        |index, previous, entry| {
+            if entry.seq != index as u64 + 1
+                || entry.case_id != id.as_str()
+                || entry.prev != previous
+                || irmind_app::sha256(&entry.canonical()) != entry.hash
+            {
+                return Err(AppError::InvalidChain(entry.seq));
+            }
+            crate::signing::verify_signature(&entry.public_key, &entry.hash, &entry.sig)
+        },
+    )?;
     let mut source_names = BTreeMap::new();
-    let mut previous = [0u8; 32];
-    let mut seen = 0u64;
     let mut analyst_key = None;
-    for (index, entry) in entries.iter().enumerate() {
-        if entry.seq != index as u64 + 1
-            || entry.case_id != id.as_str()
-            || entry.prev != previous
-            || irmind_app::sha256(&entry.canonical()) != entry.hash
-        {
-            return Err(AppError::InvalidChain(entry.seq));
-        }
-        crate::signing::verify_signature(&entry.public_key, &entry.hash, &entry.sig)?;
+    for entry in entries {
         check_analyst_key(entry, &mut analyst_key)?;
-        previous = entry.hash;
-        seen = entry.seq;
         if entry.kind == AuditEventKind::SourceManifestV2 {
             record_source_name(entry, &mut source_names)?;
         }
     }
-    if seen != last.seq || previous != last.hash {
+    if entries
+        .last()
+        .is_none_or(|entry| entry.seq != last.seq || entry.hash != last.hash)
+    {
         return Err(AppError::InvalidChain(last.seq));
     }
     verify_operations(id, operations)?;
@@ -182,6 +196,7 @@ fn collect_signed_artifacts(
     Ok(CatalogContents {
         artifacts: (!selected.is_empty()).then_some(selected),
         source_names,
+        record_limits: catalog.record_limits,
         empty_evtx_sources: catalog.empty_evtx_sources,
     })
 }

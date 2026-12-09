@@ -1,0 +1,267 @@
+# Large CloudTrail cases
+
+December 8, 2026. Local release builds on Linux and ext4, pinned to four
+logical CPUs, with the default three ingest workers. The synthetic AWSLogs
+folder used four account identifiers, four regions and gzip objects with 10 to
+500 records. In the 80,000-file profile the gzip files were 5,257 to 52,206
+bytes. The source generator and the benchmark never use AWS or case data.
+Run the [synthetic generator](../../../scripts/generate_cloudtrail_large_case.py)
+with a new destination directory and a file count of 10000, 30000 or 80000.
+
+| Files | Gzip bytes | Rows | Physical Parquet | v0.8.2 ingest | v0.8.2 TUI open |
+| ---: | ---: | ---: | ---: | ---: | ---: |
+| 10,000 | 187,989,903 | 405,780 | 1,377 | 37.95 s | 7.66 s |
+| 30,000 | 564,054,842 | 1,217,340 | 4,116 | 198.31 s | 42.79 s |
+| 80,000 | 1,504,292,059 | 3,246,240 | 10,966 | 647.23 s | Over 120 s |
+
+v0.8.2 committed all inputs at 30,000 and 80,000, then exited with code 1
+when optional read authorization for originals exceeded its session cap.
+The last open measurement stopped the terminal harness while waiting.
+It did not observe the timing or error of the later Parquet scan.
+
+The 80,000-file case committed 625 groups. The writer already batches up to
+128 source bindings in a signed group. It writes separate event, entity and
+co-observation files by partition and size. The output count depends on how
+many distinct partitions have rows per group. Companion digests produce no
+index rows. A source with no admitted rows contributes no index rows either.
+The 10,966 Parquet files occupied 3,159,420,224 bytes.
+
+The old TUI opened a 30-row timeline synchronously. It hashed matching event
+files and read their authenticated footers before selecting rows. Loading
+approvals and findings reverified the chain separately. In the scan phase the
+10-second budget started after loading the signed catalog, so end-to-end
+query times could exceed ten seconds with a successful exit. The current
+limit of 8,192 matching Parquet files applies to a scan family rather than the
+sum of all physical files in the case.
+
+| Operation | 10,000 | 30,000 | 80,000 |
+| --- | ---: | ---: | ---: |
+| Timeline | 1.71 s | 4.80 s | 13.34 s |
+| Text search | 1.92 s | 5.27 s | 14.30 s |
+| Raw record | 1.59 s | 4.54 s | 14.73 s |
+| Graph summary | 1.76 s | 4.98 s | 15.32 s |
+| Report | 2.20 s | 12.07 s | 118.24 s |
+
+These CLI measurements include startup and catalog verification. They
+indicate ranges where latency matters. They do not establish an exact
+partition count at which the scan deadline will fire.
+
+At 80,000 inputs the syscall profiling run measured 12,074 `fsync` calls
+and 169.17 accumulated seconds in them. It read 15.53 GB through `read` and
+0.75 GB through `pread`. At 30,000 it recorded 4,540 `fsync` calls taking
+74.15 accumulated seconds and read 5.83 GB through `read` plus 0.28 GB
+through `pread`. These intervals are inclusive across workers. They are
+not a disjoint decomposition of elapsed time. The discovery sample,
+compressed admission and CRC pass, source hashing for cited rows, decode,
+and original and Parquet checks explain why the reader consumes more than
+the compressed input size. The profile does not isolate parser CPU, SHA-256,
+signing, space reservation and Parquet writer CPU. Local compressed files
+averaged 18.8 KB. Another installation's roughly 280 ms per file cannot be
+attributed from this run alone.
+
+## Recovery and patched ingestion
+
+A fresh ingest on a build of the fix completed 80,000 of 80,000 files in
+438.04 s with exit code 0, the same event count and identical Parquet
+file counts and total bytes. The two ingest runs used different syscall
+instrumentation and should not be treated as a calibrated speedup ratio.
+The fix retains SHA-256, CRC checks, disk limits and repeat-source checks.
+It indexes signed source bindings in memory and leaves the optional
+original authorization cap intact. Indexed records remain available.
+
+A v0.8.2 case interrupted at 3,840 committed files opened on the fix, was
+verified against its originals and compacted into eight layout replacements.
+The resumed command ingested the remaining 26,160 sources with exit code 0.
+The signed audit contains 30,000 distinct source paths and 30,000 record sets.
+A separate 30,000-file case produced 43 layout replacements. Layout compaction
+keeps the signed parents. The 128-source binding bound and partition
+compatibility limit how many physical files can be merged into each bundle.
+
+The v0.8.2 case with 80,000 committed sources passed verification against
+all its originals on the fix in 29.82 s. Seal took 40.54 s, exporting V12
+70.43 s and independent verification of the signed export 22.46 s. The
+verification authenticated 172,220 entries. These full operations have
+different budgets from interactive scans.
+
+## Interactive acceptance
+
+On the latest local release build the 80,000-file unsealed case opened in
+10.51 s. `/evidence` took 11.18 s from submission to its result card. The
+cold CLI timeline and search were 9.58 s and 10.95 s. An indexed raw record
+took 8.24 s, and the report took 9.38 s. With a one-second search scan budget
+the command returned the typed scan deadline after 9.26 s total, including
+startup and signed catalog verification. The sealed v0.8.2 case with
+80,000 sources opened in 16.98 s and the resumed 30,000-source case in
+3.94 s. The five-second opening target and the ten-second evidence and
+search targets remain unmet at 80,000 sources. The full CloudTrail release
+gate remains pending.
+
+## Volume qualification
+
+The new [volume generator](../../../scripts/generate_cloudtrail_volume.py)
+produced 10,000 gzip files with 100 to 4,998 records per file. The median
+file was 121,833 bytes, the p95 was 557,012, and the range was 8,830 to
+3,090,523. The sample contained 1,935,022,600 compressed bytes,
+23,556,572,600 decoded bytes and 12,144,213 records. Extrapolating the input
+sample to 78,000 files gives about 15.09 GB compressed. The full-volume
+profile was not run. Both release builds used four logical CPUs and separate
+synthetic stores on the same local volume.
+
+| Build | Ingest wall time | Files/s | Compressed MB/s | Decoded MB/s | Extrapolated wall time for 78,000 |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| v0.8.2 | 446.36 s | 22.40 | 4.34 | 52.77 | 58.0 min |
+| Combined gzip admission and acquisition hash | 464.85 s | 21.51 | 4.16 | 50.68 | 60.4 min |
+
+Both runs accepted all inputs. MB is decimal. The candidate eliminated one
+physical pass, as measured by 1,935,022,532 fewer `read` bytes. Its end-to-end
+sample was slower. These single runs include different storage waits and
+are not a stable latency comparison.
+
+| Counter | v0.8.2 | Candidate |
+| --- | ---: | ---: |
+| Filesystem `read` and `pread64` bytes | 23,814,295,287 | 21,879,489,843 |
+| Read amplification over compressed original bytes | 12.31× | 11.31× |
+| `fsync` calls | 1,514 | 1,514 |
+| Accumulated `fsync` wall time | 81.93 s | 110.12 s |
+
+A successful gzip admission now hashes each compressed byte in the CRC and
+size pass. Parsing rehashes the consumed original, and the precommit source
+verification rechecks the original at its recorded path. Format samples and
+all independently verified Parquet and custody reads are additional. The total
+counter includes SQLite, Parquet and spools. Per-phase bytes for those reads
+and disjoint parse, map and Parquet CPU remain unmeasured. In particular,
+reducing original-source reads alone cannot deliver a 3× total-filesystem
+ratio. The remaining reads require a separate profile.
+
+This volume does not qualify at the 15 compressed MB/s target. The measured
+rate requires about 60 minutes for the extrapolated size. Reducing the number
+of source signatures with case 9 and V13 can cut custody overhead. The measured
+rate also needs a faster record-processing and Parquet pipeline. At the
+sample's 12.17:1 expansion, 15 compressed MB/s implies about 183 decoded MB/s.
+
+### Read phases and measured stage times
+
+For this ordered gzip corpus, each complete compressed pass accounts for
+1,935,022,600 bytes. The two 64 KiB format samples account for 573,057,356
+bytes each, limited by each file's size. The candidate reads 6,951,182,512
+source bytes by this accounting. The combined CRC and first hash,
+parser and second hash, and independent source recheck each read a complete
+pass. The remaining 14,928,307,331 bytes in the aggregate syscall count
+include artifact verification, SQLite and temporary-file reads. The syscall
+counter does not distinguish those categories.
+
+A release-mode phase harness sampled 1,000 files from the same directory,
+acquired 194,733,307 compressed bytes and took 48.36 s across four logical
+CPUs. It uses the actual decoder and CloudTrail mapping with timings on the
+read and row callbacks and the existing custody and Parquet counters.
+
+| Stage or counter | Accumulated seconds |
+| --- | ---: |
+| Gzip admission with CRC, deducting read and hash calls | 1.174 |
+| Gzip admission read and hash calls | 0.112 |
+| Decode including gzip and JSON, excluding the row callback | 16.988 |
+| Read and hash within decode | 0.128 |
+| Validating and mapping inputs | 13.063 |
+| Projection | 8.982 |
+| Encoding and writing Parquet | 10.249 |
+| Parquet artifact hash | 0.491 |
+| File synchronization | 22.729 |
+| Ledger signing | 0.026 |
+| Ledger append | 0.126 |
+
+Timers are inclusive where one stage calls another and can overlap across
+threads. The gzip-only CRC pass is measured separately. The JSON framing
+and parse share the second gzip stream and are not an isolated CPU timer.
+This sample indicates that a smaller number of ledger signatures alone
+cannot close the performance gap. The fixture uses the CloudTrail mapping
+profile directly and does not include interactive planning.
+
+A second 1,000-file run used the ordinary CLI, and classified each
+successful `read` and `pread64` by the open Linux file descriptor. It
+completed in 51.34 s. Descriptor instrumentation adds overhead and these
+figures describe byte volumes, not a clean throughput comparison.
+
+| File class | Bytes read |
+| --- | ---: |
+| Original gzip files | 698,462,183 |
+| Parquet | 1,419,364,439 |
+| Spool and sort runs | 50,111,184 |
+| SQLite | 30,045,320 |
+| Other | 1,158 |
+| Total | 2,197,984,284 |
+
+With 194,733,307 compressed bytes, originals accounted for 3.59× and
+Parquet for 7.29×. A target below 3× for all filesystem reads requires
+reducing Parquet reads as well as avoiding redundant original probes. The
+descriptor counts do not distinguish individual Parquet verification passes.
+
+### Combined candidate
+
+The local combined build includes the approved field guard, signed ingest
+exit results, preventive model budget, exact-record bounds, #478 and #481.
+Selected local tests passed for those changes. The selected Linux build
+opened the pre-existing 80,000-file sealed case in 13.86 s and 11.59 s. The
+unsealed case opened in 11.69 s, then in 9.97 s and 9.98 s on repeat runs.
+It does not consistently meet the 10 s opening target. `/evidence` took
+11.08 s. The no-match search completed in
+17.24 s with the default 30 s scan budget. The sealed volume case opened in
+6.62 s and completed the same no-match search in 9.46 s. Operation timings
+are single runs. Full distribution qualification remains pending.
+
+The volume fixture sealed in 4.67 s. V12 export took 97.42 s and independent
+verification with the expected analyst fingerprint took 6.46 s for 21,525
+signed entries. The combined build verified recorded originals and parent
+artifacts on the 30,000-source v0.8.2 recovery case and published 35 layout
+bundles in 17.49 s.
+
+## v0.8.3 reliability qualification
+
+Three independent release-mode executions per operation with four logical
+CPUs. Values are wall seconds, including startup for CLI commands.
+`/evidence` measures from submitting the command to its response. Search
+uses a term absent from the dataset. Opening uses distinct sealed and
+unsealed fixtures. The 10,000-file profile averages 193.5 KB per gzip.
+
+| Operation | Default scan limit or qualification target | 80,000 runs | 80,000 median | 10,000 volume runs | 10,000 median |
+| --- | ---: | --- | ---: | --- | ---: |
+| Open unsealed | 15 s target | 12.80 / 12.56 / 13.26 | 12.80 | 1.39 / 1.39 / 1.38 | 1.39 |
+| Open sealed | 15 s target | 12.83 / 13.95 / 15.55 | 13.95 | 1.59 / 1.59 / 1.59 | 1.59 |
+| Evidence summary | 25 s target | 16.03 / 15.02 / 13.30 | 15.02 | 1.52 / 1.52 / 1.52 | 1.52 |
+| Search, no match | 30 s limit | 14.96 / 14.01 / 11.36 | 14.01 | 8.43 / 8.36 / 8.35 | 8.36 |
+| Timeline | 20 s limit | 11.25 / 11.95 / 9.72 | 11.25 | 2.34 / 2.33 / 2.32 | 2.33 |
+| Indexed record | 20 s limit | 10.75 / 11.17 / 8.96 | 10.75 | 1.15 / 1.16 / 1.16 | 1.16 |
+| Report | 20 s target | 12.83 / 14.04 / 11.59 | 12.83 | 1.46 / 1.45 / 1.46 | 1.46 |
+| Seal | 30 s target | 19.59 / 21.54 / 18.97 | 19.59 | 3.43 / 2.39 / 2.42 | 2.42 |
+| Verify export | 30 s target | 19.67 / 19.78 / 19.63 | 19.67 | 5.67 / 5.78 / 5.50 | 5.67 |
+
+Targets for evidence summary, report, seal and export verification are
+qualification targets. The CLI has no hard deadline on those custody
+operations. The configured scan deadlines apply to Parquet work. All runs
+finished. The medians for the timed scans have at least 30% headroom even
+against end-to-end time. One sealed opening took 15.55 s. Queries and the
+independent export verifier were measured on `4c0c42a0`. The follow-up
+`157709a0` changes what the seal does with its already verified inventory.
+Its seal median improved from 24.59 s to 19.59 s. Report text, signed case
+formats and export verification rules stay unchanged.
+
+On a private 1 GiB temporary filesystem, a 550 MiB test allocation left
+enough space for the first 128 CloudTrail files. The next group stopped with
+exit 1, reporting 796,356,208 bytes required and 494,940,160 available. The
+operational log recorded the capacity failure and no temporary files remained.
+After releasing the allocation, exactly 128 new source manifests were added.
+The original signed prefix was byte-for-byte unchanged. All 256 originals,
+the seal and independent V12 verification passed.
+
+A separate v0.8.2 process received SIGINT after the database showed 384
+committed sources out of 4,096. On v0.8.3, `case reindex` verified the signed
+history and originals. The compact fixture needed no layout replacements.
+`ingest` added only the missing 3,712 sources. The signed prefix remained
+identical. Full source verification, seal and independent V12 verification
+passed. The earlier 30,000-source trial also exercised layout replacements.
+
+A process interruption test stopped a child after Parquet publication and
+in a separate run after the signed commit. Both cases reopened and verified
+their committed artifacts. After an interruption before the commit, reindex
+and ingest signed only the pending source once its regenerated Parquet
+matched the existing file by path, size and SHA-256. A changed byte in the
+unsigned file stopped the retry and left the signed prefix intact.

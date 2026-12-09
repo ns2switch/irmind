@@ -1,6 +1,6 @@
 interpreter = "irmind-mapping-tables-v2"
 id = "mapping-macos-unlink"
-version = "macos-tables-v1"
+version = "macos-tables-v2"
 target_schema = "irmind-common-event-v1"
 source_contract = "irmind-source-record-v1"
 parser = "parser-macos"
@@ -21,11 +21,13 @@ omit_text = ["", "-", "<private>"]
 [[fields]]
 source = ["process", "audit_token", "pid"]
 target = "process.pid"
+omit_text = [""]
 observation = { kind = "process", role = "subject", scope = { kind = "source_record" } }
 
 [[fields]]
 source = ["process", "ppid"]
 target = "process.parent.pid"
+omit_text = [""]
 observation = { kind = "process", role = "parent", scope = { kind = "source_record" } }
 
 [[fields]]

@@ -169,7 +169,16 @@ impl Engine<'_> {
         if let Err(error) = &result {
             let reason = match error {
                 AppError::Cancelled => "The investigation was cancelled.",
-                AppError::Model(_) => "The model request or response failed.",
+                AppError::ProviderRejectedWithUsage {
+                    reason: crate::AdapterModelError::InvalidProviderToolIndex,
+                    ..
+                }
+                | AppError::Fixed(crate::FixedAppError::AdapterModel(
+                    crate::AdapterModelError::InvalidProviderToolIndex,
+                )) => "The provider sent an invalid tool index. IRMind rejected that response.",
+                AppError::Model(_) | AppError::ProviderRejectedWithUsage { .. } => {
+                    "The model request or response failed."
+                }
                 AppError::InvalidChain(_)
                 | AppError::EvidenceMismatch(_)
                 | AppError::Signature(_) => "The engine could not verify case custody.",
@@ -367,21 +376,23 @@ impl Engine<'_> {
                 .map(Some);
         }
         model.output_profile().parameter_value()?;
-        self.audit_local(
-            id,
-            crate::AuditOrigin::System,
-            AuditEventKind::ModelRequest,
-            &format!("round={};messages={}", round.0, turn.messages.len()),
-            None,
-        )
-        .await?;
         on_text(ModelProgress::RoundStarted {
             round: round.0,
             limit: round.1,
         });
-        let (answer, usage) = self
-            .complete_model_request(id, model, request, cancel, on_text)
-            .await?;
+        let label = format!("round={};messages={}", round.0, turn.messages.len());
+        let (answer, usage) = match self
+            .complete_model_request(id, model, request, &label, cancel, on_text)
+            .await
+        {
+            Err(AppError::Fixed(crate::FixedAppError::PolicyModelRequestExceedsBudget)) => {
+                return self
+                    .finish_limited_turn(id, model, turn, TurnLimit::ModelTokens, cancel, on_text)
+                    .await
+                    .map(Some);
+            }
+            other => other?,
+        };
         let used_tokens = self.used_model_tokens(id).await?;
         let (answer, quota_exhausted) = self
             .record_round_response(id, (answer, usage), used_tokens, turn.budget.model_tokens)

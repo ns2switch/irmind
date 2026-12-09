@@ -97,6 +97,16 @@ pub trait SourceDecoder: Send + Sync {
     ) -> Result<Option<super::NormalizedSourceBudget>, AppError> {
         Ok(None)
     }
+    /// Optional streaming preflight on bytes counted and hashed by the
+    /// coordinator. Returning a budget requires consuming the whole source.
+    fn normalized_source_budget_from_reader(
+        &self,
+        _input: &mut dyn Read,
+        _size: u64,
+        _cancel: &CancellationToken,
+    ) -> Result<Option<super::NormalizedSourceBudget>, AppError> {
+        Ok(None)
+    }
     fn compact_ordering(&self) -> Option<&dyn super::CompactSourceOrdering> {
         None
     }

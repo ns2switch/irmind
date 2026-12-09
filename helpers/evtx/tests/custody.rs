@@ -536,6 +536,8 @@ fn invalid_later_chunk_rolls_back_every_partial_row_and_manifest() {
 
 #[test]
 fn corrupt_clean_member_does_not_discard_verified_dirty_members_of_the_batch() {
+    use irmind_app::EvidenceGraph as _;
+
     let root = tempfile::tempdir().unwrap();
     let (engine, store, parser) = setup(root.path());
     let case = engine
@@ -589,7 +591,9 @@ fn corrupt_clean_member_does_not_discard_verified_dirty_members_of_the_batch() {
     assert!(summary.contains("Rejected records in accepted sources: 1"));
     assert!(summary.contains("Failed bad-header.evtx · invalid EVTX file header"));
     assert!(summary.contains("Folder outcomes (folder imports only): 0 skipped · 0 failed"));
-    assert!(summary.contains("Parquet records=5"));
+    assert!(summary.contains("Records committed by source decoders: 5"));
+    let graph = store.graph_summary(&case.id).unwrap();
+    assert!(graph.starts_with("Parquet records=5;"), "{graph}");
 }
 
 fn store_source_has_records(store: &LocalStore, case: &irmind_app::CaseId, name: &str) -> bool {

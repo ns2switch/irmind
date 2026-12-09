@@ -19,6 +19,7 @@ pub(super) const MAX_STAGED_ROW: u64 = 64 * 1024 * 1024;
 pub(super) struct SourceReservation {
     pub(super) normalized_bytes: u64,
     pub(super) decoded_byte_ceiling: Option<u64>,
+    pub(super) admitted_hash: Option<[u8; 32]>,
 }
 
 pub(super) struct Input {
@@ -26,6 +27,25 @@ pub(super) struct Input {
     pub path: String,
     pub budget: u64,
     pub(super) decode_budget: irmind_app::source_mapping::DecodeBudget,
+    pub(super) admitted_hash: Option<[u8; 32]>,
+}
+
+impl Input {
+    pub(super) fn initial_hash(
+        &mut self,
+        cancel: &CancellationToken,
+        profile: Option<&super::super::ParquetProfile>,
+    ) -> Result<(std::fs::Metadata, [u8; 32], u64), AppError> {
+        if cancel.is_cancelled() {
+            return Err(AppError::Cancelled);
+        }
+        if let Some(hash) = self.admitted_hash {
+            let metadata = self.file.metadata().map_err(storage)?;
+            let size = metadata.len();
+            return Ok((metadata, hash, size));
+        }
+        stream::initial_hash(&mut self.file, cancel, profile)
+    }
 }
 
 pub(super) struct StagedSource {
@@ -70,6 +90,7 @@ impl ParquetStore {
                 None => SourceReservation {
                     normalized_bytes: standard_allowance(physical)?,
                     decoded_byte_ceiling: None,
+                    admitted_hash: None,
                 },
             };
             required = required
@@ -81,6 +102,7 @@ impl ParquetStore {
                 budget: reservation.normalized_bytes,
                 decode_budget: DecodeBudget::sequential()
                     .with_decoded_byte_ceiling(reservation.decoded_byte_ceiling),
+                admitted_hash: reservation.admitted_hash,
             });
         }
         let dir = self.spool_dir(case)?;
@@ -106,7 +128,26 @@ impl ParquetStore {
             .decoder(id.name, id.version)
             .map_err(AppError::from)?;
         file.rewind().map_err(storage)?;
-        let result = decoder.normalized_source_budget(file, cancel);
+        let mut admitted_hash = None;
+        let result = if matches!((id.name, id.version), ("parser-json", "json-source-v1")) {
+            let mut reader = super::super::HashingReader::new(&mut *file);
+            match decoder.normalized_source_budget_from_reader(&mut reader, physical, cancel) {
+                Ok(Some(_)) if reader.io_failed || reader.bytes != physical => {
+                    Err(AppError::Fixed(irmind_app::FixedAppError::SourceFormat))
+                }
+                Ok(Some(budget)) => {
+                    admitted_hash = Some(reader.finish());
+                    Ok(Some(budget))
+                }
+                Ok(None) => {
+                    file.rewind().map_err(storage)?;
+                    decoder.normalized_source_budget(file, cancel)
+                }
+                Err(error) => Err(error),
+            }
+        } else {
+            decoder.normalized_source_budget(file, cancel)
+        };
         let rewind = file.rewind().map_err(storage);
         let declared = source_preflight_result(result, path)?;
         rewind?;
@@ -114,7 +155,10 @@ impl ParquetStore {
             return Err(AppError::Cancelled);
         }
         let reservation = match declared {
-            Some(budget) => reserve_profile(id, budget)?,
+            Some(budget) => SourceReservation {
+                admitted_hash,
+                ..reserve_profile(id, budget)?
+            },
             None => SourceReservation {
                 normalized_bytes: standard_allowance(physical)?,
                 // An encoding change after reservation cannot expand a plain
@@ -124,6 +168,7 @@ impl ParquetStore {
                     ("parser-json", "json-source-v1")
                 )
                 .then_some(physical),
+                admitted_hash: None,
             },
         };
         Ok((physical, reservation))
@@ -265,6 +310,7 @@ fn reserve_profile(
     Ok(SourceReservation {
         normalized_bytes: budget.allowance()?,
         decoded_byte_ceiling,
+        admitted_hash: None,
     })
 }
 

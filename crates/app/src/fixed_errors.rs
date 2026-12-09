@@ -62,6 +62,10 @@ pub enum FixedAppError {
     EvtxSourceFormat(EvtxSourceFormatError),
     #[error("source record limit exceeded")]
     SourceLimit,
+    #[error(
+        "the evidence summary exceeded its {seconds}-second custody and summary budget; the case remains open"
+    )]
+    EvidenceStatusDeadline { seconds: u64 },
     #[error("policy denied: common event projection is invalid or inconsistent with its source")]
     PolicyInvalidCommonEvent,
 
@@ -76,7 +80,7 @@ pub enum FixedAppError {
     )]
     StorageNormalizedSourceLimit { required: u64, allowance: u64 },
     #[error(
-        "storage: not enough space for case staging: {required} bytes required including safety margin, {available} bytes available"
+        "storage: not enough space for case staging: {required} bytes required including safety margin, {available} bytes available. Free space and retry with the same evidence; committed sources are preserved."
     )]
     StorageCaseStagingCapacity { required: u64, available: u64 },
 
@@ -202,6 +206,16 @@ pub enum FixedAppError {
     PolicyModelCostOverflow,
     #[error("remaining model allocation cannot cover history compaction; review /budget")]
     PolicyModelBudgetCannotCompact,
+    #[error("the next model request does not fit the remaining case token budget; review /budget")]
+    PolicyModelRequestExceedsBudget,
+    #[error(
+        "a previous model request has no signed usage settlement; model requests for this case are blocked"
+    )]
+    PolicyModelUsageUnsettled,
+    #[error(
+        "the provider exceeded its case request bounds; further model requests for this case are blocked"
+    )]
+    PolicyModelRequestBoundViolated,
     #[error("policy denied: model proposed an unadvertised tool")]
     PolicyModelProposedUnadvertisedTool,
     #[error("policy denied: model token count overflow")]

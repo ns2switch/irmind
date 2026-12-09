@@ -6,6 +6,7 @@ pub use inventory::{SealInventoryBuilder, verify_seal_inventory_snapshot};
 pub struct ArtifactCatalog {
     pub all: Vec<irmind_domain::ParquetArtifact>,
     pub active: Vec<irmind_domain::ParquetArtifact>,
+    pub record_limits: std::collections::BTreeMap<irmind_domain::EvidenceHash, u64>,
     pub empty_evtx_sources: std::collections::BTreeSet<irmind_domain::EvidenceHash>,
 }
 
@@ -14,6 +15,7 @@ pub struct ArtifactCatalogBuilder {
     mapped: irmind_domain::MappingLineageV1,
     names: std::collections::BTreeSet<String>,
     artifact_order: Vec<String>,
+    input_record_limits: std::collections::BTreeMap<irmind_domain::EvidenceHash, u64>,
     evtx_manifests:
         std::collections::BTreeMap<irmind_domain::EvidenceHash, irmind_domain::SourceManifestV2>,
     evtx_receipts:
@@ -110,10 +112,22 @@ impl ArtifactCatalogBuilder {
                 return Err(bad());
             }
         }
-        let active_paths = self
-            .mapped
-            .active()
-            .map_err(|_| bad())?
+        let active_mapped = self.mapped.active().map_err(|_| bad())?;
+        let mut record_limits = std::collections::BTreeMap::new();
+        for binding in active_mapped
+            .iter()
+            .flat_map(|artifact| artifact.bindings())
+        {
+            let input = binding.input();
+            let limit = *self.input_record_limits.get(input.set()).ok_or_else(bad)?;
+            if record_limits
+                .insert(input.source().clone(), limit)
+                .is_some_and(|previous| previous != limit)
+            {
+                return Err(bad());
+            }
+        }
+        let active_paths = active_mapped
             .iter()
             .map(|a| a.core().path.clone())
             .collect::<std::collections::BTreeSet<_>>();
@@ -132,6 +146,7 @@ impl ArtifactCatalogBuilder {
         Ok(ArtifactCatalog {
             all,
             active,
+            record_limits,
             empty_evtx_sources,
         })
     }
@@ -149,6 +164,22 @@ pub fn seal_inventory(
     entries: &[SignedEntry],
     evidence: &[String],
 ) -> Result<Vec<String>, AppError> {
+    build_seal_inventory(entries, evidence, false)
+}
+
+/// Only used after validating the exact supplied catalog and source links.
+pub(crate) fn seal_inventory_for_verified_catalog(
+    entries: &[SignedEntry],
+    evidence: &[String],
+) -> Result<Vec<String>, AppError> {
+    build_seal_inventory(entries, evidence, true)
+}
+
+fn build_seal_inventory(
+    entries: &[SignedEntry],
+    evidence: &[String],
+    catalog_verified: bool,
+) -> Result<Vec<String>, AppError> {
     use irmind_domain::AuditEventKind;
     if !entries.iter().any(|entry| {
         matches!(
@@ -158,13 +189,17 @@ pub fn seal_inventory(
     }) {
         return Ok(evidence.to_vec());
     }
-    let mut catalog = ArtifactCatalogBuilder::default();
+    let mut catalog = (!catalog_verified).then(ArtifactCatalogBuilder::default);
     let mut inventory = SealInventoryBuilder::default();
     for entry in entries {
-        catalog.accept(entry)?;
+        if let Some(catalog) = &mut catalog {
+            catalog.accept(entry)?;
+        }
         inventory.accept(entry)?;
     }
-    catalog.validate()?;
+    if let Some(catalog) = catalog {
+        catalog.validate()?;
+    }
     for hash in evidence {
         inventory.add_evidence(hash)?;
     }

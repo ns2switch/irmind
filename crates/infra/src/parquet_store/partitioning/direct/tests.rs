@@ -218,6 +218,81 @@ fn mixed_order_group_only_creates_row_spools_for_disordered_sources() {
 }
 
 #[test]
+fn json_crc_admission_hash_is_rechecked_when_decoding() {
+    use irmind_app::{SourceFailureReason, source_mapping::MappingCatalog};
+    use irmind_mod_parser_json::JsonSourceDecoder;
+    use std::{fs, sync::Arc};
+
+    let root = tempfile::tempdir().unwrap();
+    let case = irmind_domain::CaseId::parse("11111111-1111-1111-1111-111111111112").unwrap();
+    let cancel = CancellationToken::new();
+    let name = "source.json.gz";
+    let paths = [name.into()];
+    let mut gzip =
+        include_bytes!("../../../../../testkit/fixtures/common/cloudtrail-delivery.json.gz")
+            .to_vec();
+    let source = root.path().join(name);
+    fs::write(&source, &gzip).unwrap();
+    let catalog = Arc::new(
+        MappingCatalog::freeze(
+            vec![Arc::new(JsonSourceDecoder)],
+            vec![Arc::new(
+                irmind_mod_mapping_cloudtrail::CloudTrailMapping::new().unwrap(),
+            )],
+        )
+        .unwrap(),
+    );
+    let parser = catalog
+        .decoder_selection("parser-json", "json-source-v1")
+        .unwrap();
+    let store = ParquetStore::open_mapped(&root.path().join("case-data"), catalog.clone()).unwrap();
+    let request = MappedIngestRequest {
+        case_id: &case,
+        source_root: root.path(),
+        relative_paths: &paths,
+        copy_original: false,
+        parser: &parser,
+        committed_artifacts: CommittedArtifacts::Slice(&[]),
+        limits: irmind_app::PartitionLimits::default(),
+    };
+    let reservations = store.preflight_direct_group(&request, 4, &cancel).unwrap();
+    assert_eq!(
+        reservations[name].admitted_hash,
+        Some(irmind_app::sha256(&gzip))
+    );
+
+    // A changed gzip timestamp leaves size, decoded bytes and CRC intact.
+    // Decoding must still reject the changed physical bytes.
+    gzip[4] ^= 1;
+    fs::write(&source, gzip).unwrap();
+    let inputs = store
+        .direct_inputs(&request, &paths, 4, &reservations, &cancel)
+        .unwrap();
+    let identity = request.parser.identity_for_source(name).unwrap();
+    let routes = crate::parquet_store::mapped::projection_routes_for_direct(&catalog)
+        .unwrap()
+        .into_iter()
+        .map(|(mapping, route)| (route, mapping))
+        .collect();
+    let mut writer = DirectWriting::new(group_identity(&request, identity), identity, routes, None);
+    let mut allocator = super::super::Allocator::from_signed(&[], request.limits).unwrap();
+    let failure = store
+        .stream_direct_chunk(&request, inputs, &mut writer, &mut allocator, &cancel)
+        .err()
+        .unwrap();
+    assert!(
+        matches!(failure, AppError::SourceFailure(rejected) if rejected.source() == name && rejected.reason() == SourceFailureReason::Hash)
+    );
+    drop(writer);
+    assert_eq!(
+        fs::read_dir(store.spool_dir(&case).unwrap())
+            .unwrap()
+            .count(),
+        0
+    );
+}
+
+#[test]
 fn fdr_direct_group_aborts_when_the_gzip_grows_after_admission() {
     use irmind_app::{SourceFailureReason, source_mapping::MappingCatalog};
     use irmind_mod_parser_fdr::FdrSourceDecoder;

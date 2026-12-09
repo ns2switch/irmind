@@ -67,6 +67,7 @@ pub struct ParquetStore {
     root: PathBuf,
     finish_lock: Arc<std::sync::Mutex<()>>,
     workers: Arc<workers::WorkerSettings>,
+    query_limits: Arc<query::QueryLimits>,
     profile: Option<Arc<ParquetProfile>>,
     mapping_catalog: Option<Arc<irmind_app::source_mapping::MappingCatalog>>,
     capture_origin: Option<query_capture::CaptureOrigin>,
@@ -85,6 +86,7 @@ impl ParquetStore {
             root,
             finish_lock: Arc::default(),
             workers: Arc::default(),
+            query_limits: Arc::default(),
             profile: None,
             mapping_catalog: None,
             capture_origin: None,
@@ -164,6 +166,34 @@ impl ParquetStore {
         Ok((identity.sha256, identity.size))
     }
 
+    fn existing_staged_artifact_matches(
+        case_dir: &Path,
+        manifest: &irmind_domain::V3PhysicalManifest,
+        cancel: &CancellationToken,
+    ) -> Result<bool, AppError> {
+        let relative = Path::new(&manifest.path);
+        match fs::symlink_metadata(case_dir.join(relative)) {
+            Ok(_) => {}
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(false),
+            Err(error) => return Err(storage(error)),
+        }
+        let mut file = irmind_fs::open_regular_no_follow(case_dir, relative).map_err(storage)?;
+        let mismatch = || AppError::EvidenceMismatch(manifest.path.clone());
+        if file.metadata().map_err(storage)?.len() != manifest.size {
+            return Err(mismatch());
+        }
+        let identity = irmind_app::ingest_outcome::fingerprint_file(
+            &mut file,
+            manifest.size,
+            READ_CHUNK,
+            cancel,
+        )?;
+        if identity.size != manifest.size || identity.sha256 != parse_hash(&manifest.sha256)? {
+            return Err(mismatch());
+        }
+        Ok(true)
+    }
+
     fn finish_artifacts(
         &self,
         id: &CaseId,
@@ -179,18 +209,11 @@ impl ParquetStore {
                 fs::create_dir_all(parent).map_err(storage)?;
                 irmind_fs::private_dir(parent).map_err(storage)?;
             }
-            if target.exists() {
-                let mut file = irmind_fs::open_regular_no_follow(
-                    &case_dir,
-                    Path::new(&artifact.manifest.path.as_str()),
-                )
-                .map_err(storage)?;
-                let existing = Self::hash_reader(&mut file, &CancellationToken::new())?;
-                if existing.0 != parse_hash(&artifact.manifest.sha256)? {
-                    return Err(AppError::EvidenceMismatch(
-                        artifact.manifest.path.as_str().to_owned(),
-                    ));
-                }
+            if Self::existing_staged_artifact_matches(
+                &case_dir,
+                &artifact.manifest,
+                &CancellationToken::new(),
+            )? {
                 fs::remove_file(&artifact.temporary).map_err(storage)?;
             } else {
                 irmind_fs::durable_rename(&artifact.temporary, &target).map_err(storage)?;
