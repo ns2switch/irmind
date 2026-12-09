@@ -365,6 +365,29 @@ All six ingests completed. The median wall time rose 8.3%, with overlapping
 ranges and variable file synchronization. Keep dictionary encoding for event
 text. This trial leaves the writer and mapping identities unchanged.
 
+### Maximum Parquet row-group size
+
+The paired release trial used the same 1,000-file sample and four CPUs,
+with a limit of 4,096 rows per group instead of 8,192. Dictionary settings,
+compression, custody and directory synchronization used the same settings
+throughout. Read accounting used the same file instrumentation as the
+admission-prefix trial.
+
+| Metric | 8,192 rows | 4,096 rows |
+| --- | ---: | ---: |
+| Wall time, three runs | 43.15 / 35.98 / 40.21 s | 36.14 / 36.02 / 39.66 s |
+| Median time | 40.21 s | 36.14 s |
+| Compressed throughput at the median | 4.84 MB/s | 5.39 MB/s |
+| Decoded throughput at the median | 58.96 MB/s | 65.60 MB/s |
+| Median cumulative Parquet encoding and I/O | 11.00 s | 11.02 s |
+| Median cumulative file synchronization | 8.32 s | 4.06 s |
+| Parquet bytes read | 711,724,238 B | 715,906,403 B |
+| Original bytes read | 584,199,921 B | 584,199,921 B |
+
+The runs overlapped and the Parquet encoding time was steady. The smaller
+groups increased Parquet reads by 0.6%. Keep the existing limit while
+qualifying storage changes with lower synchronization variance.
+
 ### Signed report completion on 80,000 sources
 
 Publishing from the TUI completes after both the durable receipt and the
