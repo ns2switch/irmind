@@ -316,15 +316,17 @@ impl WorkspaceIo for RootWorkspaceIo {
         language: irmind_app::ReportDocumentLanguage,
         format: irmind_app::ReportDocumentFormat,
         cancel: &irmind_app::CancellationToken,
-    ) -> Result<String, AppError> {
-        let plan = self
+    ) -> Result<irmind_app::AnalystToolOutcome, AppError> {
+        let (receipt, snapshot) = self
             .store
-            .plan_cited_report(engine, id, language, format, cancel)?;
-        let receipt = engine.publish_cited_report(id, plan, cancel)?;
-        Ok(format!(
-            "Signed report · SHA-256 {}\nThe report is included in the sealed case export.",
-            irmind_app::hex(&receipt.rendered_sha256)
-        ))
+            .publish_report_from_current_case(engine, id, language, format, cancel)?;
+        Ok(irmind_app::AnalystToolOutcome::ReportPublished {
+            text: format!(
+                "Signed report · SHA-256 {}\nThe report is included in the sealed case export.",
+                irmind_app::hex(&receipt.rendered_sha256)
+            ),
+            snapshot: Box::new(snapshot),
+        })
     }
 
     fn preview_cited_report(

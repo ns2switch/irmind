@@ -8,12 +8,22 @@ use irmind_domain::{
     SourceRecordSetV1,
 };
 use std::collections::{BTreeMap, BTreeSet};
+use std::sync::Arc;
 
 pub struct V10CheckpointView<'a> {
     entries: &'a [SignedEntry],
+    catalog: Arc<CheckpointCatalog>,
+}
+
+struct CheckpointCatalog {
     active_paths: BTreeSet<String>,
     source_sets: BTreeMap<String, SourceRecordSetV1>,
 }
+
+/// A catalog verified for a prefix, reusable while the verified artifact ledger
+/// and source sets stay identical. It never authenticates the audit chain.
+#[derive(Default)]
+pub(crate) struct ReportCheckpointCatalog(Option<(usize, [u8; 32], Arc<CheckpointCatalog>)>);
 
 impl<'a> V10CheckpointView<'a> {
     /// The caller must authenticate the ledger and its signing actors before
@@ -22,6 +32,14 @@ impl<'a> V10CheckpointView<'a> {
     pub fn resolve(
         entries: &'a [SignedEntry],
         checkpoint: &CaseCheckpointV1,
+    ) -> Result<Self, AppError> {
+        Self::resolve_report_catalog(entries, checkpoint, &mut ReportCheckpointCatalog::default())
+    }
+
+    pub(crate) fn resolve_report_catalog(
+        entries: &'a [SignedEntry],
+        checkpoint: &CaseCheckpointV1,
+        cached: &mut ReportCheckpointCatalog,
     ) -> Result<Self, AppError> {
         let invalid = || AppError::InvalidChain(checkpoint.sequence);
         let length = entries.partition_point(|entry| entry.seq <= checkpoint.sequence);
@@ -33,6 +51,31 @@ impl<'a> V10CheckpointView<'a> {
         {
             return Err(invalid());
         }
+        let reused = cached.0.as_ref().and_then(|(count, hash, catalog)| {
+            let previous = entries.get(count.checked_sub(1)?)?;
+            let unchanged = previous.hash == *hash
+                && entries[*count..].iter().all(|entry| {
+                    !entry.kind.is_mapped_custody()
+                        && !matches!(
+                            entry.kind,
+                            AuditEventKind::SourceManifestV2 | AuditEventKind::EvtxIngestSummaryV1
+                        )
+                });
+            unchanged.then(|| Arc::clone(catalog))
+        });
+        let catalog = match reused {
+            Some(catalog) => catalog,
+            None => Arc::new(Self::build_catalog(entries, checkpoint.sequence)?),
+        };
+        cached.0 = Some((length, edge.hash, Arc::clone(&catalog)));
+        Ok(Self { entries, catalog })
+    }
+
+    fn build_catalog(
+        entries: &[SignedEntry],
+        sequence: u64,
+    ) -> Result<CheckpointCatalog, AppError> {
+        let invalid = || AppError::InvalidChain(sequence);
         let catalog = artifact_catalog(entries)?;
         let active_paths = catalog
             .active
@@ -53,8 +96,7 @@ impl<'a> V10CheckpointView<'a> {
                 return Err(invalid());
             }
         }
-        Ok(Self {
-            entries,
+        Ok(CheckpointCatalog {
             active_paths,
             source_sets,
         })
@@ -88,7 +130,7 @@ impl<'a> V10CheckpointView<'a> {
         {
             let artifact = ParquetArtifact::decode(entry.kind, &entry.payload)
                 .map_err(|_| AppError::InvalidChain(entry.seq))?;
-            if self.active_paths.contains(artifact.path()) {
+            if self.catalog.active_paths.contains(artifact.path()) {
                 inventory.accept(entry)?;
             }
         }
@@ -126,7 +168,8 @@ impl<'a> V10CheckpointView<'a> {
         reference: V10SourceReference,
     ) -> Result<u64, AppError> {
         let manifest = self.source(reference)?;
-        self.source_sets
+        self.catalog
+            .source_sets
             .values()
             .filter(|set| set.validate_manifest(&manifest).is_ok())
             .map(irmind_domain::SourceRecordSetV1::records)
@@ -146,10 +189,11 @@ impl<'a> V10CheckpointView<'a> {
             ParquetArtifact::decode(entry.kind, &entry.payload).map_err(|_| invalid())?;
         let ParquetArtifact::V3(value) = &artifact;
         if *artifact.sha256() != EvidenceHash::from_bytes(reference.artifact_sha256)
-            || !self.active_paths.contains(artifact.path())
+            || !self.catalog.active_paths.contains(artifact.path())
             || !value.pipeline().bindings().iter().any(|binding| {
                 binding.input().source() == &manifest.source.sha256
                     && self
+                        .catalog
                         .source_sets
                         .get(binding.input().set().as_str())
                         .is_some_and(|set| set.validate_manifest(&manifest).is_ok())

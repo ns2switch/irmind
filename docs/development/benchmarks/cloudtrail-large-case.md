@@ -1,5 +1,25 @@
 # Large CloudTrail cases
 
+## Signed report publication from the TUI
+
+The release build used four logical CPUs and an already indexed synthetic case
+with 80,000 sources. Timing starts at `/report save` and ends when the TUI has
+the signed receipt and refreshed case view. Each pair publishes Markdown before
+PDF, so the PDF path also verifies the preceding report. Each run starts from
+the same case snapshot.
+
+| Format | Previous median | Current runs | Current median |
+| --- | ---: | --- | ---: |
+| Markdown | 73.39 s | 18.54 s, 17.17 s, 17.14 s | 17.17 s |
+| PDF | 103.17 s | 17.56 s, 17.53 s, 21.92 s | 17.56 s |
+
+The engine authenticates a single case snapshot for planning, publication and
+refresh. It compares the authenticated head to the latest audit entry again
+under the case lock immediately before signing. Historical reports still have
+their objects and citations checked. Checkpoints with the same verified
+artifact and source inventory can share an in-memory catalog during one
+operation. The receipt and proof format are unchanged.
+
 December 8, 2026. Local release builds on Linux and ext4, pinned to four
 logical CPUs, with the default three ingest workers. The synthetic AWSLogs
 folder used four account identifiers, four regions and gzip objects with 10 to

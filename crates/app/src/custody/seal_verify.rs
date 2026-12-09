@@ -11,6 +11,7 @@ pub(crate) struct VerifiedCase {
     pub evidence_hashes: Vec<String>,
     pub approvals: Vec<crate::ApprovalRequest>,
     pub findings: Vec<crate::Finding>,
+    pub(crate) report_catalog: crate::v10_proofs::ReportCheckpointCatalog,
 }
 
 pub struct VerifiedCaseNotices {
@@ -323,9 +324,11 @@ impl Engine<'_> {
         self.verify_seal_metadata(id, &case, &entries, &evidence_hashes)?;
         let approvals = self.pending_requests_unlocked(&case, &entries)?;
         let findings = self.findings_unlocked(id, &entries)?;
-        if has_reports {
-            self.verify_report_publications(&case, &entries, &checked_skills, cancel)?;
-        }
+        let report_catalog = if has_reports {
+            self.verify_report_publications(&case, &entries, &checked_skills, cancel)?
+        } else {
+            crate::v10_proofs::ReportCheckpointCatalog::default()
+        };
         summarize_usage(&entries)?;
         let operations = self.verify_operations_unlocked(id, cancel)?;
         self.remember_verified_checkpoint(id, entries.last())?;
@@ -336,6 +339,7 @@ impl Engine<'_> {
             evidence_hashes,
             approvals,
             findings,
+            report_catalog,
         })
     }
 
