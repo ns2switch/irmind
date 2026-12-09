@@ -373,7 +373,9 @@ fn cloud_object_without_a_unique_high_confidence_parser_is_not_converted() {
     let (error, _) = rejected_cloud_object(br#"{"unrecognized":"format"}"#);
     assert!(matches!(
         error,
-        AppError::Policy(message) if message == "the tool's source needs analyst confirmation"
+        AppError::Fixed(irmind_app::FixedAppError::AdapterPolicy(
+            irmind_app::AdapterPolicyError::ToolSourceNeedsAnalystConfirmation
+        ))
     ));
 }
 

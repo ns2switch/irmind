@@ -1,4 +1,4 @@
-use crate::{AppError, DefinitionError, FixedAppError};
+use crate::{AdapterPolicyError, AppError, DefinitionError, FixedAppError};
 
 /// Keep adapter detail out of tool results and surfaced investigation failures.
 /// Execution still decides whether the original failure is recoverable.
@@ -18,23 +18,25 @@ pub(crate) fn public_tool_error(error: AppError) -> AppError {
             AppError::EvidenceMismatch("the referenced evidence changed".into())
         }
         AppError::PendingApproval(ref challenge) if uuid::Uuid::parse_str(challenge).is_err() => {
-            AppError::Policy("tool approval is required".into())
+            FixedAppError::AdapterPolicy(AdapterPolicyError::ToolApprovalRequired).into()
         }
         AppError::ParserUnavailable { .. } => {
-            AppError::Policy("the tool's source decoder is unavailable".into())
+            FixedAppError::AdapterPolicy(AdapterPolicyError::ToolSourceDecoderUnavailable).into()
         }
         AppError::SourceFailure(_) => {
-            AppError::Policy("the tool's source was rejected during preparation".into())
+            FixedAppError::AdapterPolicy(AdapterPolicyError::ToolSourcePreparationRejected).into()
         }
         AppError::UnsupportedCompressedSource { format }
             if !matches!(format, "gzip" | "zip" | "zstd" | "bzip2" | "xz" | "7z") =>
         {
-            AppError::Policy("the tool's source compression is unsupported".into())
+            FixedAppError::AdapterPolicy(AdapterPolicyError::ToolSourceCompressionUnsupported)
+                .into()
         }
         AppError::ParserSelection { .. }
         | AppError::ParserTimeContextRequired { .. }
         | AppError::ParserClusterContextRequired { .. } => {
-            AppError::Policy("the tool's source needs analyst confirmation".into())
+            FixedAppError::AdapterPolicy(AdapterPolicyError::ToolSourceNeedsAnalystConfirmation)
+                .into()
         }
         AppError::CaseLifecycle(_)
         | AppError::SkillPackage(_)
@@ -81,6 +83,10 @@ mod tests {
                 parser_id: PATHS.into(),
                 reason: PATHS.into(),
             },
+            AppError::ParserSelection {
+                source_name: PATHS.into(),
+                candidates: vec![(PATHS.into(), 100)],
+            },
             AppError::UnsupportedCompressedSource { format: PATHS },
             AppError::Fixed(FixedAppError::Definition(DefinitionError::InvalidFormat(
                 PATHS,
@@ -90,6 +96,7 @@ mod tests {
             let text = public.to_string();
             assert!(!text.contains('/') && !text.contains('\\'), "{text}");
             assert!(!format!("{public:?}").contains(PATHS));
+            assert_eq!(public_tool_error(public).to_string(), text);
         }
         let timeout = AppError::from(FixedAppError::AdapterPolicy(
             crate::AdapterPolicyError::GraphQueryDeadline,

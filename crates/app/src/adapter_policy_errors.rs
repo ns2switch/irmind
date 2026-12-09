@@ -2,6 +2,17 @@ use thiserror::Error;
 
 #[derive(Clone, Copy, Debug, Eq, Error, PartialEq)]
 pub enum AdapterPolicyError {
+    #[error("policy denied: tool approval is required")]
+    ToolApprovalRequired,
+    #[error("policy denied: the tool's source decoder is unavailable")]
+    ToolSourceDecoderUnavailable,
+    #[error("policy denied: the tool's source was rejected during preparation")]
+    ToolSourcePreparationRejected,
+    #[error("policy denied: the tool's source compression is unsupported")]
+    ToolSourceCompressionUnsupported,
+    #[error("policy denied: the tool's source needs analyst confirmation")]
+    ToolSourceNeedsAnalystConfirmation,
+
     #[error(
         "invalid Elasticsearch connector configuration; check the HTTPS origin, index patterns, field names and API key"
     )]
