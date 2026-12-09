@@ -130,7 +130,17 @@ fn changing_phrase_reencrypts_without_changing_identity() {
 fn second_session_cannot_unlock_the_same_store_concurrently() {
     let home = tempfile::tempdir().unwrap();
     let first = FileKeystore::open(home.path(), &phrase(), true).unwrap();
-    assert!(FileKeystore::open(home.path(), &phrase(), false).is_err());
+    let path = home.path().join("keystore.enc");
+    let before = fs::read(&path).unwrap();
+    let error = FileKeystore::open(home.path(), &phrase(), false).unwrap_err();
+    assert!(matches!(
+        error,
+        irmind_app::AppError::Fixed(irmind_app::FixedAppError::AdapterStorage(
+            irmind_app::AdapterStorageError::EncryptedKeystoreIsOpenInAnotherProcess
+        ))
+    ));
+    assert!(error.to_string().contains("close the IRMind session"));
+    assert_eq!(fs::read(path).unwrap(), before);
     drop(first);
     assert!(FileKeystore::open(home.path(), &phrase(), false).is_ok());
 }
