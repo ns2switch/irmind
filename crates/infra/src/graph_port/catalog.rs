@@ -89,6 +89,7 @@ impl LocalStore {
             source_names: contents.source_names,
             record_limits: contents.record_limits,
             empty_evtx_sources: contents.empty_evtx_sources,
+            evtx_sources: contents.evtx_sources,
         })
     }
 
