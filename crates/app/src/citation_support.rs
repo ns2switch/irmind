@@ -1,4 +1,4 @@
-use crate::{AppError, EvtxFields};
+use crate::{AppError, EvtxFields, dispatch::StructuredRecord};
 use irmind_domain::{EvidenceHash, IndexedTime};
 use std::fmt::Write as _;
 
@@ -14,6 +14,85 @@ pub enum CitationSupport {
     Supported,
     Unsupported,
     NotCheckable,
+}
+
+/// Candidate evidence taken from the authenticated row, within case scope.
+pub enum CitationEvidence {
+    Evtx(EvtxFields),
+    LinuxUserAdd {
+        account: String,
+        timestamp: IndexedTime,
+        precision_nanoseconds: i128,
+    },
+}
+
+impl CitationEvidence {
+    pub fn linux_user_add(json: &str, timestamp: IndexedTime) -> Option<Self> {
+        let row = StructuredRecord::parse(json).ok()?;
+        let syslog = field(field(&row, "attributes")?, "syslog")?;
+        if text_field(syslog, "appname")? != "useradd" || timestamp.inferred() {
+            return None;
+        }
+        let original_time = text_field(syslog, "timestamp")?;
+        if IndexedTime::from_rfc3339(original_time, false)
+            .ok()?
+            .instant()
+            != timestamp.instant()
+        {
+            return None;
+        }
+        let message = text_field(syslog, "msg")?;
+        let (account, attributes) = message
+            .strip_prefix("new user: name=")?
+            .split_once(", UID=")?;
+        let uid = attributes.split(',').next()?;
+        if account.is_empty()
+            || account.len() > MAX_ACCOUNT_BYTES
+            || !account
+                .bytes()
+                .all(|byte| byte.is_ascii_alphanumeric() || b"_.-$".contains(&byte))
+            || !uid.bytes().all(|byte| byte.is_ascii_digit())
+            || uid.parse::<u32>().is_err()
+        {
+            return None;
+        }
+        Some(Self::LinuxUserAdd {
+            account: account.into(),
+            timestamp,
+            precision_nanoseconds: precision_nanoseconds(original_time)?,
+        })
+    }
+
+    fn check(&self, claim: &AccountCreationClaim<'_>) -> CitationSupport {
+        match self {
+            Self::Evtx(fields) => claim.check_windows(fields),
+            Self::LinuxUserAdd {
+                account,
+                timestamp,
+                precision_nanoseconds,
+            } => claim.check_values(
+                account == claim.account,
+                *timestamp,
+                Some(*precision_nanoseconds),
+            ),
+        }
+    }
+}
+
+fn field<'a>(parent: &'a StructuredRecord, name: &str) -> Option<&'a StructuredRecord> {
+    let StructuredRecord::Object(members) = parent else {
+        return None;
+    };
+    members
+        .iter()
+        .find_map(|(key, value)| (key == name).then_some(value))
+}
+
+fn text_field<'a>(parent: &'a StructuredRecord, name: &str) -> Option<&'a str> {
+    let StructuredRecord::Scalar(value) = field(parent, name)? else {
+        return None;
+    };
+    value.as_str()
 }
 
 /// A claim with a registered relationship, evaluated only against exact,
@@ -89,12 +168,25 @@ impl<'a> AccountCreationClaim<'a> {
                 irmind_domain::TimePrecision::Nanosecond => Some(1),
                 irmind_domain::TimePrecision::Unknown => None,
             });
+        self.check_values(
+            account.eq_ignore_ascii_case(self.account),
+            timestamp,
+            precision,
+        )
+    }
+
+    fn check_values(
+        &self,
+        same_account: bool,
+        timestamp: IndexedTime,
+        precision: Option<i128>,
+    ) -> CitationSupport {
         if timestamp.inferred()
             || precision.is_none_or(|precision| precision > self.precision_nanoseconds)
         {
             return CitationSupport::NotCheckable;
         }
-        if !account.eq_ignore_ascii_case(self.account)
+        if !same_account
             || nanoseconds(timestamp).div_euclid(self.precision_nanoseconds)
                 != self.utc_nanoseconds.div_euclid(self.precision_nanoseconds)
         {
@@ -108,7 +200,7 @@ impl<'a> AccountCreationClaim<'a> {
 /// supplies authenticated indexed fields, never strings copied from a model.
 pub(crate) fn review_answer(
     text: &str,
-    mut resolve: impl FnMut(&EvidenceHash, u64) -> Result<Option<EvtxFields>, AppError>,
+    mut resolve: impl FnMut(&EvidenceHash, u64) -> Result<Option<CitationEvidence>, AppError>,
 ) -> String {
     let mut review = String::new();
     let mut claims = 0;
@@ -131,8 +223,8 @@ pub(crate) fn review_answer(
             let result = resolve(hash, *index)
                 .ok()
                 .flatten()
-                .map_or(CitationSupport::NotCheckable, |fields| {
-                    claim.check_windows(&fields)
+                .map_or(CitationSupport::NotCheckable, |evidence| {
+                    evidence.check(&claim)
                 });
             supported |= result == CitationSupport::Supported;
             checkable &= result != CitationSupport::NotCheckable;
@@ -274,7 +366,10 @@ mod tests {
             let reviewed = review_answer(&answer, |source, ordinal| {
                 assert_eq!(source.as_str(), hash);
                 assert_eq!(ordinal, index as u64);
-                Ok(vectors["rows"].get(index).map(synthetic_fields))
+                Ok(vectors["rows"]
+                    .get(index)
+                    .map(synthetic_fields)
+                    .map(CitationEvidence::Evtx))
             });
             let expected = claim["expected"].as_str().unwrap().replace('-', " ");
             assert!(reviewed.starts_with(&format!("IRMind citation review\nLine 1: {expected}")));
@@ -296,5 +391,58 @@ mod tests {
         let reviewed = review_answer(spoof, |_, _| unreachable!());
         assert!(reviewed.starts_with("IRMind citation review\nNo checkable claims.\n"));
         assert!(reviewed.contains("\n> IRMind citation review\n> Line 1: supported\n"));
+    }
+
+    #[test]
+    fn linux_creation_preserves_the_account_and_excludes_an_inferred_clock_or_other_message() {
+        let timestamp = "2026-01-02T03:04:05.123456+02:00";
+        let row = |app, message| {
+            json!({"attributes":{"syslog":{
+                "appname": app, "timestamp": timestamp, "msg": message,
+            }}})
+            .to_string()
+        };
+        let at = IndexedTime::from_rfc3339(timestamp, false).unwrap();
+        let matching = row("useradd", "new user: name=Sample-USER, UID=1001");
+        let evidence = CitationEvidence::linux_user_add(&matching, at).unwrap();
+        for (text, expected) in [
+            (
+                "Account Sample-USER was created at 2026-01-02T01:04:05.123456Z.",
+                CitationSupport::Supported,
+            ),
+            (
+                "Account sample-user was created at 2026-01-02T01:04:05.123456Z.",
+                CitationSupport::Unsupported,
+            ),
+            (
+                "Account Sample-USER was created at 2026-01-02T01:00:00Z.",
+                CitationSupport::Unsupported,
+            ),
+            (
+                "Account Sample-USER was created at 2026-01-02T01:04:05.123456000Z.",
+                CitationSupport::NotCheckable,
+            ),
+        ] {
+            assert_eq!(
+                evidence.check(&AccountCreationClaim::parse(text).unwrap()),
+                expected
+            );
+        }
+        let inferred = IndexedTime::from_rfc3339(timestamp, true).unwrap();
+        assert!(CitationEvidence::linux_user_add(&matching, inferred).is_none());
+        assert!(
+            CitationEvidence::linux_user_add(
+                &row("sudo", "new user: name=Sample-USER, UID=1001"),
+                at
+            )
+            .is_none()
+        );
+        assert!(
+            CitationEvidence::linux_user_add(
+                &row("useradd", "new group: name=Sample-USER, UID=1001"),
+                at
+            )
+            .is_none()
+        );
     }
 }

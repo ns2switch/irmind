@@ -143,8 +143,8 @@ fn assert_structured_high_ordinal(
 
     let cancel = CancellationToken::new();
     let ordinal = 100_000;
-    let row = store
-        .indexed_evtx_record(
+    let irmind_app::CitationEvidence::Evtx(row) = store
+        .indexed_citation_record(
             case,
             hash,
             ordinal,
@@ -152,7 +152,10 @@ fn assert_structured_high_ordinal(
             &cancel,
         )
         .unwrap()
-        .unwrap();
+        .unwrap()
+    else {
+        unreachable!("the signed EVTX row must keep its decoder identity");
+    };
     let time = row.time().unwrap().instant();
     let end = if time.submicro_nanos() == 999 {
         IndexedInstant::new(time.unix_micros() + 1, 0).unwrap()

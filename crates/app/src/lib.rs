@@ -36,7 +36,7 @@ pub use case_lifecycle::{
 };
 pub mod catalog;
 mod citation_support;
-pub use citation_support::{AccountCreationClaim, CitationSupport};
+pub use citation_support::{AccountCreationClaim, CitationEvidence, CitationSupport};
 mod configuration;
 pub use case_budget::{CaseBudgetLimits, CaseBudgetStatus, CaseBudgetUsage, case_budget_usage};
 pub use engine::budget_status;

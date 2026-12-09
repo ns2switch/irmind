@@ -164,15 +164,15 @@ pub trait EvidenceGraph: Send + Sync {
             ..crate::EvtxQueryAnswer::default()
         })
     }
-    /// Resolve a citation against an authenticated, locally indexed EVTX row.
-    fn indexed_evtx_record(
+    /// Resolve evidence for a registered claim against an authenticated indexed row.
+    fn indexed_citation_record(
         &self,
         _id: &CaseId,
         _source: &EvidenceHash,
         _index: u64,
         _deadline: std::time::Instant,
         _cancel: &CancellationToken,
-    ) -> Result<Option<crate::EvtxFields>, AppError> {
+    ) -> Result<Option<crate::CitationEvidence>, AppError> {
         Ok(None)
     }
     fn raw_record_from_verified_case(

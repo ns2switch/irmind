@@ -27,6 +27,15 @@ del controlador no demuestra esa relación. Separa las afirmaciones
 compuestas. Comparaciones, causalidad, motivos, roles ambiguos y cruces
 entre filas sin regla quedan como no comprobables.
 
+En un caso exclusivamente local, una afirmación de creación de cuenta en
+Linux también puede usar una fila con vínculos firmados de `parser-linux` y
+`mapping-linux-auth-extraction`, `syslog.appname=useradd` y un mensaje que empieza por
+`new user: name=<cuenta>, UID=<decimal>` y la marca de tiempo explícita de
+esa misma fila. La marca original debe coincidir con la hora indexada.
+La comparación de cuentas Linux distingue mayúsculas y minúsculas. Un
+mensaje parecido de otro programa, una hora inferida o una fila de un
+decodificador ajeno a la regla no respaldan esta relación.
+
 Resuelve cada cita por SHA-256 de la fuente e índice exacto. Comprueba el
 alcance del caso, la procedencia y la fila con el circuito de custodia
 vigente. Acota el primer perfil a 32 afirmaciones comprobables, ocho
