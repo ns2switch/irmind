@@ -98,12 +98,7 @@ impl Engine<'_> {
         if verified.case.sealed {
             return Err(AppError::Sealed);
         }
-        let expected = (plan.checkpoint.sequence, plan.checkpoint.entry_hash);
-        if plan.checkpoint.case_id != *id
-            || verified.entries.last().map(|entry| (entry.seq, entry.hash)) != Some(expected)
-        {
-            return Err(stale_preview());
-        }
+        require_report_head(verified.entries.last(), &plan.checkpoint)?;
         let view = V10CheckpointView::resolve_report_catalog(
             &verified.entries,
             &plan.checkpoint,
@@ -160,9 +155,7 @@ impl Engine<'_> {
             proof_set: v10_proof_commitment(FAMILY, &descriptors).map_err(|_| unavailable())?,
         };
         let latest = self.audit_log.last_entry(id)?;
-        if latest.as_ref().map(|entry| (entry.seq, entry.hash)) != Some(expected) {
-            return Err(stale_preview());
-        }
+        require_report_head(latest.as_ref(), &receipt.checkpoint)?;
         let entry = self.signed_entry_after(
             id,
             latest.as_ref(),
@@ -211,8 +204,21 @@ impl Engine<'_> {
     }
 }
 
-fn stale_preview() -> AppError {
-    AppError::Policy("Report preview is stale. Preview the case again before signing.".into())
+fn require_report_head(
+    entry: Option<&SignedEntry>,
+    expected: &CaseCheckpointV1,
+) -> Result<(), AppError> {
+    if entry.is_some_and(|entry| {
+        entry.case_id == expected.case_id.as_str()
+            && entry.seq == expected.sequence
+            && entry.hash == expected.entry_hash
+    }) {
+        Ok(())
+    } else {
+        Err(AppError::Policy(
+            "Report preview is stale. Preview the case again before signing.".into(),
+        ))
+    }
 }
 
 /// The caller has authenticated the ledger, branch material and evidence

@@ -268,26 +268,30 @@ impl<'scope> CaseRuntime<'scope, '_, '_> {
             }
             // /evidence does not change approvals, findings or the audit head.
             // Avoid another custody traversal if the summary timed out.
-            let refreshed = if evidence_snapshot || report_snapshot {
-                Ok(())
-            } else {
-                self.refresh_after_task()
-            };
-            if let Some(summary) = self.interrupted_summary.take() {
-                if refreshed.and_then(|()| self.refresh()).is_err() {
-                    return Err(anyhow::anyhow!(
-                        "{summary}\nThe case view could not be refreshed. Check custody with /verify before continuing."
-                    ));
-                }
-            } else {
-                refreshed?;
-            }
+            self.refresh_finished_task(evidence_snapshot || report_snapshot)?;
         }
         self.state.running_since = None;
         self.state.model_round = None;
         self.state.progress_status = None;
         self.state.demo_pending_event = None;
         Ok(())
+    }
+
+    fn refresh_finished_task(&mut self, snapshot_is_current: bool) -> Result<()> {
+        let refreshed = if snapshot_is_current {
+            Ok(())
+        } else {
+            self.refresh_after_task()
+        };
+        if let Some(summary) = self.interrupted_summary.take() {
+            refreshed.and_then(|()| self.refresh()).map_err(|_| {
+                anyhow::anyhow!(
+                    "{summary}\nThe case view could not be refreshed. Check custody with /verify before continuing."
+                )
+            })
+        } else {
+            refreshed
+        }
     }
 
     fn finish_task_error(&mut self, label: &str, error: &irmind_app::AppError) -> bool {
