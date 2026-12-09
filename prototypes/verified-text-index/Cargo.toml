@@ -1,0 +1,19 @@
+[package]
+name = "irmind-verified-text-index-prototype"
+version = "0.0.0"
+edition = "2024"
+publish = false
+license = "MIT OR Apache-2.0"
+
+[dependencies]
+irmind-fs = { path = "../../crates/fs" }
+tantivy = { version = "=0.27.0", default-features = false, features = ["lz4-compression"] }
+lz4_flex = { version = "=0.14.2", default-features = false, features = ["checked-decode", "safe-decode", "safe-encode"] }
+hkdf = "=0.12.4"
+hmac = "=0.12.1"
+sha2 = "=0.10.9"
+tempfile = "=3.27.0"
+zeroize = "=1.9.1"
+
+[workspace]
+resolver = "3"
