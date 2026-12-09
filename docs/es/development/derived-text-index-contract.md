@@ -1,7 +1,7 @@
 # Índice derivado de búsqueda de texto
 
-Estado **Propuesto para revisión**. Cualificarlo para el primer parche libre
-posterior a v0.8.4, sin retrasarla ni desplazar el parche previsto para PCAP.
+Estado **Diseño aprobado. Dependencia aprobada para el prototipo. Producción
+pendiente**. Cualificarlo para v0.8.6, después de v0.8.4 y del parche de PCAP.
 El caso sigue siendo 8 y la exportación V12. Se conservan el registro de
 custodia y la verificación del export. La cualificación controla la activación.
 
@@ -39,19 +39,45 @@ La regla se aplica también a los ficheros de metadatos de Tantivy.
 
 Registra en una transacción de la base del caso cada nombre, tamaño, SHA-256,
 generación, esquema y cobertura. Una base manipulable junto con sus ficheros
-admite que alguien sustituya a la vez los bytes y sus hashes. Por eso se
-propone autenticar el manifiesto canónico de caché con HMAC-SHA-256, dominio
+admite que alguien sustituya a la vez los bytes y sus hashes. Por eso
+se autentica el manifiesto canónico de caché con HMAC-SHA-256, dominio
 propio y clave de la instalación guardada en el keystore existente. Vincula
 UUID del caso, cobertura autenticada, generación, esquema y lista completa de
 ficheros. Solo el constructor de IRMind crea esa autenticación tras verificar
 los Parquet y publicar los ficheros de forma durable. No es una firma del
-analista ni un recibo de custodia. La clave y el mecanismo de autenticación
-requieren aprobación expresa. El proceso de IRMind y el keystore son la raíz
-de confianza. Si la clave está bloqueada o ausente, el tag falla, el esquema
-es antiguo o cambia un hash, usa Parquet y ofrece reconstruir. Un proceso
-puede reutilizar sus descriptores verificados mientras la generación siga
-vigente. Al rotar la clave, reconstruye. Prueba la sustitución de fichero y
-hash juntos, y la mutación tras verificar los bytes iniciales.
+analista ni un recibo de custodia. El proceso de IRMind y el keystore son la
+raíz de confianza. Si el keystore está bloqueado o ausente, el tag falla, el
+esquema es antiguo o cambia un hash, la búsqueda usa Parquet. Un proceso
+reutiliza sus descriptores verificados mientras la generación y la época de
+la clave estén vigentes y el keystore siga desbloqueado. Las pruebas incluyen
+la sustitución conjunta del fichero y su hash y la mutación tras verificar.
+
+### Derivación y rotación de la clave de caché
+
+En la primera construcción atendida con el keystore desbloqueado, genera
+una raíz de 32 bytes mediante el CSPRNG del sistema operativo. Guarda la raíz
+y una época creciente de 64 bits sin signo en una sola entrada del keystore
+reservada al índice de texto. El servicio local de caché puede acceder a esa
+entrada, separada de las credenciales de herramientas, proveedores y firma,
+incluida la clave de Analyst. HKDF-SHA-256 recibe la raíz y la sal ASCII
+`irmind-text-index-root-v1\0`. La información de HKDF concatena el ASCII
+`irmind-text-index-manifest-mac-v1\0`, los 16 bytes canónicos del UUID del
+caso y los 8 bytes de la época activa en orden big endian. Cada `\0` es un
+solo byte cero. Los 32 bytes derivados son la clave HMAC del caso. Usa dominios
+fijos, comprobación del tag en tiempo constante y borrado de los búferes de
+claves. El índice, la base del caso, los logs y el export carecen de material
+de clave. El manifiesto incluye la época pública.
+
+Rota tras un restablecimiento atendido de la clave de caché, al recuperar un
+keystore sin la raíz, ante sospecha de exposición o al cambiar la versión de
+derivación. Guarda raíz y época en la misma operación del keystore, cierra
+los descriptores anteriores y reconstruye desde Parquet firmado cuando sea
+necesario. Una entrada restaurada o ausente sin época anterior fiable
+inicia una raíz y un espacio de caché nuevos. Las generaciones actuales
+exigen la raíz y época activas. Una release, una reconstrucción ordinaria o
+rotar la clave de Analyst conserva la clave de caché. Con el keystore
+bloqueado, las lecturas usan Parquet y se pospone la construcción. Al
+bloquearse, los lectores borran sus claves y cierran los descriptores.
 
 Un único escritor adquiere una reserva exclusiva para preparar su generación
 privada. Varios lectores retienen su generación consistente. Cada lote se

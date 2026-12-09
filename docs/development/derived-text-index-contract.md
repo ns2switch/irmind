@@ -1,7 +1,7 @@
 # Derived text search index
 
-Status **Proposed for review**. Qualify for the first available patch after
-v0.8.4 without delaying that release or displacing the scheduled PCAP patch.
+Status **Design approved. Prototype dependency approved. Production pending**.
+Qualify for v0.8.6 after v0.8.4 and the scheduled PCAP patch.
 The contract leaves case 8, V12, the custody ledger, and export verification
 as they are. Release qualification controls activation.
 
@@ -50,13 +50,37 @@ Bind the manifest to the authenticated artifact cover set and its case UUID,
 including every index file and its size. Create that tag only for IRMind-built
 segments after authenticated Parquet indexing and durable file publication.
 It is cache authentication, never an Analyst signature or a custody receipt.
-This key and authentication mechanism require explicit approval. The proposal
-assumes the executing IRMind process and the keystore remain trusted. A locked
-or unavailable key, failed tag, outdated schema, or mismatching digest causes
-Parquet fallback and a rebuild offer. A process may reuse its already verified
-read handles until the selected generation changes. After key rotation, build a
-fresh cache against the signed Parquet. Tests must include a forged file with
-a recomputed database digest and a mutation after initial verification.
+The executing process and the keystore are trusted. A locked or unavailable
+keystore, failed tag, outdated schema or mismatching digest sends the search
+to Parquet. A process may reuse verified handles only while its generation and
+key epoch remain active and the keystore is unlocked. Tests must include a
+forged file with a recomputed database digest and a mutation after verification.
+
+### Cache key derivation and rotation
+
+On the first attended cache build with an unlocked keystore, generate a
+32-byte root using the operating-system CSPRNG. Keep the root and a monotonically
+increasing unsigned 64-bit epoch in one dedicated keystore entry for the text
+index. The entry is available to the local cache service. It is separate from
+tool, provider and signing credentials, including the Analyst signing key.
+With HKDF-SHA-256, use the root as input key material and ASCII
+`irmind-text-index-root-v1\0` as salt. The info is ASCII
+`irmind-text-index-manifest-mac-v1\0`, the 16 canonical case UUID bytes and
+the 8-byte big-endian active epoch, in that order. Each `\0` denotes a single
+zero byte. The 32-byte output is the per-case HMAC key. Use fixed domains,
+constant-time tag validation and zeroize transient key buffers. Keep key bytes
+out of the index, case database, logging and export. The manifest includes
+the public key epoch.
+
+Rotate on an explicit attended cache-key reset, keystore recovery without
+the cache root, suspected key exposure or a change to the derivation version.
+Persist the new root and next epoch in one keystore operation, then discard
+old handles and lazily rebuild against signed Parquet. A restored or missing
+entry without a trustworthy previous epoch starts a fresh root and cache
+namespace. A previous root or epoch never validates a current generation.
+Normal app releases, index rebuilds and Analyst key rotation do not rotate this
+key. While the keystore is locked, reads use Parquet and cache builds do not
+start. Readers clear key material and close verified handles on lock.
 
 One writer holds an exclusive cache lease and builds a new generation in a
 private staging directory. Readers retain a consistent generation and can
