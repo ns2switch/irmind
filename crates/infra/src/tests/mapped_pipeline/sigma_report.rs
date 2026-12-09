@@ -101,18 +101,15 @@ fn sigma_match_stays_out_of_cited_reports_until_analyst_confirms_the_exact_row()
     verify_signed_reports(engine, &store, &case.id, root.path(), &cancel);
 }
 
-fn verify_signed_reports(
-    engine: Engine<'_>,
-    store: &Arc<LocalStore>,
+fn verify_current_snapshot_publication(
+    engine: &Engine<'_>,
+    store: &LocalStore,
     case: &CaseId,
-    root: &Path,
     cancel: &CancellationToken,
 ) {
-    use irmind_app::v10_proofs::{ReportAnalystSectionsV1, ReportCoverageV2};
-    let engine = engine.with_large_case_pipeline(store.clone(), Arc::new(json_source_parser()));
     let stale = store
         .plan_cited_report(
-            &engine,
+            engine,
             case,
             ReportDocumentLanguage::English,
             ReportDocumentFormat::Markdown,
@@ -122,7 +119,7 @@ fn verify_signed_reports(
     let head_before = (stale.checkpoint.sequence, stale.checkpoint.entry_hash);
     let (published, snapshot) = store
         .publish_report_from_current_case(
-            &engine,
+            engine,
             case,
             ReportDocumentLanguage::English,
             ReportDocumentFormat::Markdown,
@@ -147,6 +144,18 @@ fn verify_signed_reports(
         store.entries(case).unwrap().last().unwrap().hash,
         head_after.hash
     );
+}
+
+fn verify_signed_reports(
+    engine: Engine<'_>,
+    store: &Arc<LocalStore>,
+    case: &CaseId,
+    root: &Path,
+    cancel: &CancellationToken,
+) {
+    use irmind_app::v10_proofs::{ReportAnalystSectionsV1, ReportCoverageV2};
+    let engine = engine.with_large_case_pipeline(store.clone(), Arc::new(json_source_parser()));
+    verify_current_snapshot_publication(&engine, store, case, cancel);
     for (language, format) in [
         (
             ReportDocumentLanguage::English,
