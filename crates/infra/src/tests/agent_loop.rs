@@ -164,22 +164,9 @@ fn tool_messages_keep_ids_untrusted_results_and_signed_history() {
         .expect("tool result");
     assert_eq!(result.tool_call_id.as_deref(), Some(call_id));
     assert!(result.content.contains("UNTRUSTED_"));
-    assert!(seen[2].messages.iter().any(|message| {
-        message.role == irmind_app::MessageRole::User
-            && message
-                .content
-                .contains("Previous analyst message: Inspect the case")
-            && message.content.contains("UNTRUSTED_")
+    assert!(seen[2].messages.iter().all(|message| {
+        !message.content.contains("Inspect the case") && !message.content.contains("graph is empty")
     }));
-    assert!(
-        seen[2]
-            .messages
-            .iter()
-            .any(|message| message.role == irmind_app::MessageRole::User
-                && message.content.contains("Previous IRMind final answer:")
-                && message.content.contains("graph is empty")
-                && message.content.contains("UNTRUSTED_"))
-    );
     assert_eq!(
         seen[2]
             .messages
@@ -432,7 +419,7 @@ fn duplicate_provider_tool_ids_fail_before_any_dispatch() {
 }
 
 #[test]
-fn long_signed_history_is_compacted_and_recent_turns_survive() {
+fn long_unverified_claim_context_stays_out_of_future_requests_but_remains_in_custody() {
     let (_root, store, engine, id) = engine_fixture();
     let model = ProtocolModel::default();
     for index in 0..8 {
@@ -444,40 +431,21 @@ fn long_signed_history_is_compacted_and_recent_turns_survive() {
     }
     engine.investigate(&id, "new question", &model).unwrap();
     let requests = model.requests.lock().unwrap();
-    let compact = requests
-        .iter()
-        .find(|request| request.tools.is_empty())
-        .expect("compaction request");
-    assert!(
-        compact
-            .messages
-            .iter()
-            .any(|message| message.content.contains("UNTRUSTED_"))
-    );
     let final_request = requests.last().expect("final request");
-    assert!(
-        final_request
-            .messages
-            .iter()
-            .any(|message| message.role == irmind_app::MessageRole::User
-                && message.content.contains("Prior conversation summary")
-                && message.content.contains("UNTRUSTED_"))
-    );
     assert!(final_request.messages.iter().all(|message| {
-        message.role != irmind_app::MessageRole::System
-            || !message.content.contains("Prior conversation summary")
+        !message.content.contains("old-turn-")
+            && !message.content.contains("Prior conversation summary")
     }));
-    assert!(
-        final_request
-            .messages
+    assert!(requests.iter().all(|request| !request.tools.is_empty()));
+    let entries = store.entries(&id).unwrap();
+    assert!(entries.iter().any(|entry| {
+        entry.kind == AuditEventKind::Prompt && entry.payload.contains("old-turn-7")
+    }));
+    assert_eq!(
+        entries
             .iter()
-            .any(|message| message.content.contains("old-turn-7"))
-    );
-    assert!(
-        store
-            .entries(&id)
-            .unwrap()
-            .iter()
-            .any(|entry| entry.kind == irmind_domain::AuditEventKind::ConversationSummary)
+            .filter(|entry| entry.kind == AuditEventKind::FinalAnswer)
+            .count(),
+        9
     );
 }

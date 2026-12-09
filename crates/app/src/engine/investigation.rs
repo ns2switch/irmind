@@ -20,8 +20,7 @@ struct PreparedInvestigation {
     timeline: Screened,
     findings: String,
     detection_context: String,
-    prior_summary: Option<String>,
-    history: Vec<CompletionMessage>,
+    supported_history: String,
     budget: crate::CaseBudgetLimits,
     copied_sources: Vec<String>,
     has_indexed_evtx: bool,
@@ -234,9 +233,15 @@ impl Engine<'_> {
         let id_owned = id.clone();
         let alert_owned = alert.to_owned();
         let descriptor = model.descriptor();
+        let history_cancel = cancel.clone();
         let prepared = self
             .blocking_local(move |local| {
-                local.prepare_investigation_local(&id_owned, &alert_owned, &descriptor)
+                local.prepare_investigation_local(
+                    &id_owned,
+                    &alert_owned,
+                    &descriptor,
+                    &history_cancel,
+                )
             })
             .await?;
         let (case, mut turn) = self.make_turn(prepared, allow_delegation);
@@ -289,8 +294,7 @@ impl Engine<'_> {
             timeline,
             findings,
             detection_context,
-            prior_summary,
-            history,
+            supported_history,
             budget,
             copied_sources,
             has_indexed_evtx,
@@ -316,20 +320,12 @@ impl Engine<'_> {
             ),
             untrusted_user_message(&case_context, &nonce),
         ];
-        if let Some(summary) = prior_summary {
+        if !supported_history.is_empty() {
             messages.push(untrusted_user_message(
-                &format!("Prior conversation summary: {summary}"),
+                &format!("Prior conversation summary, locally verified against supporting case citations:\n{supported_history}"),
                 &nonce,
             ));
         }
-        messages.extend(history.into_iter().map(|message| {
-            let label = match message.role {
-                MessageRole::User => "Previous analyst message",
-                MessageRole::Assistant => "Previous IRMind final answer",
-                MessageRole::System | MessageRole::Tool => "Previous conversation data",
-            };
-            untrusted_user_message(&format!("{label}: {}", message.content), &nonce)
-        }));
         let greeting_only = is_greeting_only(&screened.text);
         messages.push(CompletionMessage::text(MessageRole::User, screened.text));
         let mut catalog = if greeting_only {

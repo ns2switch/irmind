@@ -363,7 +363,7 @@ fn preventive_budget_blocks_an_automatic_continuation_after_settling_first_usage
 }
 
 #[test]
-fn preventive_budget_blocks_history_compaction_at_the_transport_boundary() {
+fn preventive_budget_blocks_requests_after_large_unverified_history() {
     let (_root, store, engine, id) = engine_fixture();
     engine
         .change_case_budget(
@@ -388,7 +388,7 @@ fn preventive_budget_blocks_history_compaction_at_the_transport_boundary() {
     let answer = engine
         .investigate(&id, "Summarize synthetic history.", &bounded)
         .unwrap();
-    assert!(answer.contains("remaining model budget cannot cover history compaction"));
+    assert!(answer.contains("model token limit"));
     assert_eq!(*bounded.model.replies.lock().unwrap(), 0);
     assert_eq!(engine.case_budget(&id).unwrap().usage.model_tokens, 290_000);
     assert!(

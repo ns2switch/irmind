@@ -1,7 +1,7 @@
 use super::PreparedInvestigation;
 use crate::{
-    Actor, AppError, AuditEventKind, AuditOrigin, CaseId, CompletionMessage, Engine, Finding,
-    MessageRole, SignedEntry,
+    Actor, AppError, AuditEventKind, AuditOrigin, CancellationToken, CaseId, Engine, Finding,
+    SignedEntry,
 };
 
 impl Engine<'_> {
@@ -10,6 +10,7 @@ impl Engine<'_> {
         id_owned: &CaseId,
         alert_owned: &str,
         descriptor: &str,
+        cancel: &CancellationToken,
     ) -> Result<PreparedInvestigation, AppError> {
         let case = self.repo.get_case(id_owned)?;
         if case.sealed {
@@ -24,7 +25,27 @@ impl Engine<'_> {
                 && irmind_domain::EvtxIngestSummaryV1::decode(&entry.payload)
                     .is_ok_and(|receipt| receipt.retained_records != 0)
         });
-        let (prior_summary, history) = self.conversation_history(&entries)?;
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(2);
+        let summary = crate::citation_support::supported_history(
+            entries
+                .iter()
+                .rev()
+                .filter(|entry| entry.kind == AuditEventKind::FinalAnswer)
+                .map(|entry| entry.payload.as_str()),
+            |hash, index| {
+                self.graph
+                    .indexed_evtx_record(id_owned, hash, index, deadline, cancel)
+            },
+        );
+        if cancel.is_cancelled() {
+            return Err(AppError::Cancelled);
+        }
+        let screened_summary = self.guard.screen(&summary)?;
+        let supported_history = if screened_summary.detections.is_empty() {
+            screened_summary.text
+        } else {
+            String::new()
+        };
         let copied_sources = crate::large_case::read_manifest_index(&entries)?
             .sources
             .into_iter()
@@ -79,8 +100,7 @@ impl Engine<'_> {
             timeline,
             findings,
             detection_context,
-            prior_summary,
-            history,
+            supported_history,
             budget,
             copied_sources,
             has_indexed_evtx,
@@ -112,48 +132,6 @@ impl Engine<'_> {
             Actor::Agent(_) => AuditOrigin::Agent,
         };
         self.audit(id, origin, AuditEventKind::Prompt, prompt, None)
-    }
-
-    fn conversation_history(
-        &self,
-        entries: &[SignedEntry],
-    ) -> Result<(Option<String>, Vec<CompletionMessage>), AppError> {
-        let after_summary = entries
-            .iter()
-            .rposition(|entry| entry.kind == AuditEventKind::ConversationSummary);
-        let mut history = Vec::new();
-        let prior_summary = after_summary
-            .map(|index| {
-                self.guard
-                    .screen(&entries[index].payload)
-                    .map(|screened| screened.text)
-            })
-            .transpose()?;
-        let start = after_summary.map_or(0, |index| {
-            entries[..index]
-                .iter()
-                .enumerate()
-                .rev()
-                .filter(|(_, entry)| {
-                    matches!(
-                        entry.kind,
-                        AuditEventKind::Prompt | AuditEventKind::FinalAnswer
-                    )
-                })
-                .take(8)
-                .last()
-                .map_or(index + 1, |(at, _)| at)
-        });
-        for entry in entries.iter().skip(start) {
-            let role = match entry.kind {
-                AuditEventKind::Prompt => MessageRole::User,
-                AuditEventKind::FinalAnswer => MessageRole::Assistant,
-                _ => continue,
-            };
-            let screened = self.guard.screen(&entry.payload)?.text;
-            history.push(CompletionMessage::text(role, screened));
-        }
-        Ok((prior_summary, history))
     }
 }
 
