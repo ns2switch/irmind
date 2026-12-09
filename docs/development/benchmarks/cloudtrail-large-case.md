@@ -444,3 +444,17 @@ from 70.31 to 51.75 s for Markdown and from 90.44 to 71.93 s for PDF
 with the same existing case and four logical CPUs. All six reports
 verified. The timings still include complete authentication during both
 planning and publication.
+
+### Proposed volume-ingestion release
+
+Target the volume work for v0.8.7, after PCAP and the derived text-index
+prototype. Keep the case marker 8 and export V12 for changes that preserve
+published artifacts and their verification. The measured four-CPU rate is
+4.94 compressed MB/s, below the 8.5 MB/s patch target.
+
+Prioritize the extra Parquet reads and the synchronization lifecycle before
+changing row-group settings again. Qualify interrupted publication and
+recovery before measuring the 10,000-file realistic corpus in full. Report
+compressed and decoded throughput, read amplification by phase, and the
+median of three release runs at 2, 4 and 8 workers. The case 9 and V13 work
+covers acquisition receipts and batching that require a custody-format change.
