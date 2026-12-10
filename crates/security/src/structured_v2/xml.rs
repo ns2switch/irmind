@@ -16,6 +16,10 @@ pub(super) struct Segment {
 struct Element<'a> {
     name: &'a str,
     namespaces: BTreeMap<&'a str, String>,
+    whitespace: Vec<usize>,
+    has_child: bool,
+    has_text: bool,
+    preserve_space: bool,
 }
 
 pub(super) fn segments(text: &str) -> Option<Vec<Segment>> {
@@ -68,9 +72,7 @@ impl<'a> Xml<'a> {
             }
             self.add(span, false, false);
         } else if self.take("<![CDATA[") {
-            if self.stack.is_empty() {
-                return None;
-            }
+            self.stack.last_mut()?.has_text = true;
             let span = self.through("]]>")?;
             self.add(span, false, false);
         } else if self.pos == self.start && self.take("<?xml ") {
@@ -86,6 +88,11 @@ impl<'a> Xml<'a> {
             if open.name != &self.text[span.clone()] || !self.take(">") {
                 return None;
             }
+            if open.has_child && !open.has_text && !open.preserve_space {
+                for segment in open.whitespace {
+                    self.segments[segment].document_whitespace = true;
+                }
+            }
             self.add(span, false, false);
         } else if self.take("<") {
             self.element()?;
@@ -97,14 +104,20 @@ impl<'a> Xml<'a> {
             if value.contains("]]>") {
                 return None;
             }
-            if self.stack.is_empty()
-                && value
-                    .bytes()
-                    .all(|b| matches!(b, b' ' | b'\t' | b'\r' | b'\n'))
-            {
+            let whitespace = value
+                .bytes()
+                .all(|b| matches!(b, b' ' | b'\t' | b'\r' | b'\n'));
+            if let Some(parent) = self.stack.last_mut() {
+                if whitespace {
+                    parent.whitespace.push(self.segments.len());
+                } else {
+                    parent.has_text = true;
+                }
+                self.add(span, true, false);
+            } else if whitespace {
                 self.add_document_whitespace(span);
             } else {
-                if self.stack.is_empty() && !value.trim().is_empty() {
+                if !value.trim().is_empty() {
                     return None;
                 }
                 self.add(span, true, false);
@@ -125,6 +138,11 @@ impl<'a> Xml<'a> {
             .any(|blocked| tag.eq_ignore_ascii_case(blocked))
         {
             return None;
+        }
+        let mut preserve_space = tag.eq_ignore_ascii_case("arguments");
+        if let Some(parent) = self.stack.last_mut() {
+            parent.has_child = true;
+            preserve_space |= parent.preserve_space;
         }
         self.add(name.clone(), false, false);
         let mut namespaces = self
@@ -172,25 +190,40 @@ impl<'a> Xml<'a> {
             attrs.push((name, value, namespace_declaration(name).is_some()));
         };
         for (attr, value, namespace) in attrs {
-            let decoded = decoded(self.text.get(value.clone())?)?.0;
-            let schema = if namespace {
-                uri(&decoded)
-            } else {
-                attr.split_once(':').is_some_and(|(prefix, local)| {
-                    local == "schemaLocation"
-                        && namespaces.get(prefix).is_some_and(|ns| ns == SCHEMA_NS)
-                        && schema_locations(&decoded)
-                })
-            };
-            self.add(value, true, schema);
+            preserve_space |= self.attribute_value(attr, value, namespace, &namespaces)?;
         }
         if !empty {
             self.stack.push(Element {
                 name: self.text.get(name)?,
                 namespaces,
+                whitespace: Vec::new(),
+                has_child: false,
+                has_text: false,
+                preserve_space,
             });
         }
         Some(())
+    }
+
+    fn attribute_value(
+        &mut self,
+        attr: &str,
+        value: Range<usize>,
+        namespace: bool,
+        namespaces: &std::collections::BTreeMap<&str, String>,
+    ) -> Option<bool> {
+        let decoded = decoded(self.text.get(value.clone())?)?.0;
+        let schema = if namespace {
+            uri(&decoded)
+        } else {
+            attr.split_once(':').is_some_and(|(prefix, local)| {
+                local == "schemaLocation"
+                    && namespaces.get(prefix).is_some_and(|ns| ns == SCHEMA_NS)
+                    && schema_locations(&decoded)
+            })
+        };
+        self.add(value, true, schema);
+        Some(attr == "xml:space" && decoded == "preserve")
     }
 
     fn name(&mut self) -> Option<Range<usize>> {
@@ -238,7 +271,7 @@ impl<'a> Xml<'a> {
         let n = self
             .rest()
             .bytes()
-            .take_while(u8::is_ascii_whitespace)
+            .take_while(|b| matches!(b, b' ' | b'\t' | b'\r' | b'\n'))
             .count();
         self.pos += n;
         n != 0

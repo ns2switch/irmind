@@ -1,0 +1,124 @@
+{
+  "rows": [
+    {
+      "provider": "Microsoft-Windows-Security-Auditing",
+      "data": {
+        "SubcategoryGuid": "{0CCE922B-69AE-11D9-BED3-505054503030}",
+        "AuditPolicyChanges": "%%8449, %%8450"
+      }
+    },
+    {
+      "provider": "Microsoft-Windows-Security-Auditing",
+      "data": {
+        "SubcategoryGuid": "{0CCE922B-69AE-11D9-BED3-505054503030}"
+      }
+    },
+    {
+      "provider": "Microsoft-Windows-Security-Auditing",
+      "data": {
+        "AuditPolicyChanges": "%%8449"
+      }
+    },
+    {
+      "provider": "Microsoft-Windows-Security-Auditing",
+      "data": {
+        "SubcategoryGuid": "{0CCE922B-69AE-11D9-BED3-505054503030}",
+        "AuditPolicyChanges": "%%8499"
+      }
+    },
+    {
+      "provider": "Microsoft-Windows-Security-Auditing",
+      "data": {
+        "SubcategoryGuid": "{FFFFFFFF-FFFF-FFFF-FFFF-FFFFFFFFFFFF}",
+        "AuditPolicyChanges": "%%8449"
+      }
+    },
+    {
+      "provider": "Synthetic-Provider",
+      "data": {
+        "SubcategoryGuid": "{0CCE922B-69AE-11D9-BED3-505054503030}",
+        "AuditPolicyChanges": "%%8449"
+      }
+    },
+    {
+      "provider": "Microsoft-Windows-Security-Auditing",
+      "data": {
+        "SubcategoryGuid": "{0CCE9215-69AE-11D9-BED3-505054503030}",
+        "AuditPolicyChanges": "%%8449"
+      }
+    }
+  ],
+  "claims": [
+    {
+      "text": "Audit subcategory Process Creation recorded success added.",
+      "rows": [
+        0
+      ],
+      "expected": "supported"
+    },
+    {
+      "text": "La subcategoría de auditoría Process Creation registró auditoría de errores desactivada.",
+      "rows": [
+        0
+      ],
+      "expected": "supported"
+    },
+    {
+      "text": "Audit subcategory {0CCE922B-69AE-11D9-BED3-505054503030} recorded %%8449.",
+      "rows": [
+        0
+      ],
+      "expected": "supported"
+    },
+    {
+      "text": "Audit subcategory Audit_DetailedTracking_ProcessCreation.",
+      "rows": [
+        0
+      ],
+      "expected": "supported"
+    },
+    {
+      "text": "Audit subcategory Process Creation recorded failure added.",
+      "rows": [
+        0
+      ],
+      "expected": "unsupported"
+    },
+    {
+      "text": "Audit subcategory Process Creation recorded success added.",
+      "rows": [
+        1,
+        2
+      ],
+      "expected": "not checkable"
+    },
+    {
+      "text": "Audit subcategory Process Creation recorded success added.",
+      "rows": [
+        3
+      ],
+      "expected": "not checkable"
+    },
+    {
+      "text": "Audit subcategory Process Creation recorded success added.",
+      "rows": [
+        4
+      ],
+      "expected": "not checkable"
+    },
+    {
+      "text": "Audit subcategory Process Creation recorded success added.",
+      "rows": [
+        5
+      ],
+      "expected": "unsupported"
+    },
+    {
+      "text": "Audit subcategory Process Creation recorded success added.",
+      "rows": [
+        6
+      ],
+      "expected": "unsupported"
+    }
+  ]
+}

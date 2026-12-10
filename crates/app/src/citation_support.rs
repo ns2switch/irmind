@@ -1,3 +1,6 @@
+mod windows_audit_v1;
+use windows_audit_v1::AuditPolicyChangeClaim;
+
 use crate::{AppError, EvtxFields, dispatch::StructuredRecord};
 use irmind_domain::{EvidenceHash, IndexedTime};
 use std::fmt::Write as _;
@@ -63,15 +66,24 @@ impl CitationEvidence {
         })
     }
 
-    fn check(&self, claim: &AccountCreationClaim<'_>) -> CitationSupport {
+    fn check(&self, claim: &Claim<'_>) -> CitationSupport {
+        let creation = match claim {
+            Claim::AccountCreation(account) => account,
+            Claim::AuditPolicyChange(change) => {
+                return match self {
+                    Self::Evtx(fields) => change.check(fields),
+                    Self::LinuxUserAdd { .. } => CitationSupport::Unsupported,
+                };
+            }
+        };
         match self {
-            Self::Evtx(fields) => claim.check_windows(fields),
+            Self::Evtx(fields) => creation.check_windows(fields),
             Self::LinuxUserAdd {
                 account,
                 timestamp,
                 precision_nanoseconds,
-            } => claim.check_values(
-                account == claim.account,
+            } => creation.check_values(
+                account == creation.account,
                 *timestamp,
                 Some(*precision_nanoseconds),
             ),
@@ -196,6 +208,11 @@ impl<'a> AccountCreationClaim<'a> {
     }
 }
 
+enum Claim<'a> {
+    AccountCreation(AccountCreationClaim<'a>),
+    AuditPolicyChange(AuditPolicyChangeClaim<'a>),
+}
+
 /// A claim can only draw on pointers attached to its own line. The resolver
 /// supplies authenticated indexed fields, never strings copied from a model.
 pub(crate) fn review_answer(
@@ -265,15 +282,21 @@ fn looks_like_claim(line: &str) -> bool {
     line.contains('[') && line.contains('#')
         || line.contains(" was created at ")
         || line.contains(" se creó a las ")
+        || line.trim_start().starts_with("Audit subcategory ")
+        || line
+            .trim_start()
+            .starts_with("La subcategoría de auditoría ")
 }
 
-fn cited_claim(line: &str) -> Option<(AccountCreationClaim<'_>, Vec<(EvidenceHash, u64)>)> {
+fn cited_claim(line: &str) -> Option<(Claim<'_>, Vec<(EvidenceHash, u64)>)> {
     if line.len() > MAX_CLAIM_BYTES + MAX_CITATIONS * 90 {
         return None;
     }
     let line = line.trim().strip_prefix("- ").unwrap_or(line.trim());
     let (text, mut pointers) = line.split_once(" [")?;
-    let claim = AccountCreationClaim::parse(text)?;
+    let claim = AccountCreationClaim::parse(text)
+        .map(Claim::AccountCreation)
+        .or_else(|| AuditPolicyChangeClaim::parse(text).map(Claim::AuditPolicyChange))?;
     let mut citations = Vec::new();
     for _ in 0..MAX_CITATIONS {
         let (pointer, rest) = pointers.split_once(']')?;
@@ -378,6 +401,40 @@ mod tests {
     }
 
     #[test]
+    fn audit_policy_requires_guid_and_change_in_the_same_cited_row() {
+        let vectors: Value = serde_json::from_str(include_str!(
+            "../../../docs/development/citation-support-windows-audit-v1-vectors.json"
+        ))
+        .unwrap();
+        let hash = "ab".repeat(32);
+        for claim in vectors["claims"].as_array().unwrap() {
+            let text = claim["text"].as_str().unwrap();
+            let mut answer = text.to_owned();
+            for index in claim["rows"].as_array().unwrap() {
+                write!(answer, " [{hash}#{}]", index.as_u64().unwrap()).unwrap();
+            }
+            let reviewed = review_answer(&answer, |source, index| {
+                assert_eq!(source.as_str(), hash);
+                let row = &vectors["rows"][usize::try_from(index).unwrap()];
+                let record = json!({"Event": {
+                    "System": {
+                        "Channel": "Security",
+                        "EventID": 4719,
+                        "Provider": {"#attributes": {"Name": row["provider"]}},
+                    },
+                    "EventData": row["data"],
+                }});
+                Ok(Some(CitationEvidence::Evtx(
+                    EvtxFields::parse(&record.to_string()).unwrap(),
+                )))
+            });
+            let expected = claim["expected"].as_str().unwrap();
+            let status = reviewed.lines().nth(1).unwrap().split(" [").next().unwrap();
+            assert_eq!(status, format!("Line 1: {expected}"), "{answer}");
+        }
+    }
+
+    #[test]
     fn ambiguous_and_unresolved_references_cannot_be_used_as_support() {
         let hash = "ab".repeat(32);
         let claim = "Account synthetic was created at 2026-01-02T03:04:05Z.";
@@ -424,7 +481,9 @@ mod tests {
             ),
         ] {
             assert_eq!(
-                evidence.check(&AccountCreationClaim::parse(text).unwrap()),
+                evidence.check(&Claim::AccountCreation(
+                    AccountCreationClaim::parse(text).unwrap()
+                )),
                 expected
             );
         }

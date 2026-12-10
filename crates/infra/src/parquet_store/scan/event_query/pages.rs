@@ -55,6 +55,17 @@ pub(super) enum Plan {
     Parts(Vec<Range<usize>>),
 }
 
+pub(super) fn selected_ranges(selection: &RowSelection) -> impl Iterator<Item = Range<usize>> + '_ {
+    selection
+        .iter()
+        .scan(0usize, |offset, selector| {
+            let start = *offset;
+            *offset += selector.row_count;
+            Some((!selector.skip).then_some(start..*offset))
+        })
+        .flatten()
+}
+
 pub(super) struct Group<'a> {
     pub file: &'a File,
     pub metadata: &'a ArrowReaderMetadata,
@@ -155,6 +166,24 @@ impl Group<'_> {
             .map(|bytes| Selection { rows, bytes }))
     }
 
+    pub(super) fn partition_selection(
+        &self,
+        mask: &ProjectionMask,
+        selection: &RowSelection,
+    ) -> Result<Option<Vec<Range<usize>>>, AppError> {
+        let metadata = self.metadata.metadata();
+        let group = metadata.row_group(self.index);
+        let rows = usize::try_from(group.num_rows()).map_err(|_| invalid_source())?;
+        let Some(offsets) = metadata
+            .offset_index()
+            .and_then(|index| index.get(self.index))
+        else {
+            return Ok(None);
+        };
+        let ranges = selected_ranges(selection).collect();
+        Ok(split_at_projected_pages(mask, offsets, rows, ranges))
+    }
+
     fn time_rows(
         &self,
         rows: RowSelection,
@@ -205,7 +234,7 @@ impl Group<'_> {
         Ok(Some(filtered))
     }
 
-    fn projected_bytes(
+    pub(super) fn projected_bytes(
         &self,
         mask: &ProjectionMask,
         rows: &RowSelection,

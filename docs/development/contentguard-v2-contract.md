@@ -90,7 +90,7 @@ a typed escaped display value rather than a clickable target. Apply remaining
 instruction checks to the XML-decoded and percent-decoded URI text with a
 bounded one-step percent decode. Invalid URI escapes fail schema attribution.
 
-At an authenticated XML document boundary, preserve XML whitespace before and after the root, including CRLF. Display it escaped in the JSON string. Preserve a single UTF-8 BOM only at the start of the XML document. Inside the root, keep the existing screening rules. [Document whitespace vectors](v085-evidence-query-vectors/xml-document-whitespace.json).
+At an authenticated XML document boundary, preserve XML whitespace before and after the root, including CRLF. Display it escaped in the JSON string. Preserve a single UTF-8 BOM only at the start of the XML document. Inside an element with child elements and no meaningful text, treat indentation made of CR, LF, CRLF, tabs and spaces as XML formatting. Inside Arguments or its descendants, mixed text, attributes, comments, CDATA and elements that preserve XML space, use the normal screening rules. ESC is always screened. The approved margin vectors remain unchanged. The inter-element vectors add the approved exception to their former interior-CRLF expectation. [Document margin vectors](v085-evidence-query-vectors/xml-document-whitespace.json) · [Inter-element vectors](v085-evidence-query-vectors/xml-interelement-whitespace.json).
 
 Run the existing whole-record detector as an oracle before allowing more text.
 Compare the raw, locally decoded and canonical structural views, and scan

@@ -15,7 +15,7 @@ use irmind_domain::{
     MappingBindingV1,
 };
 use parquet::arrow::arrow_reader::{
-    ArrowReaderMetadata, ArrowReaderOptions, ParquetRecordBatchReaderBuilder,
+    ArrowReaderMetadata, ArrowReaderOptions, ParquetRecordBatchReaderBuilder, RowSelection,
 };
 use parquet::file::{
     metadata::{PageIndexPolicy, RowGroupMetaData},
@@ -49,6 +49,15 @@ const COLUMNS: &[&str] = &[
 
 type Key = (IndexedInstant, EvidenceHash, u64);
 type ScreenedProjection = (serde_json::Map<String, Value>, String, Vec<String>);
+
+struct Candidate<'a> {
+    event: CommonEventV1,
+    time: Option<IndexedTime>,
+    hash: EvidenceHash,
+    index: u64,
+    parser: &'a str,
+    binding: &'a MappingBindingV1,
+}
 
 struct Scan<'a> {
     query: &'a EventQuery,
@@ -151,7 +160,7 @@ impl ParquetStore {
     }
 }
 
-impl Scan<'_> {
+impl<'case> Scan<'case> {
     fn limit(&mut self, reason: EventQueryLimit) {
         self.answer.reasons.insert(reason);
     }
@@ -238,6 +247,11 @@ impl Scan<'_> {
             return Ok(());
         }
         let mask = projection(builder, self.spec.columns)?;
+        let predicate_mask = (self.query.requests_screening()
+            && self.query.has_classification_selector())
+        .then(|| projection(builder, &COLUMNS[..COLUMNS.len() - 1]))
+        .transpose()?;
+        let planning_mask = predicate_mask.as_ref().unwrap_or(&mask);
         let load_pages = pages::bounded_index(builder.metadata(), signed.core().size);
         let mut page_builder = None;
         let metadata =
@@ -254,7 +268,11 @@ impl Scan<'_> {
             let group_bytes = super::evtx::projected_group_bytes(group, &mask)?;
             let crosses_time_bound = time_bounds(group.column(time_column).statistics())
                 .is_some_and(|(first, last)| first < self.interval.0 || last >= self.interval.1);
-            if load_pages && (crosses_time_bound || group_bytes > MAX_GROUP_PAGE_BYTES) {
+            if load_pages
+                && (crosses_time_bound
+                    || group_bytes > MAX_GROUP_PAGE_BYTES
+                    || predicate_mask.is_some())
+            {
                 if page_builder.is_none() {
                     page_builder = Some(read_page_metadata(file)?);
                 }
@@ -269,11 +287,11 @@ impl Scan<'_> {
                         cancel: self.spec.cancel,
                     };
                     if let Some(plan) = planner.select(
-                        &mask,
+                        planning_mask,
                         self.remaining_group_bytes(),
                         &mut self.decoded_bytes,
                     )? {
-                        self.read_pages(&planner, &mask, signed, plan)?;
+                        self.read_pages(&planner, &mask, predicate_mask.as_ref(), signed, plan)?;
                         continue;
                     }
                 }
@@ -332,12 +350,13 @@ impl Scan<'_> {
         &mut self,
         planner: &pages::Group<'_>,
         mask: &parquet::arrow::ProjectionMask,
+        predicate: Option<&parquet::arrow::ProjectionMask>,
         signed: &irmind_domain::ParquetArtifactV3,
         plan: pages::Plan,
     ) -> Result<(), AppError> {
         let parts = match plan {
             pages::Plan::Single(selection) => {
-                return self.read_selection(planner, mask, signed, selection);
+                return self.read_selection(planner, mask, predicate, signed, selection);
             }
             pages::Plan::Parts(parts) => parts,
         };
@@ -345,10 +364,12 @@ impl Scan<'_> {
             if self.stop()? {
                 break;
             }
-            if let Some(selection) =
-                planner.select_part(mask, part, self.remaining_group_bytes())?
-            {
-                self.read_selection(planner, mask, signed, selection)?;
+            if let Some(selection) = planner.select_part(
+                predicate.unwrap_or(mask),
+                part,
+                self.remaining_group_bytes(),
+            )? {
+                self.read_selection(planner, mask, predicate, signed, selection)?;
             } else if !self.stop()? {
                 self.limit(EventQueryLimit::ScanLimit);
             }
@@ -360,12 +381,55 @@ impl Scan<'_> {
         &mut self,
         planner: &pages::Group<'_>,
         mask: &parquet::arrow::ProjectionMask,
+        predicate: Option<&parquet::arrow::ProjectionMask>,
         signed: &irmind_domain::ParquetArtifactV3,
-        selection: pages::Selection,
+        mut selection: pages::Selection,
     ) -> Result<(), AppError> {
         if selection.bytes == 0 || self.stop()? {
             return Ok(());
         }
+        if let Some(predicate) = predicate {
+            self.decoded_bytes += selection.bytes;
+            selection.rows =
+                self.classification_rows(planner, predicate, signed, &selection.rows)?;
+            if !selection.rows.selects_any() || self.stop()? {
+                return Ok(());
+            }
+            if let Some(bytes) =
+                planner.projected_bytes(mask, &selection.rows, self.remaining_group_bytes())?
+            {
+                selection.bytes = bytes;
+            } else if let Some(parts) = planner.partition_selection(mask, &selection.rows)? {
+                for part in parts {
+                    if self.stop()? {
+                        break;
+                    }
+                    if let Some(selection) =
+                        planner.select_part(mask, part, self.remaining_group_bytes())?
+                    {
+                        self.read_presentation(planner, mask, signed, selection)?;
+                    } else if !self.stop()? {
+                        self.limit(EventQueryLimit::ScanLimit);
+                    }
+                }
+                return Ok(());
+            } else {
+                if !self.stop()? {
+                    self.limit(EventQueryLimit::ScanLimit);
+                }
+                return Ok(());
+            }
+        }
+        self.read_presentation(planner, mask, signed, selection)
+    }
+
+    fn read_presentation(
+        &mut self,
+        planner: &pages::Group<'_>,
+        mask: &parquet::arrow::ProjectionMask,
+        signed: &irmind_domain::ParquetArtifactV3,
+        selection: pages::Selection,
+    ) -> Result<(), AppError> {
         self.decoded_bytes += selection.bytes;
         let reader = ParquetRecordBatchReaderBuilder::new_with_metadata(
             planner.file.try_clone().map_err(storage)?,
@@ -375,6 +439,73 @@ impl Scan<'_> {
         .with_row_groups(vec![planner.index])
         .with_row_selection(selection.rows);
         self.read_rows(reader, signed)
+    }
+
+    /// The caller already authenticated the artifact. Read only the
+    /// classification columns before deciding which payload pages to load.
+    fn classification_rows(
+        &mut self,
+        planner: &pages::Group<'_>,
+        mask: &parquet::arrow::ProjectionMask,
+        signed: &irmind_domain::ParquetArtifactV3,
+        selection: &RowSelection,
+    ) -> Result<RowSelection, AppError> {
+        let group = planner.metadata.metadata().row_group(planner.index);
+        let group_rows = usize::try_from(group.num_rows()).map_err(|_| invalid_source())?;
+        let mut physical = pages::selected_ranges(selection).flatten();
+        let mut reader = ParquetRecordBatchReaderBuilder::new_with_metadata(
+            planner.file.try_clone().map_err(storage)?,
+            planner.metadata.clone(),
+        )
+        .with_projection(mask.clone())
+        .with_row_groups(vec![planner.index])
+        .with_row_selection(selection.clone())
+        .with_batch_size(BATCH_ROWS)
+        .build()
+        .map_err(storage)?;
+        let mut ranges: Vec<std::ops::Range<usize>> = Vec::new();
+        let mut retained = 0;
+        while !self.stop()? {
+            let Some(batch) = reader.next().transpose().map_err(storage)? else {
+                if physical.next().is_some() {
+                    return Err(invalid_source());
+                }
+                break;
+            };
+            for row in 0..batch.num_rows() {
+                if self.scanned_rows.saturating_add(retained) >= MAX_ROWS {
+                    self.limit(EventQueryLimit::ScanLimit);
+                    return Ok(RowSelection::from_consecutive_ranges(
+                        ranges.into_iter(),
+                        group_rows,
+                    ));
+                }
+                if self.stop()? {
+                    break;
+                }
+                let physical_row = physical.next().ok_or_else(invalid_source)?;
+                let Some(candidate) = self.bound_candidate(&batch, row, signed)? else {
+                    self.scanned_rows += 1;
+                    continue;
+                };
+                if self.query.matches_common(&candidate.event) == EventMatch::Match {
+                    if let Some(last) = ranges.last_mut().filter(|last| last.end == physical_row) {
+                        last.end += 1;
+                    } else {
+                        ranges.push(physical_row..physical_row + 1);
+                    }
+                    retained += 1;
+                } else {
+                    self.answer.rows_inspected += 1;
+                    self.sources.insert(candidate.hash);
+                    self.scanned_rows += 1;
+                }
+            }
+        }
+        Ok(RowSelection::from_consecutive_ranges(
+            ranges.into_iter(),
+            group_rows,
+        ))
     }
 
     fn read_rows(
@@ -442,20 +573,22 @@ impl Scan<'_> {
             })
     }
 
-    fn observe(
+    fn bound_candidate<'a>(
         &mut self,
         batch: &super::RecordBatch,
         row: usize,
-        signed: &irmind_domain::ParquetArtifactV3,
-    ) -> Result<(), AppError> {
-        self.scanned_rows += 1;
+        signed: &'a irmind_domain::ParquetArtifactV3,
+    ) -> Result<Option<Candidate<'a>>, AppError>
+    where
+        'case: 'a,
+    {
         let time = time_cell::read_time(batch, row)?;
         if time.is_some_and(|time| {
             time.instant() < self.interval.0
                 || time.instant() >= self.interval.1
                 || self.outside_retained_order(Some(time.instant()))
         }) {
-            return Ok(());
+            return Ok(None);
         }
         let hash = EvidenceHash::parse(query::text(batch, "source_hash", row)?)
             .map_err(|_| invalid_source())?;
@@ -474,20 +607,13 @@ impl Scan<'_> {
             .and_then(Option::as_ref)
         else {
             self.limit(EventQueryLimit::IndexIncomplete);
-            return Ok(());
+            return Ok(None);
         };
         if !self.query.admits_source(&hash, parser) {
-            return Ok(());
+            return Ok(None);
         }
-        let raw = if self.query.requests_screening() {
-            query::text(batch, "text", row)?
-        } else {
-            ""
-        };
         let common = query::text(batch, "common_payload", row)?;
-        self.decoded_bytes = self
-            .decoded_bytes
-            .saturating_add(raw.len() + common.len() + 128);
+        self.decoded_bytes = self.decoded_bytes.saturating_add(common.len() + 128);
         let event = read_bound_event(common, &hash, index, parser, version, time)?;
         if !within_row_scope(self.scope, &event, parser)
             || self
@@ -495,8 +621,42 @@ impl Scan<'_> {
                 .organization_scope
                 .is_some_and(|scope| !within_row_scope(scope, &event, parser))
         {
-            return Ok(());
+            return Ok(None);
         }
+        Ok(Some(Candidate {
+            event,
+            time,
+            hash,
+            index,
+            parser,
+            binding,
+        }))
+    }
+
+    fn observe(
+        &mut self,
+        batch: &super::RecordBatch,
+        row: usize,
+        signed: &irmind_domain::ParquetArtifactV3,
+    ) -> Result<(), AppError> {
+        self.scanned_rows += 1;
+        let Some(Candidate {
+            event,
+            time,
+            hash,
+            index,
+            parser,
+            binding,
+        }) = self.bound_candidate(batch, row, signed)?
+        else {
+            return Ok(());
+        };
+        let raw = if self.query.requests_screening() {
+            query::text(batch, "text", row)?
+        } else {
+            ""
+        };
+        self.decoded_bytes = self.decoded_bytes.saturating_add(raw.len());
         self.answer.rows_inspected += 1;
         self.sources.insert(hash.clone());
         if self.query.matches_common(&event) != EventMatch::Match {

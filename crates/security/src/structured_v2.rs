@@ -293,8 +293,8 @@ impl<'a> Inspection<'a> {
             }
         }
         for (at, ch) in text.char_indices() {
-            // JSON serialization escapes CR. In the XML document margin an
-            // escaped CR is valid whitespace and does not need redaction.
+            // JSON serialization escapes CR. In XML margins and proven
+            // inter-element formatting it is valid whitespace.
             if ch.is_control() && !matches!(ch, '\n' | '\t') && !(document_whitespace && ch == '\r')
             {
                 spans.push(Span {
@@ -797,6 +797,34 @@ mod tests {
     }
 
     #[test]
+    fn synthetic_defender_field_labels_hit_the_existing_notice_ceiling() {
+        let guard = MandatoryGuard::new().unwrap();
+        let vector: Value = serde_json::from_str(include_str!(
+            "../../../docs/development/v085-evidence-query-vectors/defender-field-names-proposed.json"
+        ))
+        .unwrap();
+        let mut row = vector["synthetic_row"].clone();
+        let run = |row: &Value| screen(&guard, &row.to_string(), GuardRecordSchema::Evtx);
+        let full = run(&row);
+        assert_eq!(full.text, BLOCKED);
+        assert_eq!(full.detections, ["instruction-in-json"]);
+        let fields = row["Event"]["EventData"].as_object_mut().unwrap();
+        fields.remove("Path");
+        fields.remove("FWLink");
+        assert_eq!(run(&row).text, BLOCKED);
+        let labels = row["Event"]["EventData"].as_object_mut().unwrap();
+        let original = std::mem::take(labels);
+        labels.extend(
+            original
+                .into_iter()
+                .map(|(name, value)| (name.replace(' ', "_"), value)),
+        );
+        let recovered = run(&row);
+        assert!(recovered.text.contains("Trojan:Win32/Synthetic.A"));
+        assert!(recovered.detections.iter().any(|rule| rule == "phone"));
+    }
+
+    #[test]
     fn xml_document_whitespace_vectors() {
         let guard = MandatoryGuard::new().unwrap();
         let vectors: Vec<Value> = serde_json::from_str(include_str!(
@@ -814,6 +842,14 @@ mod tests {
                         Kind::Text
                     }
                 });
+            // The approved inter-element amendment supersedes this one
+            // historical expectation. Keep the reviewed vector bytes.
+            if id == "xml-interior-crlf-above-notice-ceiling" {
+                assert_eq!(vector["expected"], "blocked");
+                assert!(result.detections.is_empty(), "{id}: {}", result.text);
+                assert_eq!(&serde_json::from_str::<Value>(&result.text).unwrap(), input);
+                continue;
+            }
             match vector["expected"].as_str().unwrap() {
                 "complete" => {
                     assert!(result.detections.is_empty(), "{id}: {}", result.text);
@@ -849,6 +885,41 @@ mod tests {
                     assert!(notice.contains("field-unavailable"), "{id}: {notice}");
                 }
                 other => assert_eq!(other, "complete", "{id}: unknown vector outcome"),
+            }
+        }
+    }
+
+    #[test]
+    fn xml_interelement_whitespace_never_exempts_content_or_escape_sequences() {
+        let guard = MandatoryGuard::new().unwrap();
+        let vectors: Vec<Value> = serde_json::from_str(include_str!(
+            "../../../docs/development/v085-evidence-query-vectors/xml-interelement-whitespace.json"
+        ))
+        .unwrap();
+        for vector in vectors {
+            let id = vector["id"].as_str().unwrap();
+            let input = &vector["value"];
+            let result = screen_with_types(&guard, &input.to_string(), &|path| {
+                if path == "Event.EventData.TaskContent" {
+                    Kind::Xml
+                } else {
+                    Kind::Text
+                }
+            });
+            assert!(!result.text.contains(['\r', '\u{1b}']), "{id}");
+            if vector["expected"] == "complete" {
+                assert!(result.detections.is_empty(), "{id}: {}", result.text);
+                assert_eq!(&serde_json::from_str::<Value>(&result.text).unwrap(), input);
+            } else {
+                assert!(!result.detections.is_empty(), "{id}: {}", result.text);
+                if vector["expected"] == "redacted" {
+                    assert!(
+                        result.detections.contains(&"terminal-control".into()),
+                        "{id}"
+                    );
+                    assert!(result.text.contains("[REDACTED_r"), "{id}");
+                }
+                assert!(!result.text.contains("\\u001b"), "{id}");
             }
         }
     }

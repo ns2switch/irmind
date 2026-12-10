@@ -94,7 +94,7 @@ otras comprobaciones de instrucciones al texto de la URI decodificado por XML
 y con una sola decodificación porcentual acotada. Los escapes URI inválidos
 impiden atribuir el tramo al esquema.
 
-En los márgenes de un documento XML autenticado, conserva los espacios en blanco de XML anteriores y posteriores a la raíz, incluidos CRLF. Muéstralos escapados en la cadena JSON. Conserva un único BOM UTF-8 al comienzo del documento XML. Dentro de la raíz, mantén las reglas de cribado existentes. [Vectores de espacios en blanco XML](../../development/v085-evidence-query-vectors/xml-document-whitespace.json).
+En los márgenes de un documento XML autenticado, conserva los espacios en blanco de XML anteriores y posteriores a la raíz, incluidos CRLF. Muéstralos escapados en la cadena JSON. Conserva un único BOM UTF-8 al comienzo del documento XML. Dentro de un elemento con hijos y sin texto significativo, trata la sangría compuesta de CR, LF, CRLF, tabuladores y espacios como formato XML. Dentro de Arguments o sus descendientes, en texto mixto, atributos, comentarios, CDATA y elementos que conservan el espacio XML, aplica el cribado normal. ESC se criba siempre. Los vectores aprobados de márgenes se conservan. Los vectores entre elementos añaden la excepción aprobada a la expectativa anterior para el CRLF interior. [Vectores de márgenes](../../development/v085-evidence-query-vectors/xml-document-whitespace.json) · [Vectores entre elementos](../../development/v085-evidence-query-vectors/xml-interelement-whitespace.json).
 
 Usa el detector actual de fila completa como referencia antes de mostrar más
 texto. Contrasta las vistas sin tratar, decodificada localmente y estructural

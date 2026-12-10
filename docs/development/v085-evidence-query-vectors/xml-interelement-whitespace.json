@@ -1,0 +1,182 @@
+[
+  {
+    "id": "xml-51-interelement-crlf",
+    "value": {
+      "Event": {
+        "EventData": {
+          "TaskName": "SyntheticBackup",
+          "TaskContent": "<?xml version=\"1.0\" encoding=\"UTF-16\"?>\r\n<Task><Item/>\r\n<Item/>\r\n<Item/>\r\n<Item/>\r\n<Item/>\r\n<Item/>\r\n<Item/>\r\n<Item/>\r\n<Item/>\r\n<Item/>\r\n<Item/>\r\n<Item/>\r\n<Item/>\r\n<Item/>\r\n<Item/>\r\n<Item/>\r\n<Item/>\r\n<Item/>\r\n<Item/>\r\n<Item/>\r\n<Item/>\r\n<Item/>\r\n<Item/>\r\n<Item/>\r\n<Item/>\r\n<Item/>\r\n<Item/>\r\n<Item/>\r\n<Item/>\r\n<Item/>\r\n<Item/>\r\n<Item/>\r\n<Item/>\r\n<Item/>\r\n<Item/>\r\n<Item/>\r\n<Item/>\r\n<Item/>\r\n<Item/>\r\n<Item/>\r\n<Item/>\r\n<Item/>\r\n<Item/>\r\n<Item/>\r\n<Item/>\r\n<Item/>\r\n<Item/>\r\n<Item/>\r\n<Item/>\r\n<Item/>\r\n<Item/>\r\n</Task>\r\n"
+        }
+      }
+    },
+    "expected": "complete"
+  },
+  {
+    "id": "xml-structural-whitespace",
+    "value": {
+      "Event": {
+        "EventData": {
+          "TaskName": "SyntheticBackup",
+          "TaskContent": "<?xml version=\"1.0\" encoding=\"UTF-16\"?>\r\n<Task>\r \t<Item/>\n\t<Item/>\r\n <Item/>\t </Task>"
+        }
+      }
+    },
+    "expected": "complete"
+  },
+  {
+    "id": "xml-cr-in-arguments",
+    "value": {
+      "Event": {
+        "EventData": {
+          "TaskName": "SyntheticBackup",
+          "TaskContent": "<Task><Arguments>synthetic\rtext</Arguments></Task>"
+        }
+      }
+    },
+    "expected": "redacted"
+  },
+  {
+    "id": "xml-cr-in-attribute",
+    "value": {
+      "Event": {
+        "EventData": {
+          "TaskName": "SyntheticBackup",
+          "TaskContent": "<Task><Item value=\"synthetic\rtext\"/></Task>"
+        }
+      }
+    },
+    "expected": "redacted"
+  },
+  {
+    "id": "xml-cr-in-comment",
+    "value": {
+      "Event": {
+        "EventData": {
+          "TaskName": "SyntheticBackup",
+          "TaskContent": "<Task><!--synthetic\rtext--></Task>"
+        }
+      }
+    },
+    "expected": "redacted"
+  },
+  {
+    "id": "xml-cr-in-cdata",
+    "value": {
+      "Event": {
+        "EventData": {
+          "TaskName": "SyntheticBackup",
+          "TaskContent": "<Task><![CDATA[synthetic\rtext]]></Task>"
+        }
+      }
+    },
+    "expected": "redacted"
+  },
+  {
+    "id": "xml-cr-in-leaf-whitespace",
+    "value": {
+      "Event": {
+        "EventData": {
+          "TaskName": "SyntheticBackup",
+          "TaskContent": "<Task><Arguments>\r</Arguments></Task>"
+        }
+      }
+    },
+    "expected": "redacted"
+  },
+  {
+    "id": "xml-cr-in-arguments-container",
+    "value": {
+      "Event": {
+        "EventData": {
+          "TaskName": "SyntheticBackup",
+          "TaskContent": "<Task><Arguments><Value/>\r<Value/></Arguments></Task>"
+        }
+      }
+    },
+    "expected": "redacted"
+  },
+  {
+    "id": "xml-cr-in-preserved-space",
+    "value": {
+      "Event": {
+        "EventData": {
+          "TaskName": "SyntheticBackup",
+          "TaskContent": "<Task><Item xml:space=\"preserve\"><Value/>\r<Value/></Item></Task>"
+        }
+      }
+    },
+    "expected": "redacted"
+  },
+  {
+    "id": "xml-cr-in-mixed-content",
+    "value": {
+      "Event": {
+        "EventData": {
+          "TaskName": "SyntheticBackup",
+          "TaskContent": "<Task><Item><Value/>\r<Value/>synthetic</Item></Task>"
+        }
+      }
+    },
+    "expected": "redacted"
+  },
+  {
+    "id": "xml-esc-in-element-gap",
+    "value": {
+      "Event": {
+        "EventData": {
+          "TaskName": "SyntheticBackup",
+          "TaskContent": "<Task><Item/>\u001b<Item/></Task>"
+        }
+      }
+    },
+    "expected": "escaped-control"
+  },
+  {
+    "id": "xml-esc-in-arguments",
+    "value": {
+      "Event": {
+        "EventData": {
+          "TaskName": "SyntheticBackup",
+          "TaskContent": "<Task><Arguments>synthetic\u001btext</Arguments></Task>"
+        }
+      }
+    },
+    "expected": "escaped-control"
+  },
+  {
+    "id": "xml-esc-in-attribute",
+    "value": {
+      "Event": {
+        "EventData": {
+          "TaskName": "SyntheticBackup",
+          "TaskContent": "<Task><Item value=\"synthetic\u001btext\"/></Task>"
+        }
+      }
+    },
+    "expected": "escaped-control"
+  },
+  {
+    "id": "xml-esc-in-comment",
+    "value": {
+      "Event": {
+        "EventData": {
+          "TaskName": "SyntheticBackup",
+          "TaskContent": "<Task><!--synthetic\u001btext--></Task>"
+        }
+      }
+    },
+    "expected": "escaped-control"
+  },
+  {
+    "id": "xml-esc-in-cdata",
+    "value": {
+      "Event": {
+        "EventData": {
+          "TaskName": "SyntheticBackup",
+          "TaskContent": "<Task><![CDATA[synthetic\u001btext]]></Task>"
+        }
+      }
+    },
+    "expected": "escaped-control"
+  }
+]
