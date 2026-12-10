@@ -35,6 +35,18 @@ separate recovery contract. The original remains read-only.
 | Existing Rust readers | Sootmark's `ese` (MIT or Apache-2.0) advertises a dependency-free read-only implementation. `ese-parser` 0.1.0 (MIT) provides headers and page reads. The older Stroz Friedberg workspace (Apache-2.0) has platform-specific native build dependencies. | Audit licensing and transitive unsafe at the selected revision. Sootmark reports 7-bit and classic XPRESS coverage and unsupported XPRESS9/10. Compare those modes using synthetic Windows 10 and 11 fixtures. |
 | `libesedb` | C library under LGPL-3.0-or-later with separate tool licensing. It would run as a read-only, resource-bounded helper under verified process containment. | Useful reference for classic layouts and compression. Verify XPRESS9/10 support explicitly. Review distribution obligations and the C and transitive surface. Upstream describes the project as experimental and support for very large databases as work in progress. |
 
+The source review found no Rust `unsafe` declarations or blocks in Sootmark
+`ese` at `3570ed9280f7` (2026-10-04). At `4cec464e472f` (2025-10-29),
+Stroz Friedberg has unsafe Windows API calls, decompression and time conversion.
+`libesedb` had upstream activity in November 2026. Its C code still needs the
+helper boundary. Sootmark reports comparison with `libesedb` across 159 tables
+and 51,041 rows. The comparison covers file format revisions 0x11, 0x14 and
+0x50, including dirty databases and classic compression. This is coverage
+evidence from upstream. IRMind throughput and XPRESS9/10 remain unmeasured.
+[Sootmark source and comparison](https://github.com/Sootmark/ese/tree/3570ed9280f7) ·
+[Stroz Friedberg source](https://github.com/strozfriedberg/ese_parser/tree/4cec464e472f) ·
+[libesedb source](https://github.com/libyal/libesedb/tree/79d84b552065).
+
 Start by testing Sootmark against the isolated `libesedb` reference and a
 Windows reference on copies. Record table and row agreement, unknown encodings,
 peak RSS, rows per second, elapsed time and linked size in release builds.
@@ -92,6 +104,16 @@ produces a partial view. A rollback journal is a separate recovery decision.
 | Narrow Rust reader | A fixed B-tree scanner avoids a SQL interpreter. IRMind must implement bounds and validation for varints, overflow, the schema, WAL and hostile page graphs. |
 | Pure Rust crate | `sqlite-read` 0.1.0 (MIT) is a young read-only file and WAL reader that advertises no dependencies or unsafe. Compare it with the reference on snapshots and fuzz malformed pages and sidecars. A full Rust engine is a larger dependency and SQL surface. |
 | SQLite in an isolated helper | Public-domain SQLite C is the format reference. Allow fixed read-only queries, deny extensions and arbitrary SQL, disable trusted schema and bound page cache, result count and deadline. Qualify containment on every enabled target. |
+
+`sqlite-read` published its first version on 2026-12-04. Sootmark's
+read-only SQLite reader is another small Rust candidate. A source scan at
+`a42d88199a70` (2026-10-04) found no Rust `unsafe` declarations or blocks.
+SQLite C is maintained independently and has the broadest compatibility as a
+reference. Rust source scans establish neither bounds safety nor compatibility
+with malformed input. Test the narrow candidates before choosing either for
+production. [sqlite-read release](https://docs.rs/crate/sqlite-read/0.1.0) ·
+[Sootmark SQLite source](https://github.com/Sootmark/sqlite/tree/a42d88199a70) ·
+[SQLite release history](https://www.sqlite.org/changes.html).
 
 Use the same synthetic snapshots to compare pinned candidates for exact row
 agreement, WAL isolation, throughput, linked size and peak RSS. Record

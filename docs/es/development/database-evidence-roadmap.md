@@ -36,6 +36,19 @@ propio de recuperación. El original permanece en solo lectura.
 | Lectores Rust existentes | Sootmark `ese` (MIT o Apache-2.0) declara solo lectura y cero dependencias. `ese-parser` 0.1.0 (MIT) proporciona cabeceras y lectura de páginas. El workspace anterior de Stroz Friedberg (Apache-2.0) tiene dependencias de compilación nativas según plataforma. | Auditar licencias y unsafe transitivo en la revisión elegida. Sootmark documenta 7 bits y XPRESS clásico, con XPRESS9/10 sin soporte. Contrastar esos modos con fixtures sintéticos de Windows 10 y 11. |
 | `libesedb` | Biblioteca C LGPL-3.0-or-later con licencia aparte para sus herramientas. Se ejecutaría en un auxiliar de solo lectura y recursos acotados, con aislamiento verificado. | Referencia para diseños y compresión clásicos. Verificar de forma explícita XPRESS9/10. Revisar obligaciones de distribución y superficie de C y transitiva. El proyecto se declara experimental y tiene en curso el soporte de bases muy grandes. |
 
+La revisión de fuentes no encontró declaraciones ni bloques `unsafe` de
+Rust en `ese` de Sootmark en `3570ed9280f7` (2026-10-04). En `4cec464e472f`
+(2025-10-29), Stroz Friedberg usa `unsafe` en llamadas a la API de Windows,
+descompresión y conversión de fechas. `libesedb` registró actividad en
+noviembre de 2026. Su código C requiere el aislamiento del auxiliar.
+Sootmark publica una comparación con `libesedb` sobre 159 tablas y 51.041
+filas. Cubre revisiones 0x11, 0x14 y 0x50, bases sucias y compresión clásica.
+Estas cifras de cobertura proceden del proyecto. El rendimiento en IRMind
+y la compatibilidad con XPRESS9/10 siguen sin medir.
+[Fuentes y comparación de Sootmark](https://github.com/Sootmark/ese/tree/3570ed9280f7) ·
+[Fuentes de Stroz Friedberg](https://github.com/strozfriedberg/ese_parser/tree/4cec464e472f) ·
+[Fuentes de libesedb](https://github.com/libyal/libesedb/tree/79d84b552065).
+
 Empieza comparando Sootmark con `libesedb` aislado y una referencia de Windows
 sobre copias. Mide concordancia de tablas y filas, codificaciones desconocidas,
 pico de RSS, filas por segundo, tiempo y tamaño enlazado en release. Separa la
@@ -96,6 +109,17 @@ decisión. [WAL de SQLite](https://www.sqlite.org/wal.html) ·
 | Lector acotado en Rust | Un escáner fijo de árboles B evita un intérprete de SQL. IRMind debe acotar y validar enteros variables, desbordamientos de página, esquema, WAL y grafos de páginas hostiles. |
 | Crate Rust puro | `sqlite-read` 0.1.0 (MIT) es un lector reciente de ficheros y WAL en solo lectura que declara cero dependencias y ausencia de unsafe. Compáralo con la referencia sobre instantáneas y somete páginas y acompañantes mal formados a fuzzing. Un motor Rust completo amplía el cierre y la superficie SQL. |
 | SQLite en un auxiliar aislado | SQLite C, de dominio público, es la referencia de formato. Admite consultas fijas de solo lectura, deniega extensiones y SQL arbitrario, desactiva el esquema de confianza y acota caché de páginas, resultados y plazo. Cualifica el aislamiento en cada destino habilitado. |
+
+`sqlite-read` publicó su primera versión el 2026-12-04. El lector SQLite de
+solo lectura de Sootmark ofrece otra opción pequeña en Rust. Una inspección
+de `a42d88199a70` (2026-10-04) no encontró declaraciones ni bloques `unsafe`
+de Rust. SQLite C tiene mantenimiento independiente y la compatibilidad más
+amplia como referencia. Las inspecciones de fuentes Rust no demuestran la
+seguridad de los límites ni la compatibilidad con entradas mal formadas.
+Prueba los lectores pequeños antes de seleccionar uno para producción.
+[Release de sqlite-read](https://docs.rs/crate/sqlite-read/0.1.0) ·
+[Fuentes de Sootmark SQLite](https://github.com/Sootmark/sqlite/tree/a42d88199a70) ·
+[Historial de SQLite](https://www.sqlite.org/changes.html).
 
 Compara las revisiones fijadas sobre las mismas instantáneas sintéticas.
 Mide paridad exacta de filas, aislamiento WAL, rendimiento, tamaño enlazado
