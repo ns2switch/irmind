@@ -156,3 +156,11 @@ spool byte prevents the staged rows from being used and releases the space.
 The replay test compares every captured frame with the canonical bytes of
 the existing decoder, using the same authenticated source digest. The spool
 is disposable work space and does not change the signed representation.
+
+The replay experiment also reconstructs each typed source record with the
+final SHA-256 from the single compressed capture. Tests compare canonical bytes
+with the ordinary, prehashed decode and cover exact numeric lexemes,
+nanosecond timestamps, absent timestamps and rejected ordinal changes. This
+private frame uses the existing bounded JSON field codec. It parses the
+temporary field representation a second time and still needs an end-to-end
+volume measurement before being selected for production.

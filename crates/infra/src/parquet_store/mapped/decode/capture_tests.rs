@@ -140,19 +140,58 @@ fn cloudtrail_capture_reserves_a_private_spool_before_accepting_each_extent() {
     let root = tempfile::tempdir().unwrap();
     let pool = CaptureQuota::new(root.path().to_owned(), 8 * 1024 * 1024, 1024 * 1024);
     let mut spool = pool.create().unwrap();
-    let digest = irmind_app::sha256(GZIP);
-    let captured = capture(GZIP, digest, |row| spool.append(&canonical(row))).unwrap();
-    assert_eq!(captured.sha256, digest);
-    let expected = fixture_rows(digest).1;
+    let captured = capture(GZIP, [0; 32], |row| {
+        spool.append(&super::deferred_json::encode(row)?)
+    })
+    .unwrap();
+    assert_eq!(captured.sha256, irmind_app::sha256(GZIP));
+    let digest = EvidenceHash::from_bytes(captured.sha256);
+    let expected = fixture_rows(captured.sha256).1;
+    let source = expected[0].reference();
     let stored = spool.finish().unwrap();
     let mut replayed = 0;
     let rows = stored
         .replay(|bytes| {
-            assert_eq!(bytes, canonical(&expected[replayed]));
+            let record = super::deferred_json::decode(bytes, source, &digest, replayed as u64)?;
+            assert_eq!(canonical(&record), canonical(&expected[replayed]));
             replayed += 1;
             Ok(())
         })
         .unwrap();
     assert_eq!(rows, captured.report.accepted as u64);
     assert_eq!(replayed, expected.len());
+}
+
+#[test]
+fn deferred_json_keeps_timestamp_precision_and_exact_number_lexemes() {
+    // Two records: one uses a UTC offset, nanoseconds and an exponent with
+    // trailing zeroes. The other has no source timestamp.
+    let compressed = include_bytes!(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../testkit/fixtures/common/cloudtrail-deferred-precision.json.gz"
+    ));
+    let mut frames = Vec::new();
+    let captured = capture(compressed, [0; 32], |row| {
+        frames.push(super::deferred_json::encode(row)?);
+        Ok(())
+    })
+    .unwrap();
+    let mut ordinary = Vec::new();
+    capture(compressed, captured.sha256, |row| {
+        ordinary.push(row.clone());
+        Ok(())
+    })
+    .unwrap();
+    assert_eq!(frames.len(), 2);
+    assert_eq!(ordinary.len(), 2);
+    let digest = EvidenceHash::from_bytes(captured.sha256);
+    for (number, (frame, old)) in frames.iter().zip(ordinary).enumerate() {
+        let row =
+            super::deferred_json::decode(frame, old.reference(), &digest, number as u64).unwrap();
+        assert_eq!(canonical(&row), canonical(&old));
+        assert!(
+            super::deferred_json::decode(frame, old.reference(), &digest, number as u64 + 1)
+                .is_err()
+        );
+    }
 }

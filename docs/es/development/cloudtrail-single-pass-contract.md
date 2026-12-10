@@ -151,3 +151,11 @@ preparadas y libera el espacio. La prueba compara cada trama capturada con
 los bytes canónicos del decodificador existente, con el mismo digest
 autenticado de la fuente. El spool es espacio de trabajo desechable y la
 representación firmada sigue siendo la misma.
+
+La prueba de reproducción también reconstruye cada registro de origen tipado
+con el SHA-256 final de la única captura del fichero comprimido. Las pruebas
+comparan sus bytes canónicos con los de la decodificación con hash previo.
+Cubren números exactos, marcas de tiempo de nanosegundos y ausentes, y rechazo
+de cambios de ordinal. La trama privada usa el códec JSON acotado existente.
+Vuelve a parsear la representación temporal de los campos y necesita una
+medición de volumen del flujo completo antes de seleccionarla para producción.

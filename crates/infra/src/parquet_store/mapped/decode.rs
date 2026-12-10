@@ -4,6 +4,8 @@ mod capture_spool;
 #[cfg(test)]
 #[allow(clippy::unwrap_used)]
 mod capture_tests;
+#[cfg(test)]
+mod deferred_json;
 
 use super::super::{
     AppError, CaseId, HashingReader, ParquetStore, RecordRow, invalid_source, storage,
