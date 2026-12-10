@@ -292,7 +292,10 @@ process released its search generation when the case lease closed.
 Full-process peak RSS was 1.95 GiB at the median with the adapter
 (1.83–1.95 GiB) and 1.53 GiB with the engine alone. The reader allowance does
 not include allocations for the authenticated case workspace or the catalog.
-Meeting the 512 MiB goal requires a bounded-memory opening path and reuse of
-the authenticated workspace for catalog construction. The experimental
+The fixture has 172,220 signed entries whose payloads total 565,453,440 bytes
+(539.26 MiB), including 309,981,916 bytes of Parquet artifact metadata. The
+ordinary engine currently loads all entries into memory. Meeting the 512 MiB
+goal requires streaming the same verification checks and reusing that
+authenticated catalog for the index. The experimental
 command exercises the lease. Production query dispatch and five-target
 qualification of this integration remain pending.
