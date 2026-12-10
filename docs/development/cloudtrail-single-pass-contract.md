@@ -1,18 +1,19 @@
-# Single-pass CloudTrail acquisition proposal · v0.8.8
+# Single-pass CloudTrail acquisition contract · v0.8.8
 
 [Español](../es/development/cloudtrail-single-pass-contract.md)
 
-Approval is required before changing the gzip admission or publication checks.
-Keep case 8, V12, the existing signed source and Parquet identities, and the
-original record numbering. This proposal applies to the local gzip CloudTrail
+Approved for v0.8.8 with the file identity checks below. Keep case 8, V12,
+the existing signed source and Parquet identities, and the original record
+numbering. The contract applies to the local gzip CloudTrail
 path. It requires a working private spool when the final source hash is not yet
 known or when the input rows arrive out of order.
 
 ## Acquire and project from the same stream
 
 1. Open a regular file beneath the authorised root without following links.
-   Capture its platform file identifier, length and highest available mtime and
-   change token. Pin this handle. Feed any detection prefix into the same buffered
+   Capture a local acquisition snapshot of device or volume, inode or equivalent
+   file ID, length and modification time at the highest supported precision.
+   Include a change token where available. Pin this handle. Feed any detection prefix into the same buffered
    stream from byte zero. Hash every compressed byte, count compressed bytes and
    feed exactly those bytes to the streaming, multi-member gzip decoder. Record
    the expanded byte count in the same decoder feeding the bounded JSON parser.
@@ -25,8 +26,11 @@ known or when the input rows arrive out of order.
    compressed bytes through the stream tee, under the copy quota.
 3. Require clean JSON termination, end of input and validation of every gzip
    member and trailer, including CRC and per-member size. Compare total bytes to
-   the opened length, enforce the existing 50 GiB decoded ceiling, and recheck
-   handle metadata. Finish source and artifact manifests only after these gates
+   the opened length and enforce the existing 50 GiB decoded ceiling. Record a
+   second snapshot from the same descriptor immediately after the pass. On a
+   change, discard the projection and any tentative copy. Keep the file pending
+   for retry with the fixed error `Source changed during acquisition.`
+   Finish source and artifact manifests only after these gates
    succeed. Promote the eligible staged artifacts and source commitments in the
    existing order, with the current durability barriers and one atomic case
    transaction. Cites keep the source SHA-256 and ordinal. Cancellation and restart
@@ -56,7 +60,8 @@ cannot prove that a live filesystem supplied a single point-in-time state. A
 stable snapshot or write-excluding acquisition handle is necessary for that
 stronger guarantee. An optional copy preserves exactly what was read. Without a
 copy, later verification of the original path can report a mismatch or its
-absence. Verify and replay still hash any original they consume. Keep the existing
+absence. `/verify --source-root <root>` still hashes each original and compares it
+against the signed acquisition SHA-256. Replay also hashes originals it consumes. Keep the existing
 final re-read wherever the independent byte-at-location guarantee is required.
 Removing it for the capture contract is the explicit custody change for review.
 

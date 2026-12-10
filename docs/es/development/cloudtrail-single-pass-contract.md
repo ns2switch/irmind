@@ -1,18 +1,20 @@
-# Propuesta de adquisición de CloudTrail en una pasada · v0.8.8
+# Contrato de adquisición de CloudTrail en una pasada · v0.8.8
 
 [English](../../development/cloudtrail-single-pass-contract.md)
 
-Los cambios de admisión gzip y de verificación antes de publicar requieren
-aprobación. Se mantienen el caso 8, V12, las identidades firmadas de las fuentes
-y de Parquet y los ordinales. La propuesta se aplica a CloudTrail gzip local.
+Aprobado para v0.8.8 con las comprobaciones de identidad del fichero descritas
+abajo. Se mantienen el caso 8, V12, las identidades firmadas de las fuentes
+y de Parquet y los ordinales. El contrato se aplica a CloudTrail gzip local.
 Cuando todavía se desconoce el SHA-256 final o llegan filas desordenadas, usa un
 spool privado y acotado.
 
 ## Adquirir y proyectar el mismo flujo
 
 1. Abre bajo la raíz autorizada un fichero regular, sin seguir enlaces. Registra
-   la identidad del fichero, su tamaño y los metadatos de cambio más precisos
-   disponibles. Conserva el descriptor. Incluye la muestra de detección en el
+   en una instantánea local el dispositivo o volumen, el inodo o identificador
+   equivalente, el tamaño y la fecha de modificación con la máxima precisión
+   disponible. Incluye el indicador de cambio cuando esté disponible.
+   Conserva el descriptor. Incluye la muestra de detección en el
    mismo flujo desde el byte cero. Calcula el SHA-256 y cuenta todos los bytes
    comprimidos. Entrega esos mismos bytes al decodificador gzip multimembro y
    cuenta los bytes descomprimidos que llegan al parser JSON acotado.
@@ -23,8 +25,11 @@ spool privado y acotado.
    ordenar. Si se solicita copia, guarda en paralelo el mismo flujo comprimido
    dentro de la cuota de copia.
 3. Exige JSON completo, fin del flujo y comprobación del CRC y del tamaño de cada
-   miembro gzip. Compara los bytes comprimidos con el tamaño al abrir, conserva
-   el límite de 50 GiB descomprimidos y comprueba los metadatos del descriptor.
+   miembro gzip. Compara los bytes comprimidos con el tamaño al abrir y conserva
+   el límite de 50 GiB descomprimidos. Registra una segunda instantánea desde el
+   mismo descriptor al terminar la pasada. Si cambia, descarta la proyección y
+   cualquier copia provisional. Deja el fichero pendiente para reintento con el
+   error fijo `Source changed during acquisition.`
    Completa entonces los manifiestos y promueve los ficheros elegibles con el
    orden, las barreras de durabilidad y la transacción de custodia actuales.
    Las citas conservan SHA-256 y ordinal. Tras cancelar o reiniciar se pueden
@@ -51,8 +56,10 @@ La igualdad de metadatos no detecta toda escritura del mismo tamaño ni garantiz
 que el sistema de ficheros entregó un estado de un solo instante. Para esa
 garantía se requiere una instantánea estable o impedir escrituras durante la
 adquisición. Una copia opcional conserva lo leído. Sin copia, verificar más
-adelante puede detectar que la ruta cambió o que ya no existe. Verificar y
-reconstruir siguen hasheando el original que consumen. Los entornos que exijan la
+adelante puede detectar que la ruta cambió o que ya no existe.
+`/verify --source-root <raíz>` sigue calculando el hash de cada original y
+cotejándolo con el SHA-256 firmado de adquisición. La reconstrucción también
+calcula el hash de los originales que lee. Los entornos que exijan la
 prueba independiente de los bytes en la ruta conservan la relectura actual.
 Eliminarla bajo el contrato de captura es el cambio de custodia que se revisa.
 
