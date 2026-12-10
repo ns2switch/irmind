@@ -39,13 +39,10 @@ fn flow_samples() -> [FlowSample; 3] {
     ]
 }
 
-#[test]
-fn event_query_reads_provider_columns_from_signed_flow_rows() {
+fn flow_catalog(samples: &[FlowSample]) -> Arc<MappingCatalog> {
     use irmind_app::source_mapping::SourceMapper;
     use irmind_mod_mapping_cloud_flow::CloudFlowMapping;
 
-    let root = tempfile::tempdir().unwrap();
-    let samples = flow_samples();
     let mut mappers: Vec<Arc<dyn SourceMapper>> = vec![
         Arc::new(CloudFlowMapping::aws().unwrap()),
         Arc::new(CloudFlowMapping::gcp().unwrap()),
@@ -57,8 +54,14 @@ fn event_query_reads_provider_columns_from_signed_flow_rows() {
         .iter()
         .map(|sample| Arc::clone(&sample.decoder))
         .collect();
-    let catalog = Arc::new(MappingCatalog::freeze(decoders, mappers).unwrap());
-    let (store, engine, catalog) = fixture_catalog(root.path(), catalog);
+    Arc::new(MappingCatalog::freeze(decoders, mappers).unwrap())
+}
+
+#[test]
+fn event_query_reads_provider_columns_from_signed_flow_rows() {
+    let root = tempfile::tempdir().unwrap();
+    let samples = flow_samples();
+    let (store, engine, catalog) = fixture_catalog(root.path(), flow_catalog(&samples));
     let case = engine
         .create_case("Synthetic flow queries", "local only")
         .unwrap();
