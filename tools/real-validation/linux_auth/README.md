@@ -32,7 +32,7 @@ The baseline uses the v0.8.5 candidate's production code. The comparison
 binary uses one experimental intervention per run. These experiments were
 separate from the distributed executable.
 
-| Arm | Correct and supported, median (range) | Questions sent | Exact citations | Abortions |
+| Arm | Correct and supported, median (range) | Questions sent | Exact citations | Aborted turns |
 | --- | ---: | ---: | ---: | ---: |
 | v0.8.5 baseline | 7/12 (7–10) | 36/36 | 86/86 | 1 |
 | Available-field catalog and fixed suggestions | 9/12 (8–12) | 36/36 | 123/123 | 0 |
@@ -48,9 +48,14 @@ other arms obtained 0–2/3. The triage arm used 318,653 tokens at the median,
 against 262,083 for the baseline and 255,188 for the field catalog. The total
 upper-cost estimate was USD 1.48.
 
-The next proposal is a structured first/last observation of an account or IP,
-with optional method and outcome predicates and an exact citation. It should
-carry coverage and distinguish an observed endpoint from one established over
-the entire interval. A bounded account timeline can reuse those selectors.
-The results above measure the current interventions and do not qualify that
-new capability.
+The next proposal is a structured first/last observation of an account or IP.
+Reuse the field catalog and the structured query's predicates for source,
+method, outcome and time. Apply the predicates before sorting by time.
+Return the chosen fields and the exact coordinates from the matching rows.
+If only part of the interval was scanned, return observed bounds with the
+partial-coverage reason. Report a verified absence only after a complete scan.
+A bounded timeline across sources can reuse the same selectors.
+
+The current experiment qualifies guidance only. The proposed query needs
+separate testing with the same 12 questions, including distractors, matches
+across rotated inputs, partial coverage and no matching rows.
