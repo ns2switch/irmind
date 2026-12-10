@@ -162,3 +162,33 @@ one-second query goal for the exact-IP probe. Opening all shard readers on the
 first query misses it even with an authenticated catalog. For production,
 measure lazy opening of the authenticated shards in the selected time window,
 and keep the Parquet fallback until the index can establish full coverage.
+
+### Background authentication for a case session
+
+The `session-cache` probe starts catalog authentication in a background
+worker. The Parquet fallback and the index share the resulting authenticated
+catalog. During warm-up the probe reports the Parquet route explicitly. The
+fallback waits for that same catalog and queries the requested day. The index
+opens only after authenticating the bytes of its shards, and every displayed
+coordinate is checked against signed Parquet. This trial uses an immutable
+sealed synthetic case.
+
+| Metric on 80,000 sources | Median | Range over three processes |
+| --- | ---: | ---: |
+| Dispatch the background worker | 0.056 ms | 0.055–0.061 ms |
+| Authenticate the catalog once | 13.41 s | 13.41–13.44 s |
+| Parquet check for one day after that catalog is ready | 95.58 ms | 93.84–96.02 ms |
+| Catalog and all shards ready | 15.18 s | 15.15–15.19 s |
+| First exact IP query using the ready session | 33.73 ms | 33.51–34.27 ms |
+| Second exact IP query | 2.86 ms | 2.82–2.91 ms |
+| Negative exact IP query | 0.103 ms | 0.090–0.114 ms |
+| Term present in all rows | 739.43 ms | 737.67–740.94 ms |
+
+The fallback and indexed routes agreed on 1,010 matches in the first day.
+Peak RSS reached 1,863,824 KiB with all shards loaded. The session gate should
+be keyed to the authenticated case head, operation head and active layout.
+When any of these changes, invalidate the cached coverage, and serve Parquet
+until the replacement is authenticated. The current benchmark uses the full
+Linux x86-64 executable in the local release profile. The native workflow
+rebuilds the full executable from two clean checkouts per target using the
+distribution settings. [Reproducibility run](https://github.com/ns2switch/irmind/actions/runs/48492019973).
