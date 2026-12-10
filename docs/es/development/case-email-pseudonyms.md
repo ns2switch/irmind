@@ -22,8 +22,10 @@ seudónimo permanece dentro del bloque no fiable delimitado con nonce.
 
 ## Derivación y ciclo de vida
 
-Crea una clave aleatoria de 256 bits por caso en el keystore. La entrada se
-identifica por UUID del caso y es distinta de las claves de firma del
+Crea una clave aleatoria de 256 bits en el keystore al crear expresamente el
+caso o al habilitar la función por el analista bajo el bloqueo del caso. Las
+operaciones de lectura nunca crean claves. La entrada se identifica por UUID
+del caso y es distinta de las claves de firma del
 analista, de artefactos y del índice de búsqueda. Si la clave verificada no
 está disponible, mantén el enmascaramiento opaco hasta que lo esté. Quedan
 excluidos los digests sin clave y las claves de respaldo compartidas.
@@ -36,15 +38,16 @@ Calcula HMAC-SHA-256 sobre estas secuencias de bytes concatenadas en orden.
 4. Dirección ASCII canónica.
 
 Emite `[EMAIL_V1_` seguido del HMAC hexadecimal en minúsculas y `]`. El token
-con clave evita un contador que dependa del orden. El digest completo evita
-colisiones por truncamiento. Una dirección repetida produce el mismo token
+con clave evita un contador que dependa del orden. El digest completo conserva
+la resistencia a colisiones de la salida HMAC elegida. Una dirección repetida produce el mismo token
 en el caso entre sesiones, herramientas y modelos. Las claves por caso y el
 UUID independizan los tokens de otros casos. No se escribe caché en claro ni
 registro de correspondencias. El aviso nunca serializa la clave ni el correo.
 La clave queda fuera del export. Conserva la clave al volver a cifrar el
 keystore. Si se pierde o se elimina, conserva los seudónimos ya registrados y
-vuelve al enmascaramiento opaco para las nuevas presentaciones. Nunca emitas
-silenciosamente otro conjunto de tokens para el caso. Documenta el límite de
+vuelve al enmascaramiento opaco para las nuevas presentaciones. Conserva una marca de desactivación en el keystore original si eliminas la
+entrada. Los casos importados o restaurados nunca reciben automáticamente
+otra clave. Documenta el límite de
 estabilidad al abrir el caso sin su keystore en otra máquina.
 
 ## Límites
