@@ -224,7 +224,7 @@ fn parallel_proposals_settle_in_place_and_interruption_is_rendered_locally() {
     session.expect("Ask about the case").unwrap();
     session.send("Show me the case events\r").unwrap();
     let summary = "Investigation interrupted. The model request or response failed.";
-    let guard_notice = "Se detectó un fragmento con forma de instrucción en el resultado";
+    let guard_notice = "Se detectaron 2 fragmentos con forma de instrucción en el resultado";
     // The interruption can render while the worker is still ending. The audit
     // notice is projected after the join and must be present in this snapshot.
     let screen = session

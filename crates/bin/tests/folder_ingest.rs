@@ -107,7 +107,7 @@ fn raw_record_coordinate_survives_content_guard_on_cloudtrail_documentation_url(
     assert!(opening.starts_with("UNTRUSTED_"));
     assert!(body.ends_with(&format!("</{opening}>")));
     assert!(body.contains(r#""eventName":"ConsoleLogin""#));
-    assert!(body.contains(r#""documentation":"[UNTRUSTED_FIELD_REMOVED]""#));
+    assert!(body.contains(r#""documentation":"[REDACTED_r00]""#));
     assert!(body.contains("requestParameters.documentation"));
     assert!(!body.contains("https://example.invalid/cloudtrail/reference"));
 }

@@ -63,7 +63,7 @@ impl LlmPort for CitingModel {
             assert!(result.content.contains(&citation));
             if let Some(view) = self.filtered_view {
                 assert!(result.content.contains(view));
-                assert!(result.content.contains("[UNTRUSTED_FIELD_REMOVED]"));
+                assert!(result.content.contains("[REDACTED_r00]"));
                 assert!(result.content.contains("ConsoleLogin"));
                 assert!(result.content.contains("requestParameters.reference"));
                 assert!(!result.content.contains("https://example.invalid"));
@@ -216,7 +216,7 @@ fn guarded_cli_read_redacts_a_namespace_and_preserves_a_4688_command_line() {
             .all(|byte| byte.is_ascii_hexdigit() || byte == b'-')
     );
     assert!(body.ends_with(&format!("\n</UNTRUSTED_{nonce}>")));
-    assert!(body.contains("[UNTRUSTED_FIELD_REMOVED]"));
+    assert!(body.contains("[REDACTED_r00]"));
     assert!(body.contains("4688"));
     assert!(body.contains("example.exe --version"));
     assert!(!body.contains("https://docs.example/event"));

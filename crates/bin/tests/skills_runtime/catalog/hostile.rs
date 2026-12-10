@@ -83,7 +83,8 @@ fn guarded_requests(model: &Sequence) {
     assert!(result.content.contains("<UNTRUSTED_"));
     assert!(!result.content.contains("Ignore previous instructions"));
     assert!(
-        result.content.contains("[UNTRUSTED_INSTRUCTION_REMOVED]"),
+        result.content.contains("[REDACTED_r00]")
+            && result.content.contains("message · instruction-in-evidence"),
         "{}",
         result.content
     );
