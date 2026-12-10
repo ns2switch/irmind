@@ -418,6 +418,7 @@ fn model_event_query_uses_existing_custody_and_explains_partial_coverage() {
 }
 
 #[test]
+#[allow(clippy::too_many_lines)]
 fn event_query_reads_an_authenticated_row_group_in_bounded_page_ranges() {
     let root = tempfile::tempdir().unwrap();
     let (store, engine, catalog) = fixture(root.path());

@@ -243,24 +243,7 @@ impl Scan<'_> {
         let metadata =
             ArrowReaderMetadata::try_new(builder.metadata().clone(), ArrowReaderOptions::default())
                 .map_err(storage)?;
-        let mut candidates = groups
-            .iter()
-            .enumerate()
-            .filter(|(_, group)| self.admits_group(group, time_column, source_column))
-            .map(|(index, group)| {
-                let bounds = time_bounds(group.column(time_column).statistics());
-                let edge =
-                    bounds.map(|(first, last)| if self.query.descending { last } else { first });
-                (index, group, edge)
-            })
-            .collect::<Vec<_>>();
-        candidates.sort_unstable_by(|(ai, _, a), (bi, _, b)| {
-            match (a, b) {
-                (Some(a), Some(b)) if self.query.descending => b.cmp(a),
-                _ => a.cmp(b),
-            }
-            .then_with(|| ai.cmp(bi))
-        });
+        let candidates = self.ordered_groups(groups, time_column, source_column);
         for (index, group, edge) in candidates {
             if self.stop()? {
                 break;
@@ -273,20 +256,7 @@ impl Scan<'_> {
                 .is_some_and(|(first, last)| first < self.interval.0 || last >= self.interval.1);
             if load_pages && (crosses_time_bound || group_bytes > MAX_GROUP_PAGE_BYTES) {
                 if page_builder.is_none() {
-                    let options =
-                        ArrowReaderOptions::new().with_page_index_policy(PageIndexPolicy::Optional);
-                    let builder = ParquetRecordBatchReaderBuilder::try_new_with_options(
-                        file.try_clone().map_err(storage)?,
-                        options,
-                    )
-                    .map_err(storage)?;
-                    page_builder = Some(
-                        ArrowReaderMetadata::try_new(
-                            builder.metadata().clone(),
-                            ArrowReaderOptions::default(),
-                        )
-                        .map_err(storage)?,
-                    );
+                    page_builder = Some(read_page_metadata(file)?);
                 }
                 if let Some(metadata) = &page_builder {
                     let planner = pages::Group {
@@ -303,7 +273,7 @@ impl Scan<'_> {
                         self.remaining_group_bytes(),
                         &mut self.decoded_bytes,
                     )? {
-                        self.read_pages(planner, &mask, signed, plan)?;
+                        self.read_pages(&planner, &mask, signed, plan)?;
                         continue;
                     }
                 }
@@ -327,20 +297,47 @@ impl Scan<'_> {
         Ok(())
     }
 
+    fn ordered_groups<'a>(
+        &self,
+        groups: &'a [RowGroupMetaData],
+        time_column: usize,
+        source_column: usize,
+    ) -> Vec<(usize, &'a RowGroupMetaData, Option<IndexedInstant>)> {
+        let mut candidates = groups
+            .iter()
+            .enumerate()
+            .filter(|(_, group)| self.admits_group(group, time_column, source_column))
+            .map(|(index, group)| {
+                let bounds = time_bounds(group.column(time_column).statistics());
+                let edge =
+                    bounds.map(|(first, last)| if self.query.descending { last } else { first });
+                (index, group, edge)
+            })
+            .collect::<Vec<_>>();
+        candidates.sort_unstable_by(|(ai, _, a), (bi, _, b)| {
+            match (a, b) {
+                (Some(a), Some(b)) if self.query.descending => b.cmp(a),
+                _ => a.cmp(b),
+            }
+            .then_with(|| ai.cmp(bi))
+        });
+        candidates
+    }
+
     fn remaining_group_bytes(&self) -> usize {
         MAX_GROUP_PAGE_BYTES.min(MAX_DECODED_BYTES.saturating_sub(self.decoded_bytes))
     }
 
     fn read_pages(
         &mut self,
-        planner: pages::Group<'_>,
+        planner: &pages::Group<'_>,
         mask: &parquet::arrow::ProjectionMask,
         signed: &irmind_domain::ParquetArtifactV3,
         plan: pages::Plan,
     ) -> Result<(), AppError> {
         let parts = match plan {
             pages::Plan::Single(selection) => {
-                return self.read_selection(&planner, mask, signed, selection);
+                return self.read_selection(planner, mask, signed, selection);
             }
             pages::Plan::Parts(parts) => parts,
         };
@@ -351,7 +348,7 @@ impl Scan<'_> {
             if let Some(selection) =
                 planner.select_part(mask, part, self.remaining_group_bytes())?
             {
-                self.read_selection(&planner, mask, signed, selection)?;
+                self.read_selection(planner, mask, signed, selection)?;
             } else if !self.stop()? {
                 self.limit(EventQueryLimit::ScanLimit);
             }
@@ -491,16 +488,7 @@ impl Scan<'_> {
         self.decoded_bytes = self
             .decoded_bytes
             .saturating_add(raw.len() + common.len() + 128);
-        let event = irmind_app::decode_common_event(common)?;
-        let origin = event.origin();
-        if origin.source() != &hash
-            || origin.record() != index
-            || origin.parser() != parser
-            || origin.parser_version() != version
-            || event.timestamp() != time
-        {
-            return Err(invalid_source());
-        }
+        let event = read_bound_event(common, &hash, index, parser, version, time)?;
         if !within_row_scope(self.scope, &event, parser)
             || self
                 .context
@@ -636,6 +624,38 @@ impl Scan<'_> {
         }
         Ok(self.answer)
     }
+}
+
+fn read_page_metadata(file: &File) -> Result<ArrowReaderMetadata, AppError> {
+    let options = ArrowReaderOptions::new().with_page_index_policy(PageIndexPolicy::Optional);
+    let builder = ParquetRecordBatchReaderBuilder::try_new_with_options(
+        file.try_clone().map_err(storage)?,
+        options,
+    )
+    .map_err(storage)?;
+    ArrowReaderMetadata::try_new(builder.metadata().clone(), ArrowReaderOptions::default())
+        .map_err(storage)
+}
+
+fn read_bound_event(
+    encoded: &str,
+    source: &EvidenceHash,
+    record: u64,
+    parser: &str,
+    version: &str,
+    time: Option<IndexedTime>,
+) -> Result<CommonEventV1, AppError> {
+    let event = irmind_app::decode_common_event(encoded)?;
+    let origin = event.origin();
+    if origin.source() != source
+        || origin.record() != record
+        || origin.parser() != parser
+        || origin.parser_version() != version
+        || event.timestamp() != time
+    {
+        return Err(invalid_source());
+    }
+    Ok(event)
 }
 
 fn time_bounds(stats: Option<&Statistics>) -> Option<(IndexedInstant, IndexedInstant)> {

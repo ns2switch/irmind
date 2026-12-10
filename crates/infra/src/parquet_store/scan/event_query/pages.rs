@@ -7,7 +7,10 @@ use parquet::{
     },
     file::{
         metadata::{ParquetMetaData, RowGroupMetaData},
-        page_index::{column_index::ColumnIndexMetaData, offset_index::PageLocation},
+        page_index::{
+            column_index::ColumnIndexMetaData,
+            offset_index::{OffsetIndexMetaData, PageLocation},
+        },
         serialized_reader::indexed_page_read_bytes,
     },
 };
@@ -89,25 +92,23 @@ impl Group<'_> {
             return Ok(None);
         };
         let time = time.page_locations();
-        if time.len() as u64 != stats.num_pages() || !valid_rows(time, group_rows) {
+        let Some(ranges) =
+            page_ranges(time, group_rows).filter(|ranges| ranges.len() as u64 == stats.num_pages())
+        else {
             return Ok(None);
-        }
+        };
         let minimum = self.interval.0.unix_micros();
         let maximum = self.interval.1.unix_micros();
-        let candidates = time
-            .iter()
+        let candidates = ranges
+            .into_iter()
             .enumerate()
-            .filter_map(|(i, page)| {
-                let start = page.first_row_index as usize;
-                let end = time
-                    .get(i + 1)
-                    .map_or(group_rows, |p| p.first_row_index as usize);
+            .filter_map(|(i, rows)| {
                 let bounds = stats.min_value(i).zip(stats.max_value(i));
                 let outside = stats.null_count(i) == Some(0)
                     && bounds.is_some_and(|(&low, &high)| {
                         low <= high && (low > maximum || high < minimum)
                     });
-                (!outside).then_some(start..end)
+                (!outside).then_some(rows)
             })
             .collect::<Vec<_>>();
         let mut rows =
@@ -135,32 +136,7 @@ impl Group<'_> {
             return Ok(Some(Plan::Single(Selection { rows, bytes })));
         }
 
-        // Split at page boundaries. A part then touches at most one data page
-        // per projected column, but still includes any required dictionary.
-        let mut boundaries = std::collections::BTreeSet::new();
-        for (index, column) in offsets.iter().enumerate() {
-            if !mask.leaf_included(index) {
-                continue;
-            }
-            let pages = column.page_locations();
-            if !valid_rows(pages, group_rows) {
-                return Ok(None);
-            }
-            boundaries.extend(pages.iter().map(|page| page.first_row_index as usize));
-        }
-        let mut parts = Vec::new();
-        for range in selected {
-            let cuts = boundaries.range((
-                std::ops::Bound::Excluded(range.start),
-                std::ops::Bound::Excluded(range.end),
-            ));
-            let mut start = range.start;
-            for end in cuts.copied().chain(std::iter::once(range.end)) {
-                parts.push(start..end);
-                start = end;
-            }
-        }
-        Ok(Some(Plan::Parts(parts)))
+        Ok(split_at_projected_pages(mask, offsets, group_rows, selected).map(Plan::Parts))
     }
 
     pub(super) fn select_part(
@@ -208,7 +184,7 @@ impl Group<'_> {
                 .as_any()
                 .downcast_ref::<TimestampMicrosecondArray>()
                 .ok_or_else(invalid_source)?;
-            for time in times.iter() {
+            for time in times {
                 let row = physical.next().ok_or_else(invalid_source)?;
                 // Keep both boundary microseconds and nulls. The regular
                 // reader validates complete time and enforces exact precision.
@@ -249,10 +225,10 @@ impl Group<'_> {
             if !mask.leaf_included(i) {
                 continue;
             }
-            let Some(pages) = offsets.get(i).map(|offset| offset.page_locations()) else {
+            let Some(pages) = offsets.get(i).map(OffsetIndexMetaData::page_locations) else {
                 return Ok(None);
             };
-            if !valid_rows(pages, group_rows) {
+            if page_ranges(pages, group_rows).is_none() {
                 return Ok(None);
             }
             let data = u64::try_from(column.data_page_offset()).map_err(|_| invalid_source())?;
@@ -286,21 +262,78 @@ impl Group<'_> {
     }
 }
 
-fn valid_rows(pages: &[PageLocation], group_rows: usize) -> bool {
-    pages
-        .first()
-        .is_some_and(|first| first.first_row_index == 0)
-        && pages.iter().all(|page| {
-            (0..group_rows as i64).contains(&page.first_row_index)
-                && page.offset >= 4
+fn page_ranges(pages: &[PageLocation], group_rows: usize) -> Option<Vec<Range<usize>>> {
+    if pages.first()?.first_row_index != 0 {
+        return None;
+    }
+    let starts = pages
+        .iter()
+        .map(|page| {
+            usize::try_from(page.first_row_index)
+                .ok()
+                .filter(|&row| row < group_rows)
+        })
+        .collect::<Option<Vec<_>>>()?;
+    let ranges = starts
+        .iter()
+        .copied()
+        .zip(
+            starts
+                .iter()
+                .copied()
+                .skip(1)
+                .chain(std::iter::once(group_rows)),
+        )
+        .map(|(start, end)| start..end)
+        .collect::<Vec<_>>();
+    let valid_offsets = pages
+        .iter()
+        .zip(
+            pages
+                .iter()
+                .skip(1)
+                .map(|p| p.offset)
+                .chain(std::iter::once(i64::MAX)),
+        )
+        .all(|(page, next)| {
+            page.offset >= 4
                 && page.compressed_page_size > 0
                 && page
                     .offset
                     .checked_add(i64::from(page.compressed_page_size))
-                    .is_some()
-        })
-        && pages.windows(2).all(|pair| {
-            pair[0].first_row_index < pair[1].first_row_index
-                && pair[0].offset + i64::from(pair[0].compressed_page_size) <= pair[1].offset
-        })
+                    .is_some_and(|end| end <= next)
+        });
+    (valid_offsets && ranges.iter().all(|range| !range.is_empty())).then_some(ranges)
+}
+
+fn split_at_projected_pages(
+    mask: &ProjectionMask,
+    offsets: &[OffsetIndexMetaData],
+    group_rows: usize,
+    selected: Vec<Range<usize>>,
+) -> Option<Vec<Range<usize>>> {
+    // Each part touches at most one data page per projected column, plus its dictionary.
+    let mut boundaries = std::collections::BTreeSet::new();
+    for (index, column) in offsets.iter().enumerate() {
+        if mask.leaf_included(index) {
+            boundaries.extend(
+                page_ranges(column.page_locations(), group_rows)?
+                    .into_iter()
+                    .map(|range| range.start),
+            );
+        }
+    }
+    let mut parts = Vec::new();
+    for range in selected {
+        let cuts = boundaries.range((
+            std::ops::Bound::Excluded(range.start),
+            std::ops::Bound::Excluded(range.end),
+        ));
+        let mut start = range.start;
+        for end in cuts.copied().chain(std::iter::once(range.end)) {
+            parts.push(start..end);
+            start = end;
+        }
+    }
+    Some(parts)
 }

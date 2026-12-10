@@ -847,7 +847,7 @@ mod tests {
                     );
                     assert!(notice.contains("field-unavailable"), "{id}: {notice}");
                 }
-                other => panic!("unknown vector outcome {other}"),
+                other => assert_eq!(other, "complete", "{id}: unknown vector outcome"),
             }
         }
     }
