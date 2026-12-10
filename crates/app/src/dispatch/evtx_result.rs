@@ -104,13 +104,14 @@ impl Engine<'_> {
         let mut lines = String::new();
         let mut visible = 0;
         let mut status = result.status;
+        let scoped = self.guard.case_evidence_guard(id);
+        let guard = scoped.as_deref().unwrap_or(self.guard.as_ref());
         for row in result.rows {
             let source = EvidenceHash::parse(&row.source_sha256).map_err(|_| invalid_result())?;
             let time =
                 IndexedTime::from_rfc3339(&row.timestamp, false).map_err(|_| invalid_result())?;
-            let screened = self
-                .guard
-                .screen_evidence_record(&row.fields, crate::GuardRecordSchema::Evtx)?;
+            let screened =
+                guard.screen_evidence_record(&row.fields, crate::GuardRecordSchema::Evtx)?;
             self.audit_screening(
                 id,
                 AuditEventKind::ToolResult.as_str(),

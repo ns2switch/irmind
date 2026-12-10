@@ -603,7 +603,11 @@ impl Engine<'_> {
             _ => None,
         };
         let excerpt = if let Some(schema) = schema {
-            let screened = self.guard.screen_evidence_record(text, schema)?;
+            let scoped = self.guard.case_evidence_guard(id);
+            let screened = scoped
+                .as_deref()
+                .unwrap_or(self.guard.as_ref())
+                .screen_evidence_record(text, schema)?;
             if screened.text.len() <= limit.saturating_sub(prefix.len()) {
                 self.audit_screening(id, source, evidence, &screened)?;
                 screened.text

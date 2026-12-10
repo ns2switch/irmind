@@ -247,6 +247,9 @@ impl<'a> Engine<'a> {
         )?;
         self.audit_log
             .transact(&entry, CaseMutation::Create(case.clone()))?;
+        if self.guard.provision_new_case(&case.id).is_err() {
+            tracing::warn!("case email key unavailable; evidence uses opaque email masking");
+        }
         self.select_original_case(&case.id)?;
         Ok(case)
     }

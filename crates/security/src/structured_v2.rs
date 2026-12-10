@@ -63,6 +63,7 @@ struct Inspection<'a> {
     guard: &'a MandatoryGuard,
     field_kind: &'a dyn Fn(&str) -> Kind,
     schema: GuardRecordSchema,
+    escape_email_markers: bool,
     scalars: Vec<Scalar>,
     views: Vec<Piece>,
     bytes: usize,
@@ -75,7 +76,28 @@ struct Piece {
 }
 
 pub(super) fn screen(guard: &MandatoryGuard, input: &str, schema: GuardRecordSchema) -> Screened {
-    screen_with_schema(guard, input, schema, &|field| field_kind(schema, field))
+    screen_with_schema(
+        guard,
+        input,
+        schema,
+        &|field| field_kind(schema, field),
+        None,
+    )
+}
+
+pub(super) fn screen_case(
+    guard: &MandatoryGuard,
+    input: &str,
+    schema: GuardRecordSchema,
+    marker: &dyn Fn(&str) -> Option<String>,
+) -> Screened {
+    screen_with_schema(
+        guard,
+        input,
+        schema,
+        &|field| field_kind(schema, field),
+        Some(marker),
+    )
 }
 
 #[cfg(test)]
@@ -84,7 +106,7 @@ fn screen_with_types(
     input: &str,
     field_kind: &dyn Fn(&str) -> Kind,
 ) -> Screened {
-    screen_with_schema(guard, input, GuardRecordSchema::Generic, field_kind)
+    screen_with_schema(guard, input, GuardRecordSchema::Generic, field_kind, None)
 }
 
 fn screen_with_schema(
@@ -92,24 +114,25 @@ fn screen_with_schema(
     input: &str,
     schema: GuardRecordSchema,
     field_kind: &dyn Fn(&str) -> Kind,
+    email_marker: Option<&dyn Fn(&str) -> Option<String>>,
 ) -> Screened {
     let Ok(body) = StructuredRecord::parse_guard_v2(input) else {
         return diagnostic(FORMAT, "structured-format");
     };
-    let mut inspection = Inspection::new(guard, schema, field_kind);
+    let mut inspection = Inspection::new(guard, schema, field_kind, email_marker.is_some());
     let Some(node) = inspection.visit_row(body) else {
         return diagnostic(BLOCKED, "instruction-in-json");
     };
     if !inspection.compositions() {
         return diagnostic(BLOCKED, "instruction-in-json");
     }
-    let Some((json, notices, detections)) = inspection.render(&node) else {
+    let Some((json, notices, detections)) = inspection.render(&node, email_marker) else {
         return diagnostic(BLOCKED, "instruction-in-json");
     };
 
     // Re-inspect emitted data in both structural orders. Marker text is fixed;
     // any remaining cue or unparseable structure denies this presentation.
-    let mut check = Inspection::new(guard, schema, field_kind);
+    let mut check = Inspection::new(guard, schema, field_kind, false);
     let safe = StructuredRecord::parse_guard_v2(&json)
         .ok()
         .and_then(|row| check.visit_row(row))
@@ -142,11 +165,13 @@ impl<'a> Inspection<'a> {
         guard: &'a MandatoryGuard,
         schema: GuardRecordSchema,
         field_kind: &'a dyn Fn(&str) -> Kind,
+        escape_email_markers: bool,
     ) -> Self {
         Self {
             guard,
             field_kind,
             schema,
+            escape_email_markers,
             scalars: Vec::new(),
             views: Vec::new(),
             bytes: 0,
@@ -331,6 +356,11 @@ impl<'a> Inspection<'a> {
             (&self.guard.blob, "encoded-blob", !typed),
             (&self.guard.email, "email", !typed),
             (
+                &self.guard.literal_email_marker,
+                "literal-email-marker",
+                self.escape_email_markers,
+            ),
+            (
                 &self.guard.phone,
                 "phone",
                 !typed && scalar.kind != Kind::DefenderVersion,
@@ -456,7 +486,11 @@ impl<'a> Inspection<'a> {
         true
     }
 
-    fn render(&mut self, tree: &Node) -> Option<(String, String, Vec<String>)> {
+    fn render(
+        &mut self,
+        tree: &Node,
+        email_marker: Option<&dyn Fn(&str) -> Option<String>>,
+    ) -> Option<(String, String, Vec<String>)> {
         let mut replacements = Vec::new();
         let mut notices = Vec::new();
         let mut detections = Vec::new();
@@ -467,25 +501,41 @@ impl<'a> Inspection<'a> {
                 replacements.push(UNAVAILABLE.into());
                 continue;
             }
-            let mut merged: Vec<Span> = Vec::new();
+            let mut merged: Vec<(Span, bool)> = Vec::new();
             s.spans.sort_by_key(|hit| (hit.bytes.start, hit.bytes.end));
             for next in s.spans.drain(..) {
-                if let Some(last) = merged
+                if let Some((last, overlap)) = merged
                     .last_mut()
-                    .filter(|last| next.bytes.start < last.bytes.end)
+                    .filter(|(last, _)| next.bytes.start < last.bytes.end)
                 {
                     last.bytes.end = last.bytes.end.max(next.bytes.end);
+                    if self.escape_email_markers && last.rule == "email" {
+                        last.rule = next.rule;
+                    }
+                    *overlap = true;
                 } else {
-                    merged.push(next);
+                    merged.push((next, false));
                 }
             }
             let mut output = String::new();
             let mut cursor = 0;
-            for hit in merged {
+            for (hit, overlap) in merged {
                 let start = hit.bytes.start;
                 let end = hit.bytes.end;
                 output.push_str(s.raw.get(cursor..start)?);
-                let _ = write!(output, "[REDACTED_r{:02}]", notices.len());
+                let alias = (hit.rule == "email" && !overlap)
+                    .then_some(email_marker)
+                    .flatten()
+                    .and_then(|marker| {
+                        let address =
+                            super::email_scope::isolated_address(&s.raw, start..end, &s.path)?;
+                        marker(address)
+                    });
+                if let Some(alias) = alias {
+                    output.push_str(&alias);
+                } else {
+                    let _ = write!(output, "[REDACTED_r{:02}]", notices.len());
+                }
                 cursor = end;
                 notices.push(format!("{} · {} · [{start},{end})", s.path, hit.rule));
                 detections.push(hit.rule.into());

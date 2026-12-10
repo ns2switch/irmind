@@ -55,7 +55,11 @@ impl Engine<'_> {
             None
         };
         let screened = if let Some(schema) = schema {
-            self.guard.screen_evidence_record(body, schema)?
+            let scoped = self.guard.case_evidence_guard(id);
+            scoped
+                .as_deref()
+                .unwrap_or(self.guard.as_ref())
+                .screen_evidence_record(body, schema)?
         } else {
             self.guard.screen(body)?
         };
