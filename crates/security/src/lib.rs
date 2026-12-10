@@ -6,6 +6,7 @@ use regex::Regex;
 use sha2::{Digest, Sha256};
 use unicode_normalization::UnicodeNormalization;
 
+mod response_identifiers;
 mod structured;
 mod structured_v2;
 
@@ -136,7 +137,7 @@ impl MandatoryGuard {
             ansi: re(r"\x1b(?:\[[0-?]*[ -/]*[@-~]|\][^\x07]*(?:\x07|\x1b\\))")?,
             email: re(r"(?i)\b[a-z0-9._%+-]+@[a-z0-9.-]+\.[a-z]{2,}\b")?,
             secret: re(
-                r#"(?i)(?:bearer\s+[a-z0-9._~+/-]{12,}|["']?(?:api[_-]?key|token|secret|password|secret[_-]?access[_-]?key|client[_-]?secret|private[_-]?key|authorization|cookie|session[_-]?token)["']?\s*[:=]\s*["']?[a-z0-9._~+/-]{8,}|(?:AKIA|ASIA)[0-9A-Z]{16})"#,
+                r#"(?i)(?:bearer\s+[a-z0-9._~+/-]{12,}|["']?(?:api[_-]?key|token|secret|password|secret[_-]?access[_-]?key|client[_-]?secret|private[_-]?key|authorization|cookie|session[_-]?token)["']?\s*[:=]\s*["']?(?:\{[a-z0-9._~+/-]{8,}\}|[a-z0-9._~+/-]{8,})|(?:AKIA|ASIA)[0-9A-Z]{16})"#,
             )?,
             private_key: re(
                 r"(?s)-----BEGIN (?:RSA |EC |OPENSSH )?PRIVATE KEY-----.*?-----END (?:RSA |EC |OPENSSH )?PRIVATE KEY-----",
@@ -167,6 +168,10 @@ impl MandatoryGuard {
     }
 
     fn clean(&self, input: &str) -> Screened {
+        self.clean_text(input, false)
+    }
+
+    fn clean_text(&self, input: &str, final_response: bool) -> Screened {
         let normalized = normalize_guard_text(input);
         let mut detections = Vec::new();
         let mut text = self.ansi.replace_all(&normalized, "").into_owned();
@@ -184,7 +189,11 @@ impl MandatoryGuard {
             .chars()
             .filter(|c| !c.is_control() || *c == '\n' || *c == '\t')
             .collect();
-        let without_blob = self.blob.replace_all(&text, "[ENCODED_BLOB]").into_owned();
+        let without_blob = if final_response {
+            response_identifiers::replace(&self.blob, &text, |_| "[ENCODED_BLOB]".into())
+        } else {
+            self.blob.replace_all(&text, "[ENCODED_BLOB]").into_owned()
+        };
         if without_blob != text {
             detections.push("encoded-blob".into());
         }
@@ -225,12 +234,15 @@ impl MandatoryGuard {
                 self.marker("EMAIL", &caps[0])
             })
             .into_owned();
-        text = self
-            .phone
-            .replace_all(&text, |caps: &regex::Captures<'_>| {
-                self.marker("PHONE", &caps[0])
-            })
-            .into_owned();
+        text = if final_response {
+            response_identifiers::replace(&self.phone, &text, |value| self.marker("PHONE", value))
+        } else {
+            self.phone
+                .replace_all(&text, |caps: &regex::Captures<'_>| {
+                    self.marker("PHONE", &caps[0])
+                })
+                .into_owned()
+        };
         Screened { text, detections }
     }
 }
@@ -262,6 +274,8 @@ impl ContentGuard for MandatoryGuard {
         hash.update(b"structured-url-attribution-v1\0structured-evidence-v2\0");
         hash.update(include_bytes!("structured_v2.rs"));
         hash.update(include_bytes!("structured_v2/xml.rs"));
+        hash.update(include_bytes!("structured_v2/defender.rs"));
+        hash.update(include_bytes!("response_identifiers.rs"));
         format!(
             "irmind-security/0.1.0:{}",
             irmind_app::hex(&hash.finalize())
@@ -313,6 +327,13 @@ impl ContentGuard for MandatoryGuard {
         schema: GuardRecordSchema,
     ) -> Result<Screened, AppError> {
         Ok(structured_v2::screen(self, input, schema))
+    }
+
+    fn screen_model_response(&self, input: &str) -> Result<Screened, AppError> {
+        if input.len() > 1_000_000 {
+            return self.screen(input);
+        }
+        Ok(self.clean_text(input, true))
     }
 
     fn screen(&self, input: &str) -> Result<Screened, AppError> {

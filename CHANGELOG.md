@@ -4,6 +4,17 @@ This file records user-visible changes. IRMind remains a pre-release for evaluat
 
 ## Unreleased
 
+## 0.8.5
+
+- Query authenticated indexed records by typed fields, time, source and
+  classification, with exact citations and explicit partial coverage.
+- Preserve unaffected fields in supported Task Scheduler and Defender records
+  and check cited Windows audit-policy changes against the original rows.
+- Preserve validated identifiers in final model answers while continuing to
+  screen instructions and secrets.
+- Reuse already presented tool results within a turn and assemble valid
+  parallel tool calls with sparse or out-of-order provider indices.
+
 ## 0.8.4
 
 - Query indexed Windows events by channel, provider, event ID, time and bounded

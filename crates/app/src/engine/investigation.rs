@@ -581,18 +581,16 @@ impl Engine<'_> {
         text: &str,
         cancel: &CancellationToken,
     ) -> Result<String, AppError> {
-        let text = crate::ports::model::output::screen_output(self.guard.as_ref(), text)?;
-        let screened = self
-            .screen_and_audit_local(
-                id,
-                crate::ports::model::output::utf8_prefix(&text, 1_000_000),
-                AuditEventKind::FinalAnswer.as_str(),
-                None,
-            )
-            .await?;
+        let screened = crate::ports::model::output::screen_final(self.guard.as_ref(), text)?;
         let owned = id.clone();
         let cancel = cancel.clone();
         self.blocking_local(move |local| {
+            local.audit_screening(
+                &owned,
+                AuditEventKind::FinalAnswer.as_str(),
+                None,
+                &screened,
+            )?;
             let deadline = std::time::Instant::now() + std::time::Duration::from_secs(2);
             let reviewed = crate::citation_support::review_answer(&screened.text, |hash, index| {
                 local

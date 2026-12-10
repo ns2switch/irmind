@@ -529,7 +529,7 @@ impl Engine<'_> {
         Ok(screened)
     }
 
-    fn audit_screening(
+    pub(crate) fn audit_screening(
         &self,
         id: &CaseId,
         source: &str,

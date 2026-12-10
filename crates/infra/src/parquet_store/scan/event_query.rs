@@ -848,7 +848,7 @@ fn source_matches(stats: Option<&Statistics>, source: &EvidenceHash) -> bool {
 
 fn guard_schema(parser: &str, binding: &MappingBindingV1) -> GuardRecordSchema {
     match parser {
-        "parser-evtx" => GuardRecordSchema::Evtx,
+        "parser-evtx" => GuardRecordSchema::EvtxSourceProjection,
         "parser-json"
             if binding
                 .mapping()

@@ -601,6 +601,7 @@ pub struct Screened {
 pub enum GuardRecordSchema {
     Generic,
     Evtx,
+    EvtxSourceProjection,
     CloudTrail,
 }
 
@@ -608,6 +609,11 @@ pub trait ContentGuard: Send + Sync {
     fn fingerprint(&self) -> String;
     fn self_test(&self) -> Result<(), AppError>;
     fn screen(&self, input: &str) -> Result<Screened, AppError>;
+
+    /// Screen a complete response before the analyst sees it.
+    fn screen_model_response(&self, input: &str) -> Result<Screened, AppError> {
+        self.screen(input)
+    }
 
     /// Call only for the complete structured text of a verified evidence row.
     fn screen_structured_record(&self, input: &str) -> Result<Screened, AppError> {

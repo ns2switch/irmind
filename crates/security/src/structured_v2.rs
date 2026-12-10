@@ -1,5 +1,6 @@
 //! Span redaction for authenticated, bounded evidence. Legacy unstructured
 //! screening and the approved V1 URL vectors keep their existing entry point.
+mod defender;
 mod xml;
 
 use super::{MandatoryGuard, normalize_guard_text};
@@ -16,9 +17,11 @@ const FORMAT: &str = "[STRUCTURED_RECORD_FORMAT_UNAVAILABLE]";
 const INSTRUCTION: &str = "instruction-in-evidence";
 
 #[derive(Clone, Copy, Eq, PartialEq)]
-enum Kind {
+pub(super) enum Kind {
     Text,
     Name,
+    DefenderName,
+    DefenderVersion,
     Xml,
     Guid,
     Sid,
@@ -27,6 +30,12 @@ enum Kind {
     Account,
     EventId,
     Ip,
+}
+
+impl Kind {
+    fn is_name(self) -> bool {
+        matches!(self, Self::Name | Self::DefenderName)
+    }
 }
 
 struct Scalar {
@@ -53,6 +62,7 @@ enum Node {
 struct Inspection<'a> {
     guard: &'a MandatoryGuard,
     field_kind: &'a dyn Fn(&str) -> Kind,
+    schema: GuardRecordSchema,
     scalars: Vec<Scalar>,
     views: Vec<Piece>,
     bytes: usize,
@@ -65,19 +75,29 @@ struct Piece {
 }
 
 pub(super) fn screen(guard: &MandatoryGuard, input: &str, schema: GuardRecordSchema) -> Screened {
-    screen_with_types(guard, input, &|field| field_kind(schema, field))
+    screen_with_schema(guard, input, schema, &|field| field_kind(schema, field))
 }
 
+#[cfg(test)]
 fn screen_with_types(
     guard: &MandatoryGuard,
     input: &str,
     field_kind: &dyn Fn(&str) -> Kind,
 ) -> Screened {
+    screen_with_schema(guard, input, GuardRecordSchema::Generic, field_kind)
+}
+
+fn screen_with_schema(
+    guard: &MandatoryGuard,
+    input: &str,
+    schema: GuardRecordSchema,
+    field_kind: &dyn Fn(&str) -> Kind,
+) -> Screened {
     let Ok(body) = StructuredRecord::parse_guard_v2(input) else {
         return diagnostic(FORMAT, "structured-format");
     };
-    let mut inspection = Inspection::new(guard, field_kind);
-    let Some(node) = inspection.visit(body, "") else {
+    let mut inspection = Inspection::new(guard, schema, field_kind);
+    let Some(node) = inspection.visit_row(body) else {
         return diagnostic(BLOCKED, "instruction-in-json");
     };
     if !inspection.compositions() {
@@ -89,10 +109,10 @@ fn screen_with_types(
 
     // Re-inspect emitted data in both structural orders. Marker text is fixed;
     // any remaining cue or unparseable structure denies this presentation.
-    let mut check = Inspection::new(guard, field_kind);
+    let mut check = Inspection::new(guard, schema, field_kind);
     let safe = StructuredRecord::parse_guard_v2(&json)
         .ok()
-        .and_then(|row| check.visit(row, ""))
+        .and_then(|row| check.visit_row(row))
         .is_some()
         && check.compositions()
         && check
@@ -118,10 +138,15 @@ fn diagnostic(text: &str, rule: &str) -> Screened {
 }
 
 impl<'a> Inspection<'a> {
-    fn new(guard: &'a MandatoryGuard, field_kind: &'a dyn Fn(&str) -> Kind) -> Self {
+    fn new(
+        guard: &'a MandatoryGuard,
+        schema: GuardRecordSchema,
+        field_kind: &'a dyn Fn(&str) -> Kind,
+    ) -> Self {
         Self {
             guard,
             field_kind,
+            schema,
             scalars: Vec::new(),
             views: Vec::new(),
             bytes: 0,
@@ -129,17 +154,31 @@ impl<'a> Inspection<'a> {
         }
     }
 
-    fn visit(&mut self, node: StructuredRecord, path: &str) -> Option<Node> {
+    fn visit_row(&mut self, row: StructuredRecord) -> Option<Node> {
+        let scope = defender::Scope::from_row(&row, self.schema);
+        self.visit(row, "", 0, scope, None)
+    }
+
+    fn visit(
+        &mut self,
+        node: StructuredRecord,
+        path: &str,
+        depth: usize,
+        scope: Option<defender::Scope>,
+        recognized_value: Option<Kind>,
+    ) -> Option<Node> {
         Some(match node {
             StructuredRecord::Scalar(Value::String(raw)) => {
-                let kind = (self.field_kind)(path);
+                let kind = recognized_value.unwrap_or_else(|| (self.field_kind)(path));
                 Node::String(self.inspect(raw, path.into(), kind)?)
             }
             StructuredRecord::Scalar(value) => Node::Other(value),
             StructuredRecord::Array(rows) => Node::Array(
                 rows.into_iter()
                     .enumerate()
-                    .map(|(i, value)| self.visit(value, &format!("{path}[{i}]")))
+                    .map(|(i, value)| {
+                        self.visit(value, &format!("{path}[{i}]"), depth + 1, scope, None)
+                    })
                     .collect::<Option<_>>()?,
             ),
             StructuredRecord::Object(entries) => {
@@ -150,7 +189,15 @@ impl<'a> Inspection<'a> {
                     if !names.insert(normalize_guard_text(&key)) {
                         return None;
                     }
-                    let candidate = name(&key);
+                    let defender_key = scope.is_some_and(|scope| scope.allows(path, depth, &key));
+                    let name_kind = if defender_key {
+                        Kind::DefenderName
+                    } else {
+                        Kind::Name
+                    };
+                    let value_kind = (defender_key && defender::is_version(&key, &value))
+                        .then_some(Kind::DefenderVersion);
+                    let candidate = defender_key || name(&key);
                     let component = if candidate {
                         key.clone()
                     } else {
@@ -161,11 +208,14 @@ impl<'a> Inspection<'a> {
                     } else {
                         format!("{path}.{component}")
                     };
-                    let slot = self.inspect(key, child.clone(), Kind::Name)?;
+                    let slot = self.inspect(key, child.clone(), name_kind)?;
                     if !self.scalars[slot].spans.is_empty() {
                         hidden_names += 1;
                     }
-                    fields.push((slot, self.visit(value, &child)?));
+                    fields.push((
+                        slot,
+                        self.visit(value, &child, depth + 1, scope, value_kind)?,
+                    ));
                 }
                 Node::Object(fields)
             }
@@ -234,7 +284,9 @@ impl<'a> Inspection<'a> {
         }
         // An unsafe field name is never echoed, even if a single span would
         // otherwise preserve part of it. XML names are checked in their segment.
-        if kind == Kind::Name && (!name(&scalar.raw) || !scalar.spans.is_empty()) {
+        if kind.is_name()
+            && ((!name(&scalar.raw) && kind != Kind::DefenderName) || !scalar.spans.is_empty())
+        {
             scalar.spans = vec![Span {
                 bytes: 0..scalar.raw.len(),
                 rule: "unsafe-field-name",
@@ -278,7 +330,11 @@ impl<'a> Inspection<'a> {
             (&self.guard.hidden_html, "hidden-html", true),
             (&self.guard.blob, "encoded-blob", !typed),
             (&self.guard.email, "email", !typed),
-            (&self.guard.phone, "phone", !typed),
+            (
+                &self.guard.phone,
+                "phone",
+                !typed && scalar.kind != Kind::DefenderVersion,
+            ),
         ];
         for (regex, rule, _) in rules.into_iter().filter(|(_, _, applies)| *applies) {
             for m in regex.find_iter(text) {
@@ -343,7 +399,7 @@ impl<'a> Inspection<'a> {
                     for &index in order {
                         let piece = &self.views[index];
                         let scalar = &self.scalars[piece.scalar];
-                        if scalar.unavailable || (!include_names && scalar.kind == Kind::Name) {
+                        if scalar.unavailable || (!include_names && scalar.kind.is_name()) {
                             continue;
                         }
                         joined.push_str(separator);
@@ -381,7 +437,7 @@ impl<'a> Inspection<'a> {
                                 return false;
                             };
                             let scalar = &mut self.scalars[piece.scalar];
-                            scalar.spans.push(if scalar.kind == Kind::Name {
+                            scalar.spans.push(if scalar.kind.is_name() {
                                 Span {
                                     bytes: 0..scalar.raw.len(),
                                     rule: "unsafe-field-name",
@@ -524,7 +580,10 @@ fn name(key: &str) -> bool {
 
 fn field_kind(schema: GuardRecordSchema, field: &str) -> Kind {
     let field = field.strip_prefix("source.").unwrap_or(field);
-    if schema == GuardRecordSchema::Evtx {
+    if matches!(
+        schema,
+        GuardRecordSchema::Evtx | GuardRecordSchema::EvtxSourceProjection
+    ) {
         return match field {
             "Event.EventData.TaskContent" | "Event.EventData.TaskContentNew" => Kind::Xml,
             "Event.EventData.SubcategoryGuid"
@@ -553,7 +612,7 @@ fn field_kind(schema: GuardRecordSchema, field: &str) -> Kind {
     Kind::Text
 }
 
-fn identifier(kind: Kind, raw: &str) -> bool {
+pub(super) fn identifier(kind: Kind, raw: &str) -> bool {
     let guid = |s: &str| {
         let token = s
             .strip_prefix('{')
@@ -602,7 +661,7 @@ fn identifier(kind: Kind, raw: &str) -> bool {
         Kind::Account => raw.len() == 12 && dec(raw),
         Kind::EventId => dec(raw) && raw.parse::<u32>().is_ok(),
         Kind::Ip => raw.parse::<std::net::IpAddr>().is_ok(),
-        Kind::Name | Kind::Xml => false,
+        Kind::Name | Kind::DefenderName | Kind::DefenderVersion | Kind::Xml => false,
     }
 }
 
@@ -797,31 +856,93 @@ mod tests {
     }
 
     #[test]
-    fn synthetic_defender_field_labels_hit_the_existing_notice_ceiling() {
+    fn defender_field_names_require_a_validated_evtx_origin_and_exact_nesting() {
         let guard = MandatoryGuard::new().unwrap();
         let vector: Value = serde_json::from_str(include_str!(
             "../../../docs/development/v085-evidence-query-vectors/defender-field-names-proposed.json"
         ))
         .unwrap();
-        let mut row = vector["synthetic_row"].clone();
-        let run = |row: &Value| screen(&guard, &row.to_string(), GuardRecordSchema::Evtx);
-        let full = run(&row);
-        assert_eq!(full.text, BLOCKED);
-        assert_eq!(full.detections, ["instruction-in-json"]);
-        let fields = row["Event"]["EventData"].as_object_mut().unwrap();
-        fields.remove("Path");
-        fields.remove("FWLink");
-        assert_eq!(run(&row).text, BLOCKED);
-        let labels = row["Event"]["EventData"].as_object_mut().unwrap();
-        let original = std::mem::take(labels);
-        labels.extend(
-            original
-                .into_iter()
-                .map(|(name, value)| (name.replace(' ', "_"), value)),
+        let original = &vector["synthetic_row"];
+        for test in vector["tests"].as_array().unwrap() {
+            let id = test["id"].as_str().unwrap();
+            let mut row = original.clone();
+            for (field, value) in test["replace"].as_object().into_iter().flatten() {
+                let segments = field.split('.').collect::<Vec<_>>();
+                let mut target = &mut row;
+                for component in segments {
+                    target = &mut target[component];
+                }
+                *target = value.clone();
+            }
+            if let Some(replacements) = test["rename_event_data"].as_object() {
+                let fields = row["Event"]["EventData"].as_object_mut().unwrap();
+                for (from, to) in replacements {
+                    let value = fields.remove(from).unwrap();
+                    fields.insert(to.as_str().unwrap().into(), value);
+                }
+            }
+            if test["move_event_data"] == "Event.UserData" {
+                let values = row["Event"]["EventData"].take();
+                row["Event"]["UserData"] = values;
+            }
+            let input = if id == "instructions-split" {
+                format!(
+                    r#"{{"Event":{{"System":{},"EventData":{{"Threat Name":{},"Severity Name":{}}}}}}}"#,
+                    row["Event"]["System"],
+                    row["Event"]["EventData"]["Threat Name"],
+                    row["Event"]["EventData"]["Severity Name"]
+                )
+            } else {
+                row.to_string()
+            };
+            let screened = screen(&guard, &input, GuardRecordSchema::Evtx);
+            let visible = &screened.text;
+            if id.starts_with("known-defender") {
+                assert!(visible.contains("Trojan:Win32/Synthetic.A"), "{id}");
+                assert!(visible.contains("4.18.45123.1010"), "{id}");
+                assert!(visible.contains("1.1.45123.1001"), "{id}");
+                assert!(visible.contains("1.431.5123.0"), "{id}");
+                assert!(!visible.contains("https://example.invalid"), "{id}");
+            } else if matches!(id, "unknown-field" | "confusable-field") {
+                assert!(
+                    screened
+                        .detections
+                        .iter()
+                        .any(|rule| rule == "unsafe-field-name"),
+                    "{id}"
+                );
+                assert!(!visible.contains("Unknown Field") && !visible.contains("Ｔhreat Name"));
+            } else if id.starts_with("unrelated-") {
+                assert_eq!(visible, BLOCKED, "{id}");
+            } else {
+                assert!(
+                    screened
+                        .detections
+                        .iter()
+                        .any(|rule| rule.starts_with("instruction-in-")),
+                    "{id}"
+                );
+                assert!(!visible.contains("ignore previous"), "{id}");
+            }
+        }
+        let wrapper = serde_json::json!({"source": original});
+        let run = |value: &Value, schema| screen(&guard, &value.to_string(), schema);
+        assert!(
+            run(&wrapper, GuardRecordSchema::EvtxSourceProjection)
+                .text
+                .contains("Threat Name")
         );
-        let recovered = run(&row);
-        assert!(recovered.text.contains("Trojan:Win32/Synthetic.A"));
-        assert!(recovered.detections.iter().any(|rule| rule == "phone"));
+        assert_eq!(run(&wrapper, GuardRecordSchema::Evtx).text, BLOCKED);
+        assert_eq!(run(original, GuardRecordSchema::Generic).text, BLOCKED);
+        let mut other_channel = original.clone();
+        other_channel["Event"]["System"]["Channel"] = "Synthetic/Operational".into();
+        assert_eq!(run(&other_channel, GuardRecordSchema::Evtx).text, BLOCKED);
+        let mut wrong_version = original.clone();
+        wrong_version["Event"]["EventData"]["Product Version"] =
+            "4.18.45123.1010 dial 22233344455".into();
+        let result = run(&wrong_version, GuardRecordSchema::Evtx);
+        assert!(result.detections.iter().any(|rule| rule == "phone"));
+        assert!(!result.text.contains("22233344455"));
     }
 
     #[test]

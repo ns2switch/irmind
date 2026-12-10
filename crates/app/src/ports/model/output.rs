@@ -1,4 +1,4 @@
-use crate::{AppError, ContentGuard};
+use crate::{AppError, ContentGuard, Screened};
 
 pub(crate) const SECURITY_NOTICE: &str =
     "[Truncated by IRMind's security limit; this response is incomplete.]";
@@ -34,6 +34,17 @@ pub(crate) fn complete_prefix(mut text: &str) -> &str {
 /// Screen one bounded input, including when a finite transport/security limit
 /// interrupts a response. Unscreened suffixes are never displayed or persisted.
 pub(crate) fn screen_output(guard: &dyn ContentGuard, text: &str) -> Result<String, AppError> {
+    Ok(screen_bounded(text, |text| guard.screen(text))?.text)
+}
+
+pub(crate) fn screen_final(guard: &dyn ContentGuard, text: &str) -> Result<Screened, AppError> {
+    screen_bounded(text, |text| guard.screen_model_response(text))
+}
+
+fn screen_bounded(
+    text: &str,
+    screen: impl FnOnce(&str) -> Result<Screened, AppError>,
+) -> Result<Screened, AppError> {
     let input = utf8_prefix(
         text,
         if text.len() > 1_000_000 {
@@ -47,11 +58,12 @@ pub(crate) fn screen_output(guard: &dyn ContentGuard, text: &str) -> Result<Stri
     } else {
         input
     };
-    let mut screened = guard.screen(input)?.text;
-    if input.len() != text.len() || screened.len() > 1_000_000 {
-        screened = utf8_prefix(&screened, 1_000_000 - SECURITY_NOTICE.len() - 2).to_owned();
-        screened.push_str("\n\n");
-        screened.push_str(SECURITY_NOTICE);
+    let mut screened = screen(input)?;
+    if input.len() != text.len() || screened.text.len() > 1_000_000 {
+        screened.text =
+            utf8_prefix(&screened.text, 1_000_000 - SECURITY_NOTICE.len() - 2).to_owned();
+        screened.text.push_str("\n\n");
+        screened.text.push_str(SECURITY_NOTICE);
     }
     Ok(screened)
 }
