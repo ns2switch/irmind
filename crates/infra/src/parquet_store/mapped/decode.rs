@@ -113,43 +113,66 @@ pub(super) fn decode_source(
         check_hash(hash, size, input)?;
         report
     } else {
-        let mut reader = HashingReader::new(&mut *input.source);
-        let mut callback_failed = false;
-        let result = decoder.decode_with_budget(
-            DecodeInput::Reader(SourceInput {
-                metadata,
-                reader: &mut reader,
-            }),
-            input.decode_budget,
-            &mut |record| {
-                let outcome = emit(Some(record));
-                if outcome.is_err() {
-                    callback_failed = true;
-                }
-                outcome
-            },
-        );
-        if !callback_failed && !input.cancel.is_cancelled() {
-            let pending = emit(None);
-            callback_failed |= pending.is_err();
-            pending?;
-        }
-        if reader.io_failed {
-            return Err(storage("source read failed"));
-        }
-        let report = source_result(
-            input.relative_path,
-            input.sample,
-            input.cancel.is_cancelled(),
-            result,
-            callback_failed,
-        )?;
-        reader.drain(input.cancel)?;
-        let size = reader.bytes;
-        check_hash(reader.finish(), size, input)?;
-        report
+        let captured = decode_reader_capture(input, decoder, metadata, emit)?;
+        check_hash(captured.sha256, captured.size, input)?;
+        captured.report
     };
     Ok(report)
+}
+
+/// The decoder and digest consume the same compressed bytes. Callers must
+/// validate the open file identity before admitting the returned capture.
+struct CapturedDecode {
+    report: irmind_app::ParseReport,
+    sha256: [u8; 32],
+    size: u64,
+}
+
+fn decode_reader_capture(
+    input: &mut VerifiedInput<'_>,
+    decoder: &dyn irmind_app::SourceDecoder,
+    metadata: SourceMetadata<'_>,
+    emit: &mut dyn FnMut(
+        Option<irmind_domain::Tainted<irmind_domain::SourceRecordV1>>,
+    ) -> Result<(), AppError>,
+) -> Result<CapturedDecode, AppError> {
+    let mut reader = HashingReader::new(&mut *input.source);
+    let mut callback_failed = false;
+    let result = decoder.decode_with_budget(
+        DecodeInput::Reader(SourceInput {
+            metadata,
+            reader: &mut reader,
+        }),
+        input.decode_budget,
+        &mut |record| {
+            let outcome = emit(Some(record));
+            if outcome.is_err() {
+                callback_failed = true;
+            }
+            outcome
+        },
+    );
+    if !callback_failed && !input.cancel.is_cancelled() {
+        let pending = emit(None);
+        callback_failed |= pending.is_err();
+        pending?;
+    }
+    if reader.io_failed {
+        return Err(storage("source read failed"));
+    }
+    let report = source_result(
+        input.relative_path,
+        input.sample,
+        input.cancel.is_cancelled(),
+        result,
+        callback_failed,
+    )?;
+    reader.drain(input.cancel)?;
+    Ok(CapturedDecode {
+        report,
+        size: reader.bytes,
+        sha256: reader.finish(),
+    })
 }
 fn source_result(
     relative_path: &str,

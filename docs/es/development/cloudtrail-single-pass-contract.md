@@ -126,3 +126,10 @@ La admisión todavía descomprime el fichero para estimar la reserva hasta
 conectar las filas provisionales y la ampliación de cuota al flujo de
 adquisición único. La verificación contra originales sigue calculando el hash
 de sus bytes en el momento de la comprobación.
+
+El decodificador en streaming ya devuelve juntos el digest capturado, los
+bytes comprimidos y el resultado del parseo. El flujo existente los comprueba
+antes de la admisión. Esto prepara la vía del spool provisional, que todavía
+debe fijar las coordenadas diferidas de los registros y aplicar su reserva
+creciente de espacio. Se mantiene la comprobación previa que queda y la misma
+prueba de custodia.
