@@ -189,6 +189,14 @@ Peak RSS reached 1,863,824 KiB with all shards loaded. The session gate should
 be keyed to the authenticated case head, operation head and active layout.
 When any of these changes, invalidate the cached coverage, and serve Parquet
 until the replacement is authenticated. The current benchmark uses the full
-Linux x86-64 executable in the local release profile. The native workflow
-rebuilds the full executable from two clean checkouts per target using the
-distribution settings. [Reproducibility run](https://github.com/ns2switch/irmind/actions/runs/48492019973).
+Linux x86-64 executable in the local release profile. Two clean native builds
+with the distribution settings produced the same size and SHA-256 for the
+full executable at `b8ead38f` on all five targets. [Reproducibility run](https://github.com/ns2switch/irmind/actions/runs/48492019973).
+
+| Target | Bytes | SHA-256 |
+| --- | ---: | --- |
+| Linux x86-64 | 56,631,496 | `36ba55c8e5af519d5c06d15a40f6012b747084b049660f5ba587a521aaba0465` |
+| Linux ARM64 | 48,075,504 | `ff2686d9ba82d6f4cc7d801ebf07b542aee69ebf4fc387a8bf2fc22ac534a5de` |
+| macOS Intel | 56,053,036 | `e39832468ccbd86d06a80a5f4034992002c74b321ed8508836cae71ae379f386` |
+| macOS Apple Silicon | 50,948,912 | `904be57380d33eb01df7c97b309ae8c7e18ba8886d386f90afbaaddf5ce49d95` |
+| Windows x86-64 | 57,275,392 | `334779ad843e5675c5fedfb1405b68a1c7f2d9dc7692b0c44aaf7d9b31155f3c` |
