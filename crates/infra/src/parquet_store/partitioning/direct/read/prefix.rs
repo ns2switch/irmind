@@ -3,9 +3,7 @@ use super::{
     AppError, CancellationToken, EvidenceHash, Initial, Input, MappedIngestRequest, ParquetStore,
     Plan, RecordRow, StagedSource, VerifiedInput, invalid_source,
 };
-use crate::parquet_store::{
-    BATCH_BYTES, BATCH_ROWS, local::verify_source_unchanged, partitioning::staging::RowSpool,
-};
+use crate::parquet_store::{BATCH_BYTES, BATCH_ROWS, partitioning::staging::RowSpool};
 
 pub(super) fn plan_source(
     store: &ParquetStore,
@@ -60,7 +58,7 @@ pub(super) fn plan_source(
         return Ok(Plan::Stream(input, hash));
     };
     let completed = spool.finish(report.accepted)?;
-    verify_source_unchanged(&input.file, &initial.0, &hash)?;
+    input.verify_after_decode(&initial.0, &hash)?;
     let manifest = ParquetStore::source_manifest(
         &input.path,
         &initial.0,

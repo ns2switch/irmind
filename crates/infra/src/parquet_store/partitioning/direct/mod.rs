@@ -82,7 +82,7 @@ impl ParquetStore {
                 &mut allocator,
             )?;
         }
-        self.validate_direct_sources(request, &sources, cancel)?;
+        self.validate_direct_sources(request, &sources, &budgets, cancel)?;
         let staged = writing.finish(&self.case_dir(request.case_id)?, workers, cancel)?;
         let projections = prepared::projections(&catalog, &staged)?;
         let metadata = PreparedMappedGroup {
@@ -166,6 +166,7 @@ impl ParquetStore {
         &self,
         request: &MappedIngestRequest<'_>,
         sources: &[irmind_app::MappedSourceAcquisition],
+        budgets: &BTreeMap<String, SourceReservation>,
         cancel: &CancellationToken,
     ) -> Result<(), AppError> {
         let mut unique = BTreeSet::new();
@@ -181,7 +182,24 @@ impl ParquetStore {
                     irmind_app::FixedAppError::PolicyMappedSourceAlreadyIndexed,
                 ));
             }
-            self.verify_direct_source(request, &source.manifest, cancel)?;
+            let cloudtrail_gzip = !request.copy_original
+                && budgets
+                    .get(&source.manifest.source)
+                    .and_then(SourceReservation::snapshot)
+                    .is_some()
+                && !source.decoded.routes().is_empty()
+                && source.decoded.routes().iter().all(|route| {
+                    route
+                        .mapping()
+                        .is_some_and(|mapping| mapping.id() == "mapping-cloudtrail")
+                });
+            // The decoder compared the SHA-256 of exactly the compressed
+            // bytes it consumed with admission. Gzip checked its trailers.
+            // Prepared::publish still securely resolves and compares the
+            // acquisition snapshot after the durability barriers.
+            if !cloudtrail_gzip {
+                self.verify_direct_source(request, &source.manifest, cancel)?;
+            }
         }
         Ok(())
     }

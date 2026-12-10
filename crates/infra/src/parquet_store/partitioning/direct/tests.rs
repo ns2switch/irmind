@@ -308,23 +308,19 @@ fn json_crc_admission_hash_is_rechecked_when_decoding() {
         limits: irmind_app::PartitionLimits::default(),
     };
     let reservations = store.preflight_direct_group(&request, 4, &cancel).unwrap();
-    let original = gzip.clone();
-
-    // A changed gzip timestamp leaves size, decoded bytes and CRC intact.
-    // Decoding must still reject the changed physical bytes.
-    gzip[4] ^= 1;
-    fs::write(&source, gzip).unwrap();
     let mut inputs = store
         .direct_inputs(&request, &paths, 4, &reservations, &cancel)
         .unwrap();
     assert_eq!(
         inputs[0].initial_hash(&cancel, None).unwrap().1,
-        irmind_app::sha256(&original)
+        irmind_app::sha256(&gzip)
     );
-    assert_eq!(
-        inputs[0].source_sample().unwrap().as_ref(),
-        original.as_slice()
-    );
+    assert_eq!(inputs[0].source_sample().unwrap().as_ref(), gzip.as_slice());
+
+    // A changed gzip timestamp leaves size, decoded bytes and CRC intact.
+    // The pinned descriptor's identity must be rechecked before decoding.
+    gzip[4] ^= 1;
+    fs::write(&source, gzip).unwrap();
     let identity = request.parser.identity_for_source(name).unwrap();
     let routes = crate::parquet_store::mapped::projection_routes_for_direct(&catalog)
         .unwrap()
@@ -505,4 +501,75 @@ fn cloudtrail_gzip_late_crc_failure_leaves_the_group_unpublished() {
             .unwrap()
             .all(|entry| entry.unwrap().path() == spool)
     );
+}
+
+#[test]
+fn cloudtrail_gzip_uses_the_captured_digest_for_uncopied_sources() {
+    use irmind_app::source_mapping::MappingCatalog;
+    use irmind_mod_mapping_cloudtrail::CloudTrailMapping;
+    use irmind_mod_parser_json::JsonSourceDecoder;
+    use std::{sync::Arc, time::Duration};
+
+    let root = tempfile::tempdir().unwrap();
+    let name = "delivery.json.gz";
+    let paths = [name.into()];
+    // Gzip of a synthetic CloudTrail ConsoleLogin with an eventVersion.
+    let original = [
+        31, 139, 8, 0, 0, 0, 0, 0, 2, 3, 85, 142, 77, 11, 194, 48, 16, 68, 255, 203, 158, 109, 72,
+        226, 199, 33, 87, 241, 38, 61, 216, 226, 65, 241, 16, 226, 82, 2, 205, 174, 100, 173, 130,
+        165, 255, 221, 168, 244, 224, 117, 222, 155, 97, 70, 56, 96, 224, 124, 21, 112, 231, 17,
+        240, 129, 116, 63, 98, 150, 200, 4, 14, 140, 50, 6, 22, 191, 180, 141, 9, 75, 100, 181,
+        221, 84, 218, 84, 218, 182, 122, 233, 244, 202, 233, 245, 105, 86, 106, 255, 85, 182, 76,
+        194, 61, 238, 185, 139, 52, 163, 134, 135, 28, 62, 80, 98, 71, 145, 148, 79, 254, 197, 228,
+        159, 162, 2, 167, 34, 101, 148, 91, 169, 225, 174, 199, 84, 244, 242, 102, 252, 223, 113,
+        208, 12, 33, 160, 8, 76, 211, 101, 122, 3, 213, 236, 94, 45, 182, 0, 0, 0,
+    ];
+    std::fs::write(root.path().join(name), original).unwrap();
+    let catalog = Arc::new(
+        MappingCatalog::freeze(
+            vec![Arc::new(JsonSourceDecoder)],
+            vec![Arc::new(CloudTrailMapping::new().unwrap())],
+        )
+        .unwrap(),
+    );
+    let parser = catalog
+        .decoder_selection("parser-json", "json-source-v1")
+        .unwrap();
+    let mut store = ParquetStore::open_mapped(&root.path().join("case-data"), catalog).unwrap();
+    let profile = Arc::new(crate::parquet_store::ParquetProfile::default());
+    store.attach_profile(Arc::clone(&profile));
+    let case = irmind_domain::CaseId::parse("11111111-1111-1111-1111-111111111111").unwrap();
+    let request = MappedIngestRequest {
+        case_id: &case,
+        source_root: root.path(),
+        relative_paths: &paths,
+        copy_original: false,
+        parser: &parser,
+        committed_artifacts: CommittedArtifacts::Slice(&[]),
+        limits: irmind_app::PartitionLimits::default(),
+    };
+    let cancel = CancellationToken::new();
+    let mut group = store.prepare_direct(&request, &cancel).unwrap().unwrap();
+    let acquired = &group.metadata().sources[0];
+    assert_eq!(
+        acquired.manifest.sha256,
+        irmind_domain::EvidenceHash::from_bytes(irmind_app::sha256(&original))
+    );
+    assert_eq!(
+        profile.partition_snapshot()[crate::parquet_store::PartitionPhase::SourceVerify as usize],
+        Duration::ZERO
+    );
+    group.publish(&cancel).unwrap();
+    drop(group);
+
+    let copying = MappedIngestRequest {
+        copy_original: true,
+        ..request
+    };
+    let group = store.prepare_direct(&copying, &cancel).unwrap().unwrap();
+    assert!(
+        profile.partition_snapshot()[crate::parquet_store::PartitionPhase::SourceVerify as usize]
+            > Duration::ZERO
+    );
+    drop(group);
 }

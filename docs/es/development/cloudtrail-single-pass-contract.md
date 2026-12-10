@@ -114,3 +114,15 @@ máximo en staging, sincronización y duración con los mismos fixtures, el perf
 realista de 10.000 fuentes y 2, 4 y 8 trabajadores. Compara identidades, citas y
 verificación tras sellar, incluida la sustitución hostil por otro fichero del
 mismo tamaño.
+
+## Estado de la implementación
+
+En esta rama, la ingesta directa de CloudTrail gzip sin copia usa el digest
+ya confirmado durante la admisión y la decodificación. Comprueba la instantánea
+del fichero en el descriptor del decodificador al terminar y vuelve a resolver
+la ruta bajo la raíz de origen justo antes de la transacción de custodia. Los
+originales copiados y las demás fuentes conservan su verificación de bytes.
+La admisión todavía descomprime el fichero para estimar la reserva hasta
+conectar las filas provisionales y la ampliación de cuota al flujo de
+adquisición único. La verificación contra originales sigue calculando el hash
+de sus bytes en el momento de la comprobación.

@@ -68,6 +68,21 @@ impl Input {
         stream::initial_hash(&mut self.file, cancel, profile)
     }
 
+    pub(super) fn verify_after_decode(
+        &self,
+        metadata: &std::fs::Metadata,
+        hash: &irmind_domain::EvidenceHash,
+    ) -> Result<(), AppError> {
+        if let Some(admitted) = &self.admitted {
+            let after = irmind_fs::SourceFileSnapshot::capture(&self.file).map_err(storage)?;
+            if after != admitted.snapshot {
+                return Err(changed_source(&self.path)?);
+            }
+            return Ok(());
+        }
+        verify_source_unchanged(&self.file, metadata, hash)
+    }
+
     pub(super) fn source_sample(&mut self) -> Result<Arc<[u8]>, AppError> {
         if let Some(admitted) = &self.admitted {
             return Ok(admitted.sample.clone());
@@ -291,7 +306,7 @@ impl ParquetStore {
             },
         )?;
         let completed = spool.finish(report.accepted)?;
-        verify_source_unchanged(&input.file, &metadata, &value)?;
+        input.verify_after_decode(&metadata, &value)?;
         Ok(StagedSource {
             mapping,
             spool: completed.file,

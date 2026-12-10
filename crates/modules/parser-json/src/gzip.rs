@@ -84,16 +84,17 @@ pub(super) fn preflight_reader(
     }
     let mut input = reader(input, cancel, LIMIT);
     let mut buffer = [0; 16 * 1024];
-    let mut decoded = 0u64;
     loop {
         let result = input.read(&mut buffer).map_err(|_| invalid());
-        let count = check(&input, cancel, result)?;
-        if count == 0 {
+        if check(&input, cancel, result)? == 0 {
             break;
         }
-        decoded += count as u64;
     }
-    NormalizedSourceBudget::try_new(decoded, NormalizedExpansionProfile::DecodedJson16).map(Some)
+    NormalizedSourceBudget::try_new(
+        input.bytes_read(),
+        NormalizedExpansionProfile::DecodedJson16,
+    )
+    .map(Some)
 }
 
 fn invalid() -> AppError {

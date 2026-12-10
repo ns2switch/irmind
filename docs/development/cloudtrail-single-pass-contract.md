@@ -122,3 +122,14 @@ the critical path. Re-measure transfer by descriptor, inflation, JSON mapping,
 encoding, staging high-water mark, sync and end to end on the same fixtures,
 including the realistic 10,000-source profile and 2, 4 and 8 workers. Compare
 sealed citations and IDs on both paths, including a hostile same-size replacement.
+
+## Implementation progress
+
+Direct ingestion of uncopied CloudTrail gzip in this branch uses the digest
+already confirmed by both admission and decoding. It checks the source
+snapshot on the pinned decoder handle after decoding and reopens the recorded
+path under the origin root immediately before the custody transaction.
+Copied originals and other sources retain their existing byte verification.
+Acquisition still includes the inflation preflight until provisional rows
+and quota growth are connected to the single acquisition stream. Verification
+against originals still hashes the current source bytes.

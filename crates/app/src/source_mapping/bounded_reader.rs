@@ -20,6 +20,12 @@ impl<'a, R> BoundedSourceReader<'a, R> {
             exceeded: false,
         }
     }
+    /// Bytes released to the consumer, excluding the overflow byte used to
+    /// distinguish an exact-limit stream from a longer one.
+    pub const fn bytes_read(&self) -> u64 {
+        self.bytes
+    }
+
     pub fn exceeded(&self) -> bool {
         self.exceeded
     }
@@ -50,5 +56,31 @@ impl<R: Read> Read for BoundedSourceReader<'_, R> {
         }
         self.bytes += count as u64;
         Ok(count)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::io::Cursor;
+
+    #[test]
+    fn decoded_count_excludes_a_byte_that_exceeds_the_limit() {
+        let cancel = CancellationToken::new();
+        for input in [b"abc".as_slice(), b"abcd"] {
+            let mut reader = BoundedSourceReader::new(Cursor::new(input), &cancel, 3);
+            let mut first = [0; 3];
+            reader.read_exact(&mut first).unwrap();
+            assert_eq!(reader.bytes_read(), 3);
+            let mut next = [0; 1];
+            if input.len() == 3 {
+                assert_eq!(reader.read(&mut next).unwrap(), 0);
+                assert!(!reader.exceeded());
+            } else {
+                assert!(reader.read(&mut next).is_err());
+                assert!(reader.exceeded());
+            }
+            assert_eq!(reader.bytes_read(), 3);
+        }
     }
 }

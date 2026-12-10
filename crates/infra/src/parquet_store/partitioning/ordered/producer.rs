@@ -1,5 +1,5 @@
 //! Bounded parser workers. Only the coordinator assigns signed partitions.
-use super::super::super::local::{stream, verify_source_unchanged};
+use super::super::super::local::stream;
 use super::super::super::{
     AppError, BATCH_BYTES, BATCH_ROWS, CancellationToken, ParquetStore, ParseReport, RecordRow,
     SourceManifestV1, invalid_source,
@@ -99,7 +99,7 @@ impl ParquetStore {
                 {
                     return Err(invalid_source());
                 }
-                verify_source_unchanged(&input.file, &metadata, &value)?;
+                input.verify_after_decode(&metadata, &value)?;
                 Ok(report)
             });
         let report = completed_report(result, stopped_for_restart, cancel)?;
