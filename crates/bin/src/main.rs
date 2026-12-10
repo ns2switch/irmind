@@ -740,13 +740,19 @@ fn main() -> std::process::ExitCode {
         let mode = mode.as_deref().and_then(std::ffi::OsStr::to_str);
         if matches!(
             mode,
-            Some("--prototype-signed-search" | "--prototype-engine-search")
+            Some(
+                "--prototype-signed-search"
+                    | "--prototype-engine-search"
+                    | "--prototype-engine-audit-prefix"
+            )
         ) {
             let args = args.collect::<Vec<_>>();
-            let result = if mode == Some("--prototype-engine-search") {
-                prototype_engine_index::run(&args)
-            } else {
-                irmind_verified_text_index_prototype::signed_probe::run(&args)
+            let result = match mode {
+                Some("--prototype-engine-search") => prototype_engine_index::run(&args),
+                Some("--prototype-engine-audit-prefix") => {
+                    prototype_engine_index::verify_audit(&args)
+                }
+                _ => irmind_verified_text_index_prototype::signed_probe::run(&args),
             };
             return match result {
                 Ok(()) => ExitCode::SUCCESS,

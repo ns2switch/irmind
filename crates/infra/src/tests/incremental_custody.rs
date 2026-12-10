@@ -135,3 +135,37 @@ fn explicit_verify_rechecks_old_entries_and_invalidates_the_checkpoint() {
         Err(AppError::InvalidChain(_))
     ));
 }
+
+#[test]
+fn streamed_signature_inspection_rechecks_the_prefix_and_stops_on_cancellation() {
+    let (_root, store, engine, id) = fixture();
+    engine.seal(&id).unwrap();
+    let expected = store.entries(&id).unwrap().len();
+    assert_eq!(
+        engine
+            .inspect_streamed_audit_signatures(&id, &CancellationToken::new())
+            .unwrap(),
+        expected
+    );
+    let cancelled = CancellationToken::new();
+    cancelled.cancel();
+    assert!(matches!(
+        engine.inspect_streamed_audit_signatures(&id, &cancelled),
+        Err(AppError::Cancelled)
+    ));
+    let connection = store.db.lock().unwrap();
+    connection
+        .execute_batch("DROP TRIGGER audit_no_update")
+        .unwrap();
+    connection
+        .execute(
+            "UPDATE audit SET payload='tampered' WHERE case_id=?1 AND seq=2",
+            [id.as_str()],
+        )
+        .unwrap();
+    drop(connection);
+    assert!(matches!(
+        engine.inspect_streamed_audit_signatures(&id, &CancellationToken::new()),
+        Err(AppError::InvalidChain(2))
+    ));
+}

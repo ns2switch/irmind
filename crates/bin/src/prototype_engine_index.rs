@@ -1,7 +1,8 @@
 //! The experimental probe runs the actual case lifecycle without needing a private key.
-use irmind_app::{CaseLifecycleStore, CaseLock, CryptoPorts, EnginePorts, Signer};
+use irmind_app::{CaseLifecycleStore, CaseLock, CryptoPorts, Engine, EnginePorts, Signer};
 use irmind_domain::CaseId;
-use std::{path::Path, sync::Arc};
+use irmind_verified_text_index_prototype::signed_probe::{self, Result as ProbeResult};
+use std::{path::Path, sync::Arc, time::Instant};
 
 struct VerificationOnly(Vec<u8>);
 
@@ -27,6 +28,30 @@ pub(super) fn run(
     irmind_verified_text_index_prototype::signed_probe::measure_engine_session(args, open)
 }
 
+pub(super) fn verify_audit(args: &[std::ffi::OsString]) -> ProbeResult<()> {
+    let [home, case, fingerprint] = args else {
+        return Err(std::io::Error::other("expected three synthetic audit arguments").into());
+    };
+    let id = case
+        .to_str()
+        .and_then(|value| CaseId::parse(value).ok())
+        .ok_or(irmind_app::AppError::InvalidCaseId)?;
+    let fingerprint = fingerprint
+        .to_str()
+        .ok_or_else(|| std::io::Error::other("invalid public fingerprint"))?;
+    let home = Path::new(home);
+    let started = Instant::now();
+    let key = signed_probe::fixture_key(home, &id, fingerprint)?;
+    let (engine, _) = engine(home, key)?;
+    let count =
+        engine.inspect_streamed_audit_signatures(&id, &irmind_app::CancellationToken::new())?;
+    println!(
+        "signed_entries={count} audit_prefix_ms={:.3}",
+        started.elapsed().as_secs_f64() * 1000.0
+    );
+    Ok(())
+}
+
 type Install = Box<dyn FnOnce(Arc<dyn CaseLifecycleStore>) -> Arc<dyn CaseLifecycleStore>>;
 
 fn open(
@@ -35,6 +60,24 @@ fn open(
     public_key: Vec<u8>,
     install: Install,
 ) -> irmind_verified_text_index_prototype::signed_probe::Result<(Box<dyn CaseLock>, [u8; 32])> {
+    let (engine, storage) = engine(home, public_key)?;
+    let engine = engine.with_case_lifecycle(install(storage));
+    let lease = engine
+        .open_case_session(case)?
+        .ok_or(irmind_app::CaseLifecycleError::Unavailable)?;
+    let workspace = engine.open_case_workspace(case, &irmind_app::CancellationToken::new())?;
+    let head = workspace
+        .audit
+        .last()
+        .ok_or(irmind_app::AppError::InvalidChain(0))?
+        .hash;
+    Ok((lease, head))
+}
+
+fn engine(
+    home: &Path,
+    public_key: Vec<u8>,
+) -> ProbeResult<(Engine<'static>, Arc<irmind_infra::LocalStore>)> {
     let storage = Arc::new(irmind_infra::LocalStore::open(home)?);
     let signer = Arc::new(VerificationOnly(public_key));
     let verifier = Arc::new(irmind_infra::LocalVerifier::from_signer(signer.as_ref()));
@@ -49,16 +92,6 @@ fn open(
         ),
         irmind_domain::ExecutionMode::Attended,
         Arc::new(irmind_infra::SystemClock),
-    )?
-    .with_case_lifecycle(install(storage));
-    let lease = engine
-        .open_case_session(case)?
-        .ok_or(irmind_app::CaseLifecycleError::Unavailable)?;
-    let workspace = engine.open_case_workspace(case, &irmind_app::CancellationToken::new())?;
-    let head = workspace
-        .audit
-        .last()
-        .ok_or(irmind_app::AppError::InvalidChain(0))?
-        .hash;
-    Ok((lease, head))
+    )?;
+    Ok((engine, storage))
 }

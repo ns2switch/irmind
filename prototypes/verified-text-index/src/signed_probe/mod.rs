@@ -17,6 +17,8 @@ use std::{
 };
 
 #[cfg(feature = "index-search")]
+pub use custody::fixture_key;
+#[cfg(feature = "index-search")]
 pub use indexed::measure_engine_session;
 
 pub type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;

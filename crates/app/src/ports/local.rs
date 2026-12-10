@@ -210,6 +210,15 @@ pub trait AuditLog: Send + Sync {
         self.transact(entry, CaseMutation::None)
     }
     fn entries(&self, id: &CaseId) -> Result<Vec<SignedEntry>, AppError>;
+    /// Ordered view for a bounded verification pass. The visitor must not
+    /// perform storage I/O through the same audit cursor.
+    fn visit_audit_prefix(
+        &self,
+        _id: &CaseId,
+        _visitor: &mut dyn FnMut(SignedEntry) -> Result<(), AppError>,
+    ) -> Result<usize, AppError> {
+        Err(AppError::Policy("bounded audit cursor unavailable".into()))
+    }
     fn last_operation(&self, id: &CaseId) -> Result<Option<SignedOperation>, AppError>;
     fn append_operation(&self, entry: &SignedOperation) -> Result<(), AppError>;
     fn operations(&self, id: &CaseId) -> Result<Vec<SignedOperation>, AppError>;

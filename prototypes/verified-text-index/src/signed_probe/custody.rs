@@ -156,7 +156,7 @@ pub fn verified_file(
 }
 
 #[cfg(feature = "index-search")]
-pub(super) fn fixture_key(home: &Path, id: &CaseId, fingerprint: &str) -> Result<Vec<u8>> {
+pub fn fixture_key(home: &Path, id: &CaseId, fingerprint: &str) -> Result<Vec<u8>> {
     let conn =
         Connection::open_with_flags(home.join("irmind.db"), OpenFlags::SQLITE_OPEN_READ_ONLY)?;
     let (sealed,key):(bool,Vec<u8>) = conn.query_row(

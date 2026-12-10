@@ -25,6 +25,39 @@ pub struct VerifiedCaseNotices {
 }
 
 impl Engine<'_> {
+    /// Qualifies the streaming case-chain checks in isolation. This does not
+    /// admit a case or update its verification checkpoint. Bound evidence,
+    /// operational, aggregate and seal-inventory validation is separate.
+    #[doc(hidden)]
+    pub fn inspect_streamed_audit_signatures(
+        &self,
+        id: &CaseId,
+        cancel: &CancellationToken,
+    ) -> Result<usize, AppError> {
+        let _lock = self.repo.lock_case(id)?;
+        let case = self.repo.get_case(id)?;
+        let mut last: Option<SignedEntry> = None;
+        let mut index = 0;
+        let count = self.audit_log.visit_audit_prefix(id, &mut |entry| {
+            if cancel.is_cancelled() {
+                return Err(AppError::Cancelled);
+            }
+            let previous = last.as_ref().map_or([0; 32], |tail| tail.hash);
+            self.verify_chain_entry(id, index, previous, &entry)?;
+            last = Some(entry);
+            index += 1;
+            Ok(())
+        })?;
+        let last = last.ok_or(AppError::InvalidChain(0))?;
+        if case.sealed {
+            self.verify_seal_head(id, &last)?;
+        }
+        if self.audit_log.last_entry(id)?.map(|current| current.hash) != Some(last.hash) {
+            return Err(AppError::InvalidChain(last.seq));
+        }
+        Ok(count)
+    }
+
     pub fn seal(&self, id: &CaseId) -> Result<(), AppError> {
         self.require_attended_analyst("seal case")?;
         let _case_lock = self.repo.lock_case(id)?;

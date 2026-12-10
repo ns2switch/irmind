@@ -146,6 +146,14 @@ impl AuditLog for LocalStore {
         Ok(entries)
     }
 
+    fn visit_audit_prefix(
+        &self,
+        id: &CaseId,
+        visitor: &mut dyn FnMut(SignedEntry) -> Result<(), AppError>,
+    ) -> Result<usize, AppError> {
+        self.for_each_audit_entry_with_limit(id, Some(1024 * 1024), visitor)
+    }
+
     fn last_operation(&self, id: &CaseId) -> Result<Option<SignedOperation>, AppError> {
         self.conn()?.query_row("SELECT case_id,seq,at,actor,operation,prev,hash,sig,public_key FROM operational_audit WHERE case_id=?1 ORDER BY seq DESC LIMIT 1", [id.as_str()], map_operation)
             .optional().map_err(storage)
@@ -244,6 +252,15 @@ impl LocalStore {
     pub(crate) fn for_each_audit_entry(
         &self,
         id: &CaseId,
+        visitor: impl FnMut(SignedEntry) -> Result<(), AppError>,
+    ) -> Result<usize, AppError> {
+        self.for_each_audit_entry_with_limit(id, None, visitor)
+    }
+
+    fn for_each_audit_entry_with_limit(
+        &self,
+        id: &CaseId,
+        max_payload: Option<usize>,
         mut visitor: impl FnMut(SignedEntry) -> Result<(), AppError>,
     ) -> Result<usize, AppError> {
         let conn = self.conn()?;
@@ -251,12 +268,15 @@ impl LocalStore {
         let mut count = 0usize;
         let mut rows = statement.query([id.as_str()]).map_err(storage)?;
         while let Some(row) = rows.next().map_err(storage)? {
-            if count == 0 {
+            if let Some(max) = (count == 0)
+                .then_some(irmind_app::case_format::MAX_CASE_ROOT_BYTES)
+                .or(max_payload)
+            {
                 let payload = row.get_ref(6).map_err(storage)?;
                 if !matches!(payload, rusqlite::types::ValueRef::Text(text)
-                    if text.len() <= irmind_app::case_format::MAX_CASE_ROOT_BYTES)
+                    if text.len() <= max)
                 {
-                    return Err(AppError::InvalidChain(1));
+                    return Err(AppError::InvalidChain(count as u64 + 1));
                 }
             }
             let entry = map_entry(row).map_err(storage)?;

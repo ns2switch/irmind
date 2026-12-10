@@ -70,3 +70,17 @@ heads, interrupted verification, missing evidence and concurrently appended
 entries. Approvals and budget decisions must never use incomplete replay
 state. Run the five distribution targets once the combined path meets its
 memory target locally.
+
+## Isolated signature qualification
+
+The engine prototype now uses the SQLite cursor with the existing engine
+signature check and a fixed payload bound. Three fresh release processes
+read all 172,220 entries and authenticated the same sealed head. Median
+peak RSS was 19,516 KiB (19,312–19,648) and elapsed time was 6.19 s
+(5.73–7.89). A synthetic case test checks cancellation and modification of
+a non-root signed payload. The inspector does not mark the case verified or
+change its checkpoint. The ordinary opening path still runs all custody
+reducers and the complete seal inventory check. The V12 verifier already
+processes signature windows in batches of 4,096 entries or 16 MiB. Its
+batching and streaming reducers are the natural implementation reference
+for the remaining opening work.
