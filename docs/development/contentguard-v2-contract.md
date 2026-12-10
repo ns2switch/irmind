@@ -27,10 +27,13 @@ then byte order. The model and analyst see the same notice with canonical field
 reference, fixed rule, and half-open original UTF-8 byte range `[start,end)`.
 The browser/TUI renders evidence as escaped text. Inspection normalisation and
 escaping are not applied as changes to the evidence value. The problem value is
-absent from the notice, the model request and diagnostic logs. The analyst can
-resolve the citation through an already authorised indexed/original read.
-Only audit information already carried by a screened output or existing guard
-notice is emitted. This proposal adds no signed fields or kinds.
+absent from the notice, the model request and diagnostic logs. An analyst-only local view resolves the citation by checking the source and
+ordinal, then shows the original field as escaped plain text under the existing
+case and original-read permissions. The model still receives the screened
+view. The analyst can also verify and inspect the authorised source outside
+IRMind. If the original is unavailable, the view reports the reason and
+retains the citation. Only audit information already carried by a screened
+output or existing guard notice is emitted. This proposal adds no signed fields or kinds.
 
 Use JSON-style field references in the notices. Indices are zero-based. Render
 known field components literally; identify unsafe names by their ordinal within
@@ -83,7 +86,9 @@ schema spans. Keep scanning the entire name and value for every other rule,
 including instructions expressed as decoded text or spread over adjacent nodes.
 A declaration in JSON text, a fabricated `schemaLocation` prefix, a malformed
 URI or a URL in a comment/argument has no exemption. Represent a schema URI as
-a typed escaped display value rather than a clickable target.
+a typed escaped display value rather than a clickable target. Apply remaining
+instruction checks to the XML-decoded and percent-decoded URI text with a
+bounded one-step percent decode. Invalid URI escapes fail schema attribution.
 
 Run the existing whole-record detector as an oracle before allowing more text.
 Compare the raw, locally decoded and canonical structural views, and scan

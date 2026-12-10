@@ -30,9 +30,13 @@ fija y rango semiabierto `[inicio,fin)` de bytes UTF-8 del original. La TUI o
 el navegador renderizan la evidencia como texto escapado. Normalizar para
 inspeccionar y escapar para renderizar no altera los valores de evidencia.
 El valor problemático queda fuera del aviso, la petición al modelo y el log
-de diagnóstico. El analista puede resolver la cita mediante una lectura
-indexada u original ya autorizada. Se emite solo la información de auditoría
-que cabe en salidas filtradas o avisos que ya existen. No se añaden campos ni
+de diagnóstico. Una vista local solo para el analista resuelve la cita comprobando fuente y
+ordinal y muestra el campo original como texto escapado, sujeto a las reglas
+actuales del caso y de lectura de originales. El modelo sigue recibiendo la
+vista filtrada. El analista también puede verificar e inspeccionar fuera de
+IRMind la fuente autorizada. Si el original no está disponible, se muestra el
+motivo y se conserva la cita. Solo se emite la información de auditoría que
+cabe en salidas filtradas o avisos que ya existen. No se añaden campos ni
 tipos firmados.
 
 Usa referencias al estilo JSON y ordinales desde cero. Muestra los componentes
@@ -85,7 +89,10 @@ heurística de URL. Comprueba en todo el nombre y valor las demás reglas,
 incluidas instrucciones decodificadas o repartidas entre nodos vecinos. Una
 declaración en texto JSON, un prefijo `schemaLocation` falso, una URI mal
 formada o una URL en un comentario o argumento carecen de exención. Presenta
-la URI de esquema como dato tipado escapado sin enlace navegable.
+la URI de esquema como dato tipado escapado sin enlace navegable. Aplica las
+otras comprobaciones de instrucciones al texto de la URI decodificado por XML
+y con una sola decodificación porcentual acotada. Los escapes URI inválidos
+impiden atribuir el tramo al esquema.
 
 Usa el detector actual de fila completa como referencia antes de mostrar más
 texto. Contrasta las vistas sin tratar, decodificada localmente y estructural
