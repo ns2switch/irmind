@@ -163,16 +163,9 @@ pub fn baseline(artifacts: &SignedArtifacts) -> Result<([u64; QUERIES.len()], u6
     Ok((counts, rows, offsets))
 }
 
-pub fn run(args: &[std::ffi::OsString]) -> Result<()> {
-    if !matches!(args.len(), 3 | 5) {
-        return Err("expected synthetic home, case ID and trusted analyst fingerprint".into());
-    }
-    let home = Path::new(&args[0]);
-    let id = CaseId::parse(args[1].to_str().ok_or_else(custody::invalid)?)
-        .map_err(|_| custody::invalid())?;
-    let fingerprint = args[2].to_str().ok_or_else(custody::invalid)?;
+fn authenticate(home: &Path, id: &CaseId, fingerprint: &str) -> Result<SignedArtifacts> {
     let start = Instant::now();
-    let catalog = custody::verified_catalog(home, &id, fingerprint)?;
+    let catalog = custody::verified_catalog(home, id, fingerprint)?;
     if catalog.record_limits.len() != CASE_SOURCES {
         return Err("expected the signed 80000-source synthetic case".into());
     }
@@ -191,6 +184,22 @@ pub fn run(args: &[std::ffi::OsString]) -> Result<()> {
         artifacts.artifacts.len(),
         start.elapsed().as_secs_f64() * 1000.0
     );
+    Ok(artifacts)
+}
+
+pub fn run(args: &[std::ffi::OsString]) -> Result<()> {
+    if !matches!(args.len(), 3 | 5) {
+        return Err("expected synthetic home, case ID and trusted analyst fingerprint".into());
+    }
+    let home = Path::new(&args[0]);
+    let id = CaseId::parse(args[1].to_str().ok_or_else(custody::invalid)?)
+        .map_err(|_| custody::invalid())?;
+    let fingerprint = args[2].to_str().ok_or_else(custody::invalid)?;
+    #[cfg(feature = "index-search")]
+    if args.get(3).and_then(|mode| mode.to_str()) == Some("session-cache") {
+        return indexed::measure_session(home, id, fingerprint, Path::new(&args[4]));
+    }
+    let artifacts = authenticate(home, &id, fingerprint)?;
     #[cfg(feature = "index-search")]
     if let Some(mode) = args.get(3) {
         let cache = Path::new(&args[4]);

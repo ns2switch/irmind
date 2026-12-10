@@ -388,9 +388,28 @@ pub fn reopen_benchmark_cache(
     artifacts: &SignedArtifacts,
     cache: &Path,
 ) -> Result<()> {
-    use std::io::Read as _;
     let start = Instant::now();
     let (_, fields) = Fields::new();
+    let readers = open_shards(id, artifacts, cache)?;
+    let authenticated_ms = start.elapsed().as_secs_f64() * 1000.0;
+    let (count, _, pointers) = find_hits(&readers, &fields, QUERIES[0])?;
+    let (verified, _) = verify_hits(artifacts, &pointers, QUERIES[0])?;
+    if count != 80_864 || verified != 50 {
+        return Err(custody::invalid().into());
+    }
+    println!(
+        "restart_index_open_ms={authenticated_ms:.3} restart_index_first_verified_ms={:.3} matches={count} verified={verified}",
+        start.elapsed().as_secs_f64() * 1000.0
+    );
+    Ok(())
+}
+
+fn open_shards(
+    id: &CaseId,
+    artifacts: &SignedArtifacts,
+    cache: &Path,
+) -> Result<Vec<tantivy::IndexReader>> {
+    use std::io::Read as _;
     let case = case_bytes(id)?;
     let mut readers = Vec::new();
     for (number, selected) in by_day(artifacts).values().enumerate() {
@@ -418,17 +437,81 @@ pub fn reopen_benchmark_cache(
         };
         readers.push(shard.open(&BENCHMARK_KEY)?);
     }
-    let authenticated_ms = start.elapsed().as_secs_f64() * 1000.0;
-    let (count, _, pointers) = find_hits(&readers, &fields, QUERIES[0])?;
-    let (verified, _) = verify_hits(artifacts, &pointers, QUERIES[0])?;
-    if count != 80_864 || verified != 50 {
+    Ok(readers)
+}
+
+pub(super) fn measure_session(
+    home: &Path,
+    id: CaseId,
+    fingerprint: &str,
+    cache: &Path,
+) -> Result<()> {
+    use std::sync::{Arc, mpsc};
+
+    let started = Instant::now();
+    let (catalog_tx, catalog_rx) = mpsc::sync_channel(1);
+    let (index_tx, index_rx) = mpsc::sync_channel(1);
+    let (home, fingerprint, cache) = (home.to_owned(), fingerprint.to_owned(), cache.to_owned());
+    let warmup = std::thread::Builder::new()
+        .name("irmind-signed-search-warmup".into())
+        .spawn(move || {
+            let Ok(catalog) = super::authenticate(&home, &id, &fingerprint) else {
+                return;
+            };
+            let catalog = Arc::new(catalog);
+            if catalog_tx.send(Arc::clone(&catalog)).is_ok() {
+                let readers = open_shards(&id, &catalog, &cache).map_err(|_| custody::invalid());
+                let _ = index_tx.send(readers);
+            }
+        })?;
+    println!(
+        "session_dispatched_ms={:.3} route=parquet reason=index_authenticating",
+        started.elapsed().as_secs_f64() * 1000.0,
+    );
+    // Both routes share the one authenticated catalog. No search starts a
+    // second authentication, even when it arrives during background warmup.
+    let artifacts = catalog_rx.recv()?;
+    let (_, fields) = Fields::new();
+    let (fallback_count, fallback_ms) = first_day_fallback(&artifacts)?;
+    let readers = index_rx.recv()??;
+    warmup.join().map_err(|_| custody::invalid())?;
+    let ready_ms = started.elapsed().as_secs_f64() * 1000.0;
+    let first_shard = readers.get(..1).ok_or_else(custody::invalid)?;
+    let (first_day_count, _, first_day_hits) = find_hits(first_shard, &fields, QUERIES[0])?;
+    let (day_verified, _) = verify_hits(&artifacts, &first_day_hits, QUERIES[0])?;
+    if first_day_count != fallback_count || day_verified != fallback_count.min(50) {
         return Err(custody::invalid().into());
     }
     println!(
-        "restart_index_open_ms={authenticated_ms:.3} restart_index_first_verified_ms={:.3} matches={count} verified={verified}",
-        start.elapsed().as_secs_f64() * 1000.0
+        "parquet_fallback_ms={fallback_ms:.3} fallback_matches={fallback_count} session_ready_ms={ready_ms:.3}",
     );
+    for query in QUERIES {
+        let query_start = Instant::now();
+        let (count, _, pointers) = find_hits(&readers, &fields, query)?;
+        let (verified, _) = verify_hits(&artifacts, &pointers, query)?;
+        if verified != count.min(50) {
+            return Err(custody::invalid().into());
+        }
+        println!(
+            "route=verified_index session_query_ms={:.3} matches={count} verified={verified}",
+            query_start.elapsed().as_secs_f64() * 1000.0,
+        );
+    }
     Ok(())
+}
+
+fn first_day_fallback(artifacts: &SignedArtifacts) -> Result<(usize, f64)> {
+    let start = Instant::now();
+    let days = by_day(artifacts);
+    let files = days.values().next().ok_or_else(custody::invalid)?;
+    let mut count = 0;
+    for &file in files {
+        artifacts.read(file, None, |_, _, text| {
+            count += usize::from(QUERIES[0].accepts(text, address(text).as_deref()));
+            Ok(())
+        })?;
+    }
+    Ok((count, start.elapsed().as_secs_f64() * 1000.0))
 }
 
 fn case_bytes(id: &CaseId) -> Result<[u8; 16]> {
