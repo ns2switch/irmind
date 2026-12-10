@@ -10,7 +10,10 @@ use std::fs::{File, read_dir};
 use std::io::{self, Read, Seek, SeekFrom};
 use std::ops::Range;
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::{
+    Arc,
+    atomic::{AtomicUsize, Ordering},
+};
 use tantivy::HasLen;
 use tantivy::directory::error::{DeleteError, LockError, OpenReadError, OpenWriteError};
 use tantivy::directory::{
@@ -149,7 +152,90 @@ impl Manifest {
 }
 
 #[derive(Clone, Debug)]
-pub struct VerifiedDirectory(Arc<BTreeMap<PathBuf, Arc<VerifiedFile>>>);
+pub struct VerifiedDirectory(
+    Arc<BTreeMap<PathBuf, Arc<VerifiedFile>>>,
+    Option<Arc<ReaderAllowance>>,
+);
+
+/// Reserve slices of the session budget before opening Tantivy readers. Until
+/// the last reader handle drops, charge every allocation made from its slices
+/// even if Tantivy has already discarded an individual buffer.
+#[derive(Debug)]
+struct SessionBudget {
+    available: AtomicUsize,
+    reader_bytes: usize,
+}
+
+#[derive(Debug)]
+struct ReaderAllowance {
+    pool: Arc<SessionBudget>,
+    remaining: AtomicUsize,
+}
+
+impl SessionBudget {
+    fn new(total: usize, reader_bytes: usize) -> Arc<Self> {
+        Arc::new(Self {
+            available: AtomicUsize::new(total),
+            reader_bytes,
+        })
+    }
+
+    fn reserve(self: &Arc<Self>) -> io::Result<Arc<ReaderAllowance>> {
+        deduct(&self.available, self.reader_bytes)?;
+        Ok(Arc::new(ReaderAllowance {
+            pool: Arc::clone(self),
+            remaining: AtomicUsize::new(self.reader_bytes),
+        }))
+    }
+}
+
+impl Drop for ReaderAllowance {
+    fn drop(&mut self) {
+        self.pool
+            .available
+            .fetch_add(self.pool.reader_bytes, Ordering::Relaxed);
+    }
+}
+
+fn deduct(available: &AtomicUsize, bytes: usize) -> io::Result<()> {
+    available
+        .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |free| {
+            free.checked_sub(bytes)
+        })
+        .map(|_| ())
+        .map_err(|_| {
+            io::Error::new(
+                io::ErrorKind::OutOfMemory,
+                "index session memory allowance exhausted",
+            )
+        })
+}
+
+#[derive(Debug)]
+struct BudgetedFile {
+    file: Arc<VerifiedFile>,
+    allowance: Arc<ReaderAllowance>,
+}
+
+impl HasLen for BudgetedFile {
+    fn len(&self) -> usize {
+        self.file.len()
+    }
+}
+
+impl FileHandle for BudgetedFile {
+    fn read_bytes(&self, range: Range<usize>) -> io::Result<OwnedBytes> {
+        // Charge twice for range data, reserving room for atomic_read's
+        // copy, plus the scratch block used to authenticate the range.
+        let bytes = range
+            .len()
+            .checked_mul(2)
+            .and_then(|bytes| bytes.checked_add(CHUNK))
+            .ok_or_else(invalid)?;
+        deduct(&self.allowance.remaining, bytes)?;
+        self.file.read_bytes(range)
+    }
+}
 
 impl VerifiedDirectory {
     pub fn open(
@@ -200,7 +286,12 @@ impl VerifiedDirectory {
                 }),
             );
         }
-        Ok(Self(Arc::new(verified)))
+        Ok(Self(Arc::new(verified), None))
+    }
+
+    #[cfg(feature = "index-search")]
+    fn in_session(self, budget: &Arc<SessionBudget>) -> io::Result<Self> {
+        Ok(Self(self.0, Some(budget.reserve()?)))
     }
 }
 
@@ -307,11 +398,18 @@ impl FileHandle for VerifiedFile {
 
 impl Directory for VerifiedDirectory {
     fn get_file_handle(&self, path: &Path) -> Result<Arc<dyn FileHandle>, OpenReadError> {
-        self.0
+        let file = self
+            .0
             .get(path)
             .cloned()
-            .map(|v| v as Arc<dyn FileHandle>)
-            .ok_or_else(|| OpenReadError::FileDoesNotExist(path.to_owned()))
+            .ok_or_else(|| OpenReadError::FileDoesNotExist(path.to_owned()))?;
+        Ok(match &self.1 {
+            Some(allowance) => Arc::new(BudgetedFile {
+                file,
+                allowance: Arc::clone(allowance),
+            }),
+            None => file,
+        })
     }
     fn delete(&self, path: &Path) -> Result<(), DeleteError> {
         Err(DeleteError::IoError {
@@ -375,6 +473,23 @@ mod tests {
             schema: 3,
             covered_artifact_digest: [4; 32],
         }
+    }
+
+    #[test]
+    fn concurrent_readers_share_the_limit_and_keep_leases_until_the_last_handle() {
+        let limits = SessionBudget::new(CHUNK * 4, CHUNK * 2);
+        let first = limits.reserve().unwrap();
+        let other_handle = Arc::clone(&first);
+        let second = limits.reserve().unwrap();
+        assert!(limits.reserve().is_err());
+        assert!(deduct(&first.remaining, CHUNK).is_ok());
+        assert!(deduct(&first.remaining, CHUNK + 1).is_err());
+        drop(first);
+        assert!(limits.reserve().is_err());
+        drop(other_handle);
+        let next = limits.reserve().unwrap();
+        assert_eq!(next.remaining.load(Ordering::Relaxed), CHUNK * 2);
+        drop(second);
     }
 
     #[test]

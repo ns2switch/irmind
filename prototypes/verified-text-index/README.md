@@ -231,3 +231,20 @@ The same probe linked into the full release-profile Linux executable reached
 The first exact IP query took 122.9 ms median and the common-term query took
 812.8 ms median after warm-up. Setting a one-byte read allowance forced the
 Parquet route, which returned the same 1,010 first-day matches.
+
+The session probe also accepts `IRMIND_PROTOTYPE_INDEX_SESSION_BYTES`. Its
+ceiling is 256 MiB for Tantivy directory allocations across active readers.
+Each reader reserves up to 128 MiB from that pool. It charges the requested
+buffer, a possible atomic-read copy and the authentication scratch block
+before allocating. Charges stay with the reader even if an individual buffer
+is released. The next reader can reuse the allowance after the last handle
+drops. A denied reservation or read routes the query to authenticated Parquet.
+This ceiling covers the directory, with catalog, query and codec allocations
+still part of the end-to-end memory measurement.
+
+On the 80,000-source fixture, three Linux release runs pinned to four logical
+CPUs used 500.1 MiB median peak RSS (500.0–500.3 MiB). Verified queries took
+113–865 ms across the three runs. With a one-byte session limit the fallback
+returned the same 1,010 first-day matches. These measurements use the
+standalone probe. The case engine, the linked release executable and the
+five-target reproducibility check still require qualification for this change.

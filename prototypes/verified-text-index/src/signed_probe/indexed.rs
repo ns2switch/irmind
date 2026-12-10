@@ -461,19 +461,25 @@ fn open_shards(
 struct SessionReaders {
     authenticated: Vec<VerifiedDirectory>,
     retained: Vec<tantivy::IndexReader>,
+    budget: std::sync::Arc<crate::SessionBudget>,
 }
 
 impl SessionReaders {
-    fn new(authenticated: Vec<VerifiedDirectory>, max_retained: usize) -> Result<Self> {
+    fn new(
+        authenticated: Vec<VerifiedDirectory>,
+        max_retained: usize,
+        budget: std::sync::Arc<crate::SessionBudget>,
+    ) -> Result<Self> {
         let retained = authenticated
             .iter()
             .take(max_retained)
             .cloned()
-            .map(open_reader)
+            .map(|directory| open_reader(directory.in_session(&budget)?))
             .collect::<Result<Vec<_>>>()?;
         Ok(Self {
             authenticated,
             retained,
+            budget,
         })
     }
 
@@ -483,7 +489,7 @@ impl SessionReaders {
                 .iter()
                 .skip(self.retained.len())
                 .cloned()
-                .map(open_reader),
+                .map(|directory| open_reader(directory.in_session(&self.budget)?)),
         )
     }
 }
@@ -506,6 +512,13 @@ pub(super) fn measure_session(
         Err(std::env::VarError::NotPresent) => crate::MAX_RANGE,
         Err(error) => return Err(error.into()),
     };
+    let session_bytes = match std::env::var("IRMIND_PROTOTYPE_INDEX_SESSION_BYTES") {
+        Ok(value) => value.parse::<usize>()?.min(256 * 1024 * 1024),
+        Err(std::env::VarError::NotPresent) => 256 * 1024 * 1024,
+        Err(error) => return Err(error.into()),
+    };
+    let reader_bytes = session_bytes.min(128 * 1024 * 1024);
+    let budget = crate::SessionBudget::new(session_bytes, reader_bytes);
     let started = Instant::now();
     let (catalog_tx, catalog_rx) = mpsc::sync_channel(1);
     let (index_tx, index_rx) = mpsc::sync_channel(1);
@@ -519,7 +532,7 @@ pub(super) fn measure_session(
             let catalog = Arc::new(catalog);
             if catalog_tx.send(Arc::clone(&catalog)).is_ok() {
                 let readers = verify_shards(&id, &catalog, &cache, read_limit)
-                    .and_then(|directories| SessionReaders::new(directories, max_retained))
+                    .and_then(|directories| SessionReaders::new(directories, max_retained, budget))
                     .map_err(|_| custody::invalid());
                 let _ = index_tx.send(readers);
             }
