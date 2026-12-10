@@ -70,6 +70,10 @@ impl EvtxFields {
         string(self.data(name))
     }
 
+    pub(crate) fn data_u16(&self, name: &str) -> Option<u16> {
+        u16::try_from(integer(self.data(name), true)?).ok()
+    }
+
     pub fn matches(&self, query: &EvtxQuery) -> EvtxFieldResult {
         use EvtxFieldResult::{Different, Match, Unavailable};
         let results = [

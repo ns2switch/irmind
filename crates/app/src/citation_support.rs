@@ -1,4 +1,13 @@
+mod authentication;
+mod defender;
+#[cfg(test)]
+#[allow(clippy::unwrap_used)]
+mod relationship_tests;
+use authentication::{AuthenticationClaim, SshEvidence};
+use defender::{DefenderClaim, DefenderJoin};
+mod task_registration;
 mod windows_audit_v1;
+use task_registration::TaskRegistrationClaim;
 use windows_audit_v1::AuditPolicyChangeClaim;
 
 use crate::{AppError, EvtxFields, dispatch::StructuredRecord};
@@ -22,6 +31,7 @@ pub enum CitationSupport {
 /// Candidate evidence taken from the authenticated row, within case scope.
 pub enum CitationEvidence {
     Evtx(EvtxFields),
+    Ssh(SshEvidence),
     LinuxUserAdd {
         account: String,
         timestamp: IndexedTime,
@@ -66,18 +76,43 @@ impl CitationEvidence {
         })
     }
 
+    pub fn linux_authentication(json: &str, timestamp: IndexedTime) -> Option<Self> {
+        let row = StructuredRecord::parse(json).ok()?;
+        SshEvidence::parse(&row, timestamp).map(Self::Ssh)
+    }
+
     fn check(&self, claim: &Claim<'_>) -> CitationSupport {
         let creation = match claim {
             Claim::AccountCreation(account) => account,
             Claim::AuditPolicyChange(change) => {
                 return match self {
                     Self::Evtx(fields) => change.check(fields),
+                    Self::LinuxUserAdd { .. } | Self::Ssh(_) => CitationSupport::Unsupported,
+                };
+            }
+            Claim::Defender(defender) => {
+                return match self {
+                    Self::Evtx(fields) => defender.check(fields),
+                    Self::Ssh(_) | Self::LinuxUserAdd { .. } => CitationSupport::Unsupported,
+                };
+            }
+            Claim::TaskRegistration(task) => {
+                return match self {
+                    Self::Evtx(fields) => task.check(fields),
+                    Self::Ssh(_) | Self::LinuxUserAdd { .. } => CitationSupport::Unsupported,
+                };
+            }
+            Claim::Authentication(authentication) => {
+                return match self {
+                    Self::Evtx(fields) => authentication.check_windows(fields),
+                    Self::Ssh(evidence) => authentication.check_ssh(evidence),
                     Self::LinuxUserAdd { .. } => CitationSupport::Unsupported,
                 };
             }
         };
         match self {
             Self::Evtx(fields) => creation.check_windows(fields),
+            Self::Ssh(_) => CitationSupport::Unsupported,
             Self::LinuxUserAdd {
                 account,
                 timestamp,
@@ -211,6 +246,9 @@ impl<'a> AccountCreationClaim<'a> {
 enum Claim<'a> {
     AccountCreation(AccountCreationClaim<'a>),
     AuditPolicyChange(AuditPolicyChangeClaim<'a>),
+    Authentication(AuthenticationClaim<'a>),
+    TaskRegistration(TaskRegistrationClaim<'a>),
+    Defender(DefenderClaim<'a>),
 }
 
 /// A claim can only draw on pointers attached to its own line. The resolver
@@ -235,18 +273,26 @@ pub(crate) fn review_answer(
             continue;
         };
         let mut supported = false;
+        let mut join = DefenderJoin::default();
         let mut checkable = true;
         for (hash, index) in &citations {
-            let result = resolve(hash, *index)
-                .ok()
-                .flatten()
-                .map_or(CitationSupport::NotCheckable, |evidence| {
-                    evidence.check(&claim)
-                });
+            let result = resolve(hash, *index).ok().flatten().map_or(
+                CitationSupport::NotCheckable,
+                |evidence| {
+                    if let (Claim::Defender(defender), CitationEvidence::Evtx(fields)) =
+                        (&claim, &evidence)
+                        && defender.joined()
+                    {
+                        join.add(defender, fields)
+                    } else {
+                        evidence.check(&claim)
+                    }
+                },
+            );
             supported |= result == CitationSupport::Supported;
             checkable &= result != CitationSupport::NotCheckable;
         }
-        let status = match (checkable, supported) {
+        let status = match (checkable, supported || join.supported()) {
             (true, true) => "supported",
             (true, false) => "unsupported",
             (false, _) => "not checkable",
@@ -282,6 +328,12 @@ fn looks_like_claim(line: &str) -> bool {
     line.contains('[') && line.contains('#')
         || line.contains(" was created at ")
         || line.contains(" se creó a las ")
+        || line
+            .trim_start()
+            .starts_with("SSH password authentication for ")
+        || line.trim_start().starts_with("Windows account ")
+        || line.trim_start().starts_with("Defender detection ")
+        || line.contains(" was registered with ")
         || line.trim_start().starts_with("Audit subcategory ")
         || line
             .trim_start()
@@ -296,7 +348,10 @@ fn cited_claim(line: &str) -> Option<(Claim<'_>, Vec<(EvidenceHash, u64)>)> {
     let (text, mut pointers) = line.split_once(" [")?;
     let claim = AccountCreationClaim::parse(text)
         .map(Claim::AccountCreation)
-        .or_else(|| AuditPolicyChangeClaim::parse(text).map(Claim::AuditPolicyChange))?;
+        .or_else(|| AuditPolicyChangeClaim::parse(text).map(Claim::AuditPolicyChange))
+        .or_else(|| AuthenticationClaim::parse(text).map(Claim::Authentication))
+        .or_else(|| TaskRegistrationClaim::parse(text).map(Claim::TaskRegistration))
+        .or_else(|| DefenderClaim::parse(text).map(Claim::Defender))?;
     let mut citations = Vec::new();
     for _ in 0..MAX_CITATIONS {
         let (pointer, rest) = pointers.split_once(']')?;

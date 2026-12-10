@@ -260,9 +260,10 @@ impl EvidenceGraph for LocalStore {
             return Ok(None);
         };
         if !windows {
-            return Ok(
-                time.and_then(|time| irmind_app::CitationEvidence::linux_user_add(&raw, time))
-            );
+            return Ok(time.and_then(|time| {
+                irmind_app::CitationEvidence::linux_user_add(&raw, time)
+                    .or_else(|| irmind_app::CitationEvidence::linux_authentication(&raw, time))
+            }));
         }
         let Ok(fields) = irmind_app::EvtxFields::parse_indexed(&raw, time) else {
             return Ok(None);
