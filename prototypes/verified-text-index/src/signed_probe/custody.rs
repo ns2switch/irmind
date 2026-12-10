@@ -1,6 +1,7 @@
 use ed25519_dalek::{Signature, VerifyingKey};
 use irmind_app::{
-    ArtifactCatalog, ArtifactCatalogBuilder, SealInventoryBuilder, SignedEntry, seal_challenge,
+    ArtifactCatalog, ArtifactCatalogBuilder, CancellationToken, SealInventoryBuilder, SignedEntry,
+    seal_challenge,
 };
 use irmind_domain::{Actor, AuditEventKind, CaseId, EvidenceHash};
 use rusqlite::{Connection, OpenFlags};
@@ -43,6 +44,16 @@ pub fn verified_catalog(
     id: &CaseId,
     fingerprint: &str,
 ) -> Result<ArtifactCatalog<irmind_app::SearchArtifact>> {
+    verified_catalog_at(home, id, fingerprint, None, &CancellationToken::new())
+}
+
+pub(super) fn verified_catalog_at(
+    home: &Path,
+    id: &CaseId,
+    fingerprint: &str,
+    expected_head: Option<[u8; 32]>,
+    cancel: &CancellationToken,
+) -> Result<ArtifactCatalog<irmind_app::SearchArtifact>> {
     let connection =
         Connection::open_with_flags(home.join("irmind.db"), OpenFlags::SQLITE_OPEN_READ_ONLY)?;
     let sealed: (bool, bool) = connection.query_row(
@@ -69,6 +80,9 @@ pub fn verified_catalog(
     let mut previous = [0; 32];
     let mut last = None;
     for (index, entry) in std::iter::once(Ok(first)).chain(entries).enumerate() {
+        if cancel.is_cancelled() {
+            return Err(invalid().into());
+        }
         let entry = entry?;
         let canonical: [u8; 32] = Sha256::digest(entry.canonical()).into();
         if last.is_some()
@@ -93,6 +107,10 @@ pub fn verified_catalog(
         }
     }
     let last = last.ok_or_else(invalid)?;
+    if cancel.is_cancelled() || expected_head.is_some_and(|expected| expected != last.hash) {
+        return Err(invalid().into());
+    }
+
     // This harness is restricted to freshly ingested synthetic cases, with no
     // reports, run receipts or other objects outside their initial inventory.
     let name = format!("{}.json", id.as_str());
@@ -135,4 +153,21 @@ pub fn verified_file(
         return Err(invalid().into());
     }
     Ok(bytes.into())
+}
+
+#[cfg(feature = "index-search")]
+pub(super) fn fixture_key(home: &Path, id: &CaseId, fingerprint: &str) -> Result<Vec<u8>> {
+    let conn =
+        Connection::open_with_flags(home.join("irmind.db"), OpenFlags::SQLITE_OPEN_READ_ONLY)?;
+    let (sealed,key):(bool,Vec<u8>) = conn.query_row(
+        "SELECT cases.sealed,audit.public_key FROM cases JOIN audit ON audit.case_id=cases.id WHERE cases.id=?1 AND cases.seal_pending=0 AND audit.seq=1",
+        [id.as_str()], |row| Ok((row.get(0)?,row.get(1)?)),
+    )?;
+    if !sealed
+        || key.len() != 32
+        || EvidenceHash::from_bytes(Sha256::digest(&key).into()).as_str() != fingerprint
+    {
+        return Err(invalid().into());
+    }
+    Ok(key)
 }

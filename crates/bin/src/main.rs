@@ -727,18 +727,28 @@ fn format_sigma_run(summary: irmind_app::v10_proofs::SigmaExecutionSummary) -> S
     }
     text
 }
+#[cfg(feature = "prototype-distribution-index")]
+mod prototype_engine_index;
+
 fn main() -> std::process::ExitCode {
     use std::process::{ExitCode, Termination as _};
 
     #[cfg(feature = "prototype-distribution-index")]
     {
         let mut args = std::env::args_os().skip(1);
-        if args
-            .next()
-            .is_some_and(|arg| arg == "--prototype-signed-search")
-        {
+        let mode = args.next();
+        let mode = mode.as_deref().and_then(std::ffi::OsStr::to_str);
+        if matches!(
+            mode,
+            Some("--prototype-signed-search" | "--prototype-engine-search")
+        ) {
             let args = args.collect::<Vec<_>>();
-            return match irmind_verified_text_index_prototype::signed_probe::run(&args) {
+            let result = if mode == Some("--prototype-engine-search") {
+                prototype_engine_index::run(&args)
+            } else {
+                irmind_verified_text_index_prototype::signed_probe::run(&args)
+            };
+            return match result {
                 Ok(()) => ExitCode::SUCCESS,
                 Err(_) => {
                     eprintln!("Synthetic index measurement failed");

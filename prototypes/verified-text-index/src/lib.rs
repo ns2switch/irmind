@@ -1,5 +1,7 @@
 #![forbid(unsafe_code)]
 
+#[cfg(feature = "index-search")]
+pub mod session_lifecycle;
 #[cfg(feature = "signed-parquet")]
 pub mod signed_probe;
 

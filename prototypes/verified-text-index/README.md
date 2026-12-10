@@ -270,3 +270,29 @@ the same zero matches. Peak
 process RSS was at most 519,784 KiB (507.6 MiB). These measurements exercise
 the linked synthetic acceptance probe. The engine's case-session lifecycle
 still needs separate qualification.
+
+## Engine case session
+
+The experimental executable opens a synthetic sealed case with the real
+`Engine::open_case_session` and `Engine::open_case_workspace` routes. The
+verification-only port accepts a pinned public fingerprint. An authenticated
+head starts one background index generation. Concurrent leases share that
+generation. A new head or closure of the final lease cancels it. A worker
+that completes late cannot republish a closed or superseded generation.
+Readers use one shared process allowance of 256 MiB.
+
+Three fresh processes on the 80,000-source fixture measured a median engine
+open of 9.82 s with the index adapter and 9.80 s with the engine alone. The
+index became ready at 23.55 s from process start (23.50–43.12 s). The
+seven-day negative query took a median of 10.10 ms (9.55–11.38 ms), after
+checking agreement with Parquet. A separate positive query took 5.29 ms
+including verification of 50 out of 1,010 matching coordinates. Each indexed
+process released its search generation when the case lease closed.
+
+Full-process peak RSS was 1.95 GiB at the median with the adapter
+(1.83–1.95 GiB) and 1.53 GiB with the engine alone. The reader allowance does
+not include allocations for the authenticated case workspace or the catalog.
+Meeting the 512 MiB goal requires a bounded-memory opening path and reuse of
+the authenticated workspace for catalog construction. The experimental
+command exercises the lease. Production query dispatch and five-target
+qualification of this integration remain pending.

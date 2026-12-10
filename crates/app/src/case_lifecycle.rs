@@ -39,6 +39,10 @@ impl VerifiedCaseDeletion {
 
 pub trait CaseLifecycleStore: Send + Sync {
     fn open_session(&self, id: &CaseId) -> Result<Box<dyn CaseLock>, AppError>;
+    /// Notify optional derived read caches after the engine verifies a case.
+    /// Implementations may enqueue work, but must return without running it here.
+    fn session_verified(&self, _id: &CaseId, _head: [u8; 32]) {}
+
     fn prepare_deletion(
         &self,
         id: &CaseId,

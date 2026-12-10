@@ -16,6 +16,9 @@ use std::{
     time::Instant,
 };
 
+#[cfg(feature = "index-search")]
+pub use indexed::measure_engine_session;
+
 pub type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 const CASE_SOURCES: usize = 80_000;
 

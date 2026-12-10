@@ -96,6 +96,9 @@ impl<'a> Engine<'a> {
         {
             snapshot = self.verified_case_unlocked(id, cancel)?;
         }
+        if let (Some(lifecycle), Some(head)) = (&self.case_lifecycle, snapshot.entries.last()) {
+            lifecycle.session_verified(id, head.hash);
+        }
         Ok(snapshot)
     }
 

@@ -645,3 +645,125 @@ fn by_day(artifacts: &SignedArtifacts) -> BTreeMap<&str, Vec<usize>> {
     }
     by_day
 }
+
+/// Exercise the index through the application adapter and actual engine lease.
+/// The test run admits a sealed synthetic case with a pinned public fingerprint.
+pub fn measure_engine_session(
+    args: &[std::ffi::OsString],
+    open: impl FnOnce(
+        &Path,
+        &CaseId,
+        Vec<u8>,
+        Box<
+            dyn FnOnce(
+                std::sync::Arc<dyn irmind_app::CaseLifecycleStore>,
+            ) -> std::sync::Arc<dyn irmind_app::CaseLifecycleStore>,
+        >,
+    ) -> Result<(Box<dyn irmind_app::CaseLock>, [u8; 32])>,
+) -> Result<()> {
+    use crate::session_lifecycle::IndexedCaseSessions;
+    use std::{
+        sync::{Arc, OnceLock},
+        time::Duration,
+    };
+
+    let engine_only = args.get(4).is_some_and(|mode| mode == "engine-only");
+    if !(args.len() == 4 || (args.len() == 5 && engine_only)) {
+        return Err(custody::invalid().into());
+    }
+    let home = PathBuf::from(&args[0]);
+    let id = CaseId::parse(args[1].to_str().ok_or_else(custody::invalid)?)
+        .map_err(|_| custody::invalid())?;
+    let fingerprint = args[2].to_str().ok_or_else(custody::invalid)?.to_owned();
+    let cache = PathBuf::from(&args[3]);
+    let key = custody::fixture_key(&home, &id, &fingerprint)?;
+    let copy = home.clone();
+    let budget = crate::SessionBudget::new(256 * 1024 * 1024, 128 * 1024 * 1024);
+    let installed = Arc::new(OnceLock::new());
+    let agent = Arc::clone(&installed);
+    let installer = move |storage: Arc<dyn irmind_app::CaseLifecycleStore>| {
+        if engine_only {
+            return storage;
+        }
+        let sessions = Arc::new(IndexedCaseSessions::new(
+            storage,
+            move |case, head, cancel| {
+                let catalog =
+                    custody::verified_catalog_at(&copy, case, &fingerprint, Some(head), cancel)
+                        .ok()?;
+                if cancel.is_cancelled() || catalog.record_limits.len() != super::CASE_SOURCES {
+                    return None;
+                }
+                let signed = SignedArtifacts {
+                    root: copy.join("parquet").join(case.as_str()),
+                    artifacts: catalog.active,
+                    limits: catalog.record_limits,
+                };
+                let dirs = verify_shards(case, &signed, &cache, crate::MAX_RANGE).ok()?;
+                if cancel.is_cancelled() {
+                    return None;
+                }
+                let readers = SessionReaders::new(dirs, 0, Arc::clone(&budget)).ok()?;
+                Some((signed, readers))
+            },
+        ));
+        let _ = agent.set(Arc::clone(&sessions));
+        sessions as Arc<dyn irmind_app::CaseLifecycleStore>
+    };
+    let started = Instant::now();
+    let (lease, head) = open(&home, &id, key, Box::new(installer))?;
+    println!(
+        "engine_open_ms={:.3}",
+        started.elapsed().as_secs_f64() * 1000.0
+    );
+    if engine_only {
+        return Ok(());
+    }
+    let sessions = installed.get().ok_or_else(custody::invalid)?;
+    let timeout = Instant::now() + Duration::from_secs(120);
+    let data = loop {
+        if let Some(data) = sessions.ready(&id, head) {
+            break data;
+        }
+        if Instant::now() >= timeout {
+            return Err(custody::invalid().into());
+        }
+        std::thread::park_timeout(Duration::from_millis(50));
+    };
+    println!(
+        "engine_index_ready_ms={:.3}",
+        started.elapsed().as_secs_f64() * 1000.0
+    );
+    let (_, fields) = Fields::new();
+    let (signed, readers) = data.as_ref();
+    let (one_day_count, _) = partition_fallback(signed, 1, QUERIES[0])?;
+    let positive_start = Instant::now();
+    let (count, _, pointers) = find_hits(readers.readers().take(1), &fields, QUERIES[0])?;
+    let (verified, _) = verify_hits(signed, &pointers, QUERIES[0])?;
+    if count != one_day_count || verified != count.min(50) {
+        return Err(custody::invalid().into());
+    }
+    println!(
+        "engine_range_days=1 matches={count} verified={verified} total_ms={:.3}",
+        positive_start.elapsed().as_secs_f64() * 1000.0
+    );
+    let (reference, _) = partition_fallback(signed, 7, QUERIES[2])?;
+    for trial in 1..=3 {
+        let started = Instant::now();
+        let (count, _, pointers) = find_hits(readers.readers().take(7), &fields, QUERIES[2])?;
+        if count != reference || !pointers.is_empty() {
+            return Err(custody::invalid().into());
+        }
+        println!(
+            "engine_range_days=7 trial={trial} matches={count} total_ms={:.3}",
+            started.elapsed().as_secs_f64() * 1000.0
+        );
+    }
+    drop(data);
+    drop(lease);
+    if sessions.ready(&id, head).is_some() {
+        return Err(custody::invalid().into());
+    }
+    println!("engine_case_close_released_index=true");
+    Ok(())
+}
