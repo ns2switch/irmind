@@ -196,7 +196,8 @@ fn citation_resolver_authenticates_the_linux_account_creation_row() {
     let id = CaseId::parse(case.trim()).unwrap();
     let original = concat!(
         "2026-01-02T03:04:05.123456+02:00 sample-host useradd[42]: new user: name=sample-user, UID=1001, GID=1001\n",
-        "2026-01-02T03:04:06.123456+02:00 sample-host usermod[42]: change user 'sample-user' shell\n"
+        "2026-01-02T03:04:06.123456+02:00 sample-host usermod[42]: change user 'sample-user' shell\n",
+        "2026-01-02T03:04:07.123456+02:00 sample-host sshd[42]: Accepted password for sample-user from 192.0.2.10 port 54321 ssh2\n"
     );
     let path = scratch.path().join("auth.log");
     fs::write(&path, original).unwrap();
@@ -244,7 +245,8 @@ fn citation_resolver_authenticates_the_linux_account_creation_row() {
         if account == "sample-user" && timestamp.to_rfc3339() == "2026-01-02T01:04:05.123456Z")
     );
     assert!(resolve(&hash, 1).is_none());
-    assert!(resolve(&hash, 2).is_none());
+    assert!(matches!(resolve(&hash, 2), Some(CitationEvidence::Ssh(_))));
+    assert!(resolve(&hash, 3).is_none());
     assert!(resolve(&EvidenceHash::from_bytes(sha256(forged.as_bytes())), 0).is_none());
 }
 

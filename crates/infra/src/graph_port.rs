@@ -238,7 +238,10 @@ impl EvidenceGraph for LocalStore {
                             && binding.decoder().id() == "parser-linux"
                             && binding.decoder().version() == "linux-source-v1"
                             && binding.mapping().is_some_and(|mapping| {
-                                mapping.id() == "mapping-linux-auth-extraction"
+                                matches!(
+                                    mapping.id(),
+                                    "mapping-linux-auth-extraction" | "mapping-linux-sshd"
+                                )
                             })
                     })
                 })

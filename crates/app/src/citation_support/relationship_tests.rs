@@ -65,8 +65,8 @@ fn exact_4624_target_type_ip_and_time_support_logon() {
 fn ssh_requires_a_password_success_for_the_exact_account_and_time() {
     let claim = "SSH password authentication for example-user succeeded from 192.0.2.10 at 2026-01-02T01:04:05Z.";
     let source = |verb, method, user, inferred| {
-        let payload = json!({"attributes":{"syslog":{"appname":"sshd","timestamp":TIME},
-            "sshd":{"user":user,"from":"192.0.2.10","verb":verb,"method":method}}});
+        let payload = json!({"syslog":{"appname":"sshd","timestamp":TIME},
+            "sshd":{"user":user,"from":"192.0.2.10","verb":verb,"method":method}});
         CitationEvidence::linux_authentication(
             &payload.to_string(),
             IndexedTime::from_rfc3339(TIME, inferred).unwrap(),
