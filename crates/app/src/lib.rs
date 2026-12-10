@@ -35,6 +35,8 @@ pub use case_lifecycle::{
     PreparedCaseDeletion, VerifiedCaseDeletion,
 };
 pub mod catalog;
+mod citation_support;
+pub use citation_support::{AccountCreationClaim, CitationEvidence, CitationSupport};
 mod configuration;
 pub use case_budget::{CaseBudgetLimits, CaseBudgetStatus, CaseBudgetUsage, case_budget_usage};
 pub use engine::budget_status;
@@ -53,7 +55,8 @@ pub use custody::check_case_prefix_entries;
 mod diagnostics;
 mod dispatch;
 pub use dispatch::{
-    AnalystToolOutcome, StructuredRecord, StructuredRecordError, split_raw_record_display,
+    AnalystToolOutcome, EvtxFieldResult, EvtxFields, EvtxQueryAnswer, EvtxQueryRow,
+    EvtxQueryStatus, StructuredRecord, StructuredRecordError, split_raw_record_display,
 };
 mod engine;
 pub mod engine_rpc;

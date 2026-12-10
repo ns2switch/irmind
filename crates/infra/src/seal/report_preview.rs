@@ -64,6 +64,33 @@ impl LocalStore {
         })
     }
 
+    pub fn publish_report_from_current_case(
+        &self,
+        engine: &Engine<'_>,
+        case: &CaseId,
+        language: ReportDocumentLanguage,
+        format: ReportDocumentFormat,
+        cancel: &CancellationToken,
+    ) -> Result<
+        (
+            irmind_app::v10_proofs::ReportPublishedV1,
+            irmind_app::CaseWorkspaceSnapshot,
+        ),
+        AppError,
+    > {
+        engine.plan_and_publish_cited_report(case, cancel, |entries, findings| {
+            let (checkpoint, citations, _) =
+                self.report_coordinates_from_entries(case, entries, findings, cancel)?;
+            Ok(ReportPublicationPlan {
+                checkpoint,
+                citations,
+                analyst: None,
+                language,
+                format,
+            })
+        })
+    }
+
     fn report_coordinates(
         &self,
         engine: &Engine<'_>,
@@ -71,17 +98,39 @@ impl LocalStore {
         cancel: &CancellationToken,
     ) -> Result<(CaseCheckpointV1, ReportCitationsV1, usize), AppError> {
         let (entries, findings) = engine.cited_report_inputs(case, cancel)?;
+        self.report_coordinates_from_entries(case, &entries, &findings, cancel)
+    }
+
+    fn report_coordinates_from_entries(
+        &self,
+        case: &CaseId,
+        entries: &[SignedEntry],
+        findings: &[irmind_app::Finding],
+        cancel: &CancellationToken,
+    ) -> Result<(CaseCheckpointV1, ReportCitationsV1, usize), AppError> {
         let recent = entries.last().ok_or(AppError::InvalidChain(0))?;
         let checkpoint = CaseCheckpointV1 {
             case_id: case.clone(),
             sequence: recent.seq,
             entry_hash: recent.hash,
         };
-        let references = PreviewReferences::from_entries(&entries)?;
+        let confirmed_count = findings.iter().filter(|finding| finding.confirmed).count();
+        if !findings.iter().any(|finding| {
+            finding.confirmed
+                && matches!(
+                    finding.details,
+                    Some(EntityDetails::Timeline {
+                        record_index: Some(_),
+                        ..
+                    })
+                )
+        }) {
+            return Ok((checkpoint, ReportCitationsV1(Vec::new()), confirmed_count));
+        }
+        let references = PreviewReferences::from_entries(entries)?;
         let mut wanted = BTreeMap::<String, BTreeSet<u64>>::new();
         let mut row_findings = Vec::new();
         let confirmed = findings.iter().filter(|finding| finding.confirmed);
-        let confirmed_count = confirmed.clone().count();
         for finding in confirmed {
             let Some(EntityDetails::Timeline {
                 at,
@@ -104,7 +153,7 @@ impl LocalStore {
         row_findings.sort_unstable_by(|(time, finding, _), (other_time, other, _)| {
             (time, &finding.id).cmp(&(other_time, &other.id))
         });
-        let rows = self.find_report_rows(case, &entries, &references, &wanted, cancel)?;
+        let rows = self.find_report_rows(case, entries, &references, &wanted, cancel)?;
         let citations = row_findings
             .into_iter()
             .filter_map(|(_, finding, record)| {

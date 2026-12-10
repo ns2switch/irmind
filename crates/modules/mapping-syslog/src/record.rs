@@ -1,20 +1,14 @@
 use irmind_domain::SourceNumber;
 use irmind_mapping_contracts::{
     GraphRecord,
-    source_mapping::{MappingError, SourceRecordV1, SourceValue, json::render_source_fields},
+    source_mapping::{
+        MappingError, SourceDiscriminator, SourceRecordV1, SourceValue, json::render_source_fields,
+    },
 };
 pub(super) fn project(source: &SourceRecordV1) -> Result<GraphRecord, MappingError> {
     let fields = source.fields();
     let text = |key| fields.field(key).and_then(SourceValue::as_text);
-    let priority = match fields.field("pri") {
-        Some(SourceValue::Number(n)) => n
-            .as_str()
-            .parse::<u8>()
-            .ok()
-            .filter(|v| *v <= 191)
-            .ok_or_else(invalid)?,
-        _ => return Err(invalid()),
-    };
+    let priority = priority(source)?;
     let mut projection = match fields {
         SourceValue::Object(values) => values.clone(),
         _ => return Err(invalid()),
@@ -44,18 +38,16 @@ pub(super) fn project(source: &SourceRecordV1) -> Result<GraphRecord, MappingErr
             fields.field(key).cloned().unwrap_or(SourceValue::Null),
         );
     }
-    projection.insert(
-        "facility".into(),
-        SourceValue::Number(
-            SourceNumber::try_new(&(priority / 8).to_string()).map_err(|_| invalid())?,
-        ),
-    );
-    projection.insert(
-        "severity".into(),
-        SourceValue::Number(
-            SourceNumber::try_new(&(priority % 8).to_string()).map_err(|_| invalid())?,
-        ),
-    );
+    if let Some(priority) = priority {
+        for (field, value) in [("facility", priority / 8), ("severity", priority % 8)] {
+            projection.insert(
+                field.into(),
+                SourceValue::Number(
+                    SourceNumber::try_new(&value.to_string()).map_err(|_| invalid())?,
+                ),
+            );
+        }
+    }
     let mut entities = [
         ("host", text("hostname")),
         ("process", text("app-name")),
@@ -79,6 +71,27 @@ pub(super) fn project(source: &SourceRecordV1) -> Result<GraphRecord, MappingErr
         entities,
         relations: Vec::new(),
     })
+}
+
+fn priority(source: &SourceRecordV1) -> Result<Option<u8>, MappingError> {
+    match source.fields().field("pri") {
+        Some(SourceValue::Number(value)) => value
+            .as_str()
+            .parse::<u8>()
+            .ok()
+            .filter(|priority| *priority <= 191)
+            .map(Some)
+            .ok_or_else(invalid),
+        None if source
+            .format()
+            .discriminators()
+            .get(&SourceDiscriminator::Dataset)
+            .is_some_and(|dataset| dataset == "rsyslog-file") =>
+        {
+            Ok(None)
+        }
+        _ => Err(invalid()),
+    }
 }
 fn invalid() -> MappingError {
     MappingError::UnsupportedSourceValue

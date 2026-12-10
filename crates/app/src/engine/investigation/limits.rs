@@ -37,6 +37,7 @@ impl Engine<'_> {
         &self,
         id: &CaseId,
         answer: &str,
+        cancel: &CancellationToken,
     ) -> Result<String, AppError> {
         let summary = self.completed_work_summary(id).await?;
         let owned = id.clone();
@@ -52,6 +53,7 @@ impl Engine<'_> {
             &format!(
                 "{answer}\n{summary}\n\n{notice} Use /continue after reviewing the allocation."
             ),
+            cancel,
         )
         .await
     }
@@ -98,7 +100,7 @@ impl Engine<'_> {
         if remaining == 0 || rounds.0 > rounds.1 || matches!(limit, TurnLimit::ModelTokens) {
             let summary = self.completed_work_summary(id).await?;
             return self
-                .finish_answer(id, &format!("{summary}\n\n{notice} {hint}"))
+                .finish_answer(id, &format!("{summary}\n\n{notice} {hint}"), cancel)
                 .await;
         }
         let mut messages = turn.messages.clone();
@@ -126,7 +128,7 @@ impl Engine<'_> {
             Err(AppError::Fixed(crate::FixedAppError::PolicyModelRequestExceedsBudget)) => {
                 let summary = self.completed_work_summary(id).await?;
                 return self
-                    .finish_answer(id, &format!("{summary}\n\n{notice} {hint}"))
+                    .finish_answer(id, &format!("{summary}\n\n{notice} {hint}"), cancel)
                     .await;
             }
             other => other?,
@@ -151,7 +153,7 @@ impl Engine<'_> {
         if answer.truncated {
             summary.push_str("\n[Model summary cut off by output limit]");
         }
-        self.finish_answer(id, &format!("{summary}\n\n{notice} {hint}"))
+        self.finish_answer(id, &format!("{summary}\n\n{notice} {hint}"), cancel)
             .await
     }
 }

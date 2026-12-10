@@ -11,6 +11,7 @@ pub(crate) struct VerifiedCase {
     pub evidence_hashes: Vec<String>,
     pub approvals: Vec<crate::ApprovalRequest>,
     pub findings: Vec<crate::Finding>,
+    pub(crate) report_catalog: crate::v10_proofs::ReportCheckpointCatalog,
 }
 
 pub struct VerifiedCaseNotices {
@@ -237,8 +238,22 @@ impl Engine<'_> {
         if !case.sealed {
             return Ok(());
         }
-        let seal = self.repo.case_seal(id)?.ok_or(AppError::InvalidChain(0))?;
         let last = entries.last().ok_or(AppError::InvalidChain(0))?;
+        self.verify_seal_head(id, last)?;
+        if last.payload
+            != crate::artifact_catalog::seal_inventory_for_verified_catalog(
+                entries,
+                evidence_hashes,
+            )?
+            .join(",")
+        {
+            return Err(AppError::InvalidChain(last.seq));
+        }
+        Ok(())
+    }
+
+    fn verify_seal_head(&self, id: &CaseId, last: &SignedEntry) -> Result<(), AppError> {
+        let seal = self.repo.case_seal(id)?.ok_or(AppError::InvalidChain(0))?;
         if seal.seq != last.seq
             || seal.hash != last.hash
             || seal.public_key != last.public_key
@@ -246,12 +261,6 @@ impl Engine<'_> {
                 && seal.analyst_key_fingerprint != hex(&sha256(&last.public_key)))
             || last.kind != irmind_domain::AuditEventKind::CaseSealed
             || last.actor != Actor::Analyst
-            || last.payload
-                != crate::artifact_catalog::seal_inventory_for_verified_catalog(
-                    entries,
-                    evidence_hashes,
-                )?
-                .join(",")
         {
             return Err(AppError::InvalidChain(last.seq));
         }
@@ -276,13 +285,26 @@ impl Engine<'_> {
         Ok(self.verified_case_unlocked(id, cancel)?.entries.len())
     }
 
-    pub(crate) fn verified_case_unlocked(
+    pub(crate) fn verify_indexed_read_prefix(
         &self,
         id: &CaseId,
         cancel: &CancellationToken,
-    ) -> Result<VerifiedCase, AppError> {
-        self.clear_verified_checkpoint(id)?;
+    ) -> Result<(Vec<SignedEntry>, Vec<SignedOperation>), AppError> {
         let case = self.repo.get_case(id)?;
+        let entries = self.checked_case_entries(id, cancel)?;
+        verify_case_metadata(&case.title, case.severity, &case.scope, &entries)?;
+        if case.sealed {
+            self.verify_seal_head(id, entries.last().ok_or(AppError::InvalidChain(0))?)?;
+        }
+        let operations = self.verify_operations_unlocked(id, cancel)?;
+        Ok((entries, operations))
+    }
+
+    fn checked_case_entries(
+        &self,
+        id: &CaseId,
+        cancel: &CancellationToken,
+    ) -> Result<Vec<SignedEntry>, AppError> {
         let entries = self.audit_log.entries(id)?;
         crate::check_case_prefix_entries(
             &entries,
@@ -293,6 +315,17 @@ impl Engine<'_> {
                     .map(|_| ())
             },
         )?;
+        Ok(entries)
+    }
+
+    pub(crate) fn verified_case_unlocked(
+        &self,
+        id: &CaseId,
+        cancel: &CancellationToken,
+    ) -> Result<VerifiedCase, AppError> {
+        self.clear_verified_checkpoint(id)?;
+        let case = self.repo.get_case(id)?;
+        let entries = self.checked_case_entries(id, cancel)?;
         crate::mcp::McpJournal::verify_local(&entries, self, cancel)?;
         crate::hooks::HookJournal::verify_local(&entries, self, cancel)?;
         crate::ingest_outcome::FileOutcomeReview::read(&entries)?;
@@ -323,9 +356,11 @@ impl Engine<'_> {
         self.verify_seal_metadata(id, &case, &entries, &evidence_hashes)?;
         let approvals = self.pending_requests_unlocked(&case, &entries)?;
         let findings = self.findings_unlocked(id, &entries)?;
-        if has_reports {
-            self.verify_report_publications(&case, &entries, &checked_skills, cancel)?;
-        }
+        let report_catalog = if has_reports {
+            self.verify_report_publications(&case, &entries, &checked_skills, cancel)?
+        } else {
+            crate::v10_proofs::ReportCheckpointCatalog::default()
+        };
         summarize_usage(&entries)?;
         let operations = self.verify_operations_unlocked(id, cancel)?;
         self.remember_verified_checkpoint(id, entries.last())?;
@@ -336,6 +371,7 @@ impl Engine<'_> {
             evidence_hashes,
             approvals,
             findings,
+            report_catalog,
         })
     }
 

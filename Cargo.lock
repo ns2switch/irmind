@@ -2249,7 +2249,7 @@ checksum = "791930b43c0d5973160d90a8f3894509f2b273430f5c5c73b668636d0287c5c0"
 
 [[package]]
 name = "irmind"
-version = "0.8.3"
+version = "0.8.4"
 dependencies = [
  "anyhow",
  "arrow-array",
@@ -3636,7 +3636,7 @@ dependencies = [
 
 [[package]]
 name = "irmind-tui"
-version = "0.8.3"
+version = "0.8.4"
 dependencies = [
  "anyhow",
  "crossterm",
@@ -4262,9 +4262,9 @@ dependencies = [
 
 [[package]]
 name = "pin-project-lite"
-version = "0.2.17"
+version = "0.2.19"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "a89322df9ebe1c1578d689c92318e070967d1042b512afbe49518723f4e6d5cd"
+checksum = "f120c8d5021b34abd2f2ffd7ee96687cbcd6c54a3e68d86b6169f4a5cd480ffe"
 
 [[package]]
 name = "piper"

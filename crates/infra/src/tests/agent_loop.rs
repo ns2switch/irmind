@@ -1,4 +1,5 @@
 use super::*;
+use irmind_app::AuditEventKind;
 #[allow(clippy::unwrap_used)]
 mod output;
 mod rpc;
@@ -8,6 +9,7 @@ mod tool_lifecycle;
 struct ProtocolModel {
     requests: Mutex<Vec<CompletionRequest>>,
     always_call: bool,
+    tool: Option<ProposedCall>,
 }
 
 #[async_trait]
@@ -23,10 +25,10 @@ impl LlmPort for ProtocolModel {
         let no_tools = request.tools.is_empty();
         seen.push(request);
         let calls = if !no_tools && (self.always_call || index == 0) {
-            model_calls(vec![ProposedCall {
+            model_calls(vec![self.tool.clone().unwrap_or_else(|| ProposedCall {
                 tool: Tool::GraphSummary,
                 args: BTreeMap::new(),
-            }])
+            })])
         } else {
             Vec::new()
         };
@@ -47,6 +49,52 @@ impl LlmPort for ProtocolModel {
             None,
         ))
     }
+}
+
+#[test]
+fn a_finding_with_an_unknown_source_returns_a_fixed_error_and_the_turn_continues() {
+    let (_root, store, engine, case) = engine_fixture();
+    let model = ProtocolModel {
+        tool: Some(ProposedCall {
+            tool: Tool::CaseAddFinding,
+            args: BTreeMap::from([
+                ("kind".into(), "timeline".into()),
+                ("value".into(), "Synthetic event".into()),
+                ("evidence_hash".into(), "ab".repeat(32)),
+                ("at".into(), "2026-11-01T12:00:00Z".into()),
+                ("source".into(), "example.evtx".into()),
+                ("record_index".into(), "0".into()),
+            ]),
+        }),
+        ..ProtocolModel::default()
+    };
+    assert!(
+        engine
+            .investigate(&case, "Review the case.", &model)
+            .is_ok()
+    );
+    let requests = model.requests.lock().expect("model requests");
+    assert_eq!(requests.len(), 2);
+    let feedback = requests[1]
+        .messages
+        .iter()
+        .find(|message| message.role == irmind_app::MessageRole::Tool)
+        .expect("tool feedback");
+    assert!(
+        feedback
+            .content
+            .contains("The case did not record a finding.")
+    );
+    assert!(!feedback.content.contains("example.evtx"));
+    let entries = store.entries(&case).expect("case audit");
+    assert!(entries.iter().any(|entry| {
+        entry.kind == AuditEventKind::ToolError && entry.payload == "case_add_finding"
+    }));
+    assert!(
+        !entries
+            .iter()
+            .any(|entry| entry.kind == AuditEventKind::FindingProposed)
+    );
 }
 
 fn engine_fixture() -> (tempfile::TempDir, Arc<LocalStore>, Engine<'static>, CaseId) {

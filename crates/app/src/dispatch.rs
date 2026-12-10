@@ -1,3 +1,6 @@
+mod error;
+mod evtx_fields;
+mod evtx_result;
 mod execution;
 pub(crate) mod listing;
 mod local;
@@ -7,6 +10,9 @@ mod raw_record_output;
 mod remote;
 mod result_source;
 
+pub(crate) use error::public_tool_error;
+pub use evtx_fields::{EvtxFieldResult, EvtxFields};
+pub use evtx_result::{EvtxQueryAnswer, EvtxQueryRow, EvtxQueryStatus};
 pub use raw_record_output::split_raw_record_display;
 mod structured_json;
 pub use structured_json::{StructuredRecord, StructuredRecordError};
@@ -21,12 +27,18 @@ use crate::{
 pub enum AnalystToolOutcome {
     Result(String),
     PolicyNotice(String),
+    ReportPublished {
+        text: String,
+        snapshot: Box<crate::CaseWorkspaceSnapshot>,
+    },
 }
 
 impl AnalystToolOutcome {
     pub fn into_text(self) -> String {
         match self {
-            Self::Result(text) | Self::PolicyNotice(text) => text,
+            Self::Result(text) | Self::PolicyNotice(text) | Self::ReportPublished { text, .. } => {
+                text
+            }
         }
     }
 }
@@ -73,6 +85,7 @@ impl Engine<'_> {
         cancel: &CancellationToken,
     ) -> Result<String, AppError> {
         crate::run_async(self.request_tool_as_analyst_cancelable(id, proposal, cancel))
+            .map_err(public_tool_error)
     }
 
     pub fn request_tool_as_analyst_outcome(
@@ -82,6 +95,7 @@ impl Engine<'_> {
         cancel: &CancellationToken,
     ) -> Result<AnalystToolOutcome, AppError> {
         crate::run_async(self.request_tool_as_analyst_outcome_cancelable(id, proposal, cancel))
+            .map_err(public_tool_error)
     }
 
     pub async fn request_tool_as_analyst_cancelable(
@@ -93,6 +107,7 @@ impl Engine<'_> {
         self.request_tool_as_analyst_outcome_cancelable(id, proposal, cancel)
             .await
             .map(AnalystToolOutcome::into_text)
+            .map_err(public_tool_error)
     }
 
     async fn request_tool_as_analyst_outcome_cancelable(
@@ -152,6 +167,7 @@ impl Engine<'_> {
     ) -> Result<ToolFeedback, AppError> {
         self.execute_proposal_from_origin(case, proposal, crate::AuditOrigin::Model, cancel)
             .await
+            .map_err(public_tool_error)
     }
 
     async fn execute_proposal_from_origin(
@@ -570,10 +586,12 @@ impl Engine<'_> {
         }
         let limit = self.policy.max_model_result_bytes;
         let structured = if let Some((hash, _)) = pointer {
-            !prefix.is_empty()
-                && preview_end == text.len()
-                && !text.ends_with(" [truncated]")
-                && self.verified_json_record_origin(id, hash)?
+            preview_end == text.len()
+                && raw_record_output::complete_structured_candidate(prefix, text)
+                && raw_record_output::verified_json_record_origin(
+                    &self.audit_log.entries(id)?,
+                    hash,
+                )?
         } else {
             false
         };
@@ -607,26 +625,6 @@ impl Engine<'_> {
             visible.push_str(hint);
         }
         Ok(visible)
-    }
-
-    fn verified_json_record_origin(&self, id: &CaseId, hash: &str) -> Result<bool, AppError> {
-        use irmind_domain::SourceManifestV2;
-
-        // Only raw-record dispatch reaches this check, after a verified read
-        // and while the authenticated case operation still owns its lock.
-        for entry in self.audit_log.entries(id)? {
-            if entry.kind == AuditEventKind::SourceManifestV2 {
-                let manifest = SourceManifestV2::decode(&entry.payload)
-                    .map_err(|_| AppError::InvalidChain(entry.seq))?;
-                if manifest.source.sha256.as_str().eq_ignore_ascii_case(hash) {
-                    return Ok(matches!(
-                        manifest.parser_id.as_str(),
-                        "parser-evtx" | "parser-json"
-                    ));
-                }
-            }
-        }
-        Ok(false)
     }
 
     pub(crate) fn completed_calls_unlocked(&self, id: &CaseId) -> Result<usize, AppError> {

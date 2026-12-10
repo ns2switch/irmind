@@ -14,6 +14,19 @@ pub struct CaseWorkspaceSnapshot {
     pub operations: Vec<crate::SignedOperation>,
 }
 
+impl From<crate::custody::VerifiedCase> for CaseWorkspaceSnapshot {
+    fn from(verified: crate::custody::VerifiedCase) -> Self {
+        Self {
+            case: verified.case,
+            approvals: verified.approvals,
+            findings: verified.findings,
+            hashes: verified.evidence_hashes,
+            audit: verified.entries,
+            operations: verified.operations,
+        }
+    }
+}
+
 impl<'a> Engine<'a> {
     pub fn source_query_allocation(
         &self,
@@ -50,14 +63,7 @@ impl<'a> Engine<'a> {
         if cancel.is_cancelled() {
             return Err(AppError::Cancelled);
         }
-        Ok(CaseWorkspaceSnapshot {
-            case: snapshot.case,
-            approvals: snapshot.approvals,
-            findings: snapshot.findings,
-            hashes: snapshot.evidence_hashes,
-            audit: snapshot.entries,
-            operations: snapshot.operations,
-        })
+        Ok(snapshot.into())
     }
 
     fn open_case_unlocked(

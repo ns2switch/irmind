@@ -129,6 +129,7 @@ pub enum Tool {
     GraphPath,
     TextSearch,
     RawRecords,
+    EvtxQuery,
     CaseAddFinding,
     SiemSearch,
     SiemGetAlert,
@@ -147,9 +148,11 @@ pub enum Tool {
     DelegateTask,
 }
 
+mod evtx_query;
 mod scope;
 mod siem_query;
 mod validation;
+pub use evtx_query::{EvtxFieldPredicate, EvtxMatch, EvtxProjectionField, EvtxQuery};
 use scope::{in_scope, scope_gate};
 pub use siem_query::{SiemAggregation, SiemField, SiemOperator, SiemQuery};
 pub use validation::valid_entity;
@@ -167,6 +170,7 @@ impl Tool {
             "path" | "graph_path" => Ok(Self::GraphPath),
             "text_search" => Ok(Self::TextSearch),
             "raw_records" => Ok(Self::RawRecords),
+            "evtx_query" => Ok(Self::EvtxQuery),
             "case_add_finding" => Ok(Self::CaseAddFinding),
             "siem_search" => Ok(Self::SiemSearch),
             "siem_get_alert" => Ok(Self::SiemGetAlert),
@@ -198,6 +202,7 @@ impl Tool {
             Self::GraphPath => "path",
             Self::TextSearch => "text_search",
             Self::RawRecords => "raw_records",
+            Self::EvtxQuery => "evtx_query",
             Self::CaseAddFinding => "case_add_finding",
             Self::SiemSearch => "siem_search",
             Self::SiemGetAlert => "siem_get_alert",

@@ -192,6 +192,59 @@ fn a_filtered_cloudtrail_record_keeps_its_citation_in_either_view() {
 }
 
 #[test]
+fn guarded_cli_read_redacts_a_namespace_and_preserves_a_4688_command_line() {
+    let bytes = br##"{"eventTime":"2026-11-01T00:00:00Z","eventName":"SyntheticProcessCreation","Event":{"#attributes":{"xmlns":"https://docs.example/event"},"System":{"EventID":4688},"EventData":{"CommandLine":"example.exe --version"}}}"##;
+    let fixture = Fixture::with_decoder(
+        false,
+        bytes,
+        std::sync::Arc::new(irmind_mod_parser_json::JsonSourceDecoder),
+    );
+    fixture.engine.seal(&fixture.case).unwrap();
+    let count = fixture.store.entries(&fixture.case).unwrap().len();
+    let display = fixture
+        .engine
+        .guarded_indexed_record(&fixture.case, fixture.hash.as_str(), 0)
+        .unwrap();
+    let opening = display
+        .strip_prefix(&format!("source={}#0 <UNTRUSTED_", fixture.hash.as_str()))
+        .unwrap();
+    let (nonce, body) = opening.split_once(">\n").unwrap();
+    assert_eq!(nonce.len(), 36);
+    assert!(
+        nonce
+            .bytes()
+            .all(|byte| byte.is_ascii_hexdigit() || byte == b'-')
+    );
+    assert!(body.ends_with(&format!("\n</UNTRUSTED_{nonce}>")));
+    assert!(body.contains("[UNTRUSTED_FIELD_REMOVED]"));
+    assert!(body.contains("4688"));
+    assert!(body.contains("example.exe --version"));
+    assert!(!body.contains("https://docs.example/event"));
+    assert_eq!(fixture.engine.verify(&fixture.case).unwrap(), count);
+
+    let db = fixture.store.conn().unwrap();
+    db.execute_batch("DROP TRIGGER audit_no_update").unwrap();
+    let changed = db
+        .execute(
+            "UPDATE audit SET payload = ?1 WHERE case_id = ?2 AND kind = ?3",
+            (
+                "changed source metadata",
+                fixture.case.as_str(),
+                irmind_app::AuditEventKind::SourceManifestV2.as_str(),
+            ),
+        )
+        .unwrap();
+    assert_eq!(changed, 1);
+    drop(db);
+    assert!(matches!(
+        fixture
+            .engine
+            .guarded_indexed_record(&fixture.case, fixture.hash.as_str(), 0),
+        Err(irmind_app::AppError::InvalidChain(_))
+    ));
+}
+
+#[test]
 fn an_authorized_but_changed_original_still_stops_the_turn() {
     let fixture = Fixture::new(false);
     fixture

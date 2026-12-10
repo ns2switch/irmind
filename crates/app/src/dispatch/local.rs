@@ -14,6 +14,7 @@ impl Engine<'_> {
             Tool::GraphPath | Tool::TextSearch | Tool::RawRecords => {
                 self.execute_graph_search_tool(call, cancel)
             }
+            Tool::EvtxQuery => self.execute_evtx_query(call, cancel),
             Tool::CaseAddFinding => self.execute_finding_tool(call),
             _ => Err(AppError::Fixed(
                 crate::FixedAppError::PolicyInvalidLocalTool,
@@ -238,6 +239,16 @@ pub(super) fn recoverable_tool_failure(error: &AppError) -> Option<&'static str>
         ) => "The tool arguments are invalid. Check the tool schema and try a bounded request.",
         AppError::Fixed(Fixed::PolicyToolResultExceeds5MB) => {
             "The tool result exceeded its size limit. Narrow the request."
+        }
+        AppError::Fixed(
+            Fixed::PolicyInvalidFindingType
+            | Fixed::PolicyInvalidFindingValue
+            | Fixed::PolicyMissingFindingKind
+            | Fixed::PolicyMissingFindingValue
+            | Fixed::PolicyMissingFindingEvidence
+            | Fixed::PolicyFindingEvidenceIsAbsentFromCase,
+        ) => {
+            "The case did not record a finding. Review the finding arguments and cite evidence in this case, or answer without proposing a finding."
         }
         AppError::RemoteTool => {
             "The remote tool failed. Review the source configuration or try a narrower request."

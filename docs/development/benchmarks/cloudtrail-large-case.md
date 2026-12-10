@@ -1,5 +1,25 @@
 # Large CloudTrail cases
 
+## Signed report publication from the TUI
+
+The release build used four logical CPUs and an already indexed synthetic case
+with 80,000 sources. Timing starts at `/report save` and ends when the TUI has
+the signed receipt and refreshed case view. Each pair publishes Markdown before
+PDF, so the PDF path also verifies the preceding report. Each run starts from
+the same case snapshot.
+
+| Format | Previous median | Current runs | Current median |
+| --- | ---: | --- | ---: |
+| Markdown | 73.39 s | 18.54 s, 17.17 s, 17.14 s | 17.17 s |
+| PDF | 103.17 s | 17.56 s, 17.53 s, 21.92 s | 17.56 s |
+
+The engine authenticates a single case snapshot for planning, publication and
+refresh. It compares the authenticated head to the latest audit entry again
+under the case lock immediately before signing. Historical reports still have
+their objects and citations checked. Checkpoints with the same verified
+artifact and source inventory can share an in-memory catalog during one
+operation. The receipt and proof format are unchanged.
+
 December 8, 2026. Local release builds on Linux and ext4, pinned to four
 logical CPUs, with the default three ingest workers. The synthetic AWSLogs
 folder used four account identifiers, four regions and gzip objects with 10 to
@@ -265,3 +285,22 @@ their committed artifacts. After an interruption before the commit, reindex
 and ingest signed only the pending source once its regenerated Parquet
 matched the existing file by path, size and SHA-256. A changed byte in the
 unsigned file stopped the retry and left the signed prefix intact.
+
+## CLI record display with field screening
+
+The measured command reads one indexed record from the sealed 80,000-source
+fixture on four logical CPUs. Trials alternated the binaries and each process
+opened the same case afresh.
+
+| Implementation | Three runs | Median |
+| --- | --- | --- |
+| v0.8.3 CLI | 8.41 s, 8.35 s, 8.26 s | 8.35 s |
+| Authenticated field screening | 8.05 s, 8.02 s, 8.00 s | 8.02 s |
+
+The first field-screening trial authenticated the full case and then
+independently rebuilt the signed query catalog. It took 18.38 s at the median.
+The final reader authenticates the signed ledger and operation prefix, checks
+the case and seal head, and uses that prefix to resolve the committed artifact
+and exact row. The displayed source hash and ordinal stay outside the
+nonce-delimited untrusted body. A regression test changes signed source
+metadata in a synthetic case and verifies rejection.

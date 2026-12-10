@@ -2,6 +2,17 @@ use thiserror::Error;
 
 #[derive(Clone, Copy, Debug, Eq, Error, PartialEq)]
 pub enum AdapterPolicyError {
+    #[error("policy denied: tool approval is required")]
+    ToolApprovalRequired,
+    #[error("policy denied: the tool's source decoder is unavailable")]
+    ToolSourceDecoderUnavailable,
+    #[error("policy denied: the tool's source was rejected during preparation")]
+    ToolSourcePreparationRejected,
+    #[error("policy denied: the tool's source compression is unsupported")]
+    ToolSourceCompressionUnsupported,
+    #[error("policy denied: the tool's source needs analyst confirmation")]
+    ToolSourceNeedsAnalystConfirmation,
+
     #[error(
         "invalid Elasticsearch connector configuration; check the HTTPS origin, index patterns, field names and API key"
     )]
@@ -17,6 +28,10 @@ pub enum AdapterPolicyError {
         "Google SecOps detection reads are unavailable in event-account scope: this API cannot enforce that account filter"
     )]
     ChronicleDetectionScopeUnsupported,
+    #[error(
+        "policy denied: Chronicle instance scope requires an explicit organization policy ceiling"
+    )]
+    ChronicleInstanceScopeRequiresOrganizationCeiling,
 
     #[error("policy denied: AWS credential account differs from case scope")]
     AWSCredentialAccountDiffersFromCaseScope,

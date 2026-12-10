@@ -1,5 +1,5 @@
 use super::{AppError, AuditLog, CaseId, LocalStore, Repository, storage};
-use irmind_app::{SignedOperation, seal_challenge, sha256};
+use irmind_app::{SignedOperation, VerifiedIndexedCase, seal_challenge, sha256};
 use std::collections::{BTreeMap, BTreeSet};
 
 struct CatalogContents {
@@ -7,6 +7,7 @@ struct CatalogContents {
     source_names: BTreeMap<String, String>,
     record_limits: BTreeMap<EvidenceHash, u64>,
     empty_evtx_sources: BTreeSet<EvidenceHash>,
+    evtx_sources: BTreeSet<EvidenceHash>,
 }
 
 use irmind_domain::{AuditEventKind, EvidenceHash, ParquetArtifact, SourceManifestV2};
@@ -21,6 +22,7 @@ pub(crate) struct CachedCatalog {
     source_names: BTreeMap<String, String>,
     record_limits: BTreeMap<EvidenceHash, u64>,
     empty_evtx_sources: BTreeSet<EvidenceHash>,
+    evtx_sources: BTreeSet<EvidenceHash>,
 }
 
 impl LocalStore {
@@ -49,6 +51,7 @@ impl LocalStore {
             source_names: contents.source_names,
             record_limits: contents.record_limits,
             empty_evtx_sources: contents.empty_evtx_sources,
+            evtx_sources: contents.evtx_sources,
         })
     }
 
@@ -61,6 +64,32 @@ impl LocalStore {
             source_names: data.source_names.clone(),
             record_limits: data.record_limits.clone(),
             empty_evtx_sources: data.empty_evtx_sources.clone(),
+            evtx_sources: data.evtx_sources.clone(),
+        })
+    }
+
+    pub(crate) fn query_catalog_from_verified_case(
+        &self,
+        case: &VerifiedIndexedCase<'_>,
+    ) -> Result<super::QueryCatalog, AppError> {
+        let id = case.id();
+        let head = case.entries().last().ok_or(AppError::InvalidChain(0))?;
+        if self.last_entry(id)?.map(|entry| (entry.seq, entry.hash)) != Some((head.seq, head.hash))
+            || self
+                .last_operation(id)?
+                .map(|entry| (entry.seq, entry.hash))
+                != case.operation_head()
+        {
+            return Err(AppError::InvalidChain(head.seq));
+        }
+        self.verify_installed_mapping_metadata(case.entries())?;
+        let contents = catalog_from_verified_entries(case.entries(), head)?;
+        Ok(super::QueryCatalog {
+            artifacts: contents.artifacts.unwrap_or_default(),
+            source_names: contents.source_names,
+            record_limits: contents.record_limits,
+            empty_evtx_sources: contents.empty_evtx_sources,
+            evtx_sources: contents.evtx_sources,
         })
     }
 
@@ -114,6 +143,7 @@ impl LocalStore {
             source_names,
             record_limits,
             empty_evtx_sources,
+            evtx_sources,
         } = {
             let entries = self.entries(id)?;
             self.verify_installed_mapping_metadata(&entries)?;
@@ -131,6 +161,7 @@ impl LocalStore {
                 source_names,
                 record_limits,
                 empty_evtx_sources,
+                evtx_sources,
             },
         );
         Ok(selected)
@@ -159,6 +190,14 @@ fn collect_signed_artifacts(
             crate::signing::verify_signature(&entry.public_key, &entry.hash, &entry.sig)
         },
     )?;
+    verify_operations(id, operations)?;
+    catalog_from_verified_entries(entries, last)
+}
+
+fn catalog_from_verified_entries(
+    entries: &[irmind_app::SignedEntry],
+    last: &irmind_app::SignedEntry,
+) -> Result<CatalogContents, AppError> {
     let mut source_names = BTreeMap::new();
     let mut analyst_key = None;
     for entry in entries {
@@ -173,7 +212,6 @@ fn collect_signed_artifacts(
     {
         return Err(AppError::InvalidChain(last.seq));
     }
-    verify_operations(id, operations)?;
     let catalog = irmind_app::artifact_catalog(entries)?;
     let selected = catalog.active;
     let empty = catalog
@@ -198,6 +236,7 @@ fn collect_signed_artifacts(
         source_names,
         record_limits: catalog.record_limits,
         empty_evtx_sources: catalog.empty_evtx_sources,
+        evtx_sources: catalog.evtx_sources,
     })
 }
 

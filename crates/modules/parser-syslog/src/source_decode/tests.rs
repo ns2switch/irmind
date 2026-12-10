@@ -69,6 +69,60 @@ fn classic_requires_context_and_rolls_only_december_into_january() {
         "2026-04-01T00:00:00Z"
     );
 }
+
+#[test]
+fn rsyslog_file_header_does_not_confuse_a_client_port_with_a_tag() {
+    let raw = b"2026-11-17T20:00:03.000631Z synthetic-classic 203.0.113.77:51555 192.0.2.18:80 0.000024\n";
+    assert!(crate::SyslogParser.detect("classic-elb.log", raw).is_none());
+}
+
+#[test]
+fn rsyslog_file_headers_keep_the_time_and_do_not_create_priority() {
+    let raw = b"2026-11-01T04:30:45.123456+05:30 synthetic-host kernel: synthetic message\n2026-11-01T17:00:00.654321-07:00 other-host daemon[42]: second message\n";
+    assert_eq!(
+        crate::SyslogParser
+            .detect("synthetic.log", raw)
+            .unwrap()
+            .value(),
+        92
+    );
+    let requirement = crate::SyslogParser
+        .time_context_requirement("synthetic.log", raw)
+        .unwrap()
+        .unwrap();
+    assert!(!requirement.required);
+    assert!(requirement.observed.is_some());
+    let (report, rows) = records(raw, None).unwrap();
+    assert_eq!((report.accepted, report.rejected), (2, 0));
+    assert_eq!(
+        rows[0].timestamp().unwrap().to_rfc3339(),
+        "2026-10-31T23:00:45.123456Z"
+    );
+    assert_eq!(
+        rows[1].timestamp().unwrap().to_rfc3339(),
+        "2026-11-02T00:00:00.654321Z"
+    );
+    assert!(rows.iter().all(|row| row.fields().field("pri").is_none()));
+    assert!(rows[0].fields().field("procid").is_none());
+    assert_eq!(
+        rows[1]
+            .fields()
+            .field("procid")
+            .and_then(irmind_app::source_mapping::SourceValue::as_text),
+        Some("42")
+    );
+    for bad in [
+        "2026-11-01T04:30:45.123456 host app: missing zone",
+        "2026-11-01T04:30:45Z host foo[bad]: invalid PID",
+        "Jan  1 04:30:45 host app: missing year",
+    ] {
+        assert!(
+            crate::SyslogParser
+                .detect("synthetic.log", bad.as_bytes())
+                .is_none()
+        );
+    }
+}
 #[test]
 fn gzip_is_streamed_without_invented_compressed_record_offsets() {
     use std::io::Write as _;

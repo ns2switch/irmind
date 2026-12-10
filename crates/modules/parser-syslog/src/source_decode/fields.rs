@@ -13,44 +13,53 @@ pub(super) fn decode(
     calendar: &mut Option<ParserCalendar>,
     compressed: bool,
 ) -> Result<DecodedSourceFrame, AppError> {
-    let (priority, rest) = crate::record::priority(line)?;
-    let modern = rest.starts_with("1 ");
-    let (header, next) = if let Some(body) = rest.strip_prefix("1 ") {
-        (crate::record::modern(body)?, None)
+    let (priority, dataset, header, raw_time, next) = if line.starts_with('<') {
+        let (priority, rest) = crate::record::priority(line)?;
+        if let Some(body) = rest.strip_prefix("1 ") {
+            let raw_time = body.split(' ').next().ok_or_else(invalid)?;
+            (
+                Some(priority),
+                "rfc5424",
+                crate::record::modern(body)?,
+                raw_time,
+                None,
+            )
+        } else {
+            let raw_time = rest.get(..15).ok_or_else(invalid)?;
+            let (header, next) = classic(line, rest, metadata, *calendar)?;
+            (Some(priority), "rfc3164", header, raw_time, next)
+        }
     } else {
-        classic(line, rest, metadata, *calendar)?
+        let (raw_time, header) = crate::record::file_format(line)?;
+        (None, "rsyslog-file", header, raw_time, None)
     };
     let (resolved, host, app, pid, msgid, data, message) = header;
-    let raw_time = if modern {
-        rest.strip_prefix("1 ")
-            .and_then(|s| s.split(' ').next())
-            .ok_or_else(invalid)?
-    } else {
-        rest.get(..15).ok_or_else(invalid)?
-    };
     let timestamp = if resolved.is_empty() {
         None
     } else {
+        let inferred = dataset == "rfc3164";
         Some(
-            IndexedTime::from_rfc3339(if modern { raw_time } else { &resolved }, !modern)
+            IndexedTime::from_rfc3339(if inferred { &resolved } else { raw_time }, inferred)
                 .map_err(|_| invalid())?,
         )
     };
     let text = |v: &str| SourceValue::Text(v.into());
     let mut fields = vec![
-        (
-            "pri".into(),
-            SourceValue::Number(
-                SourceNumber::try_new(&priority.to_string()).map_err(|_| invalid())?,
-            ),
-        ),
         ("timestamp".into(), text(raw_time)),
         ("hostname".into(), text(host)),
         ("app-name".into(), text(app)),
         ("message".into(), text(message)),
         ("raw".into(), text(line)),
     ];
-    if modern {
+    if let Some(priority) = priority {
+        fields.push((
+            "pri".into(),
+            SourceValue::Number(
+                SourceNumber::try_new(&priority.to_string()).map_err(|_| invalid())?,
+            ),
+        ));
+    }
+    if dataset == "rfc5424" {
         fields.extend([
             (
                 "version".into(),
@@ -66,10 +75,7 @@ pub(super) fn decode(
     let format = SourceFormatV1::try_new(
         if compressed { "syslog-gzip" } else { "syslog" },
         VERSION,
-        BTreeMap::from([(
-            SourceDiscriminator::Dataset,
-            if modern { "rfc5424" } else { "rfc3164" }.into(),
-        )]),
+        BTreeMap::from([(SourceDiscriminator::Dataset, dataset.into())]),
     )
     .map_err(|_| invalid())?;
     let fields = SourceValue::object(fields).map_err(|_| invalid())?;

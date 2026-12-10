@@ -464,7 +464,7 @@ impl Conversation {
     pub(super) fn begin_preview(&mut self) {
         self.push(Card::new(
             CardKind::Model,
-            "IRMind · streaming",
+            "IRMind · unverified draft",
             "Thinking…",
             true,
         ));

@@ -1,5 +1,8 @@
 //! Effective SIEM configuration is signed case context, never a permission grant.
-use crate::{AppError, AuditEventKind, AuditOrigin, Case, CaseScope, Engine, SignedEntry};
+use crate::{
+    AdapterPolicyError, AppError, AuditEventKind, AuditOrigin, Case, CaseScope, Engine,
+    FixedAppError, SignedEntry,
+};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
@@ -201,12 +204,13 @@ impl Engine<'_> {
             return Ok(());
         };
         if source.mode() == SiemScopeMode::Instance {
-            let ceiling = self.policy.scope.as_ref().ok_or_else(|| {
-                AppError::Policy(
-                    "Chronicle instance scope requires an explicit organization policy ceiling"
-                        .into(),
-                )
-            })?;
+            let ceiling = self
+                .policy
+                .scope
+                .as_ref()
+                .ok_or(FixedAppError::AdapterPolicy(
+                    AdapterPolicyError::ChronicleInstanceScopeRequiresOrganizationCeiling,
+                ))?;
             if !ceiling.allows_source(source.source()) || call.arg("account") != source.project() {
                 return Err(AppError::Policy(
                     "outside configured Chronicle instance scope".into(),

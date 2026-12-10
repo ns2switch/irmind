@@ -154,9 +154,12 @@ fn instance_reads_need_an_organization_ceiling_and_cannot_exceed_it() {
     let error = engine
         .request_tool_as_analyst(&case.id, search(), &CancellationToken::new())
         .unwrap_err();
-    assert!(
-        matches!(error, AppError::Policy(ref text) if text.contains("organization policy ceiling"))
-    );
+    assert!(matches!(
+        error,
+        AppError::Fixed(irmind_app::FixedAppError::AdapterPolicy(
+            irmind_app::AdapterPolicyError::ChronicleInstanceScopeRequiresOrganizationCeiling
+        ))
+    ));
     let narrower = SCOPE.replace("accounts=synthetic-project", "accounts=other-project");
     let engine = session.engine(Some(&narrower));
     let result = engine

@@ -98,6 +98,12 @@ fn assert_source(registry: &ModuleRegistry, source: &Path, name: &str, records: 
                 .starts_with(&format!("source={}#{index} ", hash.as_str()))
         );
     }
+    if Path::new(name)
+        .extension()
+        .is_some_and(|extension| extension.eq_ignore_ascii_case("evtx"))
+    {
+        assert_structured_high_ordinal(&store, &case.id, &hash);
+    }
     for result in [
         indexed(records).unwrap_err(),
         original(records).unwrap_err(),
@@ -126,6 +132,56 @@ fn assert_source(registry: &ModuleRegistry, source: &Path, name: &str, records: 
         }
         assert_record(&result.unwrap(), &hash, index as u64);
     }
+}
+
+fn assert_structured_high_ordinal(
+    store: &LocalStore,
+    case: &irmind_app::CaseId,
+    hash: &EvidenceHash,
+) {
+    use irmind_domain::{EvtxQuery, IndexedInstant, IndexedTime, TimePrecision};
+
+    let cancel = CancellationToken::new();
+    let ordinal = 100_000;
+    let irmind_app::CitationEvidence::Evtx(row) = store
+        .indexed_citation_record(
+            case,
+            hash,
+            ordinal,
+            Instant::now() + std::time::Duration::from_secs(10),
+            &cancel,
+        )
+        .unwrap()
+        .unwrap()
+    else {
+        unreachable!("the signed EVTX row must keep its decoder identity");
+    };
+    let time = row.time().unwrap().instant();
+    let end = if time.submicro_nanos() == 999 {
+        IndexedInstant::new(time.unix_micros() + 1, 0).unwrap()
+    } else {
+        IndexedInstant::new(time.unix_micros(), time.submicro_nanos() + 1).unwrap()
+    };
+    let format = |time| {
+        IndexedTime::new(time, TimePrecision::Nanosecond, false)
+            .unwrap()
+            .to_rfc3339()
+    };
+    let query = EvtxQuery::parse(&BTreeMap::from([
+        ("from".into(), format(time)),
+        ("to".into(), format(end)),
+        ("event_id".into(), row.event_id().unwrap().to_string()),
+        ("system_field".into(), "EventRecordID".into()),
+        ("system_op".into(), "eq".into()),
+        ("system_value".into(), (ordinal + 1).to_string()),
+    ]))
+    .unwrap();
+    let answer = store.query_indexed_evtx(case, &query, &cancel).unwrap();
+    assert_eq!(answer.status, irmind_app::EvtxQueryStatus::Complete);
+    assert_eq!(answer.rows.len(), 1);
+    let resolved = serde_json::to_value(&answer.rows[0]).unwrap();
+    assert_eq!(resolved["source_sha256"], hash.as_str());
+    assert_eq!(resolved["record_index"], ordinal);
 }
 
 fn assert_tool_policy(

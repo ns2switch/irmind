@@ -248,7 +248,12 @@ impl AutomationContext<'_, '_> {
     }
 
     pub(super) fn handle_graph_search(self, command: Command) -> Result<bool> {
-        let Self { store, guard, .. } = self;
+        let Self {
+            store,
+            guard,
+            engine,
+            ..
+        } = self;
         match command {
             Command::TextSearch {
                 case_id,
@@ -270,14 +275,7 @@ impl AutomationContext<'_, '_> {
                 index,
             } => {
                 let id = parse_id(&case_id)?;
-                let _case_lock = store.lock_case(&id)?;
-                let result = store.raw_record(&id, &hash, index)?;
-                let (prefix, excerpt) =
-                    irmind_app::split_raw_record_display(&result, &hash, index as u64);
-                println!(
-                    "{prefix}{}",
-                    irmind_app::ContentGuard::screen(guard.as_ref(), excerpt)?.text
-                );
+                println!("{}", engine.guarded_indexed_record(&id, &hash, index)?);
             }
             _ => return Err(anyhow!("invalid command dispatch")),
         }

@@ -69,3 +69,19 @@ pub(super) fn detect(line: &str) -> bool {
             "sshd" | "sudo" | "su" | "useradd" | "usermod" | "CRON" | "crond" | "cron"
         )
 }
+
+pub(super) fn file_header(line: &str) -> bool {
+    !line.starts_with('<')
+        && header(line).is_some_and(|header| {
+            !header.classic
+                && header
+                    .host
+                    .bytes()
+                    .chain(header.app.bytes())
+                    .all(|byte| byte.is_ascii_graphic())
+                && header.pid.is_none_or(|pid| {
+                    !pid.is_empty() && pid.bytes().all(|byte| byte.is_ascii_digit())
+                })
+                && DateTime::parse_from_rfc3339(header.time).is_ok()
+        })
+}

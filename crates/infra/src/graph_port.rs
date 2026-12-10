@@ -1,13 +1,14 @@
 use crate::{
     AppError, AuditLog, CaseId, EvidenceGraph, LocalStore, Repository, TimelineEvent, storage,
 };
-use irmind_app::CancellationToken;
+use irmind_app::{CancellationToken, VerifiedIndexedCase};
 use irmind_domain::{CaseScope, EvidenceHash, GraphQueryFilter, ParquetArtifact};
 
 pub(crate) struct QueryCatalog {
     pub(crate) artifacts: Vec<ParquetArtifact>,
     record_limits: std::collections::BTreeMap<EvidenceHash, u64>,
     pub(crate) empty_evtx_sources: std::collections::BTreeSet<EvidenceHash>,
+    pub(crate) evtx_sources: std::collections::BTreeSet<EvidenceHash>,
     pub(crate) source_names: std::collections::BTreeMap<String, String>,
 }
 impl QueryCatalog {
@@ -186,24 +187,133 @@ impl EvidenceGraph for LocalStore {
         }
         let hash = EvidenceHash::parse(&hash.to_ascii_lowercase()).map_err(|_| invalid())?;
         let catalog = self.query_catalog(id)?;
-        let not_indexed = irmind_app::FixedAppError::AdapterPolicy(
-            irmind_app::AdapterPolicyError::RecordPointerIsNotIndexedInThisCase,
-        );
-        if !catalog.contains_record_ordinal(&hash, index as u64) {
-            return Err(not_indexed.into());
+        self.raw_record_in_catalog(id, &catalog, &hash, index)
+    }
+
+    fn raw_record_from_verified_case(
+        &self,
+        case: &VerifiedIndexedCase<'_>,
+        hash: &EvidenceHash,
+        index: usize,
+    ) -> Result<String, AppError> {
+        let catalog = self.query_catalog_from_verified_case(case)?;
+        self.raw_record_in_catalog(case.id(), &catalog, hash, index)
+    }
+    fn indexed_citation_record(
+        &self,
+        id: &CaseId,
+        source: &EvidenceHash,
+        index: u64,
+        deadline: std::time::Instant,
+        cancel: &CancellationToken,
+    ) -> Result<Option<irmind_app::CitationEvidence>, AppError> {
+        if cancel.is_cancelled() {
+            return Err(AppError::Cancelled);
         }
-        let raw = self
+        if std::time::Instant::now() >= deadline {
+            return Ok(None);
+        }
+        let case = self.get_case(id)?;
+        let out_of_scope = |_| {
+            AppError::Fixed(irmind_app::FixedAppError::AdapterPolicy(
+                irmind_app::AdapterPolicyError::GraphFilterOutsideCaseScope,
+            ))
+        };
+        let scope = CaseScope::parse(&case.scope).map_err(out_of_scope)?;
+        let catalog = self.query_catalog(id)?;
+        if !catalog.contains_record_ordinal(source, index) {
+            return Ok(None);
+        }
+        let windows = catalog.evtx_sources.contains(source);
+        let linux_artifacts;
+        let artifacts = if windows {
+            catalog.artifacts.as_slice()
+        } else if matches!(scope, CaseScope::LocalOnly) {
+            linux_artifacts = catalog
+                .iter()
+                .filter(|ParquetArtifact::V3(artifact)| {
+                    artifact.bindings().iter().any(|binding| {
+                        binding.input().source() == source
+                            && binding.decoder().id() == "parser-linux"
+                            && binding.decoder().version() == "linux-source-v1"
+                            && binding.mapping().is_some_and(|mapping| {
+                                mapping.id() == "mapping-linux-auth-extraction"
+                            })
+                    })
+                })
+                .cloned()
+                .collect::<Vec<_>>();
+            if linux_artifacts.is_empty() {
+                return Ok(None);
+            }
+            linux_artifacts.as_slice()
+        } else {
+            return Ok(None);
+        };
+        let index = usize::try_from(index).map_err(storage)?;
+        let Some((raw, time)) = self
             .parquet
             .queries(&catalog.source_names)
-            .raw_native(
-                id,
-                &catalog,
-                hash.as_str(),
-                index,
-                &CancellationToken::new(),
-            )?
-            .ok_or(not_indexed)?;
-        Ok(format_raw(hash.as_str(), index, &raw))
+            .raw_native_until(id, artifacts, source.as_str(), index, deadline, cancel)?
+        else {
+            return Ok(None);
+        };
+        if !windows {
+            return Ok(
+                time.and_then(|time| irmind_app::CitationEvidence::linux_user_add(&raw, time))
+            );
+        }
+        let Ok(fields) = irmind_app::EvtxFields::parse_indexed(&raw, time) else {
+            return Ok(None);
+        };
+        if let CaseScope::Remote {
+            from, to, hosts, ..
+        } = scope
+        {
+            let Some(time) = fields.time().map(irmind_app::IndexedTime::instant) else {
+                return Ok(None);
+            };
+            let from = irmind_app::IndexedTime::from_rfc3339(&from, false).map_err(out_of_scope)?;
+            let to = irmind_app::IndexedTime::from_rfc3339(&to, false).map_err(out_of_scope)?;
+            if time < from.instant()
+                || time >= to.instant()
+                || !hosts.is_empty() && fields.computer().is_none_or(|value| !hosts.contains(value))
+            {
+                return Ok(None);
+            }
+        }
+        Ok(Some(irmind_app::CitationEvidence::Evtx(fields)))
+    }
+
+    fn query_indexed_evtx(
+        &self,
+        id: &CaseId,
+        query: &irmind_domain::EvtxQuery,
+        cancel: &CancellationToken,
+    ) -> Result<irmind_app::EvtxQueryAnswer, AppError> {
+        if cancel.is_cancelled() {
+            return Err(AppError::Cancelled);
+        }
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(2);
+        let case = self.get_case(id)?;
+        let invalid = || {
+            irmind_app::FixedAppError::AdapterPolicy(
+                irmind_app::AdapterPolicyError::GraphFilterOutsideCaseScope,
+            )
+        };
+        let scope = CaseScope::parse(&case.scope).map_err(|_| invalid())?;
+        if !query.time.within_scope(&scope) || !(1..=50).contains(&query.limit) {
+            return Err(invalid().into());
+        }
+        let catalog = self.query_catalog(id)?;
+        if catalog.evtx_sources.is_empty() {
+            return Ok(irmind_app::EvtxQueryAnswer {
+                status: irmind_app::EvtxQueryStatus::Unavailable,
+                ..irmind_app::EvtxQueryAnswer::default()
+            });
+        }
+        self.parquet
+            .evtx_query(id, &catalog, query, &scope, deadline, cancel)
     }
 }
 
@@ -218,6 +328,27 @@ fn format_raw(hash: &str, index: usize, raw: &str) -> String {
 }
 
 impl LocalStore {
+    fn raw_record_in_catalog(
+        &self,
+        id: &CaseId,
+        catalog: &QueryCatalog,
+        hash: &EvidenceHash,
+        index: usize,
+    ) -> Result<String, AppError> {
+        let not_indexed = irmind_app::FixedAppError::AdapterPolicy(
+            irmind_app::AdapterPolicyError::RecordPointerIsNotIndexedInThisCase,
+        );
+        if !catalog.contains_record_ordinal(hash, index as u64) {
+            return Err(not_indexed.into());
+        }
+        let raw = self
+            .parquet
+            .queries(&catalog.source_names)
+            .raw_native(id, catalog, hash.as_str(), index, &CancellationToken::new())?
+            .ok_or(not_indexed)?;
+        Ok(format_raw(hash.as_str(), index, &raw))
+    }
+
     fn query_artifacts(
         &self,
         id: &CaseId,

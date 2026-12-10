@@ -42,7 +42,7 @@ impl Module for SyslogParser {
 
 impl LogParser for SyslogParser {
     fn description(&self) -> &'static str {
-        "Syslog RFC 5424/3164, plain or gzip"
+        "Syslog RFC 5424/3164 and rsyslog file format, plain or gzip"
     }
     fn time_context_requirement(
         &self,
