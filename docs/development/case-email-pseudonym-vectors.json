@@ -1,0 +1,74 @@
+[
+  {
+    "name": "arguments",
+    "case_uuid": "00000000-0000-4000-8000-000000000001",
+    "test_key_hex": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f",
+    "input": "--notify analyst@example.invalid",
+    "canonical_address": "analyst@example.invalid",
+    "pseudonym": "[EMAIL_V1_cef3bb281aeb3c55f147323d63953e9eb9ec4e0ece55bc907a600f2527d39b9f]"
+  },
+  {
+    "name": "domain-case",
+    "case_uuid": "00000000-0000-4000-8000-000000000001",
+    "test_key_hex": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f",
+    "input": "analyst@EXAMPLE.INVALID",
+    "canonical_address": "analyst@example.invalid",
+    "pseudonym": "[EMAIL_V1_cef3bb281aeb3c55f147323d63953e9eb9ec4e0ece55bc907a600f2527d39b9f]"
+  },
+  {
+    "name": "local-part-case",
+    "case_uuid": "00000000-0000-4000-8000-000000000001",
+    "test_key_hex": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f",
+    "input": "Analyst@example.invalid",
+    "canonical_address": "Analyst@example.invalid",
+    "pseudonym": "[EMAIL_V1_47fc09394f70f023f1d5fd5cff8cbcd7944c667560c2c3f43ea4140949603195]"
+  },
+  {
+    "name": "other-case",
+    "case_uuid": "00000000-0000-4000-8000-000000000002",
+    "test_key_hex": "202122232425262728292a2b2c2d2e2f303132333435363738393a3b3c3d3e3f",
+    "input": "analyst@example.invalid",
+    "canonical_address": "analyst@example.invalid",
+    "pseudonym": "[EMAIL_V1_31f9b9ee67982ffd8636030b36898734716b847d7f3906b3efb427deb6e679ab]"
+  },
+  {
+    "name": "other-case-even-with-same-test-key",
+    "case_uuid": "00000000-0000-4000-8000-000000000002",
+    "test_key_hex": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f",
+    "input": "analyst@example.invalid",
+    "canonical_address": "analyst@example.invalid",
+    "pseudonym": "[EMAIL_V1_0ff2225e80358dfdf83f3cda27242cb1d9f43de53254dad10cc55181421219d4]"
+  },
+  {
+    "name": "missing-key",
+    "case_uuid": "00000000-0000-4000-8000-000000000001",
+    "test_key_hex": null,
+    "input": "analyst@example.invalid",
+    "canonical_address": null,
+    "pseudonym": null
+  },
+  {
+    "name": "ambiguous-boundary",
+    "case_uuid": "00000000-0000-4000-8000-000000000001",
+    "test_key_hex": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f",
+    "input": "x..y@example.invalid",
+    "canonical_address": null,
+    "pseudonym": null
+  },
+  {
+    "name": "literal-marker",
+    "case_uuid": "00000000-0000-4000-8000-000000000001",
+    "test_key_hex": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f",
+    "input": "[EMAIL_V1_0000000000000000000000000000000000000000000000000000000000000000]",
+    "canonical_address": null,
+    "pseudonym": null
+  },
+  {
+    "name": "secret-overlap",
+    "case_uuid": "00000000-0000-4000-8000-000000000001",
+    "test_key_hex": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f",
+    "input": "api_key=analyst@example.invalid",
+    "canonical_address": null,
+    "pseudonym": null
+  }
+]
