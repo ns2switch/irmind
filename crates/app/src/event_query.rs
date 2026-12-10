@@ -36,6 +36,7 @@ const ARGS: &[&str] = &[
 pub struct EventReadContext<'a> {
     pub guard: &'a dyn crate::ContentGuard,
     pub decoders: Option<&'a crate::modules::ParserCatalog>,
+    pub organization_scope: Option<&'a irmind_domain::CaseScope>,
 }
 
 #[derive(Clone, Debug)]

@@ -303,7 +303,11 @@ impl EvidenceGraph for LocalStore {
             )
         };
         let scope = CaseScope::parse(&case.scope).map_err(|_| outside())?;
-        if !query.time.within_scope(&scope) {
+        if !query.time.within_scope(&scope)
+            || context
+                .organization_scope
+                .is_some_and(|scope| !query.time.within_scope(scope))
+        {
             return Err(outside().into());
         }
         let catalog = self.query_catalog(id)?;

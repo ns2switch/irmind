@@ -281,7 +281,12 @@ impl Scan<'_> {
         {
             return Err(invalid_source());
         }
-        if !within_row_scope(self.scope, &event, parser) {
+        if !within_row_scope(self.scope, &event, parser)
+            || self
+                .context
+                .organization_scope
+                .is_some_and(|scope| !within_row_scope(scope, &event, parser))
+        {
             return Ok(());
         }
         self.answer.rows_inspected += 1;
