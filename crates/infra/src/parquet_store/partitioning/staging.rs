@@ -23,6 +23,7 @@ pub(super) const MAX_STAGED_ROW: u64 = 64 * 1024 * 1024;
 struct AdmittedSource {
     hash: [u8; 32],
     sample: Arc<[u8]>,
+    snapshot: irmind_fs::SourceFileSnapshot,
 }
 
 #[derive(Clone)]
@@ -50,6 +51,11 @@ impl Input {
             return Err(AppError::Cancelled);
         }
         if let Some(admitted) = &self.admitted {
+            if admitted.snapshot
+                != irmind_fs::SourceFileSnapshot::capture(&self.file).map_err(storage)?
+            {
+                return Err(changed_source(&self.path)?);
+            }
             let metadata = self.file.metadata().map_err(storage)?;
             let size = metadata.len();
             return Ok((metadata, admitted.hash, size));
@@ -147,6 +153,7 @@ impl ParquetStore {
         file.rewind().map_err(storage)?;
         let mut admitted = None;
         let result = if matches!((id.name, id.version), ("parser-json", "json-source-v1")) {
+            let before = irmind_fs::SourceFileSnapshot::capture(file);
             let mut reader = super::super::HashingReader::new(&mut *file);
             let mut sample = Vec::new();
             let mut sampled = SampleReader {
@@ -160,10 +167,19 @@ impl ParquetStore {
                 Ok(Some(budget)) => {
                     // This prefix belongs to the same compressed bytes as the
                     // admitted hash. Decode and publication still recheck it.
-                    admitted = Some(AdmittedSource {
-                        hash: reader.finish(),
-                        sample: Arc::from(sample),
-                    });
+                    let hash = reader.finish();
+                    if let Ok(snapshot) = before {
+                        if snapshot
+                            != irmind_fs::SourceFileSnapshot::capture(file).map_err(storage)?
+                        {
+                            return Err(changed_source(path)?);
+                        }
+                        admitted = Some(AdmittedSource {
+                            hash,
+                            sample: Arc::from(sample),
+                            snapshot,
+                        });
+                    }
                     Ok(Some(budget))
                 }
                 Ok(None) => {
@@ -353,6 +369,16 @@ fn reserve_profile(
         decoded_byte_ceiling,
         admitted: None,
     })
+}
+
+fn changed_source(path: &str) -> Result<AppError, AppError> {
+    Ok(AppError::SourceFailure(
+        irmind_app::RejectedSource::try_new(
+            path.into(),
+            irmind_app::SourceFailureReason::Hash,
+            vec![],
+        )?,
+    ))
 }
 
 fn source_preflight_result(

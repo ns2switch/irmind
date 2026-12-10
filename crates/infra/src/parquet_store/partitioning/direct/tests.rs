@@ -40,6 +40,58 @@ fn cloudtrail_gzip_reserves_against_decoded_bytes_before_writing() {
 }
 
 #[test]
+fn cloudtrail_gzip_admission_cannot_be_reused_after_file_replacement() {
+    let root = tempfile::tempdir().unwrap();
+    let store = crate::parquet_store::fixtures::store(root.path());
+    let name = "cloudtrail.gz";
+    let path = root.path().join(name);
+    let gz = include_bytes!("../../../../../testkit/fixtures/common/cloudtrail-delivery.json.gz");
+    std::fs::write(&path, gz).unwrap();
+    let case = irmind_domain::CaseId::parse("11111111-1111-1111-1111-111111111111").unwrap();
+    let request = MappedIngestRequest {
+        case_id: &case,
+        source_root: root.path(),
+        relative_paths: &[name.into()],
+        copy_original: false,
+        parser: &irmind_mod_parser_json::JsonParser,
+        committed_artifacts: CommittedArtifacts::Slice(&[]),
+        limits: irmind_app::PartitionLimits::default(),
+    };
+    let cancel = CancellationToken::new();
+    let reservations = store
+        .preflight_direct_group_with_space(&request, 1, &cancel, || Ok(u64::MAX))
+        .unwrap();
+    let prior = std::fs::metadata(&path).unwrap().modified().unwrap();
+    std::fs::rename(&path, root.path().join("before.gz")).unwrap();
+    std::fs::write(&path, gz).unwrap();
+    std::fs::File::options()
+        .write(true)
+        .open(&path)
+        .unwrap()
+        .set_times(std::fs::FileTimes::new().set_modified(prior))
+        .unwrap();
+    let mut inputs = store
+        .staging_inputs_reserved(
+            &case,
+            root.path(),
+            request.relative_paths,
+            Some(&reservations),
+            &cancel,
+        )
+        .unwrap();
+    assert!(matches!(
+        inputs[0].initial_hash(&cancel, None),
+        Err(AppError::SourceFailure(_))
+    ));
+    assert_eq!(
+        std::fs::read_dir(store.spool_dir(&case).unwrap())
+            .unwrap()
+            .count(),
+        0
+    );
+}
+
+#[test]
 fn azure_sort_space_is_checked_before_creating_normalized_files() {
     use irmind_app::{FixedAppError, source_mapping::MappingCatalog};
     use irmind_mod_parser_azure_flow::AzureFlowSourceDecoder;
