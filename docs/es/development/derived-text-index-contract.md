@@ -1,7 +1,7 @@
 # Índice derivado de búsqueda de texto
 
 Estado **Diseño aprobado. Dependencia aprobada para el prototipo. Producción
-pendiente**. Cualificarlo para v0.8.6, después de v0.8.4 y del parche de PCAP.
+pendiente**. Cualificarlo para v0.8.7, después del parche de PCAP v0.8.6.
 El caso sigue siendo 8 y la exportación V12. Se conservan el registro de
 custodia y la verificación del export. La cualificación controla la activación.
 

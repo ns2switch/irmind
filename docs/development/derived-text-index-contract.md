@@ -1,7 +1,7 @@
 # Derived text search index
 
 Status **Design approved. Prototype dependency approved. Production pending**.
-Qualify for v0.8.6 after v0.8.4 and the scheduled PCAP patch.
+Qualify for v0.8.7 after the scheduled v0.8.6 PCAP patch.
 The contract leaves case 8, V12, the custody ledger, and export verification
 as they are. Release qualification controls activation.
 
