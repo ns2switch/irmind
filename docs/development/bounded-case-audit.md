@@ -84,3 +84,15 @@ reducers and the complete seal inventory check. The V12 verifier already
 processes signature windows in batches of 4,096 entries or 16 MiB. Its
 batching and streaming reducers are the natural implementation reference
 for the remaining opening work.
+
+## Normal search route
+
+The current `text_search_filtered` contract uses case-insensitive substring
+matching on the authenticated Parquet text. The experimental index uses
+whole words and exact normalized addresses. For example, a substring search
+for `10.1.2.3` can match `10.1.2.30`, while the exact address index cannot.
+An exact-term miss therefore cannot replace the ordinary substring result.
+The prototype leaves that path on Parquet. A shared lookup must either
+declare an exact forensic predicate or use a complete superset of
+substring candidates and apply the existing predicate to verified rows.
+Incomplete scope, stale heads and insufficient memory still use Parquet.
