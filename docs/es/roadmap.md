@@ -175,13 +175,25 @@ La fase 0 consolida el [formato de caso 7 y la exportación V11](development/cas
   recuento autenticado, añade la cobertura EVTX aprobada y mantiene abierta
   la entrada del auxiliar al morir el lanzador de aislamiento.
   [EVTX #478](https://github.com/ns2switch/irmind/pull/478) · [Aislamiento #481](https://github.com/ns2switch/irmind/pull/481).
-- **v0.8.4** aborda el rendimiento de CloudTrail y la reserva global, añade
-  un diagnóstico de almacenamiento y los logs de Linux modernos, e incluye
-  la consulta estructurada de EVTX, la comprobación de respaldo de citas, los mapeos
-  forenses de la siguiente tanda y las etiquetas de eventos operativos. [EVTX #480](https://github.com/ns2switch/irmind/pull/480).
-- **v0.8.5** añade la ingesta de PCAP y PCAPNG desde fichero con el formato de
-  caso 8 y la exportación V12, según el contrato aprobado y su validación.
+- **v0.8.4** se centra en fiabilidad. Incluye la consulta EVTX, la
+  comprobación de respaldo de citas, los logs de Linux modernos y la mejora
+  de publicación de informes firmados.
+- **v0.8.5** se centra en el acierto con [ContentGuard v2](development/contentguard-v2-contract.md)
+  y la [consulta estructurada](development/event-query-contract.md). Los dos
+  contratos requieren aprobación. La validación mide tres ejecuciones de los
+  controles Windows y Linux, con citas que respalden cada respuesta.
+- **v0.8.6** añade la ingesta de PCAP y PCAPNG desde fichero con el formato de
+  caso 8 y la exportación V12, tras completar la cualificación.
   [PCAP #479](https://github.com/ns2switch/irmind/pull/479).
+- **v0.8.7** plantea el índice de texto derivado con Tantivy, condicionado a
+  verificar los resultados contra Parquet firmado, medir el tamaño enlazado y
+  la reproducibilidad en los cinco destinos, y aprobar el uso en producción.
+  [Contrato del índice](https://github.com/ns2switch/irmind/blob/docs/derived-text-index-contract/docs/es/development/derived-text-index-contract.md).
+- **v0.8.8** agrupa rendimiento por volumen, lecturas y reserva de espacio de
+  CloudTrail. La adquisición por lotes que cambia custodia sigue en v0.9.
+
+Se puede proponer adelantar un bloque independiente tras completar sus pruebas
+y su revisión.
 
 ## v0.9: evidencia nativa de Windows, detección e intercambio
 

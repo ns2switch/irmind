@@ -167,13 +167,22 @@ Phase 0 consolidates [case format 7 and export V11](case-7-export-v11-contract.m
   ingestion. It bounds `raw_records` by the authenticated source record count,
   adds approved EVTX coverage, and keeps the worker input open across
   containment launcher death. [EVTX #478](https://github.com/ns2switch/irmind/pull/478) · [Containment #481](https://github.com/ns2switch/irmind/pull/481).
-- **v0.8.4** targets CloudTrail throughput and global space reservation,
-  adds a storage diagnostic and modern Linux log support, and includes the
-  structured EVTX query, citation support checks, follow-up EVTX mappings
-  and operational event labels. [EVTX #480](https://github.com/ns2switch/irmind/pull/480).
-- **v0.8.5** adds offline PCAP and PCAPNG ingestion under case format 8 and
-  export V12, subject to the approved contract and validation.
-  [PCAP #479](https://github.com/ns2switch/irmind/pull/479).
+- **v0.8.4** focuses on reliability. It includes structured EVTX queries,
+  citation support checks, modern Linux logs and faster signed report publication.
+- **v0.8.5** targets answer accuracy with [ContentGuard v2](contentguard-v2-contract.md)
+  and [structured event queries](event-query-contract.md). Both contracts need
+  approval. Qualification measures three runs of the Windows and Linux controls
+  with citations that support the answers.
+- **v0.8.6** adds offline PCAP and PCAPNG ingestion under case format 8 and
+  export V12 after qualification. [PCAP #479](https://github.com/ns2switch/irmind/pull/479).
+- **v0.8.7** proposes the derived Tantivy text index, subject to signed Parquet
+  verification, linked size, reproducibility on the five release targets and
+  approval for production. [Index contract](https://github.com/ns2switch/irmind/blob/docs/derived-text-index-contract/docs/development/derived-text-index-contract.md).
+- **v0.8.8** covers CloudTrail throughput, reads and disk reservation at volume.
+  Batch acquisition that changes custody stays in v0.9.
+
+An independent block may be proposed earlier once it has passed qualification
+and review.
 
 ## v0.9: Native Windows evidence, detection and interchange
 
