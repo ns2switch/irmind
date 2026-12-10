@@ -1,6 +1,6 @@
 # Case-scoped email pseudonyms
 
-Status · proposal for v0.8.6. No change to signed case or export formats.
+Status · approved for v0.8.6. No change to signed case or export formats.
 
 Use a deterministic pseudonym where the existing evidence guard would redact a
 complete, unambiguous email span. Keep the span's field, rule and location in the
@@ -36,10 +36,16 @@ Compute HMAC-SHA-256 over these byte strings, concatenated in order:
 3. The length of the canonical ASCII address as an unsigned 16-bit big-endian integer.
 4. The canonical ASCII address.
 
-Emit `[EMAIL_V1_` followed by the lowercase hexadecimal HMAC and `]`.
-The keyed token avoids a stateful order-dependent counter. The full digest
-keeps the full collision resistance of the chosen HMAC output. Repeated addresses produce equal tokens for the
-same case across sessions, tools and models. Different case keys and the UUID
+Emit the first 80 bits of the HMAC as exactly 20 lowercase hexadecimal
+characters inside `[EMAIL_V1_<20 hex>]`. The keyed token avoids a stateful
+counter. Repeated addresses produce equal tokens for the same case across
+sessions, tools and models.
+For a million distinct canonical addresses in a case, the birthday bound on
+an accidental collision is about 4.14 × 10⁻¹³ (roughly one in 2.4 trillion
+cases of that size). If two addresses collide, their markers look the same
+to the model. The analyst can distinguish them locally by opening each
+signed source hash and record index and reading the named field and span.
+Equal markers alone do not establish identity. Different case keys and the UUID
 make tokens independent across cases. No plaintext cache or mapping ledger is
 written. Neither the key nor the address is serialized into a guard notice.
 The key is never included in an export. Keep the same key across normal
