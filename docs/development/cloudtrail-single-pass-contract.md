@@ -164,3 +164,26 @@ nanosecond timestamps, absent timestamps and rejected ordinal changes. This
 private frame uses the existing bounded JSON field codec. It parses the
 temporary field representation a second time and still needs an end-to-end
 volume measurement before being selected for production.
+
+## Volume qualification of temporary representations
+
+Single-worker release probe, three fresh passes of each mode on the same
+synthetic 1,000-file profile. It contains 193,605,922 compressed bytes,
+2,352,082,046 decoded bytes and 1,213,541 records. The probe covers acquisition,
+JSON decode and optional spill. It excludes mapping, sorting, Parquet writing
+and custody publication. All modes read each original once.
+
+| Probe | Median seconds (range) | Compressed MB/s | Temporary bytes written and read, each |
+| --- | ---: | ---: | ---: |
+| Decode and hash only | 14.86 (14.03–21.97) | 13.03 | 0 |
+| Replay typed rows through JSON | 40.59 (35.34–47.91) | 4.77 | 2,381,194,030 |
+| Capture compressed bytes, then decode the private snapshot | 23.20 (14.20–23.57) | 8.34 | 193,605,922 |
+
+The shared physical reservation is exercised with a captured source, a merge
+run and a real Parquet writer. The typed-row JSON spill amplifies scratch I/O
+12.30× per direction. The compressed-snapshot prototype keeps it at 1×. It
+compares the open-file identity before and after the original read, then
+recalculates the digest and checks the gzip CRC during decode of the snapshot.
+Accept neither staged output nor changed bytes. The compressed variant is
+a measured alternative. Production activation would require review of the
+changed ordering between capture and decode and a full pipeline benchmark.

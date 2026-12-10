@@ -159,3 +159,27 @@ Cubren números exactos, marcas de tiempo de nanosegundos y ausentes, y rechazo
 de cambios de ordinal. La trama privada usa el códec JSON acotado existente.
 Vuelve a parsear la representación temporal de los campos y necesita una
 medición de volumen del flujo completo antes de seleccionarla para producción.
+
+## Medición por volumen de las representaciones temporales
+
+Prueba de release con un trabajador y tres pasadas de cada modo sobre los
+mismos 1.000 ficheros sintéticos. Contienen 193.605.922 bytes comprimidos,
+2.352.082.046 bytes descomprimidos y 1.213.541 registros. La prueba cubre
+adquisición, decodificación JSON y spool opcional. Quedan fuera mapeo,
+ordenación, escritura de Parquet y publicación de custodia. Todos los modos
+leen cada original una vez.
+
+| Prueba | Mediana en segundos (rango) | MB comprimidos/s | Bytes temporales escritos y leídos, cada uno |
+| --- | ---: | ---: | ---: |
+| Decodificación y hash | 14,86 (14,03–21,97) | 13,03 | 0 |
+| Reproducción de filas tipadas mediante JSON | 40,59 (35,34–47,91) | 4,77 | 2.381.194.030 |
+| Captura comprimida y decodificación de la instantánea privada | 23,20 (14,20–23,57) | 8,34 | 193.605.922 |
+
+La reserva física compartida se prueba con una fuente capturada, un tramo de
+fusión y un escritor Parquet real. El spool JSON amplifica la E/S temporal
+12,30 veces por dirección. La instantánea comprimida la mantiene en 1 vez.
+Compara la identidad del descriptor antes y después de leer el original y
+recalcula el digest y comprueba el CRC gzip al decodificar la instantánea.
+Se descartan las salidas provisionales si los bytes cambian o el CRC falla.
+La variante comprimida es una comparación experimental. Para activarla hay
+que revisar el orden entre captura y decodificación y medir la ingesta completa.

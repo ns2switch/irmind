@@ -4,7 +4,7 @@ use fs4::fs_std::FileExt;
 use sha2::{Digest, Sha256};
 use std::{
     fs::File,
-    io::{Read as _, Seek as _, Write as _},
+    io::{Read as _, Seek as _, Write},
     path::PathBuf,
     sync::{Arc, Mutex},
 };
@@ -32,15 +32,23 @@ impl CaptureQuota {
 
     pub(super) fn create(self: &Arc<Self>) -> Result<CaptureSpool, AppError> {
         Ok(CaptureSpool {
-            // Anonymous until the caller has validated the source and projection.
-            handle: tempfile::tempfile_in(&self.root).map_err(storage)?,
+            output: self.stage()?,
+            size: 0,
+            rows: 0,
+            hash: Sha256::new(),
+            failed: false,
+        })
+    }
+
+    pub(super) fn stage(self: &Arc<Self>) -> Result<ReservedOutput, AppError> {
+        Ok(ReservedOutput {
+            // Close the anonymous file before crediting its extent reservation.
+            file: tempfile::tempfile_in(&self.root).map_err(storage)?,
             quota: ExtentLease {
                 pool: Arc::clone(self),
                 allocated: 0,
             },
             size: 0,
-            rows: 0,
-            hash: Sha256::new(),
             failed: false,
         })
     }
@@ -104,9 +112,7 @@ impl Drop for ExtentLease {
 }
 
 pub(super) struct CaptureSpool {
-    // Dropped before the lease, including on an error path.
-    handle: File,
-    quota: ExtentLease,
+    output: ReservedOutput,
     size: u64,
     rows: u64,
     hash: Sha256,
@@ -128,9 +134,7 @@ impl CaptureSpool {
             .checked_add(HEADER_BYTES + bytes.len() as u64)
             .ok_or_else(invalid_source)?;
         let rows = self.rows.checked_add(1).ok_or_else(invalid_source)?;
-        self.quota.before_write(&self.handle, next)?;
-        self.handle.write_all(&header).map_err(storage)?;
-        self.handle.write_all(bytes).map_err(storage)?;
+        self.output.append(&[&header, bytes])?;
         self.hash.update(header);
         self.hash.update(bytes);
         self.size = next;
@@ -143,15 +147,13 @@ impl CaptureSpool {
         if self.failed {
             return Err(invalid_source());
         }
-        self.handle.set_len(self.size).map_err(storage)?;
-        self.quota.resized(self.size);
-        self.handle.rewind().map_err(storage)?;
+        self.output.trim_and_rewind()?;
         Ok(CompletedCapture {
-            file: self.handle,
+            file: self.output.file,
             size: self.size,
             sha256: self.hash.finalize().into(),
             rows: self.rows,
-            _lease: self.quota,
+            _lease: self.output.quota,
         })
     }
 }
@@ -194,6 +196,60 @@ impl CompletedCapture {
             return Err(invalid_source());
         }
         Ok(self.rows)
+    }
+}
+
+/// One unpublished output in the shared quota. The same sink can back a
+/// capture frame, copied original, merge run or Parquet writer.
+pub(super) struct ReservedOutput {
+    file: File,
+    quota: ExtentLease,
+    size: u64,
+    failed: bool,
+}
+
+impl ReservedOutput {
+    fn append(&mut self, buffers: &[&[u8]]) -> Result<(), AppError> {
+        if self.failed {
+            return Err(invalid_source());
+        }
+        self.failed = true;
+        let next = buffers.iter().try_fold(self.size, |size, buffer| {
+            size.checked_add(buffer.len() as u64)
+                .ok_or_else(invalid_source)
+        })?;
+        self.quota.before_write(&self.file, next)?;
+        for bytes in buffers {
+            self.file.write_all(bytes).map_err(storage)?;
+        }
+        self.size = next;
+        self.failed = false;
+        Ok(())
+    }
+
+    fn trim_and_rewind(&mut self) -> Result<(), AppError> {
+        if self.failed {
+            return Err(invalid_source());
+        }
+        self.file.set_len(self.size).map_err(storage)?;
+        self.quota.resized(self.size);
+        self.file.rewind().map_err(storage)
+    }
+
+    pub(super) fn read_handle(&mut self) -> Result<&mut File, AppError> {
+        self.trim_and_rewind()?;
+        Ok(&mut self.file)
+    }
+}
+
+impl Write for ReservedOutput {
+    fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+        self.append(&[bytes]).map_err(std::io::Error::other)?;
+        Ok(bytes.len())
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        self.file.flush()
     }
 }
 
@@ -256,5 +312,50 @@ mod tests {
         stored.file.rewind().unwrap();
         assert!(stored.replay(|_| Ok(())).is_err());
         assert_eq!(*pool.allocated.lock().unwrap(), 0);
+    }
+
+    #[test]
+    fn captured_source_merge_run_and_parquet_compete_for_one_quota() {
+        use arrow_array::{Int64Array, RecordBatch};
+        use parquet::arrow::{ArrowWriter, arrow_reader::ParquetRecordBatchReaderBuilder};
+
+        let root = tempfile::tempdir().unwrap();
+        let quota = CaptureQuota::new(root.path().to_owned(), EXTENT, 0);
+        let mut capture = quota.create().unwrap();
+        capture.append(b"synthetic capture").unwrap();
+
+        let mut blocked = quota.stage().unwrap();
+        assert!(blocked.write_all(b"synthetic merge run").is_err());
+        assert!(blocked.trim_and_rewind().is_err());
+        let capture = capture.finish().unwrap();
+        let mut run = quota.stage().unwrap();
+        run.write_all(b"synthetic merge run").unwrap();
+        run.trim_and_rewind().unwrap();
+        let batch = RecordBatch::try_from_iter([(
+            "item",
+            Arc::new(Int64Array::from(vec![1])) as arrow_array::ArrayRef,
+        )])
+        .unwrap();
+        let output = quota.stage().unwrap();
+        let mut writer = ArrowWriter::try_new(output, batch.schema(), None).unwrap();
+        writer.write(&batch).unwrap();
+        let mut output = writer.into_inner().unwrap();
+        output.trim_and_rewind().unwrap();
+        assert_eq!(
+            *quota.allocated.lock().unwrap(),
+            capture.size + run.size + output.size
+        );
+        let table = ParquetRecordBatchReaderBuilder::try_new(output.file.try_clone().unwrap())
+            .unwrap()
+            .build()
+            .unwrap()
+            .next()
+            .unwrap()
+            .unwrap();
+        assert_eq!(table, batch);
+        drop(output);
+        drop(run);
+        drop(capture);
+        assert_eq!(*quota.allocated.lock().unwrap(), 0);
     }
 }
