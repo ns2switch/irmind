@@ -33,3 +33,30 @@ coverage cannot be proved. The observed scan rate implies that an eight-second
 budget alone would still inspect only about 23,000–26,000 rows, before any
 change in pruning or per-row cost. Increasing the deadline needs its own
 measurement and review.
+## Verified pruning follow-up
+
+The scanner first selects partitions and source/decoder bindings from the signed
+catalog. It then verifies the Parquet digest before reading footer statistics.
+Exact group time bounds include the full sub-microsecond interval. Missing,
+inexact or nullable bounds remain eligible. After observing an additional
+matching row beyond the requested limit, the scanner can exclude strictly
+later groups for oldest-first results and strictly earlier groups for
+newest-first results. Ties still compete by source hash and ordinal.
+
+The same six probes with three repetitions each on 80,000 synthetic sources
+went from 12 to 6 time-limited results. Positive one-day and seven-day probes
+returned the requested ten rows in median 0.386 s and 0.390 s, respectively,
+with an observed additional match and `row_limit`. All six negative day and
+week probes exhausted the two-second scan. A direct count of the synthetic
+inputs found 40,344 records in one day and 283,824 in seven days.
+
+An isolated release build with a 20 s scan allowance stopped at `scan_limit`
+in all three negative one-day probes after 23,790 rows. The median wall time
+was 8.43 s and the range was 8.30–15.77 s, including catalog work. The
+128 MiB scan byte allowance was still active. A higher timeout alone cannot
+qualify the one-day negative probe.
+
+Keep the shipped 2 s limit pending review. After eliminating avoidable
+decoding, evaluate a 10 s default and a 30 s maximum for the scan itself.
+Retain the row and byte ceilings and confirm both positive and negative
+coverage before adopting a larger time window.

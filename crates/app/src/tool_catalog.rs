@@ -332,6 +332,7 @@ mod tests {
                 "edr_process_tree",
                 "entity_lookup",
                 "entity_timeline",
+                "event_query",
                 "evidence_read",
                 "evidence_search",
                 "evtx_query",

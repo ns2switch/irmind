@@ -34,3 +34,34 @@ se demuestra ese orden o la cobertura, conserva el resultado parcial. Con la
 tasa observada, ampliar solo el plazo a ocho segundos permitiría unas
 23.000–26.000 filas, antes de cambiar la poda o el coste por fila. Aumentar el
 plazo requiere su propia medición y revisión.
+## Repetición con poda verificada
+
+El escáner selecciona particiones y vinculaciones de fuente y decodificador
+desde el catálogo firmado. Luego verifica el hash de Parquet antes de leer
+las estadísticas del pie. Los límites temporales exactos de los grupos
+incluyen el intervalo submicrosegundo completo. Los límites ausentes,
+inexactos o con nulos siguen siendo elegibles. Tras observar una coincidencia
+adicional más allá del límite de filas, se pueden excluir grupos
+estrictamente posteriores al ordenar de menor a mayor y estrictamente
+anteriores al ordenar de mayor a menor. Los empates conservan el orden por
+hash de fuente y ordinal.
+
+En las mismas seis sondas con tres repeticiones cada una sobre 80.000 fuentes
+sintéticas, las consultas que agotaron el tiempo bajaron de 12 a 6. Las
+sondas positivas de uno y siete días devolvieron las diez filas pedidas con
+medianas de 0,386 s y 0,390 s, respectivamente, con una coincidencia
+adicional observada y `row_limit`. Las seis sondas negativas de uno y siete
+días agotaron los dos segundos de escaneo. Un recuento directo de las
+entradas sintéticas dio 40.344 registros en un día y 283.824 en siete.
+
+Una build de release aislada con 20 s de escaneo se detuvo por `scan_limit`
+en las tres sondas negativas de un día, tras 23.790 filas. La mediana de
+tiempo de pared fue de 8,43 s, con un rango de 8,30–15,77 s, incluido el
+trabajo del catálogo. El techo de escaneo de 128 MiB seguía activo. Subir
+el plazo por sí solo resulta insuficiente para esa consulta.
+
+Se mantiene el límite de 2 s mientras se revisa el resultado. Tras reducir
+la decodificación evitable, evalúa un valor por defecto de 10 s y un máximo
+de 30 s para el escaneo. Mantén los techos de filas y bytes y comprueba la
+cobertura tanto con coincidencias como sin ellas antes de adoptar un plazo
+mayor.
