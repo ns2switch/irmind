@@ -23,8 +23,11 @@ def measure(source, target, settings, target_name, name):
     outputs = {}
     for variant, features in [('baseline', []), ('tantivy', ['--features', 'prototype-distribution-index'])]:
         binary = cargo_build(source, target, settings, target_name, name, ['-p', 'irmind', *features])
+        checksum = hashlib.sha256()
         with binary.open('rb') as stream:
-            digest = hashlib.file_digest(stream, 'sha256').hexdigest()
+            for block in iter(lambda: stream.read(1024 * 1024), b''):
+                checksum.update(block)
+        digest = checksum.hexdigest()
         versions = []
         for _ in range(3):
             start = time.monotonic()

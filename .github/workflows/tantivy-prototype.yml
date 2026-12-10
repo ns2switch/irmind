@@ -1,7 +1,7 @@
 name: Tantivy distribution linkage measurement
 on:
   push:
-    branches: [prototype/v087-distribution]
+    branches: [prototype/v087-distribution-linux-retry]
     paths:
       - '.github/workflows/tantivy-prototype.yml'
       - 'prototypes/verified-text-index/src/**'
@@ -23,10 +23,6 @@ jobs:
       matrix:
         include:
           - {platform: linux-x86_64, runner: ubuntu-22.04}
-          - {platform: linux-aarch64, runner: ubuntu-24.04-arm}
-          - {platform: macos-aarch64, runner: macos-26}
-          - {platform: macos-x86_64, runner: macos-15-intel}
-          - {platform: windows-x86_64, runner: windows-2025-vs2026}
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 115
     steps:
