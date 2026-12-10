@@ -1,7 +1,4 @@
-use super::{
-    AppError, CaseId, ParquetStore, ScanSpec, partition_matches, projection, row_group_matches,
-    storage,
-};
+use super::{AppError, CaseId, ParquetStore, ScanSpec, partition_matches, projection, storage};
 use crate::graph_port::QueryCatalog;
 use crate::parquet_store::{format, invalid_source, query, time_cell};
 use irmind_app::event_query::{
@@ -18,6 +15,7 @@ use irmind_domain::{
 use parquet::arrow::arrow_reader::{
     ArrowReaderMetadata, ArrowReaderOptions, ParquetRecordBatchReaderBuilder,
 };
+use parquet::file::{metadata::RowGroupMetaData, statistics::Statistics};
 use serde_json::{Value, json};
 use std::{
     collections::BTreeSet,
@@ -32,6 +30,7 @@ const MAX_DECODED_BYTES: usize = 128 * 1024 * 1024;
 const MAX_GROUP_PAGE_BYTES: usize = 3 * 1024 * 1024;
 const MAX_RETURNED_BYTES: usize = 32 * 1024;
 const MAX_SOURCE_BYTES: usize = 64 * 1024;
+const BATCH_ROWS: usize = 128;
 const COLUMNS: &[&str] = &[
     "event_time",
     "submicro_nanos",
@@ -77,7 +76,6 @@ impl ParquetStore {
                 .map_err(|_| invalid_source())
         };
         let interval = (instant(from)?, instant(to)?);
-        let rules = [super::Predicate::TimeRange(interval.0, interval.1)];
         let deadline = Instant::now() + MAX_TIME;
         let mut scan = Scan {
             query,
@@ -93,7 +91,7 @@ impl ParquetStore {
                 filter: &query.time,
                 schema: ArtifactSchemaV2::CommonEvents.as_str(),
                 columns: COLUMNS,
-                predicates: &rules,
+                predicates: &[],
                 deadline,
                 cancel,
             },
@@ -116,9 +114,25 @@ impl ParquetStore {
             scan.limit(EventQueryLimit::FieldUnavailable);
         }
         let root = self.case_dir(id)?;
-        for artifact in catalog.iter() {
+        let mut candidates = catalog
+            .iter()
+            .filter(|artifact| scan.admits_artifact(artifact))
+            .collect::<Vec<_>>();
+        candidates.sort_unstable_by(|a, b| {
+            let date = a.partition_date().cmp(b.partition_date());
+            (if query.descending {
+                date.reverse()
+            } else {
+                date
+            })
+            .then_with(|| a.path().cmp(b.path()))
+        });
+        for artifact in candidates {
             if scan.stop()? {
                 break;
+            }
+            if scan.partition_outside_retained_order(artifact.partition_date()) {
+                continue;
             }
             if !scan.read_artifact(self, &root, artifact)? {
                 break;
@@ -133,27 +147,31 @@ impl Scan<'_> {
         self.answer.reasons.insert(reason);
     }
 
+    fn admits_artifact(&self, artifact: &irmind_domain::ParquetArtifact) -> bool {
+        format::same_family(artifact.schema_version(), self.spec.schema)
+            && partition_matches(artifact, &self.query.time)
+            && artifact.source_hashes().iter().any(|hash| {
+                self.query
+                    .source
+                    .as_ref()
+                    .is_none_or(|source| source == hash)
+                    && self
+                        .catalog
+                        .source_decoders
+                        .get(hash)
+                        .and_then(Option::as_ref)
+                        .is_none_or(|(parser, _)| self.query.admits_source(hash, parser))
+            })
+    }
+
     fn read_artifact(
         &mut self,
         store: &ParquetStore,
         root: &std::path::Path,
         artifact: &irmind_domain::ParquetArtifact,
     ) -> Result<bool, AppError> {
-        if !partition_matches(artifact, &self.query.time)
-            || !artifact.source_hashes().iter().any(|hash| {
-                self.catalog
-                    .source_decoders
-                    .get(hash)
-                    .and_then(Option::as_ref)
-                    .is_none_or(|(parser, _)| self.query.admits_source(hash, parser))
-            })
-        {
-            return Ok(true);
-        }
         if artifact.schema_version() != self.spec.schema {
-            if format::same_family(artifact.schema_version(), self.spec.schema) {
-                self.limit(EventQueryLimit::IndexIncomplete);
-            }
+            self.limit(EventQueryLimit::IndexIncomplete);
             return Ok(true);
         }
         let Some(mut file) = store.verify_for_scan(root, artifact, &self.spec)? else {
@@ -168,8 +186,8 @@ impl Scan<'_> {
             .map_err(storage)?;
         format::validate_schema(artifact, builder.schema())?;
         format::validate_row_count(artifact, builder.metadata().file_metadata().num_rows())?;
-        let previous = self.answer.rows_inspected;
         let irmind_domain::ParquetArtifact::V3(signed) = artifact;
+        let previous = self.answer.rows_inspected;
         self.groups(&file, &builder, signed)?;
         if self.answer.rows_inspected > previous {
             self.answer.files_inspected += 1;
@@ -201,15 +219,42 @@ impl Scan<'_> {
         builder: &ParquetRecordBatchReaderBuilder<File>,
         signed: &irmind_domain::ParquetArtifactV3,
     ) -> Result<(), AppError> {
+        let time_column = builder.schema().index_of("event_time").map_err(storage)?;
+        let source_column = builder.schema().index_of("source_hash").map_err(storage)?;
+        let groups = builder.metadata().row_groups();
+        if groups
+            .iter()
+            .all(|group| !self.admits_group(group, time_column, source_column))
+        {
+            return Ok(());
+        }
         let mask = projection(builder, COLUMNS)?;
         let metadata =
             ArrowReaderMetadata::try_new(builder.metadata().clone(), ArrowReaderOptions::default())
                 .map_err(storage)?;
-        for (index, group) in builder.metadata().row_groups().iter().enumerate() {
+        let mut candidates = groups
+            .iter()
+            .enumerate()
+            .filter(|(_, group)| self.admits_group(group, time_column, source_column))
+            .map(|(index, group)| {
+                let bounds = time_bounds(group.column(time_column).statistics());
+                let edge =
+                    bounds.map(|(first, last)| if self.query.descending { last } else { first });
+                (index, group, edge)
+            })
+            .collect::<Vec<_>>();
+        candidates.sort_unstable_by(|(ai, _, a), (bi, _, b)| {
+            match (a, b) {
+                (Some(a), Some(b)) if self.query.descending => b.cmp(a),
+                _ => a.cmp(b),
+            }
+            .then_with(|| ai.cmp(bi))
+        });
+        for (index, group, edge) in candidates {
             if self.stop()? {
                 break;
             }
-            if !row_group_matches(builder, group, self.spec.predicates) {
+            if self.outside_retained_order(edge) {
                 continue;
             }
             let bytes = super::evtx::projected_group_bytes(group, &mask)?;
@@ -226,42 +271,88 @@ impl Scan<'_> {
             )
             .with_projection(mask.clone())
             .with_row_groups(vec![index])
-            .with_batch_size(1)
+            .with_batch_size(BATCH_ROWS)
             .build()
             .map_err(storage)?;
             while !self.stop()? {
-                let Some(row) = rows.next().transpose().map_err(storage)? else {
+                let Some(batch) = rows.next().transpose().map_err(storage)? else {
                     break;
                 };
-                if self.stop()? {
-                    break;
+                for row in 0..batch.num_rows() {
+                    if self.stop()? {
+                        break;
+                    }
+                    self.observe(&batch, row, signed)?;
                 }
-                self.observe(&row, signed)?;
             }
         }
         Ok(())
     }
 
+    fn admits_group(
+        &self,
+        group: &RowGroupMetaData,
+        time_column: usize,
+        source_column: usize,
+    ) -> bool {
+        time_bounds(group.column(time_column).statistics())
+            .is_none_or(|(first, last)| first < self.interval.1 && last >= self.interval.0)
+            && self.query.source.as_ref().is_none_or(|source| {
+                source_matches(group.column(source_column).statistics(), source)
+            })
+    }
+
+    fn outside_retained_order(&self, edge: Option<IndexedInstant>) -> bool {
+        if !self.answer.reasons.contains(&EventQueryLimit::RowLimit) {
+            return false;
+        }
+        edge.zip(self.hits.last()).is_some_and(|(edge, (last, _))| {
+            if self.query.descending {
+                edge < last.0
+            } else {
+                edge > last.0
+            }
+        })
+    }
+
+    fn partition_outside_retained_order(&self, day: &str) -> bool {
+        if day == "unknown" || !self.answer.reasons.contains(&EventQueryLimit::RowLimit) {
+            return false;
+        }
+        self.hits
+            .last()
+            .and_then(|(_, row)| row.time.get(..10))
+            .is_some_and(|last_day| {
+                if self.query.descending {
+                    day < last_day
+                } else {
+                    day > last_day
+                }
+            })
+    }
+
     fn observe(
         &mut self,
-        row: &super::RecordBatch,
+        batch: &super::RecordBatch,
+        row: usize,
         signed: &irmind_domain::ParquetArtifactV3,
     ) -> Result<(), AppError> {
         self.scanned_rows += 1;
-        let time = time_cell::read_time(row, 0)?;
+        let time = time_cell::read_time(batch, row)?;
         if time.is_some_and(|time| {
-            time.instant() < self.interval.0 || time.instant() >= self.interval.1
+            time.instant() < self.interval.0
+                || time.instant() >= self.interval.1
+                || self.outside_retained_order(Some(time.instant()))
         }) {
             return Ok(());
         }
-        let hash = EvidenceHash::parse(query::text(row, "source_hash", 0)?)
+        let hash = EvidenceHash::parse(query::text(batch, "source_hash", row)?)
             .map_err(|_| invalid_source())?;
-        let index = query::number(row, "record_index", 0)?;
-        let binding = signed
-            .bindings()
-            .iter()
-            .find(|binding| binding.input().source() == &hash)
-            .ok_or_else(invalid_source)?;
+        let index = query::number(batch, "record_index", row)?;
+        let bindings = signed.bindings();
+        let binding = &bindings[bindings
+            .binary_search_by(|binding| binding.input().source().cmp(&hash))
+            .map_err(|_| invalid_source())?];
         if !self.catalog.contains_record_ordinal(&hash, index) {
             return Err(invalid_source());
         }
@@ -277,8 +368,8 @@ impl Scan<'_> {
         if !self.query.admits_source(&hash, parser) {
             return Ok(());
         }
-        let raw = query::text(row, "text", 0)?;
-        let common = query::text(row, "common_payload", 0)?;
+        let raw = query::text(batch, "text", row)?;
+        let common = query::text(batch, "common_payload", row)?;
         self.decoded_bytes = self
             .decoded_bytes
             .saturating_add(raw.len() + common.len() + 128);
@@ -429,6 +520,34 @@ impl Scan<'_> {
     }
 }
 
+fn time_bounds(stats: Option<&Statistics>) -> Option<(IndexedInstant, IndexedInstant)> {
+    let Statistics::Int64(stats) = stats? else {
+        return None;
+    };
+    if stats.null_count_opt() != Some(0) || !stats.min_is_exact() || !stats.max_is_exact() {
+        return None;
+    }
+    let lower = IndexedInstant::new(*stats.min_opt()?, 0).ok()?;
+    let upper = IndexedInstant::new(*stats.max_opt()?, 999).ok()?;
+    (lower <= upper).then_some((lower, upper))
+}
+
+fn source_matches(stats: Option<&Statistics>, source: &EvidenceHash) -> bool {
+    let Some(Statistics::ByteArray(stats)) = stats else {
+        return true;
+    };
+    if stats.null_count_opt() != Some(0) || !stats.min_is_exact() || !stats.max_is_exact() {
+        return true;
+    }
+    let value = source.as_str().as_bytes();
+    stats
+        .min_opt()
+        .zip(stats.max_opt())
+        .is_none_or(|(min, max)| {
+            min.data() > max.data() || (min.data() <= value && value <= max.data())
+        })
+}
+
 fn guard_schema(parser: &str, binding: &MappingBindingV1) -> GuardRecordSchema {
     match parser {
         "parser-evtx" => GuardRecordSchema::Evtx,
@@ -520,4 +639,49 @@ fn source_value(value: irmind_app::source_mapping::SourceValue) -> Option<Value>
         ),
         SourceValue::Bytes(_) => return None,
     })
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used)]
+mod tests {
+    use super::*;
+    use parquet::data_type::ByteArray;
+
+    #[test]
+    fn authenticated_time_bounds_keep_precision_and_unknown_coverage() {
+        let precise = Statistics::int64(Some(3), Some(5), None, Some(0), false);
+        assert_eq!(
+            time_bounds(Some(&precise)),
+            Some((
+                IndexedInstant::new(3, 0).unwrap(),
+                IndexedInstant::new(5, 999).unwrap(),
+            ))
+        );
+        for stats in [
+            Statistics::int64(Some(3), Some(5), None, Some(1), false),
+            Statistics::int64(Some(3), Some(5), None, None, false),
+            Statistics::int64(Some(5), Some(3), None, Some(0), false),
+            Statistics::int64(None, Some(5), None, Some(0), false),
+        ] {
+            assert_eq!(time_bounds(Some(&stats)), None);
+        }
+    }
+
+    #[test]
+    fn an_exact_source_range_prunes_only_when_it_excludes_the_source() {
+        let source = EvidenceHash::from_bytes([2; 32]);
+        let range = |min, max, nulls| {
+            Statistics::byte_array(
+                Some(ByteArray::from(irmind_app::hex(&[min; 32]).as_bytes())),
+                Some(ByteArray::from(irmind_app::hex(&[max; 32]).as_bytes())),
+                None,
+                nulls,
+                false,
+            )
+        };
+        assert!(!source_matches(Some(&range(0, 1, Some(0))), &source));
+        assert!(source_matches(Some(&range(0, 2, Some(0))), &source));
+        assert!(source_matches(Some(&range(0, 1, None)), &source));
+        assert!(source_matches(Some(&range(1, 0, Some(0))), &source));
+    }
 }

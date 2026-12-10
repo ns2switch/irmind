@@ -24,6 +24,20 @@ use crate::{
     remote_tool_error, sha256,
 };
 
+fn invalid_structured_proposal(proposal: &ProposedCall) -> Option<&'static str> {
+    match proposal.tool {
+        Tool::SourceQuery
+            if crate::source_queries::SourceQueryV1::from_proposal(&proposal.args).is_err() =>
+        {
+            Some("source query arguments must match the bounded structured schema")
+        }
+        Tool::EventQuery if crate::event_query::EventQuery::parse(&proposal.args).is_err() => {
+            Some("event query arguments must match the bounded typed schema")
+        }
+        _ => None,
+    }
+}
+
 /// A completed tool result or a policy response to an analyst request.
 pub enum AnalystToolOutcome {
     Result(String),
@@ -370,23 +384,8 @@ impl Engine<'_> {
             if current.sealed {
                 return Ok((Decision::Deny("case is sealed"), false));
             }
-            if proposal.tool == Tool::SourceQuery
-                && crate::source_queries::SourceQueryV1::from_proposal(&proposal.args).is_err()
-            {
-                return Ok((
-                    Decision::Deny(
-                        "source query arguments must match the bounded structured schema",
-                    ),
-                    false,
-                ));
-            }
-            if proposal.tool == Tool::EventQuery
-                && crate::event_query::EventQuery::parse(&proposal.args).is_err()
-            {
-                return Ok((
-                    Decision::Deny("event query arguments must match the bounded typed schema"),
-                    false,
-                ));
+            if let Some(reason) = invalid_structured_proposal(&proposal) {
+                return Ok((Decision::Deny(reason), false));
             }
             let policy = local.policy_for_case_unlocked(id)?;
             if proposal.tool == Tool::McpCall && local.mcp_runtime.is_some() {
