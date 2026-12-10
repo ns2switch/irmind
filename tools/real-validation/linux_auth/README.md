@@ -59,3 +59,13 @@ A bounded timeline across sources can reuse the same selectors.
 The current experiment qualifies guidance only. The proposed query needs
 separate testing with the same 12 questions, including distractors, matches
 across rotated inputs, partial coverage and no matching rows.
+
+## Combined guidance
+
+The catalog and authentication-triage prompts were enabled together with the
+same fixture, provider, fresh cases and token ceiling. Across three runs,
+35 of 36 questions were sent and one turn aborted. Supported answers were
+8, 5 and 9 (median 8/12), with 91/91 citations resolving to exact coordinates.
+The median was 325,459 tokens, 27.5% above the catalog alone. The three
+runs cost at most USD 0.43. This combination missed both the 10/12 accuracy
+target and the 15% overhead ceiling.
