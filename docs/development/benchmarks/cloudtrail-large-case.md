@@ -447,8 +447,8 @@ planning and publication.
 
 ### Proposed volume-ingestion release
 
-Target the volume work for v0.8.7, after PCAP and the derived text-index
-prototype. Keep the case marker 8 and export V12 for changes that preserve
+Target the volume work for v0.8.8, after the answer-quality patch, PCAP
+and the derived text index. Keep the case marker 8 and export V12 for changes that preserve
 published artifacts and their verification. The measured four-CPU rate is
 4.94 compressed MB/s, below the 8.5 MB/s patch target.
 
@@ -458,3 +458,29 @@ recovery before measuring the 10,000-file realistic corpus in full. Report
 compressed and decoded throughput, read amplification by phase, and the
 median of three release runs at 2, 4 and 8 workers. The case 9 and V13 work
 covers acquisition receipts and batching that require a custody-format change.
+
+### Why the ordered gzip trial reads the original three times
+
+The 6.96× result comes from the ordered 1,000-file phase harness after the
+admission prefix was reused. It excludes the separate folder detector. The
+194,733,307-byte compressed corpus is the denominator of every ratio here.
+
+| Read | Bytes | Ingest phase and security purpose |
+| --- | ---: | --- |
+| Original 1 | 194,733,307 | `normalized_allowance` streams all gzip members and counts decoded bytes, verifies trailer CRCs, computes the acquisition SHA-256, and retains the format prefix. The decoded ceiling and disk reservation are derived before writing. |
+| Original 2 | 194,733,307 | The ordered producer rewinds the verified handle, streams the gzip JSON parse and mapping, and hashes the compressed bytes it actually consumed. It compares count and digest with admission, and checks file metadata. This binds every projected record to the admitted original and detects intervening mutation. |
+| Original 3 | 194,733,307 | `validate_direct_sources` calls `verify_local_source` before finishing the group. It reopens the recorded source under the authorised root without following links and verifies current SHA-256, size and recorded modification time. This also detects substitution at the original location while a producer still holds the old descriptor. |
+| Parquet | 711,724,238 | Artifact and layout reads counted by descriptor, 3.655× compressed input. This instrumented run did not attribute those bytes to individual artifact verification or layout steps. |
+| Subtotal | 1,295,924,159 | 6.655× for the two reported file classes. The rounded 6.96× total also includes about 59 MB of other reads, including temporary and database traffic. This trial did not measure that remainder by subtype. |
+
+Custody requires the acquisition hash and proof that the parsed bytes match it.
+The current gzip admission contract also requires CRC/decoded-byte preflight,
+reservation before writes and a hash recheck. The current pipeline supplies an
+independent final proof that the recorded path still resolves to those bytes.
+These are separate obligations even when several share physical reads. Changing
+the final path recheck, or moving expansion/CRC validation past the reservation,
+needs a contract change. Replacing the final hash with mtime alone would lose
+byte identity and miss a same-size modification. Folder detection is a bounded
+sample outside the three passes. An out-of-order group may also discard a
+speculative projection and replay it; copied originals have their own IO. The
+6.96× figure describes this ordered case without copies.
