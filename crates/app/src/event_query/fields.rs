@@ -102,20 +102,40 @@ const ENTRA: &[&str] = &[
     "properties.ipAddress",
     "properties.status.errorCode",
 ];
-const FLOW: &[&str] = &[
-    "srcaddr",
-    "dstaddr",
-    "srcport",
-    "dstport",
-    "protocol",
-    "packets",
-    "bytes",
-    "action",
-    "log-status",
-    "source_ip",
-    "destination_ip",
-    "source_port",
-    "destination_port",
+const AWS_FLOW: &[&str] = &[
+    "columns.srcaddr",
+    "columns.dstaddr",
+    "columns.srcport",
+    "columns.dstport",
+    "columns.protocol",
+    "columns.packets",
+    "columns.bytes",
+    "columns.action",
+    "columns.log-status",
+];
+const AZURE_FLOW: &[&str] = &[
+    "columns.sourceIP",
+    "columns.destinationIP",
+    "columns.sourcePort",
+    "columns.destinationPort",
+    "columns.protocol",
+    "columns.flowDirection",
+    "columns.flowState",
+    "columns.trafficDecision",
+    "columns.packetsSent",
+    "columns.packetsReceived",
+    "columns.bytesSent",
+    "columns.bytesReceived",
+];
+const GCP_FLOW: &[(&str, Kind)] = &[
+    ("jsonPayload.connection.src_ip", Kind::Ip),
+    ("jsonPayload.connection.dest_ip", Kind::Ip),
+    ("jsonPayload.connection.src_port", Kind::Unsigned),
+    ("jsonPayload.connection.dest_port", Kind::Unsigned),
+    ("jsonPayload.connection.protocol", Kind::Unsigned),
+    ("jsonPayload.start_time", Kind::Time),
+    ("jsonPayload.end_time", Kind::Time),
+    ("jsonPayload.reporter", Kind::Text),
 ];
 const PARSERS: &[&str] = &[
     "parser-evtx",
@@ -197,23 +217,9 @@ pub(super) fn lookup<'a>(parser: &str, name: &'a str) -> Option<Descriptor<'a>> 
                 Kind::Text
             }
         }
-        parser if family("flow-logs", parser) && FLOW.contains(&field) => {
-            if [
-                "srcport",
-                "dstport",
-                "protocol",
-                "packets",
-                "bytes",
-                "source_port",
-                "destination_port",
-            ]
-            .contains(&field)
-            {
-                Kind::Unsigned
-            } else {
-                Kind::Text
-            }
-        }
+        "parser-vpc-flow" if AWS_FLOW.contains(&field) => Kind::Text,
+        "parser-azure-flow" if AZURE_FLOW.contains(&field) => Kind::Text,
+        "parser-gcp-flow" => GCP_FLOW.iter().find(|(path, _)| *path == field)?.1,
         _ => return None,
     };
     Some(Descriptor {

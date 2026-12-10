@@ -1,6 +1,138 @@
 use super::*;
 use irmind_app::event_query::{EventQuery, EventQueryLimit, EventReadContext};
 
+struct FlowSample {
+    decoder: Arc<dyn SourceDecoder>,
+    file: &'static str,
+    raw: &'static [u8],
+    field: &'static str,
+    value: serde_json::Value,
+}
+
+fn flow_samples() -> [FlowSample; 3] {
+    [
+        FlowSample {
+            decoder: Arc::new(irmind_mod_parser_vpc_flow::VpcFlowSourceDecoder),
+            file: "flow.log",
+            raw: include_bytes!("../../../../testkit/fixtures/parser-vpc-flow/source/default.log"),
+            field: "source.columns.dstport",
+            value: serde_json::json!("443"),
+        },
+        FlowSample {
+            decoder: Arc::new(irmind_mod_parser_azure_flow::AzureFlowSourceDecoder),
+            file: "nsg.json",
+            raw: include_bytes!(
+                "../../../../testkit/fixtures/parser-azure-flow/source/nsg-v1.json"
+            ),
+            field: "source.columns.destinationPort",
+            value: serde_json::json!("443"),
+        },
+        FlowSample {
+            decoder: Arc::new(irmind_mod_parser_gcp_flow::GcpFlowSourceDecoder),
+            file: "gcp.ndjson",
+            raw: include_bytes!(
+                "../../../../testkit/fixtures/parser-gcp-flow/source/events.ndjson"
+            ),
+            field: "source.jsonPayload.connection.dest_port",
+            value: serde_json::json!(443),
+        },
+    ]
+}
+
+#[test]
+fn event_query_reads_provider_columns_from_signed_flow_rows() {
+    use irmind_app::source_mapping::SourceMapper;
+    use irmind_mod_mapping_cloud_flow::CloudFlowMapping;
+
+    let root = tempfile::tempdir().unwrap();
+    let samples = flow_samples();
+    let mut mappers: Vec<Arc<dyn SourceMapper>> = vec![
+        Arc::new(CloudFlowMapping::aws().unwrap()),
+        Arc::new(CloudFlowMapping::gcp().unwrap()),
+    ];
+    for mapper in CloudFlowMapping::azure().unwrap() {
+        mappers.push(Arc::new(mapper));
+    }
+    let decoders = samples
+        .iter()
+        .map(|sample| Arc::clone(&sample.decoder))
+        .collect();
+    let catalog = Arc::new(MappingCatalog::freeze(decoders, mappers).unwrap());
+    let (store, engine, catalog) = fixture_catalog(root.path(), catalog);
+    let case = engine
+        .create_case("Synthetic flow queries", "local only")
+        .unwrap();
+    let cancel = CancellationToken::new();
+    for FlowSample {
+        decoder,
+        file,
+        raw,
+        field,
+        value,
+    } in samples
+    {
+        let identity = decoder.identity();
+        let parser = catalog
+            .decoder_selection(identity.name, identity.version)
+            .unwrap();
+        fs::write(root.path().join(file), raw).unwrap();
+        let selection = ParserSelection {
+            parser_id: identity.name.into(),
+            parser_version: identity.version.into(),
+            confidence: 90,
+            mode: ParserSelectionMode::Automatic,
+            timestamp_context: None,
+            cluster_context: None,
+            format_sample_sha256: sha256(raw),
+        };
+        LargeCaseUseCases {
+            engine: &engine,
+            store: store.as_ref(),
+            parser: &parser,
+        }
+        .ingest_local_batch_selected(
+            &case.id,
+            root.path(),
+            &[file.into()],
+            false,
+            &BTreeMap::from([(file.into(), selection)]),
+            &cancel,
+        )
+        .unwrap();
+        let source = irmind_app::hex(&sha256(raw));
+        let query = EventQuery::parse(&BTreeMap::from([
+            ("from".into(), "2026-01-01T00:00:00Z".into()),
+            ("to".into(), "2026-01-02T00:00:00Z".into()),
+            ("source_sha256".into(), source.clone()),
+            (
+                "predicates".into(),
+                serde_json::json!([{"field":field,"op":"eq","value":value}]).to_string(),
+            ),
+            ("fields".into(), serde_json::json!([field]).to_string()),
+        ]))
+        .unwrap();
+        let result = store
+            .query_indexed_events(
+                &case.id,
+                &query,
+                EventReadContext {
+                    guard: engine.guard.as_ref(),
+                    decoders: None,
+                    organization_scope: None,
+                },
+                &cancel,
+            )
+            .unwrap();
+        let match_row = result
+            .rows
+            .iter()
+            .find(|row| row.record_index == 0)
+            .unwrap();
+        assert_eq!(match_row.source_sha256, source);
+        assert_eq!(match_row.fields[field], value);
+    }
+}
+
 #[test]
 #[allow(clippy::too_many_lines)]
 fn event_queries_validate_signed_rows_and_do_not_derive_matches_from_redacted_fields() {
