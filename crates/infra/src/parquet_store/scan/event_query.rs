@@ -13,6 +13,7 @@ use irmind_app::{
 };
 use irmind_domain::{
     ArtifactSchemaV2, CaseScope, CommonEventV1, CommonField, CommonValue, EvidenceHash,
+    MappingBindingV1,
 };
 use parquet::arrow::arrow_reader::{
     ArrowReaderMetadata, ArrowReaderOptions, ParquetRecordBatchReaderBuilder,
@@ -308,18 +309,9 @@ impl Scan<'_> {
             self.limit(EventQueryLimit::IndexIncomplete);
             return Ok(());
         };
-        let schema = match parser.as_str() {
-            "parser-evtx" => GuardRecordSchema::Evtx,
-            "parser-json"
-                if binding
-                    .mapping()
-                    .is_some_and(|identity| identity.id() == "mapping-cloudtrail") =>
-            {
-                GuardRecordSchema::CloudTrail
-            }
-            _ => GuardRecordSchema::Generic,
-        };
-        let Some((fields, notice, detections)) = self.project(&event, raw, parser, schema)? else {
+        let Some((fields, notice, detections)) =
+            self.project(&event, raw, parser, guard_schema(parser, binding))?
+        else {
             return Ok(());
         };
         self.add(
@@ -434,6 +426,20 @@ impl Scan<'_> {
             }
         }
         Ok(self.answer)
+    }
+}
+
+fn guard_schema(parser: &str, binding: &MappingBindingV1) -> GuardRecordSchema {
+    match parser {
+        "parser-evtx" => GuardRecordSchema::Evtx,
+        "parser-json"
+            if binding
+                .mapping()
+                .is_some_and(|identity| identity.id() == "mapping-cloudtrail") =>
+        {
+            GuardRecordSchema::CloudTrail
+        }
+        _ => GuardRecordSchema::Generic,
     }
 }
 
