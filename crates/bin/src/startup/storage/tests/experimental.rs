@@ -246,3 +246,110 @@ mod syslog;
 
 #[cfg(feature = "mapping-network")]
 mod network;
+
+#[cfg(feature = "mapping-linux")]
+#[test]
+fn structured_linux_query_returns_verified_ssh_password_logins_in_time_order() {
+    use irmind_app::{
+        EvidenceGraph,
+        event_query::{EventQuery, EventReadContext},
+    };
+    let root = tempfile::tempdir().unwrap();
+    let sources = tempfile::tempdir().unwrap();
+    let mut registry = registry();
+    registry
+        .register(
+            Box::new(irmind_mod_mapping_linux::SshdMapping::new().unwrap()),
+            &ModuleConfig::new(),
+        )
+        .unwrap();
+    let config = PersistentConfig::default();
+    let catalog =
+        super::super::experimental_parsers(registry.parser_catalog(), &config, &registry).unwrap();
+    let (_, engine) = setup(root.path(), false);
+    let store = super::super::experimental(root.path(), &config, &registry)
+        .unwrap()
+        .unwrap();
+    let case = engine
+        .create_case("Synthetic SSH authentication test", "local")
+        .unwrap();
+    let data = b"2026-01-03T02:00:00Z fixture sshd[101]: Accepted password for fixture-user from 203.0.113.12 port 40000 ssh2\n\
+2026-01-03T02:01:00Z fixture sshd[102]: Accepted publickey for fixture-user from 203.0.113.12 port 40001 ssh2\n\
+2026-01-03T02:02:00Z fixture sshd[103]: Failed password for fixture-user from 203.0.113.12 port 40002 ssh2\n\
+2026-01-03T02:03:00Z fixture sshd[104]: Accepted password for fixture-user from 203.0.113.12 port 40003 ssh2\n";
+    let name = "auth.log";
+    std::fs::write(sources.path().join(name), data).unwrap();
+    let selected = catalog
+        .select_source(ParserSelectionRequest {
+            source: name,
+            sample: data,
+            parser_override: Some("parser-linux"),
+            forced: false,
+            time_context: None,
+            cluster_context: None,
+        })
+        .unwrap();
+    let cancel = CancellationToken::new();
+    LargeCaseUseCases {
+        engine: &engine,
+        store: &store,
+        parser: selected.parser.as_ref(),
+    }
+    .ingest_local_batch_selected(
+        &case.id,
+        sources.path(),
+        &[name.into()],
+        false,
+        &BTreeMap::from([(name.into(), selected.selection)]),
+        &cancel,
+    )
+    .unwrap();
+    let query = EventQuery::parse(&BTreeMap::from([
+        ("from".into(), "2026-01-03T00:00:00Z".into()),
+        ("to".into(), "2026-01-04T00:00:00Z".into()),
+        ("parser".into(), "parser-linux".into()),
+        ("outcome".into(), "success".into()),
+        ("entity_kind".into(), "user".into()),
+        ("entity_role".into(), "actor".into()),
+        ("entity_value".into(), "fixture-user".into()),
+        (
+            "predicates".into(),
+            r#"[{"field":"source.sshd.method","op":"eq","value":"password"}]"#.into(),
+        ),
+        (
+            "fields".into(),
+            r#"["source.sshd.user","source.syslog.appname"]"#.into(),
+        ),
+    ]))
+    .unwrap();
+    let result = store
+        .query_indexed_events(
+            &case.id,
+            &query,
+            EventReadContext {
+                guard: engine.guard.as_ref(),
+                decoders: Some(&catalog),
+                organization_scope: None,
+            },
+            &cancel,
+        )
+        .unwrap();
+    assert!(result.reasons.is_empty(), "{:?}", result.reasons);
+    assert_eq!(
+        result
+            .rows
+            .iter()
+            .map(|r| r.record_index)
+            .collect::<Vec<_>>(),
+        vec![0, 3]
+    );
+    let expected_hash = irmind_app::hex(&irmind_app::sha256(data));
+    assert!(
+        result
+            .rows
+            .iter()
+            .all(|row| row.source_sha256 == expected_hash
+                && row.fields["source.sshd.user"] == "fixture-user")
+    );
+    engine.verify(&case.id).unwrap();
+}

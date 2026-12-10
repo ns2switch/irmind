@@ -284,3 +284,135 @@ fn event_queries_validate_signed_rows_and_do_not_derive_matches_from_redacted_fi
         Err(AppError::EvidenceMismatch(_))
     ));
 }
+
+#[test]
+#[allow(clippy::too_many_lines)]
+fn model_event_query_uses_existing_custody_and_explains_partial_coverage() {
+    use irmind_app::{CompletionRequest, LlmPort, ModelResponse, ModelStream, ModelToolCall};
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    struct Model {
+        source: String,
+        requests: AtomicUsize,
+    }
+    #[irmind_app::async_trait]
+    impl LlmPort for Model {
+        async fn complete(
+            &self,
+            request: CompletionRequest,
+            _: &CancellationToken,
+        ) -> Result<ModelStream, AppError> {
+            let first = self.requests.fetch_add(1, Ordering::SeqCst) == 0;
+            let calls = if first {
+                let tool = request
+                    .tools
+                    .iter()
+                    .find(|t| t.name == "event_query")
+                    .unwrap();
+                assert!(tool.description.contains("narrow the time window"));
+                vec![ModelToolCall::from_proposal(
+                    "query",
+                    irmind_domain::ProposedCall {
+                        tool: irmind_domain::Tool::EventQuery,
+                        args: BTreeMap::from([
+                            ("from".into(), "2026-01-03T00:00:00Z".into()),
+                            ("to".into(), "2026-01-04T00:00:00Z".into()),
+                            ("source_sha256".into(), self.source.clone()),
+                            ("limit".into(), "1".into()),
+                            ("fields".into(), r#"["source.eventName"]"#.into()),
+                        ]),
+                    },
+                )?]
+            } else {
+                let result = request
+                    .messages
+                    .iter()
+                    .find(|r| r.tool_call_id.as_deref() == Some("query"))
+                    .unwrap();
+                assert!(result.content.contains("row_limit"), "{}", result.content);
+                assert!(
+                    result.content.contains("Narrow the time"),
+                    "{}",
+                    result.content
+                );
+                assert!(
+                    result
+                        .content
+                        .contains(&format!("source={}#0", self.source)),
+                    "{}",
+                    result.content
+                );
+                assert!(result.content.contains("<UNTRUSTED_"));
+                assert!(result.content.contains("ConsoleLogin"));
+                assert!(!result.content.contains("Second"));
+                Vec::new()
+            };
+            Ok(irmind_app::single_completion_stream(
+                ModelResponse {
+                    raw: "Synthetic structured tool acceptance".into(),
+                    text: if first {
+                        String::new()
+                    } else {
+                        format!("One indexed login appeared. [{}#0]", self.source)
+                    },
+                    calls,
+                    truncated: false,
+                },
+                None,
+            ))
+        }
+    }
+    let root = tempfile::tempdir().unwrap();
+    let (store, engine, catalog) = fixture(root.path());
+    let case = engine
+        .create_case("Synthetic local query through the model", "local only")
+        .unwrap();
+    let parser = catalog
+        .decoder_selection("parser-json", "json-source-v1")
+        .unwrap();
+    let raw = br#"[
+      {"eventTime":"2026-01-03T01:00:00Z","eventName":"ConsoleLogin"},
+      {"eventTime":"2026-01-03T02:00:00Z","eventName":"Second"}
+    ]"#;
+    let source_file = "synthetic-trail.json";
+    fs::write(root.path().join(source_file), raw).unwrap();
+    let selection = ParserSelection {
+        parser_id: "parser-json".into(),
+        parser_version: "json-source-v1".into(),
+        confidence: 90,
+        mode: ParserSelectionMode::Automatic,
+        timestamp_context: None,
+        cluster_context: None,
+        format_sample_sha256: sha256(raw),
+    };
+    LargeCaseUseCases {
+        engine: &engine,
+        store: store.as_ref(),
+        parser: &parser,
+    }
+    .ingest_local_batch_selected(
+        &case.id,
+        root.path(),
+        &[source_file.into()],
+        false,
+        &BTreeMap::from([(source_file.into(), selection)]),
+        &CancellationToken::new(),
+    )
+    .unwrap();
+    let model = Model {
+        source: irmind_app::hex(&sha256(raw)),
+        requests: AtomicUsize::new(0),
+    };
+    let answer = engine
+        .investigate(&case.id, "Which logins appear?", &model)
+        .unwrap();
+    assert!(answer.contains(&format!("[{}#0]", model.source)));
+    assert_eq!(model.requests.load(Ordering::SeqCst), 2);
+    let audit = store.entries(&case.id).unwrap();
+    assert!(
+        audit
+            .iter()
+            .any(|entry| entry.kind == AuditEventKind::ToolResult
+                && entry.payload.contains("event_query"))
+    );
+    engine.verify(&case.id).unwrap();
+}

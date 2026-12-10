@@ -100,6 +100,7 @@ fn local_catalog() -> Vec<ToolSpec> {
             parameters: json!({"type":"object","properties":{"query":{"type":"string"},"limit":{"type":"integer","minimum":1,"maximum":20}},"required":["query"],"additionalProperties":false}),
         },
         evtx_query(),
+        crate::event_query::model_spec(),
         ToolSpec {
             name: "raw_records",
             description: "Read the indexed record first. It includes the source hash and record index for citation. Request view=original only when the exact original fields are needed. Without analyst authorization for the local original, the result is explicitly labeled as indexed.",

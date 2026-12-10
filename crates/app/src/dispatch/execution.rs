@@ -105,6 +105,7 @@ impl Engine<'_> {
                 | Tool::TextSearch
                 | Tool::RawRecords
                 | Tool::EvtxQuery
+                | Tool::EventQuery
                 | Tool::CaseAddFinding
         );
         let raw = self
@@ -228,6 +229,10 @@ impl Engine<'_> {
                 local.index_remote_result(&id, &call_owned, &raw, &cancel)?;
                 if call_owned.tool() == &Tool::EvtxQuery {
                     let screened = local.screen_evtx_query(&id, &call_owned, &raw, &hash)?;
+                    return Ok((screened, hash));
+                }
+                if call_owned.tool() == &Tool::EventQuery {
+                    let screened = local.screen_event_query(&id, &call_owned, &raw, &hash)?;
                     return Ok((screened, hash));
                 }
                 let record_pointer = if call_owned.tool() == &Tool::RawRecords {

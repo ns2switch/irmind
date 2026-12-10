@@ -1,4 +1,5 @@
 mod error;
+mod event_query;
 mod evtx_fields;
 mod evtx_result;
 mod execution;
@@ -376,6 +377,14 @@ impl Engine<'_> {
                     Decision::Deny(
                         "source query arguments must match the bounded structured schema",
                     ),
+                    false,
+                ));
+            }
+            if proposal.tool == Tool::EventQuery
+                && crate::event_query::EventQuery::parse(&proposal.args).is_err()
+            {
+                return Ok((
+                    Decision::Deny("event query arguments must match the bounded typed schema"),
                     false,
                 ));
             }
