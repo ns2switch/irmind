@@ -200,3 +200,34 @@ full executable at `b8ead38f` on all five targets. [Reproducibility run](https:/
 | macOS Intel | 56,053,036 | `e39832468ccbd86d06a80a5f4034992002c74b321ed8508836cae71ae379f386` |
 | macOS Apple Silicon | 50,948,912 | `904be57380d33eb01df7c97b309ae8c7e18ba8886d386f90afbaaddf5ce49d95` |
 | Windows x86-64 | 57,275,392 | `334779ad843e5675c5fedfb1405b68a1c7f2d9dc7692b0c44aaf7d9b31155f3c` |
+
+### Memory during a case session
+
+On the same sealed 80,000-source fixture, the prototype validates the entire
+catalog and retains only the authenticated physical event coordinates and
+per-source ordinal bounds. It verifies all index shard manifests at warm-up.
+A query opens readers in turn. The default retains zero readers between
+queries. A probe setting, \`IRMIND_PROTOTYPE_RETAINED_READERS\`, selects a higher
+resident count. Readers retain at most two decoded document blocks each.
+
+| Retained readers | Peak RSS, median (range) | First exact IP, median | Negative exact IP, median | Common term, median |
+| --- | ---: | ---: | ---: | ---: |
+| 0 | 500.0 MiB (499.8–500.1) | 120.5 ms | 115.7 ms | 845.5 ms |
+| 4 | 541.3 MiB (541.2–541.5) | 117.9 ms | 110.5 ms | 837.3 ms |
+
+These are three Linux release runs per setting. The default bounds individual
+verified directory reads to 64 MiB. The probe setting
+\`IRMIND_PROTOTYPE_INDEX_READ_BYTES\` can lower that limit. A denied read or
+an unavailable index routes the probe to authenticated Parquet. The read
+limit bounds a buffer allocation; catalog, decompression and other runtime
+allocations also contribute to process RSS.
+
+Engine qualification still requires the case session to own the cache and its
+invalidation, a memory envelope for the full execution path, and the five
+native reproducibility checks on the final executable.
+
+The same probe linked into the full release-profile Linux executable reached
+519,468 KiB median peak RSS (519,104–519,480 KiB) with zero retained readers.
+The first exact IP query took 122.9 ms median and the common-term query took
+812.8 ms median after warm-up. Setting a one-byte read allowance forced the
+Parquet route, which returned the same 1,010 first-day matches.

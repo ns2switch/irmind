@@ -3,7 +3,8 @@ mod custody;
 mod indexed;
 
 use arrow_array::{Array, StringArray, UInt64Array};
-use irmind_domain::{ArtifactSchemaV2, CaseId, EvidenceHash, ParquetArtifact};
+use irmind_app::SearchArtifact;
+use irmind_domain::{CaseId, EvidenceHash};
 use parquet::arrow::{
     ProjectionMask,
     arrow_reader::{ArrowReaderOptions, ParquetRecordBatchReaderBuilder, RowSelection},
@@ -26,7 +27,7 @@ pub struct Coordinate {
 
 pub struct SignedArtifacts {
     root: PathBuf,
-    artifacts: Vec<ParquetArtifact>,
+    artifacts: Vec<SearchArtifact>,
     limits: BTreeMap<EvidenceHash, u64>,
 }
 
@@ -38,13 +39,12 @@ impl SignedArtifacts {
         mut visit: impl FnMut(usize, Coordinate, &str) -> Result<()>,
     ) -> Result<bool> {
         let manifest = self.artifacts.get(number).ok_or_else(custody::invalid)?;
-        let data = custody::verified_file(&self.root, manifest)?;
+        let data = custody::verified_file(&self.root, &manifest.physical)?;
         let options = ArrowReaderOptions::new().with_page_index_policy(PageIndexPolicy::Optional);
         let builder = ParquetRecordBatchReaderBuilder::try_new_with_options(data, options)?;
         let has_page_offsets = builder.metadata().offset_index().is_some();
         let rows = usize::try_from(builder.metadata().file_metadata().num_rows())?;
-        let ParquetArtifact::V3(signed) = manifest;
-        if rows != usize::try_from(signed.pipeline().rows())? {
+        if rows != usize::try_from(manifest.rows)? {
             return Err(custody::invalid().into());
         }
         let indices = ["source_hash", "record_index", "text"]
@@ -84,7 +84,11 @@ impl SignedArtifacts {
                 }
                 let hash = EvidenceHash::parse(source.value(i)).map_err(|_| custody::invalid())?;
                 let ordinal = ordinal.value(i);
-                if !manifest.source_hashes().contains(&hash)
+                if manifest
+                    .physical
+                    .source_hashes
+                    .binary_search(&hash)
+                    .is_err()
                     || self.limits.get(&hash).is_none_or(|bound| ordinal >= *bound)
                 {
                     return Err(custody::invalid().into());
@@ -171,11 +175,7 @@ fn authenticate(home: &Path, id: &CaseId, fingerprint: &str) -> Result<SignedArt
     }
     let artifacts = SignedArtifacts {
         root: home.join("parquet").join(id.as_str()),
-        artifacts: catalog
-            .active
-            .into_iter()
-            .filter(|a| a.schema_version() == ArtifactSchemaV2::CommonEvents.as_str())
-            .collect(),
+        artifacts: catalog.active,
         limits: catalog.record_limits,
     };
     println!(

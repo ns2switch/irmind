@@ -145,8 +145,8 @@ mod tests;
 
 mod artifact_catalog;
 pub use artifact_catalog::{
-    ArtifactCatalog, ArtifactCatalogBuilder, SealInventoryBuilder, artifact_catalog,
-    seal_inventory, verify_seal_inventory_snapshot,
+    ArtifactCatalog, ArtifactCatalogBuilder, SealInventoryBuilder, SearchArtifact,
+    artifact_catalog, seal_inventory, verify_seal_inventory_snapshot,
 };
 
 mod source_scopes;

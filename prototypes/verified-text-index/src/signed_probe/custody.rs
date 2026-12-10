@@ -2,7 +2,7 @@ use ed25519_dalek::{Signature, VerifyingKey};
 use irmind_app::{
     ArtifactCatalog, ArtifactCatalogBuilder, SealInventoryBuilder, SignedEntry, seal_challenge,
 };
-use irmind_domain::{Actor, AuditEventKind, CaseId, EvidenceHash, ParquetArtifact};
+use irmind_domain::{Actor, AuditEventKind, CaseId, EvidenceHash};
 use rusqlite::{Connection, OpenFlags};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
@@ -38,7 +38,11 @@ fn map_entry(row: &rusqlite::Row<'_>) -> rusqlite::Result<SignedEntry> {
     })
 }
 
-pub fn verified_catalog(home: &Path, id: &CaseId, fingerprint: &str) -> Result<ArtifactCatalog> {
+pub fn verified_catalog(
+    home: &Path,
+    id: &CaseId,
+    fingerprint: &str,
+) -> Result<ArtifactCatalog<irmind_app::SearchArtifact>> {
     let connection =
         Connection::open_with_flags(home.join("irmind.db"), OpenFlags::SQLITE_OPEN_READ_ONLY)?;
     let sealed: (bool, bool) = connection.query_row(
@@ -110,19 +114,23 @@ pub fn verified_catalog(home: &Path, id: &CaseId, fingerprint: &str) -> Result<A
         &Signature::from_bytes(signature.as_slice().try_into()?),
     )?;
     inventory.verify(&last.payload)?;
-    Ok(catalog.finish()?)
+    drop(inventory);
+    Ok(catalog.finish_search_projection()?)
 }
 
-pub fn verified_file(root: &Path, artifact: &ParquetArtifact) -> Result<bytes::Bytes> {
+pub fn verified_file(
+    root: &Path,
+    artifact: &irmind_domain::V3PhysicalManifest,
+) -> Result<bytes::Bytes> {
     const MAX_ARTIFACT_BYTES: u64 = 128 << 20;
-    if !(1..=MAX_ARTIFACT_BYTES).contains(&artifact.size()) {
+    if !(1..=MAX_ARTIFACT_BYTES).contains(&artifact.size) {
         return Err(invalid().into());
     }
-    let file = irmind_fs::open_regular_no_follow(root, Path::new(artifact.path()))?;
-    let mut bytes = Vec::with_capacity(usize::try_from(artifact.size())?);
-    file.take(artifact.size() + 1).read_to_end(&mut bytes)?;
-    if bytes.len() as u64 != artifact.size()
-        || EvidenceHash::from_bytes(Sha256::digest(&bytes).into()) != *artifact.sha256()
+    let file = irmind_fs::open_regular_no_follow(root, Path::new(&artifact.path))?;
+    let mut bytes = Vec::with_capacity(usize::try_from(artifact.size)?);
+    file.take(artifact.size + 1).read_to_end(&mut bytes)?;
+    if bytes.len() as u64 != artifact.size
+        || EvidenceHash::from_bytes(Sha256::digest(&bytes).into()) != artifact.sha256
     {
         return Err(invalid().into());
     }

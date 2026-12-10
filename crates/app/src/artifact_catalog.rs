@@ -3,12 +3,19 @@ mod mapped;
 use crate::{AppError, SignedEntry};
 pub use inventory::{SealInventoryBuilder, verify_seal_inventory_snapshot};
 
-pub struct ArtifactCatalog {
+pub struct ArtifactCatalog<T = irmind_domain::ParquetArtifact> {
     pub all: Vec<irmind_domain::ParquetArtifact>,
-    pub active: Vec<irmind_domain::ParquetArtifact>,
+    pub active: Vec<T>,
     pub record_limits: std::collections::BTreeMap<irmind_domain::EvidenceHash, u64>,
     pub empty_evtx_sources: std::collections::BTreeSet<irmind_domain::EvidenceHash>,
     pub evtx_sources: std::collections::BTreeSet<irmind_domain::EvidenceHash>,
+}
+
+/// Authenticated physical metadata retained by the text-index prototype.
+pub struct SearchArtifact {
+    pub physical: irmind_domain::V3PhysicalManifest,
+    pub identity: irmind_domain::EvidenceHash,
+    pub rows: u64,
 }
 
 #[derive(Default)]
@@ -77,61 +84,71 @@ impl ArtifactCatalogBuilder {
         self.finish().map(|_| ())
     }
     pub fn finish(&self) -> Result<ArtifactCatalog, AppError> {
+        self.finish_catalog(true, |artifact| {
+            Ok(Some(irmind_domain::ParquetArtifact::V3(artifact.clone())))
+        })
+    }
+
+    /// Retain the active CommonEvent artifacts for the search prototype.
+    /// Validation and record counts still cover the complete signed catalog.
+    pub fn finish_search_projection(&self) -> Result<ArtifactCatalog<SearchArtifact>, AppError> {
+        self.finish_catalog(false, |artifact| {
+            if artifact.core().schema != irmind_domain::ArtifactSchemaV2::CommonEvents {
+                return Ok(None);
+            }
+            Ok(Some(SearchArtifact {
+                physical: artifact.core().clone(),
+                identity: artifact.identity().map_err(|_| AppError::InvalidChain(0))?,
+                rows: artifact.pipeline().rows(),
+            }))
+        })
+    }
+
+    fn finish_catalog<T>(
+        &self,
+        retain_inventory: bool,
+        project: impl Fn(&irmind_domain::ParquetArtifactV3) -> Result<Option<T>, AppError>,
+    ) -> Result<ArtifactCatalog<T>, AppError> {
         use irmind_domain::ParquetArtifact;
         let bad = || AppError::InvalidChain(0);
         let (empty_evtx_sources, evtx_sets) = self.verified_evtx_receipts()?;
-        let mapped = self.mapped.all().map_err(|_| bad())?;
         let mut by_path = std::collections::BTreeMap::new();
-        for artifact in mapped.into_iter().cloned().map(ParquetArtifact::V3) {
+        for artifact in self.mapped.all().map_err(|_| bad())? {
             if artifact
-                .source_hashes()
+                .core()
+                .source_hashes
                 .iter()
                 .any(|hash| empty_evtx_sources.contains(hash))
-            {
-                return Err(bad());
-            }
-            if by_path
-                .insert(artifact.path().to_owned(), artifact)
-                .is_some()
+                || by_path
+                    .insert(artifact.core().path.as_str(), artifact)
+                    .is_some()
             {
                 return Err(bad());
             }
         }
         let active_mapped = self.mapped.active().map_err(|_| bad())?;
-        let mut record_limits = std::collections::BTreeMap::new();
-        let mut evtx_sources = std::collections::BTreeSet::new();
-        for binding in active_mapped
-            .iter()
-            .flat_map(|artifact| artifact.bindings())
-        {
-            let input = binding.input();
-            let limit = *self.input_record_limits.get(input.set()).ok_or_else(bad)?;
-            if evtx_sets.contains(input.set()) {
-                evtx_sources.insert(input.source().clone());
-            }
-            if record_limits
-                .insert(input.source().clone(), limit)
-                .is_some_and(|previous| previous != limit)
-            {
-                return Err(bad());
-            }
-        }
+        let (record_limits, evtx_sources) =
+            active_record_limits(&active_mapped, &self.input_record_limits, &evtx_sets)?;
         let active_paths = active_mapped
-            .iter()
-            .map(|a| a.core().path.clone())
+            .into_iter()
+            .map(|a| a.core().path.as_str())
             .collect::<std::collections::BTreeSet<_>>();
-        let mut all = Vec::with_capacity(by_path.len());
+        let mut all = Vec::new();
+        let mut active = Vec::new();
         for path in &self.artifact_order {
-            all.push(by_path.remove(path).ok_or_else(bad)?);
+            let artifact = by_path.remove(path.as_str()).ok_or_else(bad)?;
+            if active_paths.contains(path.as_str())
+                && let Some(view) = project(artifact)?
+            {
+                active.push(view);
+            }
+            if retain_inventory {
+                all.push(ParquetArtifact::V3(artifact.clone()));
+            }
         }
         if !by_path.is_empty() {
             return Err(bad());
         }
-        let active = all
-            .iter()
-            .filter(|a| active_paths.contains(a.path()))
-            .cloned()
-            .collect();
         Ok(ArtifactCatalog {
             all,
             active,
@@ -173,6 +190,33 @@ impl ArtifactCatalogBuilder {
         }
         Ok((empty_sources, retained_sets))
     }
+}
+
+type RecordLimits = std::collections::BTreeMap<irmind_domain::EvidenceHash, u64>;
+type SourceHashes = std::collections::BTreeSet<irmind_domain::EvidenceHash>;
+
+fn active_record_limits(
+    artifacts: &[&irmind_domain::ParquetArtifactV3],
+    input_limits: &RecordLimits,
+    evtx_sets: &SourceHashes,
+) -> Result<(RecordLimits, SourceHashes), AppError> {
+    let bad = || AppError::InvalidChain(0);
+    let mut record_limits = RecordLimits::new();
+    let mut evtx_sources = SourceHashes::new();
+    for binding in artifacts.iter().flat_map(|artifact| artifact.bindings()) {
+        let input = binding.input();
+        let limit = *input_limits.get(input.set()).ok_or_else(bad)?;
+        if evtx_sets.contains(input.set()) {
+            evtx_sources.insert(input.source().clone());
+        }
+        if record_limits
+            .insert(input.source().clone(), limit)
+            .is_some_and(|previous| previous != limit)
+        {
+            return Err(bad());
+        }
+    }
+    Ok((record_limits, evtx_sources))
 }
 
 pub fn artifact_catalog(entries: &[SignedEntry]) -> Result<ArtifactCatalog, AppError> {

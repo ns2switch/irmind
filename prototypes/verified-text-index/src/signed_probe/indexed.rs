@@ -79,14 +79,9 @@ fn coverage_digest(artifacts: &SignedArtifacts, selected: &[usize]) -> Result<[u
     let mut hash = Sha256::new();
     hash.update(b"irmind-prototype-signed-parquet-coverage-v1\0");
     for &position in selected {
-        match &artifacts.artifacts[position] {
-            irmind_domain::ParquetArtifact::V3(manifest) => hash.update(hex::decode(
-                manifest
-                    .identity()
-                    .map_err(|_| custody::invalid())?
-                    .as_str(),
-            )?),
-        }
+        hash.update(hex::decode(
+            artifacts.artifacts[position].identity.as_str(),
+        )?);
     }
     Ok(hash.finalize().into())
 }
@@ -132,17 +127,27 @@ struct CachedShard {
 }
 
 impl CachedShard {
-    fn open(&self, key: &[u8; 32]) -> Result<tantivy::IndexReader> {
-        Ok(Index::open(VerifiedDirectory::open(
+    fn verify(&self, key: &[u8; 32], read_limit: usize) -> Result<VerifiedDirectory> {
+        Ok(VerifiedDirectory::open_with_read_limit(
             &self.root,
             &self.manifest,
             &self.generation,
             Some(key),
-        )?)?
+            read_limit,
+        )?)
+    }
+
+    fn open(&self, key: &[u8; 32]) -> Result<tantivy::IndexReader> {
+        open_reader(self.verify(key, crate::MAX_RANGE)?)
+    }
+}
+
+fn open_reader(directory: VerifiedDirectory) -> Result<tantivy::IndexReader> {
+    Ok(Index::open(directory)?
         .reader_builder()
         .reload_policy(ReloadPolicy::Manual)
+        .doc_store_cache_num_blocks(2)
         .try_into()?)
-    }
 }
 
 struct Build<'a> {
@@ -213,7 +218,7 @@ impl Build<'_> {
 }
 
 fn find_hits(
-    readers: &[tantivy::IndexReader],
+    readers: impl IntoIterator<Item = Result<tantivy::IndexReader>>,
     fields: &Fields,
     query: Query,
 ) -> Result<(usize, usize, Hits)> {
@@ -226,7 +231,7 @@ fn find_hits(
     let mut total = 0;
     let mut selected = 0;
     for reader in readers {
-        let searcher = reader.searcher();
+        let searcher = reader?.searcher();
         if selected == 50 {
             total += searcher.search(&filter, &Count)?;
             continue;
@@ -287,7 +292,7 @@ pub fn run(
         .map(|shard| shard.open(&key))
         .collect::<Result<Vec<_>>>()?;
     build.measurements.verify_open_ms = cold_start.elapsed().as_secs_f64() * 1000.0;
-    let (found, _, initial_hits) = find_hits(&readers, &fields, QUERIES[0])?;
+    let (found, _, initial_hits) = find_hits(readers.iter().cloned().map(Ok), &fields, QUERIES[0])?;
     let (checked, _) = verify_hits(artifacts, &initial_hits, QUERIES[0])?;
     if found as u64 != expected[0] || checked != found.min(50) {
         return Err(custody::invalid().into());
@@ -311,7 +316,8 @@ pub fn run(
     for trial in 1..=3 {
         for (number, (query, expected)) in QUERIES.iter().zip(expected).enumerate() {
             let start = Instant::now();
-            let (count, selected, mut candidates) = find_hits(&readers, &fields, *query)?;
+            let (count, selected, mut candidates) =
+                find_hits(readers.iter().cloned().map(Ok), &fields, *query)?;
             let lookup = start.elapsed().as_secs_f64() * 1000.0;
             let verify = Instant::now();
             let (checked, offsets) = verify_hits(artifacts, &candidates, *query)?;
@@ -392,7 +398,7 @@ pub fn reopen_benchmark_cache(
     let (_, fields) = Fields::new();
     let readers = open_shards(id, artifacts, cache)?;
     let authenticated_ms = start.elapsed().as_secs_f64() * 1000.0;
-    let (count, _, pointers) = find_hits(&readers, &fields, QUERIES[0])?;
+    let (count, _, pointers) = find_hits(readers.iter().cloned().map(Ok), &fields, QUERIES[0])?;
     let (verified, _) = verify_hits(artifacts, &pointers, QUERIES[0])?;
     if count != 80_864 || verified != 50 {
         return Err(custody::invalid().into());
@@ -404,14 +410,15 @@ pub fn reopen_benchmark_cache(
     Ok(())
 }
 
-fn open_shards(
+fn verify_shards(
     id: &CaseId,
     artifacts: &SignedArtifacts,
     cache: &Path,
-) -> Result<Vec<tantivy::IndexReader>> {
+    read_limit: usize,
+) -> Result<Vec<VerifiedDirectory>> {
     use std::io::Read as _;
     let case = case_bytes(id)?;
-    let mut readers = Vec::new();
+    let mut directories = Vec::new();
     for (number, selected) in by_day(artifacts).values().enumerate() {
         let number = number + 1;
         let generation = Generation {
@@ -435,9 +442,50 @@ fn open_shards(
             generation,
             manifest,
         };
-        readers.push(shard.open(&BENCHMARK_KEY)?);
+        directories.push(shard.verify(&BENCHMARK_KEY, read_limit)?);
     }
-    Ok(readers)
+    Ok(directories)
+}
+
+fn open_shards(
+    id: &CaseId,
+    artifacts: &SignedArtifacts,
+    cache: &Path,
+) -> Result<Vec<tantivy::IndexReader>> {
+    verify_shards(id, artifacts, cache, crate::MAX_RANGE)?
+        .into_iter()
+        .map(open_reader)
+        .collect()
+}
+
+struct SessionReaders {
+    authenticated: Vec<VerifiedDirectory>,
+    retained: Vec<tantivy::IndexReader>,
+}
+
+impl SessionReaders {
+    fn new(authenticated: Vec<VerifiedDirectory>, max_retained: usize) -> Result<Self> {
+        let retained = authenticated
+            .iter()
+            .take(max_retained)
+            .cloned()
+            .map(open_reader)
+            .collect::<Result<Vec<_>>>()?;
+        Ok(Self {
+            authenticated,
+            retained,
+        })
+    }
+
+    fn readers(&self) -> impl Iterator<Item = Result<tantivy::IndexReader>> + '_ {
+        self.retained.iter().cloned().map(Ok).chain(
+            self.authenticated
+                .iter()
+                .skip(self.retained.len())
+                .cloned()
+                .map(open_reader),
+        )
+    }
 }
 
 pub(super) fn measure_session(
@@ -448,6 +496,16 @@ pub(super) fn measure_session(
 ) -> Result<()> {
     use std::sync::{Arc, mpsc};
 
+    let max_retained = match std::env::var("IRMIND_PROTOTYPE_RETAINED_READERS") {
+        Ok(value) => value.parse::<usize>()?.min(80),
+        Err(std::env::VarError::NotPresent) => 0,
+        Err(error) => return Err(error.into()),
+    };
+    let read_limit = match std::env::var("IRMIND_PROTOTYPE_INDEX_READ_BYTES") {
+        Ok(value) => value.parse::<usize>()?.min(crate::MAX_RANGE),
+        Err(std::env::VarError::NotPresent) => crate::MAX_RANGE,
+        Err(error) => return Err(error.into()),
+    };
     let started = Instant::now();
     let (catalog_tx, catalog_rx) = mpsc::sync_channel(1);
     let (index_tx, index_rx) = mpsc::sync_channel(1);
@@ -460,7 +518,9 @@ pub(super) fn measure_session(
             };
             let catalog = Arc::new(catalog);
             if catalog_tx.send(Arc::clone(&catalog)).is_ok() {
-                let readers = open_shards(&id, &catalog, &cache).map_err(|_| custody::invalid());
+                let readers = verify_shards(&id, &catalog, &cache, read_limit)
+                    .and_then(|directories| SessionReaders::new(directories, max_retained))
+                    .map_err(|_| custody::invalid());
                 let _ = index_tx.send(readers);
             }
         })?;
@@ -473,21 +533,35 @@ pub(super) fn measure_session(
     let artifacts = catalog_rx.recv()?;
     let (_, fields) = Fields::new();
     let (fallback_count, fallback_ms) = first_day_fallback(&artifacts)?;
-    let readers = index_rx.recv()??;
+    let readers = index_rx.recv()?;
     warmup.join().map_err(|_| custody::invalid())?;
+    let Ok(readers) = readers else {
+        println!("route=parquet reason=index_unavailable fallback_matches={fallback_count}");
+        return Ok(());
+    };
     let ready_ms = started.elapsed().as_secs_f64() * 1000.0;
-    let first_shard = readers.get(..1).ok_or_else(custody::invalid)?;
-    let (first_day_count, _, first_day_hits) = find_hits(first_shard, &fields, QUERIES[0])?;
+    let Ok((first_day_count, _, first_day_hits)) =
+        find_hits(readers.readers().take(1), &fields, QUERIES[0])
+    else {
+        println!("route=parquet reason=index_unavailable fallback_matches={fallback_count}");
+        return Ok(());
+    };
     let (day_verified, _) = verify_hits(&artifacts, &first_day_hits, QUERIES[0])?;
     if first_day_count != fallback_count || day_verified != fallback_count.min(50) {
         return Err(custody::invalid().into());
     }
     println!(
-        "parquet_fallback_ms={fallback_ms:.3} fallback_matches={fallback_count} session_ready_ms={ready_ms:.3}",
+        "parquet_fallback_ms={fallback_ms:.3} fallback_matches={fallback_count} session_ready_ms={ready_ms:.3} retained_readers={}",
+        readers.retained.len()
     );
     for query in QUERIES {
         let query_start = Instant::now();
-        let (count, _, pointers) = find_hits(&readers, &fields, query)?;
+        let Ok((count, _, pointers)) = find_hits(readers.readers(), &fields, query) else {
+            println!("route=parquet reason=index_unavailable");
+            let (counts, _, _) = super::baseline(&artifacts)?;
+            println!("parquet_fallback_counts={counts:?}");
+            break;
+        };
         let (verified, _) = verify_hits(&artifacts, &pointers, query)?;
         if verified != count.min(50) {
             return Err(custody::invalid().into());
@@ -524,7 +598,7 @@ fn by_day(artifacts: &SignedArtifacts) -> BTreeMap<&str, Vec<usize>> {
     let mut by_day = BTreeMap::<&str, Vec<usize>>::new();
     for (number, artifact) in artifacts.artifacts.iter().enumerate() {
         by_day
-            .entry(artifact.partition_date())
+            .entry(artifact.physical.partition.date.as_str())
             .or_default()
             .push(number);
     }

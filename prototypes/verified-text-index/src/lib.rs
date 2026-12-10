@@ -158,6 +158,16 @@ impl VerifiedDirectory {
         expected: &Generation,
         unlocked_root: Option<&[u8; 32]>,
     ) -> io::Result<Self> {
+        Self::open_with_read_limit(root, manifest, expected, unlocked_root, MAX_RANGE)
+    }
+
+    fn open_with_read_limit(
+        root: &Path,
+        manifest: &Manifest,
+        expected: &Generation,
+        unlocked_root: Option<&[u8; 32]>,
+        read_limit: usize,
+    ) -> io::Result<Self> {
         let key = unlocked_root.ok_or_else(|| {
             io::Error::new(io::ErrorKind::PermissionDenied, "cache key unavailable")
         })?;
@@ -186,6 +196,7 @@ impl VerifiedDirectory {
                     root: Arc::clone(&root),
                     name: name.clone(),
                     chunks,
+                    read_limit: read_limit.min(MAX_RANGE),
                 }),
             );
         }
@@ -244,6 +255,7 @@ struct VerifiedFile {
     root: Arc<Path>,
     name: String,
     chunks: Vec<Hash>,
+    read_limit: usize,
 }
 
 impl HasLen for VerifiedFile {
@@ -254,13 +266,22 @@ impl HasLen for VerifiedFile {
 
 impl FileHandle for VerifiedFile {
     fn read_bytes(&self, range: Range<usize>) -> io::Result<OwnedBytes> {
-        if range.start > range.end || range.end > self.length || range.len() > MAX_RANGE {
+        if range.start > range.end || range.end > self.length {
             return Err(invalid());
+        }
+        if range.len() > self.read_limit {
+            return Err(io::Error::new(
+                io::ErrorKind::OutOfMemory,
+                "index read exceeds its memory allowance",
+            ));
         }
         if range.is_empty() {
             return Ok(OwnedBytes::new(Vec::new()));
         }
-        let mut result = Vec::with_capacity(range.len());
+        let mut result = Vec::new();
+        result
+            .try_reserve_exact(range.len())
+            .map_err(|error| io::Error::new(io::ErrorKind::OutOfMemory, error))?;
         // A fresh regular-file handle costs one bounded descriptor per read.
         // Only chunks equal to the original authenticated bytes leave this API.
         let mut file = open_file(&self.root, &self.name)?;
