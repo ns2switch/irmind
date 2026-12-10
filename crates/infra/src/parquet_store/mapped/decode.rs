@@ -1,5 +1,8 @@
 #[cfg(test)]
 #[allow(clippy::unwrap_used)]
+mod capture_spool;
+#[cfg(test)]
+#[allow(clippy::unwrap_used)]
 mod capture_tests;
 
 use super::super::{

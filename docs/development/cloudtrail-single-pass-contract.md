@@ -139,3 +139,13 @@ and parse report together. The existing caller validates them before admission.
 This prepares the provisional spool path, which still needs to bind deferred
 record coordinates and enforce its growing space reservation. It does not
 remove the remaining preflight or add a new custody proof.
+
+The capture-spool prototype now obtains physical extents of up to 8 MiB before
+appending an unsigned frame. Spools in the same capture group share one
+bounded capacity and leave the configured filesystem headroom. The allocation
+is checked again on growth. A denied extension prevents completion. The last
+extent is truncated before its unused capacity is credited back. Tests cover a
+shared-capacity denial, a retry after released space, and the digest of the
+exact provisional bytes. This acceptance probe covers capture spools. The
+production one-pass route still needs to pass the same budget through copied
+originals, sort runs and final Parquet publication.

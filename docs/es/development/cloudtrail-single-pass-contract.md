@@ -133,3 +133,13 @@ antes de la admisión. Esto prepara la vía del spool provisional, que todavía
 debe fijar las coordenadas diferidas de los registros y aplicar su reserva
 creciente de espacio. Se mantiene la comprobación previa que queda y la misma
 prueba de custodia.
+
+El prototipo del spool de captura reserva físicamente tramos de hasta 8 MiB
+antes de añadir una trama sin firmar. Los spools del mismo grupo comparten una
+capacidad acotada y conservan el margen configurado del sistema de ficheros.
+Se comprueba el espacio al ampliar. Una ampliación denegada impide finalizar.
+El último tramo se trunca antes de devolver su capacidad sobrante al grupo.
+Las pruebas cubren una denegación por capacidad compartida, un reintento tras
+liberar espacio y el digest de los bytes provisionales exactos. La prueba
+cubre los spools de captura. La ruta de producción de una sola pasada todavía
+debe compartir ese presupuesto con copias, tramos de ordenación y Parquet.
