@@ -26,6 +26,7 @@ use std::{
 
 const MAX_TIME: Duration = Duration::from_secs(2);
 const MAX_ROWS: usize = 100_000;
+const MAX_DISTINCT_SOURCES: usize = 32_768;
 const MAX_DECODED_BYTES: usize = 128 * 1024 * 1024;
 const MAX_GROUP_PAGE_BYTES: usize = 3 * 1024 * 1024;
 const MAX_RETURNED_BYTES: usize = 32 * 1024;
@@ -182,7 +183,10 @@ impl Scan<'_> {
             self.limit(EventQueryLimit::TimeLimit);
             return Ok(true);
         }
-        if self.scanned_rows >= MAX_ROWS || self.decoded_bytes >= MAX_DECODED_BYTES {
+        if self.scanned_rows >= MAX_ROWS
+            || self.decoded_bytes >= MAX_DECODED_BYTES
+            || self.sources.len() >= MAX_DISTINCT_SOURCES
+        {
             self.limit(EventQueryLimit::ScanLimit);
             return Ok(true);
         }

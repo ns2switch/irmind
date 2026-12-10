@@ -111,7 +111,8 @@ fn event_queries_validate_signed_rows_and_do_not_derive_matches_from_redacted_fi
             &query,
             EventReadContext {
                 guard: engine.guard.as_ref(),
-                decoders: None
+                decoders: None,
+                organization_scope: None,
             },
             &cancelled
         ),
@@ -140,7 +141,8 @@ fn event_queries_validate_signed_rows_and_do_not_derive_matches_from_redacted_fi
             &query,
             EventReadContext {
                 guard: engine.guard.as_ref(),
-                decoders: None
+                decoders: None,
+                organization_scope: None,
             },
             &cancel
         ),
