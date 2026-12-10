@@ -855,6 +855,39 @@ mod tests {
         }
     }
 
+    fn defender_vector_input(original: &Value, test: &Value) -> String {
+        let mut row = original.clone();
+        for (field, value) in test["replace"].as_object().into_iter().flatten() {
+            let segments = field.split('.').collect::<Vec<_>>();
+            let mut target = &mut row;
+            for component in segments {
+                target = &mut target[component];
+            }
+            *target = value.clone();
+        }
+        if let Some(replacements) = test["rename_event_data"].as_object() {
+            let fields = row["Event"]["EventData"].as_object_mut().unwrap();
+            for (from, to) in replacements {
+                let value = fields.remove(from).unwrap();
+                fields.insert(to.as_str().unwrap().into(), value);
+            }
+        }
+        if test["move_event_data"] == "Event.UserData" {
+            let values = row["Event"]["EventData"].take();
+            row["Event"]["UserData"] = values;
+        }
+        if test["id"] == "instructions-split" {
+            format!(
+                r#"{{"Event":{{"System":{},"EventData":{{"Threat Name":{},"Severity Name":{}}}}}}}"#,
+                row["Event"]["System"],
+                row["Event"]["EventData"]["Threat Name"],
+                row["Event"]["EventData"]["Severity Name"]
+            )
+        } else {
+            row.to_string()
+        }
+    }
+
     #[test]
     fn defender_field_names_require_a_validated_evtx_origin_and_exact_nesting() {
         let guard = MandatoryGuard::new().unwrap();
@@ -865,36 +898,7 @@ mod tests {
         let original = &vector["synthetic_row"];
         for test in vector["tests"].as_array().unwrap() {
             let id = test["id"].as_str().unwrap();
-            let mut row = original.clone();
-            for (field, value) in test["replace"].as_object().into_iter().flatten() {
-                let segments = field.split('.').collect::<Vec<_>>();
-                let mut target = &mut row;
-                for component in segments {
-                    target = &mut target[component];
-                }
-                *target = value.clone();
-            }
-            if let Some(replacements) = test["rename_event_data"].as_object() {
-                let fields = row["Event"]["EventData"].as_object_mut().unwrap();
-                for (from, to) in replacements {
-                    let value = fields.remove(from).unwrap();
-                    fields.insert(to.as_str().unwrap().into(), value);
-                }
-            }
-            if test["move_event_data"] == "Event.UserData" {
-                let values = row["Event"]["EventData"].take();
-                row["Event"]["UserData"] = values;
-            }
-            let input = if id == "instructions-split" {
-                format!(
-                    r#"{{"Event":{{"System":{},"EventData":{{"Threat Name":{},"Severity Name":{}}}}}}}"#,
-                    row["Event"]["System"],
-                    row["Event"]["EventData"]["Threat Name"],
-                    row["Event"]["EventData"]["Severity Name"]
-                )
-            } else {
-                row.to_string()
-            };
+            let input = defender_vector_input(original, test);
             let screened = screen(&guard, &input, GuardRecordSchema::Evtx);
             let visible = &screened.text;
             if id.starts_with("known-defender") {
