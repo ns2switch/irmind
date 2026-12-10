@@ -248,3 +248,9 @@ CPUs used 500.1 MiB median peak RSS (500.0–500.3 MiB). Verified queries took
 returned the same 1,010 first-day matches. These measurements use the
 standalone probe. The case engine, the linked release executable and the
 five-target reproducibility check still require qualification for this change.
+
+The full Linux executable linked with `prototype-distribution-index`,
+ThinLTO and one codegen unit reached 506.6 MiB median peak RSS in three runs
+(506.4–506.6 MiB). Verified queries took 113–830 ms after catalog warmup.
+The median warmup was 13.96 s and startup with `--version` took 2.84 ms.
+This test uses the executable's experimental probe entry point.
