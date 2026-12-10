@@ -1,6 +1,6 @@
 # Seudónimos de correo por caso
 
-Estado · propuesta para v0.8.6. Conserva los formatos firmados de caso y exportación.
+Estado · aprobado para v0.8.6. Conserva los formatos firmados de caso y exportación.
 
 Usa un seudónimo determinista donde el control actual redactaría un tramo de
 correo completo e inequívoco. Conserva campo, regla y ubicación del tramo en
@@ -37,10 +37,17 @@ Calcula HMAC-SHA-256 sobre estas secuencias de bytes concatenadas en orden.
 3. Longitud de la dirección ASCII canónica como entero de 16 bits sin signo, en orden de red.
 4. Dirección ASCII canónica.
 
-Emite `[EMAIL_V1_` seguido del HMAC hexadecimal en minúsculas y `]`. El token
-con clave evita un contador que dependa del orden. El digest completo conserva
-la resistencia a colisiones de la salida HMAC elegida. Una dirección repetida produce el mismo token
-en el caso entre sesiones, herramientas y modelos. Las claves por caso y el
+Emite los primeros 80 bits del HMAC como exactamente 20 caracteres
+hexadecimales en minúsculas en `[EMAIL_V1_<20 hex>]`. El token con clave
+evita un contador. Una dirección repetida produce el mismo token en el caso
+entre sesiones, herramientas y modelos.
+Con un millón de direcciones canónicas distintas en un caso, la cota de
+cumpleaños para una colisión accidental es de unos 4,14 × 10⁻¹³
+(aproximadamente uno entre 2,4 billones de casos de ese tamaño). Si dos
+direcciones colisionan, sus marcas se ven iguales para el modelo. El analista
+puede distinguirlas en local por el hash firmado de cada fuente, el índice
+del registro y el campo y tramo indicados. Dos marcas iguales por sí solas
+no demuestran identidad. Las claves por caso y el
 UUID independizan los tokens de otros casos. No se escribe caché en claro ni
 registro de correspondencias. El aviso nunca serializa la clave ni el correo.
 La clave queda fuera del export. Conserva la clave al volver a cifrar el
