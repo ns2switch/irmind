@@ -112,6 +112,55 @@ fn raw_record_coordinate_survives_content_guard_on_cloudtrail_documentation_url(
     assert!(!body.contains("https://example.invalid/cloudtrail/reference"));
 }
 
+#[test]
+fn email_pseudonym_is_stable_across_processes_and_distinct_by_signed_case() {
+    let scratch = tempfile::tempdir().unwrap();
+    let home = scratch.path().join("vault");
+    setup(&home);
+    let field = "requestParameters.Arguments";
+    let mut event = serde_json::from_str::<serde_json::Value>(EVENT.trim()).unwrap();
+    event["requestParameters"] =
+        serde_json::json!({"Arguments":"--notify analyst@example.invalid"});
+    let file = format!("{event}\n");
+    let path = scratch.path().join("cloudtrail.jsonl");
+    fs::write(&path, &file).unwrap();
+    let hash = hex(&sha256(file.as_bytes()));
+    let mut aliases = Vec::new();
+    for name in ["Synthetic email case A", "Synthetic email case B"] {
+        let case = cli(&home, &["case", "new", name, "--scope", "local only"]);
+        let case = case.trim();
+        cli(&home, &["ingest", case, path.to_str().unwrap()]);
+        let keyfile = home.join("keystore.enc");
+        let before = sha256(&fs::read(&keyfile).unwrap());
+        let modified = fs::metadata(&keyfile).unwrap().modified().unwrap();
+        let args = ["raw-records", case, &hash, "0"];
+        let read = cli(&home, &args);
+        assert!(read.contains(&format!("source={hash}#0 <UNTRUSTED_")));
+        assert!(!read.contains("analyst@example.invalid"));
+        let (_, prefix) = read.split_once("[EMAIL_V1_").unwrap();
+        let (alias, _) = prefix.split_once(']').unwrap();
+        assert!(
+            alias.len() == 20
+                && alias
+                    .bytes()
+                    .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+        );
+        assert!(cli(&home, &args).contains(&format!("[EMAIL_V1_{alias}]")));
+        let local = cli(
+            &home,
+            &["raw-records", case, &hash, "0", "--analyst-field", field],
+        );
+        assert!(local.contains("--notify analyst@example.invalid"));
+        assert_eq!(before, sha256(&fs::read(&keyfile).unwrap()));
+        assert_eq!(
+            modified,
+            fs::metadata(&keyfile).unwrap().modified().unwrap()
+        );
+        aliases.push(alias.to_owned());
+    }
+    assert_ne!(aliases[0], aliases[1]);
+}
+
 #[cfg(all(feature = "parser-evtx", feature = "mapping-evtx"))]
 #[test]
 fn citation_resolver_authenticates_the_evtx_parser_and_exact_record() {
