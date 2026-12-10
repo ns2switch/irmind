@@ -21,8 +21,10 @@ The pseudonym stays inside the nonce-delimited untrusted block.
 
 ## Derivation and lifecycle
 
-Provision a random 256-bit pseudonym key in the keystore for each case. The
-keystore entry is keyed by the case UUID and is distinct from the analyst's
+Provision a random 256-bit pseudonym key in the keystore at explicit case
+creation or analyst enablement under the case lock. Read operations never
+provision a key. The keystore entry is keyed by the case UUID and is distinct
+from the analyst's
 signing key, artifact signing keys and any search-index keys. The first
 presentation without a verified key keeps opaque masking until the key is
 available. It never uses an unkeyed digest or a shared fallback key.
@@ -36,14 +38,16 @@ Compute HMAC-SHA-256 over these byte strings, concatenated in order:
 
 Emit `[EMAIL_V1_` followed by the lowercase hexadecimal HMAC and `]`.
 The keyed token avoids a stateful order-dependent counter. The full digest
-avoids truncation collisions. Repeated addresses produce equal tokens for the
+keeps the full collision resistance of the chosen HMAC output. Repeated addresses produce equal tokens for the
 same case across sessions, tools and models. Different case keys and the UUID
 make tokens independent across cases. No plaintext cache or mapping ledger is
 written. Neither the key nor the address is serialized into a guard notice.
 The key is never included in an export. Keep the same key across normal
 keystore rewrapping. If the key is lost or removed, keep previously recorded
 pseudonyms as displayed and fall back to opaque masking in new presentations.
-Never silently issue a different set of tokens for that case. Document the
+Keep a disabled marker in the original keystore when removing an entry.
+Imported or restored cases never acquire a replacement key automatically.
+Document the
 stability limit when reopening the case without its keystore on another machine.
 
 ## Boundaries
