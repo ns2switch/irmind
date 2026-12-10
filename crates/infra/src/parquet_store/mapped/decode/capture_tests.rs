@@ -9,7 +9,11 @@ const GZIP: &[u8] = include_bytes!(concat!(
 ));
 const MAX_FIXTURE_SPOOL: usize = 1024 * 1024;
 
-fn capture(compressed: &[u8], digest: [u8; 32]) -> (CapturedDecode, Vec<SourceRecordV1>) {
+fn capture(
+    compressed: &[u8],
+    digest: [u8; 32],
+    mut accept: impl FnMut(&SourceRecordV1),
+) -> Result<CapturedDecode, AppError> {
     let mut file = tempfile::tempfile().unwrap();
     file.write_all(compressed).unwrap();
     file.rewind().unwrap();
@@ -34,23 +38,27 @@ fn capture(compressed: &[u8], digest: [u8; 32]) -> (CapturedDecode, Vec<SourceRe
         cancel: &cancel,
         decode_budget: irmind_app::source_mapping::DecodeBudget::sequential(),
     };
-    let mut rows = Vec::new();
-    let mut retained = 0usize;
-    let captured = decode_reader_capture(
+    decode_reader_capture(
         &mut input,
         &irmind_mod_parser_json::JsonSourceDecoder,
         metadata,
         &mut |source| {
             if let Some(source) = source {
-                source.inspect(|row| {
-                    retained += row.retained_bytes();
-                    assert!(retained <= MAX_FIXTURE_SPOOL);
-                    rows.push(row.clone());
-                });
+                source.inspect(&mut accept);
             }
             Ok(())
         },
     )
+}
+
+fn fixture_rows(digest: [u8; 32]) -> (CapturedDecode, Vec<SourceRecordV1>) {
+    let mut rows = Vec::new();
+    let mut retained = 0usize;
+    let captured = capture(GZIP, digest, |row| {
+        retained += row.retained_bytes();
+        assert!(retained <= MAX_FIXTURE_SPOOL);
+        rows.push(row.clone());
+    })
     .unwrap();
     (captured, rows)
 }
@@ -86,8 +94,8 @@ fn with_fixture_hash(row: &SourceRecordV1, source: EvidenceHash) -> SourceRecord
 fn provisional_cloudtrail_records_keep_canonical_bytes_after_binding() {
     let digest = irmind_app::sha256(GZIP);
     let hash = EvidenceHash::from_bytes(digest);
-    let (capture_once, provisional) = capture(GZIP, [0; 32]);
-    let (reference, prehashed) = capture(GZIP, digest);
+    let (capture_once, provisional) = fixture_rows([0; 32]);
+    let (reference, prehashed) = fixture_rows(digest);
     assert_eq!(capture_once.sha256, digest);
     assert_eq!(capture_once.size, GZIP.len() as u64);
     assert_eq!(capture_once.report.accepted, reference.report.accepted);
@@ -100,4 +108,22 @@ fn provisional_cloudtrail_records_keep_canonical_bytes_after_binding() {
             canonical(&old)
         );
     }
+}
+
+#[test]
+fn a_late_cloudtrail_crc_error_cannot_finalize_an_acquisition() {
+    // A compact fixture that expands to more than a decoder buffer. Once
+    // row callbacks begin, only the trailer CRC is changed.
+    let mut compressed = include_bytes!(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../testkit/fixtures/common/cloudtrail-delivery-repeat.json.gz"
+    ))
+    .to_vec();
+    let crc = compressed.len() - 8;
+    compressed[crc] ^= 1;
+    let mut staged = 0;
+    let capture = capture(&compressed, [0; 32], |_| staged += 1);
+    assert!(staged > 0);
+    assert!(matches!(capture, Err(AppError::SourceFailure(source))
+        if source.reason() == irmind_app::SourceFailureReason::Format));
 }
