@@ -1,0 +1,118 @@
+# Single-pass CloudTrail acquisition proposal · v0.8.8
+
+[Español](../es/development/cloudtrail-single-pass-contract.md)
+
+Approval is required before changing the gzip admission or publication checks.
+Keep case 8, V12, the existing signed source and Parquet identities, and the
+original record numbering. This proposal applies to the local gzip CloudTrail
+path. It requires a working private spool when the final source hash is not yet
+known or when the input rows arrive out of order.
+
+## Acquire and project from the same stream
+
+1. Open a regular file beneath the authorised root without following links.
+   Capture its platform file identifier, length and highest available mtime and
+   change token. Pin this handle. Feed any detection prefix into the same buffered
+   stream from byte zero. Hash every compressed byte, count compressed bytes and
+   feed exactly those bytes to the streaming, multi-member gzip decoder. Record
+   the expanded byte count in the same decoder feeding the bounded JSON parser.
+2. Write unsigned intermediate rows into a private, quota-bound transaction spool
+   labelled by a provisional source slot and immutable source ordinal. Parse and
+   map once. The existing ordinal and ordering key become final only after the
+   compressed SHA-256 is available. If sorting is needed, sort or merge the spool
+   using that key and retain the original ordinals. Never replay the original to
+   recover from ordering changes. Optional copied originals receive the same
+   compressed bytes through the stream tee, under the copy quota.
+3. Require clean JSON termination, end of input and validation of every gzip
+   member and trailer, including CRC and per-member size. Compare total bytes to
+   the opened length, enforce the existing 50 GiB decoded ceiling, and recheck
+   handle metadata. Finish source and artifact manifests only after these gates
+   succeed. Promote the eligible staged artifacts and source commitments in the
+   existing order, with the current durability barriers and one atomic case
+   transaction. Cites keep the source SHA-256 and ordinal. Cancellation and restart
+   can discard uncommitted spools and resume from signed receipts as today.
+
+If a late CRC or size check fails, discard all rows and any private copied blob
+for that source, including rows from earlier valid members. Use the existing
+failure result and group retry policy. Publish neither an index nor an accepted
+acquisition for that input. Never skip a bad member and accept a partial delivery.
+Use an interrupted publication test that checks the signed custody head and all
+referenced files before and after a retry.
+
+## What the receipt proves
+
+The acquisition digest is computed from exactly the compressed stream that
+produced the projection, including the validated gzip framing. Receipt path and
+metadata identify the location and handle at capture. After reading, re-stat the
+handle and securely resolve the recorded path beneath the same root immediately
+before committing, comparing its identifier and change metadata to the handle.
+Reject observable mutations, replacement, truncation, growth or vanished paths.
+Do not treat metadata equality as proof of the current path's byte digest.
+
+The current final re-read independently confirms the recorded path's bytes at its
+last check. The single-pass receipt instead commits to the captured stream. It
+cannot detect a same-length in-place writer that evades metadata checks, and
+cannot prove that a live filesystem supplied a single point-in-time state. A
+stable snapshot or write-excluding acquisition handle is necessary for that
+stronger guarantee. An optional copy preserves exactly what was read. Without a
+copy, later verification of the original path can report a mismatch or its
+absence. Verify and replay still hash any original they consume. Keep the existing
+final re-read wherever the independent byte-at-location guarantee is required.
+Removing it for the capture contract is the explicit custody change for review.
+
+## Space without a decoded-size preflight
+
+Reserve against a deterministic, checked upper bound for a bounded transaction
+before each spool or copy allocation. Retain the 50 GiB decoded ceiling and
+existing row, file, group and worker limits. Start with a small configured pool
+whose reservation fits free space, coordinated across all workers. Track the
+actual compressed bytes, inflated bytes, rows and estimated encoded size. Grow by
+fixed extents before writing the corresponding bytes, or apply backpressure until
+an existing extent is reusable. Include the peak overlap of the spool, sort runs,
+final Parquet, optional original copy, durability headroom and concurrent workers.
+Credit reclaimed space only after the filesystem has released it. A physically
+reserved or size-limited staging volume is preferred where preallocation is
+supported. Treat preallocation failure and external ENOSPC identically. Fail
+before publication, clean staged files and report needed and available bytes.
+
+This changes reserve-all-before-parse into reserve-before-each-private-write.
+It does not guarantee there will be room to finish an unknown expansion while
+other processes consume disk. Retain a hard admission option based on worst-case
+bounds for environments that require that guarantee. Qualify against small
+compressed bombs up to the actual decode limit, highly repetitive and wide rows,
+low space in each phase, cancellation and requeue. Never use gzip ISIZE as an
+upper bound for an untrusted file.
+
+## What Parquet must still prove
+
+`ArtifactSink::finish_cancelable` already counts and hashes the completed writer
+stream after the footer and sync. It establishes the identity of those bytes.
+`publish_mapped_files` currently reopens each destination with no-follow,
+hashes the published file and checks the V3 schema and row count using its
+footer. It detects a bad rename, stale destination, mutation or corrupt write.
+Writer metadata already provides the expected row count and schema; that does
+not authenticate a fresh open at the destination. A previously existing target
+also must match its expected hash before reuse. Later readers and seal/export
+verification still authenticate the bytes actually presented to them. Layout,
+page indexes and row-coordinate validation are independent of byte identity.
+
+Keep the final digest check for published artifacts unless a separately approved
+retained-handle, immutable-staging and publication proof binds the writer bytes
+and destination identity. Continue checking schema and row count and use footer
+reads for that check. Instrument full sequential digest reads separately from
+footer, page index and projected-column reads. The existing 711,724,238 B figure
+lumps these reads together. It cannot establish how much is redundant.
+
+## Estimated improvement and acceptance
+
+The 1,000-file trial read 194,733,307 compressed bytes per pass. The candidate
+removes two full original passes, saving 389,466,614 B (2.00×), and one complete
+inflation. Holding Parquet and other reads constant, 6.96× becomes 4.96× before
+any additional spool reads. The observed 4.94 compressed MB/s corresponds to
+about 39.4 seconds in the reference trial. At the same effective read cost, the
+byte saving is 28.7% of aggregate reads. That percentage is an I/O estimate,
+not a wall-clock prediction. Spool traffic, filesystem syncs and CPU remain on
+the critical path. Re-measure transfer by descriptor, inflation, JSON mapping,
+encoding, staging high-water mark, sync and end to end on the same fixtures,
+including the realistic 10,000-source profile and 2, 4 and 8 workers. Compare
+sealed citations and IDs on both paths, including a hostile same-size replacement.

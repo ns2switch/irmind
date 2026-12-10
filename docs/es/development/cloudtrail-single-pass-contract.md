@@ -1,0 +1,108 @@
+# Propuesta de adquisición de CloudTrail en una pasada · v0.8.8
+
+[English](../../development/cloudtrail-single-pass-contract.md)
+
+Los cambios de admisión gzip y de verificación antes de publicar requieren
+aprobación. Se mantienen el caso 8, V12, las identidades firmadas de las fuentes
+y de Parquet y los ordinales. La propuesta se aplica a CloudTrail gzip local.
+Cuando todavía se desconoce el SHA-256 final o llegan filas desordenadas, usa un
+spool privado y acotado.
+
+## Adquirir y proyectar el mismo flujo
+
+1. Abre bajo la raíz autorizada un fichero regular, sin seguir enlaces. Registra
+   la identidad del fichero, su tamaño y los metadatos de cambio más precisos
+   disponibles. Conserva el descriptor. Incluye la muestra de detección en el
+   mismo flujo desde el byte cero. Calcula el SHA-256 y cuenta todos los bytes
+   comprimidos. Entrega esos mismos bytes al decodificador gzip multimembro y
+   cuenta los bytes descomprimidos que llegan al parser JSON acotado.
+2. Escribe filas sin firmar en un spool transaccional privado con cuota. Usa una
+   referencia provisional a la fuente y el ordinal inmutable. Parsea y mapea
+   una vez. Al cerrar el SHA-256, fija la clave de ordenación y ordena o fusiona
+   el spool si hace falta, conservando el ordinal. No releas el original para
+   ordenar. Si se solicita copia, guarda en paralelo el mismo flujo comprimido
+   dentro de la cuota de copia.
+3. Exige JSON completo, fin del flujo y comprobación del CRC y del tamaño de cada
+   miembro gzip. Compara los bytes comprimidos con el tamaño al abrir, conserva
+   el límite de 50 GiB descomprimidos y comprueba los metadatos del descriptor.
+   Completa entonces los manifiestos y promueve los ficheros elegibles con el
+   orden, las barreras de durabilidad y la transacción de custodia actuales.
+   Las citas conservan SHA-256 y ordinal. Tras cancelar o reiniciar se pueden
+   descartar spools sin confirmar y reanudar desde los recibos firmados.
+
+Un CRC incorrecto al final descarta toda la proyección y la posible copia de
+esa fuente, incluidas las filas de miembros anteriores válidos. Aplica el
+resultado de fallo y la política de reintento por grupo existentes. No publiques
+índice ni recibo de adquisición aceptada para esa entrada. Comprueba con un
+corte simulado la cabeza de custodia y sus ficheros antes y después del reintento.
+
+## Garantía del recibo
+
+El hash de adquisición vincula los bytes comprimidos que produjeron la
+proyección, con el enmarcado gzip validado. La ruta y los metadatos describen
+el fichero abierto. Tras leer, comprueba los metadatos del descriptor y resuelve
+la ruta registrada bajo la raíz autorizada, sin enlaces, justo antes del commit.
+Compara la identidad de fichero y sus metadatos de cambio. Ante sustitución,
+modificación, truncamiento, crecimiento o ausencia observables, rechaza.
+
+La relectura actual prueba de forma independiente los bytes de la ruta en el
+momento de esa comprobación. El recibo de una pasada compromete el flujo capturado.
+La igualdad de metadatos no detecta toda escritura del mismo tamaño ni garantiza
+que el sistema de ficheros entregó un estado de un solo instante. Para esa
+garantía se requiere una instantánea estable o impedir escrituras durante la
+adquisición. Una copia opcional conserva lo leído. Sin copia, verificar más
+adelante puede detectar que la ruta cambió o que ya no existe. Verificar y
+reconstruir siguen hasheando el original que consumen. Los entornos que exijan la
+prueba independiente de los bytes en la ruta conservan la relectura actual.
+Eliminarla bajo el contrato de captura es el cambio de custodia que se revisa.
+
+## Espacio sin pasada previa de tamaño descomprimido
+
+Reserva con aritmética comprobada y por grupo acotado. Mantén el techo de 50 GiB
+decodificados y los límites de filas, grupos y trabajadores. Comparte entre
+trabajadores una reserva inicial que quepa en disco. Mide bytes comprimidos y
+expandidos, filas y tamaño codificado estimado. Amplía por tramos antes de cada
+escritura privada o aplica contrapresión hasta reutilizar espacio. Presupuesta
+el solapamiento de spool, ordenación, Parquet final, copias, margen de durabilidad
+y trabajadores concurrentes. Cuenta el espacio recuperado cuando lo libere el
+sistema de ficheros. Usa preasignación física o un volumen acotado cuando sea
+posible. Un fallo de reserva o de disco detiene la fuente antes de publicarla,
+limpia los ficheros privados e informa del espacio necesario y disponible.
+
+La garantía pasa de reservar toda la expansión antes del parseo a reservar antes
+de cada escritura privada. No garantiza que quepa una expansión desconocida si
+otros procesos consumen disco. Para exigirlo, conserva una opción de admisión
+por cota máxima. Prueba entradas muy comprimibles hasta el límite real, filas
+anchas, poco espacio en cada fase, cancelación y reanudación. El ISIZE de gzip no
+sirve como cota para un fichero no fiable.
+
+## Qué verifica Parquet
+
+El escritor cuenta y hashea los bytes finales, con pie y sincronización. Eso fija
+su identidad. Antes de firmar, `publish_mapped_files` abre el destino sin enlaces,
+comprueba hash y tamaño y valida el esquema V3 y el recuento del pie. Detecta un
+destino previo distinto, corrupción, modificación o renombrado incorrecto. El
+escritor ya conoce el esquema y el recuento esperados, pero no autentica una nueva
+apertura por la ruta publicada. Un destino existente debe cotejarse antes de
+reutilizarlo. Las lecturas posteriores, el sello y la exportación siguen
+autenticando los bytes que reciben. El layout, los índices de página y las
+coordenadas requieren sus propias comprobaciones.
+
+Conserva el hash de publicación salvo que se apruebe una prueba que vincule un
+descriptor retenido, staging inmutable y destino. Valida esquema y recuento con
+el pie. Separa en el perfil las pasadas de hash de los pies, índices de página y
+columnas proyectadas. El total medido de 711.724.238 B agrupa esas categorías y
+no permite saber todavía cuánto se repite.
+
+## Estimación y aceptación
+
+Cada pasada del original de 1.000 ficheros leyó 194.733.307 B. Eliminar dos ahorra
+389.466.614 B (2,00×) y una descompresión completa. Si Parquet y el resto se
+mantienen, las lecturas pasan de 6,96× a 4,96× antes del nuevo tráfico de spool.
+La referencia de 4,94 MB comprimidos/s equivale a unos 39,4 s. El ahorro bruto
+sería el 28,7 % de bytes leídos, una estimación de E/S. No predice tiempo total.
+Mide lecturas por descriptor, descompresión, parseo y mapeo, codificación, espacio
+máximo en staging, sincronización y duración con los mismos fixtures, el perfil
+realista de 10.000 fuentes y 2, 4 y 8 trabajadores. Compara identidades, citas y
+verificación tras sellar, incluida la sustitución hostil por otro fichero del
+mismo tamaño.
