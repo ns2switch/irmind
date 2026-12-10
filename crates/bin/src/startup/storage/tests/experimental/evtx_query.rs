@@ -146,6 +146,63 @@ impl LlmPort for EvtxQueryModel {
 }
 
 #[test]
+fn event_query_reads_signed_evtx_event_id_and_inert_task_xml() {
+    use irmind_app::event_query::{EventQuery, EventReadContext};
+
+    let data = tempfile::tempdir().unwrap();
+    let sources = tempfile::tempdir().unwrap();
+    let registry = match evtx_registry(data.path()) {
+        Ok(registry) => registry,
+        Err(reason) => {
+            assert!(
+                std::env::var_os("GITHUB_ACTIONS").is_none(),
+                "EVTX helper unavailable: {reason}"
+            );
+            return;
+        }
+    };
+    let (_, engine) = setup(data.path(), false);
+    let store =
+        crate::startup::storage::experimental(data.path(), &PersistentConfig::default(), &registry)
+            .unwrap()
+            .unwrap();
+    let case = engine
+        .create_case("Synthetic scheduled task", "local")
+        .unwrap();
+    let (name, bytes) = FIXTURES[2];
+    std::fs::write(sources.path().join(name), bytes).unwrap();
+    let hash = ingest_selected(&engine, &store, &registry, sources.path(), &case.id, name);
+    let query = EventQuery::parse(&BTreeMap::from([
+        ("from".into(), "2026-01-02T00:00:00Z".into()),
+        ("to".into(), "2026-01-03T00:00:00Z".into()),
+        ("parser".into(), "parser-evtx".into()),
+        ("predicates".into(), r#"[{"field":"source.Event.System.EventID","op":"eq","value":4698},{"field":"source.Event.EventData.TaskName","op":"contains","value":"demonstration"}]"#.into()),
+        ("fields".into(), r#"["source.Event.EventData.TaskName","source.Event.EventData.TaskContent"]"#.into()),
+    ])).unwrap();
+    let result = store
+        .query_indexed_events(
+            &case.id,
+            &query,
+            EventReadContext {
+                guard: &MandatoryGuard::new().unwrap(),
+                decoders: None,
+                organization_scope: None,
+            },
+            &CancellationToken::new(),
+        )
+        .unwrap();
+    assert!(result.reasons.is_empty(), "{:?}", result.reasons);
+    assert_eq!(result.rows.len(), 1);
+    let row = &result.rows[0];
+    assert_eq!(row.source_sha256, hash.as_str());
+    assert_eq!(row.record_index, 0);
+    let xml = row.fields["source.Event.EventData.TaskContent"]
+        .as_str()
+        .unwrap();
+    assert!(xml.contains("notepad.exe") && xml.contains("synthetic.txt"));
+}
+
+#[test]
 fn structured_evtx_query_uses_authenticated_rows_and_inert_task_xml() {
     let data = tempfile::tempdir().unwrap();
     let sources = tempfile::tempdir().unwrap();
