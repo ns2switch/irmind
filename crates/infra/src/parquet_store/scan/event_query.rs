@@ -354,6 +354,7 @@ impl Scan<'_> {
         let source = source_fields(raw, parser, origin.parser_version(), self.context.decoders);
         let raw = json!({
             "source": source,
+            "unstructured": source.is_none().then_some(raw),
             "common": common_values(event),
             "entities": event.observations().values().iter().map(|observation| observation.entity().value()).collect::<Vec<_>>(),
         });
@@ -379,7 +380,9 @@ impl Scan<'_> {
         }
         match self.query.matches_fields(parser, &raw, &visible) {
             EventMatch::Match => {}
-            EventMatch::Different if source.is_some() => return Ok(None),
+            EventMatch::Different if source.is_some() || !self.query.requests_source_fields() => {
+                return Ok(None);
+            }
             EventMatch::Unavailable | EventMatch::Different => {
                 self.limit(EventQueryLimit::FieldUnavailable);
                 return Ok(None);
@@ -387,7 +390,7 @@ impl Scan<'_> {
         }
         let fields = if self.query.has_projection() {
             let (projection, unavailable) = self.query.projection(parser, &visible);
-            if unavailable || (self.query.requests_fields() && source.is_none()) {
+            if unavailable || (self.query.requests_source_fields() && source.is_none()) {
                 self.limit(EventQueryLimit::FieldUnavailable);
             }
             projection

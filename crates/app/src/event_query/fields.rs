@@ -2,7 +2,7 @@
 //! common registry is read directly from the signed `CommonEvent` payload.
 use irmind_domain::{CommonEventV1, CommonField, CommonFieldType, CommonValue, IndexedTime};
 use serde_json::{Value, json};
-use std::cmp::Ordering;
+use std::{borrow::Cow, cmp::Ordering};
 
 #[derive(Clone, Copy, Eq, PartialEq)]
 pub(super) enum Kind {
@@ -17,6 +17,7 @@ pub(super) struct Descriptor<'a> {
     root: &'static str,
     field: &'a str,
     pub kind: Kind,
+    pub evtx_integer: bool,
 }
 
 impl Descriptor<'_> {
@@ -28,6 +29,24 @@ impl Descriptor<'_> {
         self.field
             .split('.')
             .try_fold(root, |value, field| value.get(field))
+    }
+
+    pub(super) fn scalar<'a>(&self, raw: &'a Value) -> Option<Cow<'a, Value>> {
+        if !self.evtx_integer {
+            return Some(Cow::Borrowed(raw));
+        }
+        // The EVTX System schema declares these fields as integers. The
+        // decoder's text and #text forms retain their original presentation.
+        let raw = raw
+            .as_object()
+            .and_then(|fields| fields.get("#text"))
+            .unwrap_or(raw);
+        if raw.is_u64() {
+            return Some(Cow::Borrowed(raw));
+        }
+        let text = raw.as_str()?;
+        let integer = text.parse::<u64>().ok()?;
+        (integer.to_string() == text).then(|| Cow::Owned(Value::from(integer)))
     }
 }
 
@@ -142,6 +161,7 @@ pub(super) fn lookup<'a>(parser: &str, name: &'a str) -> Option<Descriptor<'a>> 
             root: "common",
             field,
             kind,
+            evtx_integer: false,
         });
     }
     let field = name.strip_prefix("source.")?;
@@ -200,6 +220,7 @@ pub(super) fn lookup<'a>(parser: &str, name: &'a str) -> Option<Descriptor<'a>> 
         root: "source",
         field,
         kind,
+        evtx_integer: parser == "parser-evtx" && kind == Kind::Unsigned,
     })
 }
 

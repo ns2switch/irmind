@@ -253,7 +253,10 @@ impl EventQuery {
             match (value, screened) {
                 (None | Some(Value::Null), _) => return EventMatch::Different,
                 (Some(value), Some(screened)) if value == screened => {
-                    match predicate.compare(descriptor.kind, value) {
+                    match descriptor
+                        .scalar(value)
+                        .and_then(|value| predicate.compare(descriptor.kind, &value))
+                    {
                         Some(true) => {}
                         Some(false) => return EventMatch::Different,
                         None => unavailable = true,
@@ -282,6 +285,16 @@ impl EventQuery {
             output.insert(field.0.clone(), value);
         }
         (output, unavailable)
+    }
+
+    pub fn requests_source_fields(&self) -> bool {
+        self.predicates
+            .iter()
+            .any(|predicate| predicate.field().starts_with("source."))
+            || self
+                .fields
+                .iter()
+                .any(|field| field.0.starts_with("source."))
     }
 
     pub fn has_projection(&self) -> bool {
