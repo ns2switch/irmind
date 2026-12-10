@@ -1,0 +1,494 @@
+use super::{
+    AppError, CaseId, ParquetStore, ScanSpec, partition_matches, projection, row_group_matches,
+    storage,
+};
+use crate::graph_port::QueryCatalog;
+use crate::parquet_store::{format, invalid_source, query, time_cell};
+use irmind_app::event_query::{
+    EventMatch, EventQuery, EventQueryAnswer, EventQueryLimit, EventQueryRow, EventReadContext,
+    common_values, default_projection,
+};
+use irmind_app::{
+    CancellationToken, GuardRecordSchema, IndexedInstant, IndexedTime, StructuredRecord,
+};
+use irmind_domain::{
+    ArtifactSchemaV2, CaseScope, CommonEventV1, CommonField, CommonValue, EvidenceHash,
+};
+use parquet::arrow::arrow_reader::{
+    ArrowReaderMetadata, ArrowReaderOptions, ParquetRecordBatchReaderBuilder,
+};
+use serde_json::{Value, json};
+use std::{
+    collections::BTreeSet,
+    fs::File,
+    time::{Duration, Instant},
+};
+
+const MAX_TIME: Duration = Duration::from_secs(2);
+const MAX_ROWS: usize = 100_000;
+const MAX_DECODED_BYTES: usize = 128 * 1024 * 1024;
+const MAX_GROUP_PAGE_BYTES: usize = 3 * 1024 * 1024;
+const MAX_RETURNED_BYTES: usize = 32 * 1024;
+const MAX_SOURCE_BYTES: usize = 64 * 1024;
+const COLUMNS: &[&str] = &[
+    "event_time",
+    "submicro_nanos",
+    "time_precision",
+    "time_inferred",
+    "source_hash",
+    "record_index",
+    "text",
+    "common_payload",
+];
+
+type Key = (IndexedInstant, EvidenceHash, u64);
+type ScreenedProjection = (serde_json::Map<String, Value>, String, Vec<String>);
+
+struct Scan<'a> {
+    query: &'a EventQuery,
+    scope: &'a CaseScope,
+    catalog: &'a QueryCatalog,
+    context: EventReadContext<'a>,
+    spec: ScanSpec<'a>,
+    interval: (IndexedInstant, IndexedInstant),
+    decoded_bytes: usize,
+    scanned_rows: usize,
+    sources: BTreeSet<EvidenceHash>,
+    hits: Vec<(Key, EventQueryRow)>,
+    answer: EventQueryAnswer,
+}
+
+impl ParquetStore {
+    pub(crate) fn event_query(
+        &self,
+        id: &CaseId,
+        catalog: &QueryCatalog,
+        query: &EventQuery,
+        scope: &CaseScope,
+        context: EventReadContext<'_>,
+        cancel: &CancellationToken,
+    ) -> Result<EventQueryAnswer, AppError> {
+        let (from, to) = query.time.time_range().ok_or_else(invalid_source)?;
+        let instant = |time| {
+            IndexedTime::from_rfc3339(time, false)
+                .map(IndexedTime::instant)
+                .map_err(|_| invalid_source())
+        };
+        let interval = (instant(from)?, instant(to)?);
+        let rules = [super::Predicate::TimeRange(interval.0, interval.1)];
+        let deadline = Instant::now() + MAX_TIME;
+        let mut scan = Scan {
+            query,
+            scope,
+            catalog,
+            context,
+            interval,
+            decoded_bytes: 0,
+            scanned_rows: 0,
+            spec: ScanSpec {
+                id,
+                artifacts: catalog,
+                filter: &query.time,
+                schema: ArtifactSchemaV2::CommonEvents.as_str(),
+                columns: COLUMNS,
+                predicates: &rules,
+                deadline,
+                cancel,
+            },
+            sources: BTreeSet::new(),
+            hits: Vec::new(),
+            answer: EventQueryAnswer::default(),
+        };
+        if query
+            .source
+            .as_ref()
+            .is_some_and(|source| !catalog.source_decoders.contains_key(source))
+        {
+            scan.limit(EventQueryLimit::IndexIncomplete);
+        }
+        if catalog.source_decoders.iter().any(|(hash, decoder)| {
+            decoder.as_ref().is_some_and(|(parser, _)| {
+                query.admits_source(hash, parser) && !query.supports_fields(parser)
+            })
+        }) {
+            scan.limit(EventQueryLimit::FieldUnavailable);
+        }
+        let root = self.case_dir(id)?;
+        for artifact in catalog.iter() {
+            if scan.stop()? {
+                break;
+            }
+            if !scan.read_artifact(self, &root, artifact)? {
+                break;
+            }
+        }
+        scan.finish()
+    }
+}
+
+impl Scan<'_> {
+    fn limit(&mut self, reason: EventQueryLimit) {
+        self.answer.reasons.insert(reason);
+    }
+
+    fn read_artifact(
+        &mut self,
+        store: &ParquetStore,
+        root: &std::path::Path,
+        artifact: &irmind_domain::ParquetArtifact,
+    ) -> Result<bool, AppError> {
+        if !partition_matches(artifact, &self.query.time)
+            || !artifact.source_hashes().iter().any(|hash| {
+                self.catalog
+                    .source_decoders
+                    .get(hash)
+                    .and_then(Option::as_ref)
+                    .is_none_or(|(parser, _)| self.query.admits_source(hash, parser))
+            })
+        {
+            return Ok(true);
+        }
+        if artifact.schema_version() != self.spec.schema {
+            if format::same_family(artifact.schema_version(), self.spec.schema) {
+                self.limit(EventQueryLimit::IndexIncomplete);
+            }
+            return Ok(true);
+        }
+        let Some(mut file) = store.verify_for_scan(root, artifact, &self.spec)? else {
+            self.limit(EventQueryLimit::TimeLimit);
+            return Ok(false);
+        };
+        if !super::evtx::bounded_footer(&mut file)? {
+            self.limit(EventQueryLimit::ScanLimit);
+            return Ok(true);
+        }
+        let builder = ParquetRecordBatchReaderBuilder::try_new(file.try_clone().map_err(storage)?)
+            .map_err(storage)?;
+        format::validate_schema(artifact, builder.schema())?;
+        format::validate_row_count(artifact, builder.metadata().file_metadata().num_rows())?;
+        let previous = self.answer.rows_inspected;
+        self.groups(&file, &builder, artifact.source_hashes())?;
+        if self.answer.rows_inspected > previous {
+            self.answer.files_inspected += 1;
+        }
+        Ok(true)
+    }
+
+    fn stop(&mut self) -> Result<bool, AppError> {
+        if self.spec.cancel.is_cancelled() {
+            return Err(AppError::Cancelled);
+        }
+        if Instant::now() >= self.spec.deadline {
+            self.limit(EventQueryLimit::TimeLimit);
+            return Ok(true);
+        }
+        if self.scanned_rows >= MAX_ROWS || self.decoded_bytes >= MAX_DECODED_BYTES {
+            self.limit(EventQueryLimit::ScanLimit);
+            return Ok(true);
+        }
+        Ok(false)
+    }
+
+    fn groups(
+        &mut self,
+        file: &File,
+        builder: &ParquetRecordBatchReaderBuilder<File>,
+        sources: &[EvidenceHash],
+    ) -> Result<(), AppError> {
+        let mask = projection(builder, COLUMNS)?;
+        let metadata =
+            ArrowReaderMetadata::try_new(builder.metadata().clone(), ArrowReaderOptions::default())
+                .map_err(storage)?;
+        for (index, group) in builder.metadata().row_groups().iter().enumerate() {
+            if self.stop()? {
+                break;
+            }
+            if !row_group_matches(builder, group, self.spec.predicates) {
+                continue;
+            }
+            let bytes = super::evtx::projected_group_bytes(group, &mask)?;
+            if bytes > MAX_GROUP_PAGE_BYTES
+                || self.decoded_bytes.saturating_add(bytes) > MAX_DECODED_BYTES
+            {
+                self.limit(EventQueryLimit::ScanLimit);
+                continue;
+            }
+            self.decoded_bytes += bytes;
+            let mut rows = ParquetRecordBatchReaderBuilder::new_with_metadata(
+                file.try_clone().map_err(storage)?,
+                metadata.clone(),
+            )
+            .with_projection(mask.clone())
+            .with_row_groups(vec![index])
+            .with_batch_size(1)
+            .build()
+            .map_err(storage)?;
+            while !self.stop()? {
+                let Some(row) = rows.next().transpose().map_err(storage)? else {
+                    break;
+                };
+                if self.stop()? {
+                    break;
+                }
+                self.observe(&row, sources)?;
+            }
+        }
+        Ok(())
+    }
+
+    fn observe(
+        &mut self,
+        row: &super::RecordBatch,
+        sources: &[EvidenceHash],
+    ) -> Result<(), AppError> {
+        self.scanned_rows += 1;
+        let time = time_cell::read_time(row, 0)?;
+        if time.is_some_and(|time| {
+            time.instant() < self.interval.0 || time.instant() >= self.interval.1
+        }) {
+            return Ok(());
+        }
+        let hash = EvidenceHash::parse(query::text(row, "source_hash", 0)?)
+            .map_err(|_| invalid_source())?;
+        let index = query::number(row, "record_index", 0)?;
+        if !sources.contains(&hash) || !self.catalog.contains_record_ordinal(&hash, index) {
+            return Err(invalid_source());
+        }
+        let Some((parser, version)) = self
+            .catalog
+            .source_decoders
+            .get(&hash)
+            .and_then(Option::as_ref)
+        else {
+            self.limit(EventQueryLimit::IndexIncomplete);
+            return Ok(());
+        };
+        if !self.query.admits_source(&hash, parser) {
+            return Ok(());
+        }
+        let raw = query::text(row, "text", 0)?;
+        let common = query::text(row, "common_payload", 0)?;
+        self.decoded_bytes = self
+            .decoded_bytes
+            .saturating_add(raw.len() + common.len() + 128);
+        let event = irmind_app::decode_common_event(common)?;
+        let origin = event.origin();
+        if origin.source() != &hash
+            || origin.record() != index
+            || origin.parser() != parser
+            || origin.parser_version() != version
+            || event.timestamp() != time
+        {
+            return Err(invalid_source());
+        }
+        if !within_row_scope(self.scope, &event, parser) {
+            return Ok(());
+        }
+        self.answer.rows_inspected += 1;
+        self.sources.insert(hash.clone());
+        if self.query.matches_common(&event) != EventMatch::Match {
+            return Ok(());
+        }
+        let Some(time) = time else {
+            self.limit(EventQueryLimit::IndexIncomplete);
+            return Ok(());
+        };
+        let Some((fields, notice, detections)) = self.project(&event, raw, parser)? else {
+            return Ok(());
+        };
+        self.add(
+            (time.instant(), hash.clone(), index),
+            EventQueryRow {
+                source_sha256: hash.as_str().into(),
+                record_index: index,
+                time: time.to_rfc3339(),
+                fields,
+                notice,
+                detections,
+            },
+        );
+        Ok(())
+    }
+
+    fn project(
+        &mut self,
+        event: &CommonEventV1,
+        raw: &str,
+        parser: &str,
+    ) -> Result<Option<ScreenedProjection>, AppError> {
+        if !self.query.requests_screening() {
+            return Ok(Some((default_projection(event), String::new(), Vec::new())));
+        }
+        if raw.len() > MAX_SOURCE_BYTES {
+            self.limit(EventQueryLimit::FieldUnavailable);
+            return Ok(None);
+        }
+        let origin = event.origin();
+        let source = source_fields(raw, parser, origin.parser_version(), self.context.decoders);
+        let schema = match parser {
+            "parser-evtx" => GuardRecordSchema::Evtx,
+            "parser-json" if event.event().dataset() == Some("aws.cloudtrail") => {
+                GuardRecordSchema::CloudTrail
+            }
+            _ => GuardRecordSchema::Generic,
+        };
+        let raw = json!({
+            "source": source,
+            "common": common_values(event),
+            "entities": event.observations().values().iter().map(|observation| observation.entity().value()).collect::<Vec<_>>(),
+        });
+        let screened = self
+            .context
+            .guard
+            .screen_evidence_record(&raw.to_string(), schema)?;
+        let (body, notice) = screened
+            .text
+            .split_once("\nContentGuard: ")
+            .unwrap_or((&screened.text, ""));
+        let Ok(visible) = serde_json::from_str::<Value>(body) else {
+            self.limit(EventQueryLimit::FieldUnavailable);
+            return Ok(None);
+        };
+        match self.query.matches_entity(event, &visible) {
+            EventMatch::Match => {}
+            EventMatch::Different => return Ok(None),
+            EventMatch::Unavailable => {
+                self.limit(EventQueryLimit::FieldUnavailable);
+                return Ok(None);
+            }
+        }
+        match self.query.matches_fields(parser, &raw, &visible) {
+            EventMatch::Match => {}
+            EventMatch::Different if source.is_some() => return Ok(None),
+            EventMatch::Unavailable | EventMatch::Different => {
+                self.limit(EventQueryLimit::FieldUnavailable);
+                return Ok(None);
+            }
+        }
+        let fields = if self.query.has_projection() {
+            let (projection, unavailable) = self.query.projection(parser, &visible);
+            if unavailable || (self.query.requests_fields() && source.is_none()) {
+                self.limit(EventQueryLimit::FieldUnavailable);
+            }
+            projection
+        } else {
+            default_projection(event)
+        };
+        Ok(Some((fields, notice.to_owned(), screened.detections)))
+    }
+
+    fn add(&mut self, key: Key, row: EventQueryRow) {
+        let pos = self.hits.binary_search_by(|(existing, _)| {
+            let order = existing.cmp(&key);
+            if self.query.descending {
+                order.reverse()
+            } else {
+                order
+            }
+        });
+        let Err(pos) = pos else {
+            return;
+        };
+        if self.hits.len() == self.query.limit {
+            self.limit(EventQueryLimit::RowLimit);
+            if pos == self.query.limit {
+                return;
+            }
+            self.hits.pop();
+        }
+        self.hits.insert(pos, (key, row));
+    }
+
+    fn finish(mut self) -> Result<EventQueryAnswer, AppError> {
+        self.answer.sources_inspected = self.sources.len();
+        for (_, row) in self.hits {
+            self.answer.rows.push(row);
+            let bytes = serde_json::to_vec(&self.answer).map_err(|_| invalid_source())?;
+            if bytes.len() > MAX_RETURNED_BYTES {
+                self.answer.rows.pop();
+                self.answer.reasons.insert(EventQueryLimit::ResponseLimit);
+                break;
+            }
+        }
+        Ok(self.answer)
+    }
+}
+
+fn within_row_scope(scope: &CaseScope, event: &CommonEventV1, parser: &str) -> bool {
+    let CaseScope::Remote {
+        hosts,
+        accounts,
+        projects,
+        sources,
+        ..
+    } = scope
+    else {
+        return true;
+    };
+    let matches = |allowed: &BTreeSet<String>, field| {
+        allowed.is_empty()
+            || match event.context().get(field) {
+                Some(CommonValue::Text(value)) => allowed.contains(value.as_str()),
+                _ => false,
+            }
+    };
+    (sources.is_empty() || sources.contains(parser))
+        && matches(hosts, CommonField::HostHostname)
+        && matches(accounts, CommonField::CloudAccountId)
+        && matches(projects, CommonField::CloudProjectId)
+}
+
+fn source_fields(
+    raw: &str,
+    parser: &str,
+    version: &str,
+    decoders: Option<&irmind_app::modules::ParserCatalog>,
+) -> Option<Value> {
+    if matches!(parser, "parser-linux" | "parser-syslog") && !raw.starts_with('{') {
+        let decoder = decoders?.get_version(parser, version).ok()?;
+        return source_value(decoder.indexed_event_fields(raw)?);
+    }
+    let row = StructuredRecord::parse_guard_v2(raw).ok()?;
+    structured_value(row)
+}
+
+fn structured_value(row: StructuredRecord) -> Option<Value> {
+    Some(match row {
+        StructuredRecord::Scalar(value) => value,
+        StructuredRecord::Array(values) => Value::Array(
+            values
+                .into_iter()
+                .map(structured_value)
+                .collect::<Option<_>>()?,
+        ),
+        StructuredRecord::Object(entries) => Value::Object(
+            entries
+                .into_iter()
+                .map(|(key, value)| Some((key, structured_value(value)?)))
+                .collect::<Option<_>>()?,
+        ),
+    })
+}
+
+fn source_value(value: irmind_app::source_mapping::SourceValue) -> Option<Value> {
+    use irmind_app::source_mapping::SourceValue;
+    Some(match value {
+        SourceValue::Null => Value::Null,
+        SourceValue::Boolean(value) => Value::Bool(value),
+        SourceValue::Text(value) => Value::String(value),
+        SourceValue::Number(value) => serde_json::from_str(value.as_str()).ok()?,
+        SourceValue::Array(values) => Value::Array(
+            values
+                .into_iter()
+                .map(source_value)
+                .collect::<Option<_>>()?,
+        ),
+        SourceValue::Object(entries) => Value::Object(
+            entries
+                .into_iter()
+                .map(|(key, value)| Some((key, source_value(value)?)))
+                .collect::<Option<_>>()?,
+        ),
+        SourceValue::Bytes(_) => return None,
+    })
+}

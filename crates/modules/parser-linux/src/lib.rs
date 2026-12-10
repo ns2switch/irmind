@@ -40,6 +40,11 @@ impl Module for LinuxParser {
     }
 }
 impl LogParser for LinuxParser {
+    fn indexed_event_fields(&self, line: &str) -> Option<irmind_app::source_mapping::SourceValue> {
+        let header = auth::header(line)?;
+        source_frames::auth::project(&header).ok()
+    }
+
     fn description(&self) -> &'static str {
         "Linux auth, auditd, journald and HTTP access logs"
     }

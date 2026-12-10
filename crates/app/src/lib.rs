@@ -60,6 +60,7 @@ pub use dispatch::{
 };
 mod engine;
 pub mod engine_rpc;
+pub mod event_query;
 pub use adapter_storage_errors::AdapterStorageError;
 mod adapter_signature_errors;
 pub use adapter_signature_errors::AdapterSignatureError;

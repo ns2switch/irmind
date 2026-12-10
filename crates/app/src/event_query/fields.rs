@@ -1,0 +1,270 @@
+//! Names in the source registry are bound to an authenticated decoder. The
+//! common registry is read directly from the signed `CommonEvent` payload.
+use irmind_domain::{CommonEventV1, CommonField, CommonFieldType, CommonValue, IndexedTime};
+use serde_json::{Value, json};
+use std::cmp::Ordering;
+
+#[derive(Clone, Copy, Eq, PartialEq)]
+pub(super) enum Kind {
+    Text,
+    Unsigned,
+    Boolean,
+    Ip,
+    Time,
+}
+
+pub(super) struct Descriptor<'a> {
+    root: &'static str,
+    field: &'a str,
+    pub kind: Kind,
+}
+
+impl Descriptor<'_> {
+    pub(super) fn get<'a>(&self, value: &'a Value) -> Option<&'a Value> {
+        let root = value.get(self.root)?;
+        if self.root == "common" {
+            return root.get(self.field);
+        }
+        self.field
+            .split('.')
+            .try_fold(root, |value, field| value.get(field))
+    }
+}
+
+const LINUX: &[&str] = &[
+    "syslog.timestamp",
+    "syslog.hostname",
+    "syslog.appname",
+    "syslog.procid",
+    "syslog.msg",
+    "sshd.verb",
+    "sshd.method",
+    "sshd.user",
+    "sshd.from",
+    "sshd.port",
+    "sudo.user",
+    "sudo.COMMAND",
+];
+const CLOUDTRAIL: &[&str] = &[
+    "eventName",
+    "eventTime",
+    "eventSource",
+    "eventID",
+    "requestID",
+    "awsRegion",
+    "sourceIPAddress",
+    "recipientAccountId",
+    "errorCode",
+    "errorMessage",
+    "userAgent",
+    "userIdentity.arn",
+    "userIdentity.accountId",
+    "userIdentity.type",
+    "userIdentity.principalId",
+    "requestParameters.roleArn",
+    "responseElements.ConsoleLogin",
+];
+const ENTRA: &[&str] = &[
+    "Type",
+    "ResultType",
+    "ResultDescription",
+    "UserPrincipalName",
+    "UserId",
+    "Id",
+    "IPAddress",
+    "AppId",
+    "AppDisplayName",
+    "OperationName",
+    "Category",
+    "CorrelationId",
+    "Result",
+    "TimeGenerated",
+    "properties.userPrincipalName",
+    "properties.ipAddress",
+    "properties.status.errorCode",
+];
+const FLOW: &[&str] = &[
+    "srcaddr",
+    "dstaddr",
+    "srcport",
+    "dstport",
+    "protocol",
+    "packets",
+    "bytes",
+    "action",
+    "log-status",
+    "source_ip",
+    "destination_ip",
+    "source_port",
+    "destination_port",
+];
+const PARSERS: &[&str] = &[
+    "parser-evtx",
+    "parser-linux",
+    "parser-syslog",
+    "parser-json",
+    "parser-entra",
+    "parser-vpc-flow",
+    "parser-azure-flow",
+    "parser-gcp-flow",
+];
+
+pub(super) fn family(request: &str, parser: &str) -> bool {
+    match request {
+        "linux-auth" => parser == "parser-linux",
+        "windows-events" => parser == "parser-evtx",
+        "flow-logs" => matches!(
+            parser,
+            "parser-vpc-flow" | "parser-azure-flow" | "parser-gcp-flow"
+        ),
+        _ => false,
+    }
+}
+
+pub(super) fn known_field(field: &str) -> Option<Descriptor<'_>> {
+    PARSERS.iter().find_map(|parser| lookup(parser, field))
+}
+
+pub(super) fn lookup<'a>(parser: &str, name: &'a str) -> Option<Descriptor<'a>> {
+    if let Some(field) = name.strip_prefix("common.") {
+        let kind = match CommonField::parse(field).ok()?.value_type() {
+            CommonFieldType::Boolean => Kind::Boolean,
+            CommonFieldType::Ip => Kind::Ip,
+            CommonFieldType::Port
+            | CommonFieldType::Pid
+            | CommonFieldType::Unsigned
+            | CommonFieldType::HttpStatus => Kind::Unsigned,
+            CommonFieldType::Time => Kind::Time,
+            CommonFieldType::TextList | CommonFieldType::DnsAnswers => return None,
+            _ => Kind::Text,
+        };
+        return Some(Descriptor {
+            root: "common",
+            field,
+            kind,
+        });
+    }
+    let field = name.strip_prefix("source.")?;
+    let kind = match parser {
+        "parser-evtx" => {
+            if [
+                "Event.System.EventID",
+                "Event.System.EventRecordID",
+                "Event.System.Level",
+                "Event.System.Task",
+                "Event.System.Opcode",
+            ]
+            .contains(&field)
+            {
+                Kind::Unsigned
+            } else if field
+                .strip_prefix("Event.EventData.")
+                .is_some_and(|p| !p.contains('.'))
+                || ["Event.System.Channel", "Event.System.Computer"].contains(&field)
+            {
+                Kind::Text
+            } else {
+                return None;
+            }
+        }
+        "parser-linux" if LINUX.contains(&field) => Kind::Text,
+        "parser-syslog" if field.starts_with("syslog.") && LINUX.contains(&field) => Kind::Text,
+        "parser-json" if CLOUDTRAIL.contains(&field) => Kind::Text,
+        "parser-entra" if ENTRA.contains(&field) => {
+            if field == "properties.status.errorCode" {
+                Kind::Unsigned
+            } else {
+                Kind::Text
+            }
+        }
+        parser if family("flow-logs", parser) && FLOW.contains(&field) => {
+            if [
+                "srcport",
+                "dstport",
+                "protocol",
+                "packets",
+                "bytes",
+                "source_port",
+                "destination_port",
+            ]
+            .contains(&field)
+            {
+                Kind::Unsigned
+            } else {
+                Kind::Text
+            }
+        }
+        _ => return None,
+    };
+    Some(Descriptor {
+        root: "source",
+        field,
+        kind,
+    })
+}
+
+pub fn common_values(event: &CommonEventV1) -> Value {
+    let fields = event
+        .context()
+        .fields()
+        .filter_map(|(name, value)| {
+            Some((
+                name.as_str().into(),
+                match value {
+                    CommonValue::Boolean(v) => Value::Bool(*v),
+                    CommonValue::Unsigned(v) => json!(v),
+                    CommonValue::Text(v) => json!(v.as_str()),
+                    CommonValue::Ip(v) => json!(v.to_string()),
+                    CommonValue::Hash(v) => json!(v.value()),
+                    CommonValue::Time(v) => json!(v.to_rfc3339()),
+                    CommonValue::Direction(v) => json!(v.as_str()),
+                    CommonValue::TextList(_) | CommonValue::DnsAnswers(_) => return None,
+                },
+            ))
+        })
+        .collect();
+    Value::Object(fields)
+}
+
+pub(super) fn accepts(kind: Kind, value: &Value) -> bool {
+    match kind {
+        Kind::Text => value.is_string(),
+        Kind::Unsigned => value.is_u64(),
+        Kind::Boolean => value.is_boolean(),
+        Kind::Ip => value
+            .as_str()
+            .is_some_and(|s| s.parse::<std::net::IpAddr>().is_ok()),
+        Kind::Time => value
+            .as_str()
+            .is_some_and(|s| IndexedTime::from_rfc3339(s, false).is_ok()),
+    }
+}
+
+pub(super) fn equals(kind: Kind, value: &Value, other: &Value) -> Option<bool> {
+    Some(match kind {
+        Kind::Ip => {
+            value.as_str()?.parse::<std::net::IpAddr>().ok()?
+                == other.as_str()?.parse::<std::net::IpAddr>().ok()?
+        }
+        Kind::Time => order(kind, value, other)?.is_eq(),
+        _ if accepts(kind, other) => value == other,
+        _ => return None,
+    })
+}
+
+pub(super) fn order(kind: Kind, value: &Value, other: &Value) -> Option<Ordering> {
+    match kind {
+        Kind::Unsigned => Some(value.as_u64()?.cmp(&other.as_u64()?)),
+        Kind::Time => {
+            let time = |value: &Value| {
+                Some(
+                    IndexedTime::from_rfc3339(value.as_str()?, false)
+                        .ok()?
+                        .instant(),
+                )
+            };
+            Some(time(value)?.cmp(&time(other)?))
+        }
+        _ => None,
+    }
+}

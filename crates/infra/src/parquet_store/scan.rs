@@ -13,6 +13,7 @@ use std::time::Instant;
 
 pub(super) const MAX_QUERY_FILES: usize = 8192;
 mod common;
+mod event_query;
 mod evtx;
 mod selection;
 pub(super) use selection::partition_matches;

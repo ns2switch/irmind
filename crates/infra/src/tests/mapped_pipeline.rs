@@ -211,6 +211,7 @@ fn fixture_with_clock<'a>(
 
 mod repeat;
 
+mod event_query;
 mod guard;
 
 mod direct;

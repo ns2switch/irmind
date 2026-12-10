@@ -153,6 +153,20 @@ pub trait EvidenceGraph: Send + Sync {
         limit: usize,
     ) -> Result<String, AppError>;
     fn raw_record(&self, id: &CaseId, hash: &str, index: usize) -> Result<String, AppError>;
+    fn query_indexed_events(
+        &self,
+        _id: &CaseId,
+        _query: &crate::event_query::EventQuery,
+        _context: crate::event_query::EventReadContext<'_>,
+        _cancel: &crate::CancellationToken,
+    ) -> Result<crate::event_query::EventQueryAnswer, AppError> {
+        let mut answer = crate::event_query::EventQueryAnswer::default();
+        answer
+            .reasons
+            .insert(crate::event_query::EventQueryLimit::IndexIncomplete);
+        Ok(answer)
+    }
+
     fn query_indexed_evtx(
         &self,
         _id: &CaseId,
@@ -308,6 +322,12 @@ impl ParserConfidence {
 /// Format-specific, bounded evidence decoder. `detect` receives at most 64 KiB
 /// from the caller and must remain pure and cheap.
 pub trait LogParser: StreamingEventParser {
+    /// Expose a structured view of an authenticated indexed text record for
+    /// this exact parser version, without opening original evidence.
+    fn indexed_event_fields(&self, _raw: &str) -> Option<crate::source_mapping::SourceValue> {
+        None
+    }
+
     /// Identify a known non-event document from the bounded format sample.
     fn non_event_source(
         &self,

@@ -8,6 +8,7 @@ pub(crate) struct QueryCatalog {
     pub(crate) artifacts: Vec<ParquetArtifact>,
     record_limits: std::collections::BTreeMap<EvidenceHash, u64>,
     pub(crate) empty_evtx_sources: std::collections::BTreeSet<EvidenceHash>,
+    pub(crate) source_decoders: std::collections::BTreeMap<EvidenceHash, Option<(String, String)>>,
     pub(crate) evtx_sources: std::collections::BTreeSet<EvidenceHash>,
     pub(crate) source_names: std::collections::BTreeMap<String, String>,
 }
@@ -283,6 +284,31 @@ impl EvidenceGraph for LocalStore {
             }
         }
         Ok(Some(irmind_app::CitationEvidence::Evtx(fields)))
+    }
+
+    fn query_indexed_events(
+        &self,
+        id: &CaseId,
+        query: &irmind_app::event_query::EventQuery,
+        context: irmind_app::event_query::EventReadContext<'_>,
+        cancel: &CancellationToken,
+    ) -> Result<irmind_app::event_query::EventQueryAnswer, AppError> {
+        if cancel.is_cancelled() {
+            return Err(AppError::Cancelled);
+        }
+        let case = self.get_case(id)?;
+        let outside = || {
+            irmind_app::FixedAppError::AdapterPolicy(
+                irmind_app::AdapterPolicyError::GraphFilterOutsideCaseScope,
+            )
+        };
+        let scope = CaseScope::parse(&case.scope).map_err(|_| outside())?;
+        if !query.time.within_scope(&scope) {
+            return Err(outside().into());
+        }
+        let catalog = self.query_catalog(id)?;
+        self.parquet
+            .event_query(id, &catalog, query, &scope, context, cancel)
     }
 
     fn query_indexed_evtx(

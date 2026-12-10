@@ -157,17 +157,7 @@ impl Scan<'_> {
             if !row_group_matches(builder, group, rules) {
                 continue;
             }
-            let page_bytes = group
-                .columns()
-                .iter()
-                .enumerate()
-                .filter(|(index, _)| mask.leaf_included(*index))
-                .try_fold(0usize, |total, (_, column)| {
-                    let compressed = usize::try_from(column.compressed_size()).ok()?;
-                    let decoded = usize::try_from(column.uncompressed_size()).ok()?;
-                    total.checked_add(compressed)?.checked_add(decoded)
-                })
-                .ok_or_else(invalid_source)?;
+            let page_bytes = projected_group_bytes(group, &mask)?;
             let next = self.decoded_bytes.saturating_add(page_bytes);
             if page_bytes > MAX_GROUP_PAGE_BYTES || next > MAX_DECODED_BYTES {
                 self.answer.status = EvtxQueryStatus::ScanLimit;
@@ -315,7 +305,7 @@ impl Scan<'_> {
     }
 }
 
-fn bounded_footer(file: &mut File) -> Result<bool, AppError> {
+pub(super) fn bounded_footer(file: &mut File) -> Result<bool, AppError> {
     let tail = file.seek(SeekFrom::End(-8)).map_err(storage)?;
     let mut bytes = [0; 8];
     file.read_exact(&mut bytes).map_err(storage)?;
@@ -325,4 +315,22 @@ fn bounded_footer(file: &mut File) -> Result<bool, AppError> {
     }
     file.rewind().map_err(storage)?;
     Ok(length <= MAX_FOOTER_BYTES)
+}
+
+// Metadata is authenticated before this bound is used to size a reader.
+pub(super) fn projected_group_bytes(
+    group: &parquet::file::metadata::RowGroupMetaData,
+    mask: &parquet::arrow::ProjectionMask,
+) -> Result<usize, AppError> {
+    group
+        .columns()
+        .iter()
+        .enumerate()
+        .filter(|(index, _)| mask.leaf_included(*index))
+        .try_fold(0usize, |total, (_, column)| {
+            let compressed = usize::try_from(column.compressed_size()).ok()?;
+            let decoded = usize::try_from(column.uncompressed_size()).ok()?;
+            total.checked_add(compressed)?.checked_add(decoded)
+        })
+        .ok_or_else(invalid_source)
 }

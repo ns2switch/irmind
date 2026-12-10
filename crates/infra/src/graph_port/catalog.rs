@@ -8,6 +8,7 @@ struct CatalogContents {
     record_limits: BTreeMap<EvidenceHash, u64>,
     empty_evtx_sources: BTreeSet<EvidenceHash>,
     evtx_sources: BTreeSet<EvidenceHash>,
+    source_decoders: BTreeMap<EvidenceHash, Option<(String, String)>>,
 }
 
 use irmind_domain::{AuditEventKind, EvidenceHash, ParquetArtifact, SourceManifestV2};
@@ -23,6 +24,7 @@ pub(crate) struct CachedCatalog {
     record_limits: BTreeMap<EvidenceHash, u64>,
     empty_evtx_sources: BTreeSet<EvidenceHash>,
     evtx_sources: BTreeSet<EvidenceHash>,
+    source_decoders: BTreeMap<EvidenceHash, Option<(String, String)>>,
 }
 
 impl LocalStore {
@@ -52,6 +54,7 @@ impl LocalStore {
             record_limits: contents.record_limits,
             empty_evtx_sources: contents.empty_evtx_sources,
             evtx_sources: contents.evtx_sources,
+            source_decoders: contents.source_decoders,
         })
     }
 
@@ -65,6 +68,7 @@ impl LocalStore {
             record_limits: data.record_limits.clone(),
             empty_evtx_sources: data.empty_evtx_sources.clone(),
             evtx_sources: data.evtx_sources.clone(),
+            source_decoders: data.source_decoders.clone(),
         })
     }
 
@@ -90,6 +94,7 @@ impl LocalStore {
             record_limits: contents.record_limits,
             empty_evtx_sources: contents.empty_evtx_sources,
             evtx_sources: contents.evtx_sources,
+            source_decoders: contents.source_decoders,
         })
     }
 
@@ -144,6 +149,7 @@ impl LocalStore {
             record_limits,
             empty_evtx_sources,
             evtx_sources,
+            source_decoders,
         } = {
             let entries = self.entries(id)?;
             self.verify_installed_mapping_metadata(&entries)?;
@@ -162,6 +168,7 @@ impl LocalStore {
                 record_limits,
                 empty_evtx_sources,
                 evtx_sources,
+                source_decoders,
             },
         );
         Ok(selected)
@@ -199,11 +206,24 @@ fn catalog_from_verified_entries(
     last: &irmind_app::SignedEntry,
 ) -> Result<CatalogContents, AppError> {
     let mut source_names = BTreeMap::new();
+    let mut source_decoders = BTreeMap::<_, Option<_>>::new();
     let mut analyst_key = None;
     for entry in entries {
         check_analyst_key(entry, &mut analyst_key)?;
         if entry.kind == AuditEventKind::SourceManifestV2 {
-            record_source_name(entry, &mut source_names)?;
+            let manifest = SourceManifestV2::decode(&entry.payload)
+                .map_err(|_| AppError::InvalidChain(entry.seq))?;
+            let identity = (manifest.parser_id, manifest.parser_version);
+            let hash = manifest.source.sha256.clone();
+            source_decoders
+                .entry(hash)
+                .and_modify(|previous| {
+                    if previous.as_ref().is_some_and(|p| p != &identity) {
+                        *previous = None;
+                    }
+                })
+                .or_insert(Some(identity));
+            record_source_name(manifest.source, &mut source_names);
         }
     }
     if entries
@@ -237,16 +257,14 @@ fn catalog_from_verified_entries(
         record_limits: catalog.record_limits,
         empty_evtx_sources: catalog.empty_evtx_sources,
         evtx_sources: catalog.evtx_sources,
+        source_decoders,
     })
 }
 
 fn record_source_name(
-    entry: &irmind_app::SignedEntry,
+    source: irmind_domain::SourceManifestV1,
     names: &mut BTreeMap<String, String>,
-) -> Result<(), AppError> {
-    let source = SourceManifestV2::decode(&entry.payload)
-        .map_err(|_| AppError::InvalidChain(entry.seq))?
-        .source;
+) {
     names
         .entry(source.sha256.as_str().into())
         .and_modify(|current| {
@@ -255,7 +273,6 @@ fn record_source_name(
             }
         })
         .or_insert(source.source);
-    Ok(())
 }
 
 fn check_analyst_key(

@@ -41,6 +41,34 @@ impl Module for SyslogParser {
 }
 
 impl LogParser for SyslogParser {
+    fn indexed_event_fields(&self, line: &str) -> Option<irmind_app::source_mapping::SourceValue> {
+        use irmind_app::source_mapping::SourceValue;
+        let (timestamp, header) = if line.starts_with('<') {
+            let (_, rest) = crate::record::priority(line).ok()?;
+            if let Some(body) = rest.strip_prefix("1 ") {
+                (body.split(' ').next()?, crate::record::modern(body).ok()?)
+            } else {
+                // The selected event already has a signed time. A leap year
+                // here only allows parsing the old header without guessing it.
+                let format = crate::LegacyTimestamp::new(2000, 0).ok()?;
+                (rest.get(..15)?, crate::record::classic(rest, format).ok()?)
+            }
+        } else {
+            crate::record::file_format(line).ok()?
+        };
+        let (_, host, app, pid, _, _, message) = header;
+        let text = |value: &str| SourceValue::Text(value.to_owned());
+        let fields = SourceValue::object(vec![
+            ("timestamp".into(), text(timestamp)),
+            ("hostname".into(), text(host)),
+            ("appname".into(), text(app)),
+            ("procid".into(), pid.map_or(SourceValue::Null, text)),
+            ("msg".into(), text(message)),
+        ])
+        .ok()?;
+        SourceValue::object(vec![("syslog".into(), fields)]).ok()
+    }
+
     fn description(&self) -> &'static str {
         "Syslog RFC 5424/3164 and rsyslog file format, plain or gzip"
     }

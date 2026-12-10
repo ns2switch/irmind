@@ -1,6 +1,6 @@
 //! Faithful Linux framing; no category, outcome or entity role is chosen here.
 mod audit;
-mod auth;
+pub(super) mod auth;
 mod record;
 mod web;
 use super::{bounds, time::Calendar};
