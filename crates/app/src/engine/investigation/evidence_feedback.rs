@@ -113,7 +113,8 @@ mod tests {
     use super::*;
 
     #[test]
-    fn raw_record_referents_must_match_the_view_and_the_policy_pointer() {
+    fn raw_record_referents_must_match_the_view_and_the_policy_pointer()
+    -> Result<(), Box<dyn std::error::Error>> {
         let nonce = uuid::Uuid::new_v4();
         let hash = "ab".repeat(32);
         let call = |id: &str| {
@@ -124,7 +125,6 @@ mod tests {
                     args: [("hash".into(), hash.clone()), ("index".into(), "17".into())].into(),
                 },
             )
-            .unwrap()
         };
         let raw = "synthetic field body ".repeat(20);
         let result = |id: &str, view: &str, index| {
@@ -135,10 +135,10 @@ mod tests {
                 ),
             )
         };
-        let first = CompletionMessage::assistant_tools(String::new(), vec![call("first")]);
+        let first = CompletionMessage::assistant_tools(String::new(), vec![call("first")?]);
         let latest = CompletionMessage::assistant_tools(
             String::new(),
-            vec![call("repeat"), call("original"), call("different")],
+            vec![call("repeat")?, call("original")?, call("different")?],
         );
         let messages = vec![
             first,
@@ -157,10 +157,12 @@ mod tests {
             compact(&messages[2..], &nonce)[1].content,
             messages[3].content
         );
+        Ok(())
     }
 
     #[test]
-    fn only_a_retained_identical_projection_can_be_referenced() {
+    fn only_a_retained_identical_projection_can_be_referenced()
+    -> Result<(), Box<dyn std::error::Error>> {
         let hash = "ab".repeat(32);
         let row = format!("2026-01-02T03:04:05Z source={hash}#17");
         let reply = |body: &str| {
@@ -177,7 +179,8 @@ mod tests {
             repeated_query_rows(&first, &mut seen).as_deref(),
             Some(first.as_str())
         );
-        let shorter = repeated_query_rows(&repeated, &mut seen).unwrap();
+        let shorter = repeated_query_rows(&repeated, &mut seen)
+            .ok_or("expected an identical authenticated projection")?;
         assert!(shorter.contains(&row));
         assert!(shorter.contains("same fields already shown"));
         assert!(!shorter.contains("password"));
@@ -189,5 +192,6 @@ mod tests {
             repeated_query_rows(&repeated, &mut HashSet::new()).as_deref(),
             Some(repeated.as_str())
         );
+        Ok(())
     }
 }
