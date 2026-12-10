@@ -44,10 +44,31 @@ struct TurnContext {
 
 impl TurnContext {
     fn request(&self) -> CompletionRequest {
-        CompletionRequest {
+        let mut request = CompletionRequest {
             messages: evidence_feedback::compact(&self.messages, &self.nonce),
             tools: self.catalog.clone(),
+        };
+        if matches!(
+            std::env::var("IRMIND_PRIVATE_LINUX_EXPERIMENT").as_deref(),
+            Ok("catalog" | "combined")
+        ) && let Some(tool) = request
+            .tools
+            .iter_mut()
+            .find(|tool| tool.name == "event_query")
+        {
+            tool.description = concat!(
+                "Query authenticated evidence with source selectors, field predicates and exact references. ",
+                "For Linux, select parser=linux-auth. Available fields include source.syslog.timestamp, ",
+                "source.syslog.appname, source.syslog.hostname, source.syslog.msg, source.sshd.verb, ",
+                "source.sshd.user, source.sshd.method, source.sshd.from and source.sshd.port. ",
+                "common.event_type is unavailable as a data field. Use the top-level type selector or ",
+                "source.syslog.appname. For account creation, filter appname=useradd and request syslog.msg ",
+                "and syslog.timestamp. For SSH filter sshd.user, sshd.method and sshd.verb=Accepted or Failed, ",
+                "as specified in the question. Use ascending order for earliest occurrences. If a result is partial, ",
+                "narrow it before inferring absence. Cite the exact record reference.",
+            );
         }
+        request
     }
 }
 
@@ -68,7 +89,43 @@ fn system_prompt(detection_context: &str, has_indexed_evtx: bool) -> String {
     } else {
         ""
     };
-    format!("{base}\n{detection_context}{structured_guidance}{windows_guidance}")
+    let citation_experiment = match std::env::var("IRMIND_PRIVATE_LINUX_EXPERIMENT").as_deref() {
+        Ok("citations") => {
+            concat!(
+                "\nBefore submitting, split compound claims and pair each claim with its exact supporting row. ",
+                "One complete claim and its citation must appear together on the same line. Do not collect citations ",
+                "at the end. Use the authenticated timestamp and confirm that the cited row records the exact action asked ",
+                "about. A login for the same account does not establish its creation. For an account creation use ",
+                "'Account <account> was created at <RFC 3339 UTC time>. [<hash>#<index>]' or ",
+                "'La cuenta <cuenta> se creó a las <hora RFC 3339 en UTC>. [<hash>#<índice>]'.",
+            )
+        }
+        Ok("inventory") => concat!(
+            "\nFor Linux authentication use the signed authentication-log candidate SHA-256 values and UTC days above. ",
+            "Start with one candidate per call and one UTC day per request. To establish a newly created account, ",
+            "use event_query with that source_sha256, parser-linux and source.syslog.appname=useradd, requesting ",
+            "source.syslog.msg and source.syslog.timestamp. If the result is partial, halve the interval and keep the source. ",
+            "Then look for password success for that exact account using category=authentication, outcome=success, ",
+            "source.sshd.user, source.sshd.method=password, order=asc. Cite the accepted login in the statement with its date. ",
+            "A login from an unrelated account cannot establish what the requested account did."
+        ),
+        Ok("triage" | "combined") => concat!(
+            "\nLinux authentication triage. Derive the account from the question or independently prove how it was selected. ",
+            "When the question connects account creation and a later login, first find the creation row. Do not select ",
+            "an account just because it has a login. Query parser-linux, source.syslog.appname=useradd; request ",
+            "source.syslog.msg and source.syslog.timestamp. If the scan is partial, use an exact source and at most one day, ",
+            "or try a narrow text search for 'new user: name=' for the account-creation clue only. ",
+            "Then use event_query with parser-linux, the proved source.sshd.user, the specified method (password or publickey), ",
+            "source.sshd.verb=Accepted when the question asks about a success, and ascending time. Return ",
+            "source.syslog.timestamp, source.sshd.user, source.sshd.method and source.sshd.from and cite the login row ",
+            "inline. A question asking for the earliest result needs complete coverage of the earlier window. ",
+            "Keep a creation coordinate and a login coordinate separate, and never substitute another account's login."
+        ),
+        _ => "",
+    };
+    format!(
+        "{base}\n{detection_context}{structured_guidance}{windows_guidance}{citation_experiment}"
+    )
 }
 
 fn is_greeting_only(input: &str) -> bool {

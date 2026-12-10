@@ -32,7 +32,16 @@ fn invalid_structured_proposal(proposal: &ProposedCall) -> Option<&'static str> 
             Some("source query arguments must match the bounded structured schema")
         }
         Tool::EventQuery if crate::event_query::EventQuery::parse(&proposal.args).is_err() => {
-            Some("event query arguments must match the bounded typed schema")
+            if matches!(
+                std::env::var("IRMIND_PRIVATE_LINUX_EXPERIMENT").as_deref(),
+                Ok("catalog" | "combined")
+            ) {
+                Some(
+                    "Use event_query fields listed in its catalog. Use the top-level type selector instead of common.event_type. For Linux use parser-linux and source.syslog.appname or source.sshd.user, source.sshd.method and source.sshd.verb.",
+                )
+            } else {
+                Some("event query arguments must match the bounded typed schema")
+            }
         }
         _ => None,
     }

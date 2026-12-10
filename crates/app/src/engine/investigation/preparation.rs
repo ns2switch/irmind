@@ -33,7 +33,12 @@ impl Engine<'_> {
             .map(|source| source.sha256.as_str().to_owned())
             .collect();
         let findings = self.findings_unlocked(id_owned, &entries)?;
-        let detection_context = detection_context(&entries, &findings)?;
+        let mut detection_context = detection_context(&entries, &findings)?;
+        if matches!(case.scope.as_str(), "local only" | "local")
+            && std::env::var("IRMIND_PRIVATE_LINUX_EXPERIMENT").as_deref() == Ok("inventory")
+        {
+            detection_context.push_str(&linux_query_inventory(&entries)?);
+        }
         let findings = findings
             .into_iter()
             .filter(|finding| finding.confirmed && !finding.dismissed)
@@ -280,4 +285,73 @@ mod tests {
             AppError::InvalidChain(run_seq).to_string()
         );
     }
+}
+
+fn linux_query_inventory(entries: &[SignedEntry]) -> Result<String, AppError> {
+    use irmind_domain::{AuditEventKind, SourceManifestV2};
+    use std::{collections::BTreeMap, fmt::Write as _};
+
+    let mut auth_sources = BTreeMap::<_, Option<(String, String)>>::new();
+    let mut artifacts = crate::artifact_catalog::ArtifactCatalogBuilder::default();
+    for entry in entries {
+        artifacts.accept(entry)?;
+        if entry.kind == AuditEventKind::SourceManifestV2 {
+            let manifest = SourceManifestV2::decode(&entry.payload)
+                .map_err(|_| AppError::InvalidChain(entry.seq))?;
+            let name = manifest
+                .source
+                .source
+                .rsplit(['/', '\\'])
+                .next()
+                .unwrap_or_default();
+            // Names only identify likely candidates. The signed decoder establishes their type.
+            if manifest.parser_id == "parser-linux"
+                && (name == "auth.log"
+                    || name.starts_with("auth.log.")
+                    || name.ends_with("-auth.log")
+                    || name.contains("-auth.log.")
+                    || name.contains("-auth.log-")
+                    || name == "secure"
+                    || name.ends_with("-secure")
+                    || name.contains("-secure.")
+                    || name.contains("-secure-"))
+            {
+                auth_sources.insert(manifest.source.sha256, None);
+            }
+        }
+    }
+    for artifact in artifacts.finish()?.active {
+        let day = artifact.partition_date();
+        if day.is_empty() || day == "undated" {
+            continue;
+        }
+        for source in artifact.source_hashes() {
+            if let Some(period) = auth_sources.get_mut(source) {
+                match period {
+                    None => *period = Some((day.to_owned(), day.to_owned())),
+                    Some((first, last)) => {
+                        if day < first.as_str() {
+                            day.clone_into(first);
+                        }
+                        if day > last.as_str() {
+                            day.clone_into(last);
+                        }
+                    }
+                }
+            }
+        }
+    }
+    let mut result = String::new();
+    for (sha, (first, last)) in auth_sources
+        .into_iter()
+        .filter_map(|(sha, date)| date.map(|d| (sha, d)))
+        .take(12)
+    {
+        let _ = write!(
+            result,
+            "\nSigned Linux authentication-log candidate SHA-256={}, UTC day coverage {first} to {last} inclusive.",
+            sha.as_str()
+        );
+    }
+    Ok(result)
 }
