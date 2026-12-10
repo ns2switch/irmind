@@ -133,8 +133,7 @@ pub struct SshEvidence {
 
 impl SshEvidence {
     pub(super) fn parse(row: &StructuredRecord, timestamp: IndexedTime) -> Option<Self> {
-        let attrs = super::field(row, "attributes")?;
-        let syslog = super::field(attrs, "syslog")?;
+        let syslog = super::field(row, "syslog")?;
         let time = text_field(syslog, "timestamp")?;
         if text_field(syslog, "appname")? != "sshd"
             || timestamp.inferred()
@@ -142,7 +141,7 @@ impl SshEvidence {
         {
             return None;
         }
-        let sshd = super::field(attrs, "sshd")?;
+        let sshd = super::field(row, "sshd")?;
         let verb = text_field(sshd, "verb")?;
         if !matches!(verb, "Accepted" | "Failed") {
             return None;
