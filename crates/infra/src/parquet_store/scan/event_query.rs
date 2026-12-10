@@ -11,8 +11,8 @@ use irmind_app::{
     CancellationToken, GuardRecordSchema, IndexedInstant, IndexedTime, StructuredRecord,
 };
 use irmind_domain::{
-    ArtifactSchemaV2, CaseScope, CommonEventV1, CommonField, CommonValue, EvidenceHash,
-    MappingBindingV1,
+    ArtifactSchemaV2, CaseScope, CommonEventV1, CommonField, CommonValue, EventCategory,
+    EvidenceHash, MappingBindingV1,
 };
 use parquet::arrow::arrow_reader::{
     ArrowReaderMetadata, ArrowReaderOptions, ParquetRecordBatchReaderBuilder, RowSelection,
@@ -23,7 +23,7 @@ use parquet::file::{
 };
 use serde_json::{Value, json};
 use std::{
-    collections::BTreeSet,
+    collections::{BTreeMap, BTreeSet},
     fs::File,
     time::{Duration, Instant},
 };
@@ -48,7 +48,8 @@ const COLUMNS: &[&str] = &[
 ];
 
 type Key = (IndexedInstant, EvidenceHash, u64);
-type ScreenedProjection = (serde_json::Map<String, Value>, String, Vec<String>);
+type Fields = serde_json::Map<String, Value>;
+type ScreenedProjection = (Fields, String, Vec<String>, Fields);
 
 struct Candidate<'a> {
     event: CommonEventV1,
@@ -69,7 +70,8 @@ struct Scan<'a> {
     decoded_bytes: usize,
     scanned_rows: usize,
     sources: BTreeSet<EvidenceHash>,
-    hits: Vec<(Key, EventQueryRow)>,
+    hits: Vec<(Key, EventQueryRow, Fields)>,
+    categories: BTreeMap<EventCategory, usize>,
     answer: EventQueryAnswer,
 }
 
@@ -91,6 +93,11 @@ impl ParquetStore {
         };
         let interval = (instant(from)?, instant(to)?);
         let deadline = Instant::now() + MAX_TIME;
+        let linux_context = catalog.source_decoders.iter().any(|(hash, decoder)| {
+            decoder.as_ref().is_some_and(|(parser, _)| {
+                parser == "parser-linux" && query.admits_source(hash, parser)
+            })
+        });
         let mut scan = Scan {
             query,
             scope,
@@ -104,7 +111,7 @@ impl ParquetStore {
                 artifacts: catalog,
                 filter: &query.time,
                 schema: ArtifactSchemaV2::CommonEvents.as_str(),
-                columns: if query.requests_screening() {
+                columns: if query.requests_screening() || linux_context {
                     COLUMNS
                 } else {
                     &COLUMNS[..COLUMNS.len() - 1]
@@ -115,12 +122,20 @@ impl ParquetStore {
             },
             sources: BTreeSet::new(),
             hits: Vec::new(),
+            categories: BTreeMap::new(),
             answer: EventQueryAnswer::default(),
         };
         if query
             .source
             .as_ref()
             .is_some_and(|source| !catalog.source_decoders.contains_key(source))
+        {
+            scan.limit(EventQueryLimit::IndexIncomplete);
+        }
+        if query.observe_bounds
+            && catalog.source_decoders.iter().any(|(hash, decoder)| {
+                decoder.is_none() && query.source.as_ref().is_none_or(|source| source == hash)
+            })
         {
             scan.limit(EventQueryLimit::IndexIncomplete);
         }
@@ -247,7 +262,7 @@ impl<'case> Scan<'case> {
             return Ok(());
         }
         let mask = projection(builder, self.spec.columns)?;
-        let predicate_mask = (self.query.requests_screening()
+        let predicate_mask = (self.spec.columns.len() == COLUMNS.len()
             && self.query.has_classification_selector())
         .then(|| projection(builder, &COLUMNS[..COLUMNS.len() - 1]))
         .transpose()?;
@@ -496,6 +511,7 @@ impl<'case> Scan<'case> {
                     }
                     retained += 1;
                 } else {
+                    self.count_categories(&candidate.event);
                     self.answer.rows_inspected += 1;
                     self.sources.insert(candidate.hash);
                     self.scanned_rows += 1;
@@ -548,13 +564,14 @@ impl<'case> Scan<'case> {
         if !self.answer.reasons.contains(&EventQueryLimit::RowLimit) {
             return false;
         }
-        edge.zip(self.hits.last()).is_some_and(|(edge, (last, _))| {
-            if self.query.descending {
-                edge < last.0
-            } else {
-                edge > last.0
-            }
-        })
+        edge.zip(self.hits.last())
+            .is_some_and(|(edge, (last, _, _))| {
+                if self.query.descending {
+                    edge < last.0
+                } else {
+                    edge > last.0
+                }
+            })
     }
 
     fn partition_outside_retained_order(&self, day: &str) -> bool {
@@ -563,7 +580,7 @@ impl<'case> Scan<'case> {
         }
         self.hits
             .last()
-            .and_then(|(_, row)| row.time.get(..10))
+            .and_then(|(_, row, _)| row.time.get(..10))
             .is_some_and(|last_day| {
                 if self.query.descending {
                     day < last_day
@@ -651,7 +668,7 @@ impl<'case> Scan<'case> {
         else {
             return Ok(());
         };
-        let raw = if self.query.requests_screening() {
+        let raw = if self.spec.columns.len() == COLUMNS.len() {
             query::text(batch, "text", row)?
         } else {
             ""
@@ -659,6 +676,7 @@ impl<'case> Scan<'case> {
         self.decoded_bytes = self.decoded_bytes.saturating_add(raw.len());
         self.answer.rows_inspected += 1;
         self.sources.insert(hash.clone());
+        self.count_categories(&event);
         if self.query.matches_common(&event) != EventMatch::Match {
             return Ok(());
         }
@@ -666,7 +684,7 @@ impl<'case> Scan<'case> {
             self.limit(EventQueryLimit::IndexIncomplete);
             return Ok(());
         };
-        let Some((fields, notice, detections)) =
+        let Some((fields, notice, detections, hints)) =
             self.project(&event, raw, parser, guard_schema(parser, binding))?
         else {
             return Ok(());
@@ -681,6 +699,7 @@ impl<'case> Scan<'case> {
                 notice,
                 detections,
             },
+            hints,
         );
         Ok(())
     }
@@ -692,10 +711,27 @@ impl<'case> Scan<'case> {
         parser: &str,
         schema: GuardRecordSchema,
     ) -> Result<Option<ScreenedProjection>, AppError> {
-        if !self.query.requests_screening() {
-            return Ok(Some((default_projection(event), String::new(), Vec::new())));
+        let presentation_required = self.query.requests_screening();
+        let ssh_context = parser == "parser-linux"
+            && event
+                .event()
+                .categories()
+                .contains(EventCategory::Authentication);
+        let default = || {
+            Some((
+                default_projection(event),
+                String::new(),
+                Vec::new(),
+                Fields::new(),
+            ))
+        };
+        if !presentation_required && !ssh_context {
+            return Ok(default());
         }
         if raw.len() > MAX_SOURCE_BYTES {
+            if !presentation_required {
+                return Ok(default());
+            }
             self.limit(EventQueryLimit::FieldUnavailable);
             return Ok(None);
         }
@@ -716,6 +752,9 @@ impl<'case> Scan<'case> {
             .split_once("\nContentGuard: ")
             .unwrap_or((&screened.text, ""));
         let Ok(visible) = serde_json::from_str::<Value>(body) else {
+            if !presentation_required {
+                return Ok(default());
+            }
             self.limit(EventQueryLimit::FieldUnavailable);
             return Ok(None);
         };
@@ -746,11 +785,40 @@ impl<'case> Scan<'case> {
         } else {
             default_projection(event)
         };
-        Ok(Some((fields, notice.to_owned(), screened.detections)))
+        let hints = if ssh_context {
+            ssh_hints(&visible, event)
+        } else {
+            Fields::new()
+        };
+        Ok(Some((
+            fields,
+            notice.to_owned(),
+            screened.detections,
+            hints,
+        )))
     }
 
-    fn add(&mut self, key: Key, row: EventQueryRow) {
-        let pos = self.hits.binary_search_by(|(existing, _)| {
+    fn count_categories(&mut self, event: &CommonEventV1) {
+        if self.query.category().is_some() && event.timestamp().is_some() {
+            for category in event.event().categories().iter() {
+                *self.categories.entry(category).or_default() += 1;
+            }
+        }
+    }
+
+    fn add(&mut self, key: Key, row: EventQueryRow, hints: Fields) {
+        if self.query.observe_bounds {
+            match self.hits.as_mut_slice() {
+                [] => self.hits.push((key, row, hints)),
+                [first] if key < first.0 => self.hits.insert(0, (key, row, hints)),
+                [first] if key > first.0 => self.hits.push((key, row, hints)),
+                [first, _] if key < first.0 => *first = (key, row, hints),
+                [_, last] if key > last.0 => *last = (key, row, hints),
+                _ => {}
+            }
+            return;
+        }
+        let pos = self.hits.binary_search_by(|(existing, _, _)| {
             let order = existing.cmp(&key);
             if self.query.descending {
                 order.reverse()
@@ -768,12 +836,31 @@ impl<'case> Scan<'case> {
             }
             self.hits.pop();
         }
-        self.hits.insert(pos, (key, row));
+        self.hits.insert(pos, (key, row, hints));
     }
 
     fn finish(mut self) -> Result<EventQueryAnswer, AppError> {
         self.answer.sources_inspected = self.sources.len();
-        for (_, row) in self.hits {
+        if self.hits.is_empty()
+            && self.answer.reasons.is_empty()
+            && let Some(category) = self.query.category()
+            && !self.categories.contains_key(&category)
+        {
+            let mut categories = self.categories.into_iter().collect::<Vec<_>>();
+            categories.sort_unstable_by_key(|(name, count)| (std::cmp::Reverse(*count), *name));
+            self.answer.alternative_categories = categories
+                .into_iter()
+                .take(5)
+                .map(|(name, count)| (name.as_str().to_owned(), count))
+                .collect();
+        }
+        let row_limited = self.answer.reasons.contains(&EventQueryLimit::RowLimit);
+        for (_, mut row, hints) in self.hits {
+            if row_limited {
+                for (field, value) in hints {
+                    row.fields.entry(field).or_insert(value);
+                }
+            }
             self.answer.rows.push(row);
             let bytes = serde_json::to_vec(&self.answer).map_err(|_| invalid_source())?;
             if bytes.len() > MAX_RETURNED_BYTES {
@@ -784,6 +871,30 @@ impl<'case> Scan<'case> {
         }
         Ok(self.answer)
     }
+}
+
+fn ssh_hints(visible: &Value, event: &CommonEventV1) -> Fields {
+    let fields = [
+        ("user", "source.sshd.user"),
+        ("from", "source.sshd.from"),
+        ("method", "source.sshd.method"),
+    ];
+    let mut hints = Fields::new();
+    for (name, field) in fields {
+        if let Some(value) = visible["source"]["sshd"][name].as_str().filter(|value| {
+            !value.is_empty()
+                && value.len() <= 128
+                && !value.starts_with('[')
+                && !value.chars().any(char::is_control)
+        }) {
+            hints.insert(field.to_owned(), Value::String(value.to_owned()));
+        }
+    }
+    hints.insert(
+        "common.event.outcome".into(),
+        Value::String(event.event().outcome().as_str().into()),
+    );
+    hints
 }
 
 fn read_page_metadata(file: &File) -> Result<ArrowReaderMetadata, AppError> {

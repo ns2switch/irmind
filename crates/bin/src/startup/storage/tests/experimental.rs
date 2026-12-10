@@ -250,7 +250,10 @@ mod network;
 #[cfg(feature = "mapping-linux")]
 #[test]
 fn structured_linux_query_returns_verified_ssh_password_logins_in_time_order() {
-    use irmind_app::{EvidenceGraph, event_query::EventReadContext};
+    use irmind_app::{
+        EvidenceGraph,
+        event_query::{EventQuery, EventQueryLimit, EventReadContext},
+    };
     let root = tempfile::tempdir().unwrap();
     let sources = tempfile::tempdir().unwrap();
     let mut registry = registry();
@@ -298,18 +301,22 @@ fn structured_linux_query_returns_verified_ssh_password_logins_in_time_order() {
         &cancel,
     )
     .unwrap();
-    let result = store
-        .query_indexed_events(
-            &case.id,
-            &ssh_password_query(),
-            EventReadContext {
-                guard: engine.guard.as_ref(),
-                decoders: Some(&catalog),
-                organization_scope: None,
-            },
-            &cancel,
-        )
-        .unwrap();
+    let query = |args: &BTreeMap<String, String>| {
+        store
+            .query_indexed_events(
+                &case.id,
+                &EventQuery::parse(args).unwrap(),
+                EventReadContext {
+                    guard: engine.guard.as_ref(),
+                    decoders: Some(&catalog),
+                    organization_scope: None,
+                },
+                &cancel,
+            )
+            .unwrap()
+    };
+    let mut args = ssh_password_args();
+    let result = query(&args);
     assert!(result.reasons.is_empty(), "{:?}", result.reasons);
     assert_eq!(
         result
@@ -327,6 +334,54 @@ fn structured_linux_query_returns_verified_ssh_password_logins_in_time_order() {
             .all(|row| row.source_sha256 == expected_hash
                 && row.fields["source.sshd.user"] == "fixture-user")
     );
+    args.insert("observation".into(), "first_last".into());
+    let endpoints = query(&args);
+    assert!(endpoints.reasons.is_empty());
+    assert_eq!(
+        endpoints
+            .rows
+            .iter()
+            .map(|row| row.record_index)
+            .collect::<Vec<_>>(),
+        vec![0, 3]
+    );
+    let rendered = endpoints
+        .render_for_model(&EventQuery::parse(&args).unwrap(), 10_000)
+        .unwrap();
+    assert!(rendered.contains("Coverage verified"));
+
+    args.insert("source_sha256".into(), "9".repeat(64));
+    let partial = query(&args);
+    assert!(partial.reasons.contains(&EventQueryLimit::IndexIncomplete));
+    let rendered = partial
+        .render_for_model(&EventQuery::parse(&args).unwrap(), 10_000)
+        .unwrap();
+    assert!(rendered.contains("First and last occurrence are unverified"));
+    args.remove("source_sha256");
+    args.remove("observation");
+
+    args.insert("category".into(), "malware".into());
+    let absent = query(&args);
+    assert!(absent.rows.is_empty());
+    assert_eq!(
+        absent.alternative_categories,
+        vec![("authentication".into(), 4)]
+    );
+    let rendered = absent
+        .render_for_model(&EventQuery::parse(&args).unwrap(), 10_000)
+        .unwrap();
+    assert!(rendered.contains("authentication (4)"));
+    args.insert("category".into(), "authentication".into());
+    args.insert("limit".into(), "1".into());
+    args.remove("fields");
+    let limited = query(&args);
+    assert!(limited.reasons.contains(&EventQueryLimit::RowLimit));
+    let fields = &limited.rows[0].fields;
+    assert_eq!(fields["source.sshd.user"], "fixture-user");
+    assert_eq!(fields["source.sshd.from"], "203.0.113.12");
+    assert_eq!(fields["source.sshd.method"], "password");
+    assert_eq!(fields["common.event.outcome"], "success");
+
     engine.verify(&case.id).unwrap();
 }
 
@@ -337,8 +392,8 @@ const SSH_PASSWORD_FIXTURE: &[u8] = b"2026-01-03T02:00:00Z fixture sshd[101]: Ac
 2026-01-03T02:03:00Z fixture sshd[104]: Accepted password for fixture-user from 203.0.113.12 port 40003 ssh2\n";
 
 #[cfg(feature = "mapping-linux")]
-fn ssh_password_query() -> irmind_app::event_query::EventQuery {
-    irmind_app::event_query::EventQuery::parse(&BTreeMap::from([
+fn ssh_password_args() -> BTreeMap<String, String> {
+    BTreeMap::from([
         ("from".into(), "2026-01-03T00:00:00Z".into()),
         ("to".into(), "2026-01-04T00:00:00Z".into()),
         ("parser".into(), "parser-linux".into()),
@@ -354,6 +409,5 @@ fn ssh_password_query() -> irmind_app::event_query::EventQuery {
             "fields".into(),
             r#"["source.sshd.user","source.syslog.appname"]"#.into(),
         ),
-    ]))
-    .unwrap()
+    ])
 }
