@@ -421,7 +421,16 @@ fn model_event_query_uses_existing_custody_and_explains_partial_coverage() {
 #[allow(clippy::too_many_lines)]
 fn event_query_reads_an_authenticated_row_group_in_bounded_page_ranges() {
     let root = tempfile::tempdir().unwrap();
-    let (store, engine, catalog) = fixture(root.path());
+    let catalog = Arc::new(
+        MappingCatalog::freeze(
+            vec![Arc::new(JsonSourceDecoder)],
+            vec![Arc::new(
+                irmind_mod_mapping_cloudtrail::CloudTrailMapping::new().unwrap(),
+            )],
+        )
+        .unwrap(),
+    );
+    let (store, engine, catalog) = fixture_catalog(root.path(), catalog);
     let case = engine
         .create_case("Synthetic paged query", "local only")
         .unwrap();
@@ -432,7 +441,10 @@ fn event_query_reads_an_authenticated_row_group_in_bounded_page_ranges() {
         .map(|ordinal| {
             serde_json::json!({
                 "eventTime": if ordinal == 5321 { "2026-01-03T02:05:00Z" } else { "2026-01-03T02:06:00Z" },
-                "eventName": "SyntheticEvent",
+                "eventVersion": "1.11",
+                "eventName": if ordinal == 5321 { "ConsoleLogin" } else { "SyntheticEvent" },
+                "eventSource": "signin.amazonaws.com",
+                "responseElements": {"ConsoleLogin":"Success"},
                 "requestParameters": {"detail": format!("{ordinal:04}-{}", "synthetic marker ".repeat(31))}
             })
         })
@@ -516,4 +528,35 @@ fn event_query_reads_an_authenticated_row_group_in_bounded_page_ranges() {
         outcome.rows[0].source_sha256,
         irmind_app::hex(&sha256(&raw))
     );
+
+    let mut args = BTreeMap::from([
+        ("from".into(), "2026-01-03T02:00:00Z".into()),
+        ("to".into(), "2026-01-03T02:10:00Z".into()),
+        ("parser".into(), "parser-json".into()),
+        ("category".into(), "authentication".into()),
+        ("outcome".into(), "success".into()),
+        ("fields".into(), r#"["source.eventName"]"#.into()),
+    ]);
+    for (outcome, expected) in [("success", 1), ("failure", 0)] {
+        args.insert("outcome".into(), outcome.into());
+        let query = EventQuery::parse(&args).unwrap();
+        let answer = store
+            .query_indexed_events(
+                &case.id,
+                &query,
+                EventReadContext {
+                    guard: engine.guard.as_ref(),
+                    decoders: None,
+                    organization_scope: None,
+                },
+                &cancel,
+            )
+            .unwrap();
+        assert!(answer.reasons.is_empty(), "{:?}", answer.reasons);
+        assert_eq!(answer.rows.len(), expected);
+        if expected == 1 {
+            assert_eq!(answer.rows[0].record_index, 5321);
+            assert_eq!(answer.rows[0].fields["source.eventName"], "ConsoleLogin");
+        }
+    }
 }

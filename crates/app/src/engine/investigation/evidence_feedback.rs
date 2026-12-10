@@ -113,6 +113,53 @@ mod tests {
     use super::*;
 
     #[test]
+    fn raw_record_referents_must_match_the_view_and_the_policy_pointer() {
+        let nonce = uuid::Uuid::new_v4();
+        let hash = "ab".repeat(32);
+        let call = |id: &str| {
+            crate::ModelToolCall::from_proposal(
+                id,
+                irmind_domain::ProposedCall {
+                    tool: Tool::RawRecords,
+                    args: [("hash".into(), hash.clone()), ("index".into(), "17".into())].into(),
+                },
+            )
+            .unwrap()
+        };
+        let raw = "synthetic field body ".repeat(20);
+        let result = |id: &str, view: &str, index| {
+            CompletionMessage::tool_result(
+                id.into(),
+                format!(
+                    "<UNTRUSTED_{nonce}>\nview={view} source={hash}#{index} {raw}\n</UNTRUSTED_{nonce}>"
+                ),
+            )
+        };
+        let first = CompletionMessage::assistant_tools(String::new(), vec![call("first")]);
+        let latest = CompletionMessage::assistant_tools(
+            String::new(),
+            vec![call("repeat"), call("original"), call("different")],
+        );
+        let messages = vec![
+            first,
+            result("first", "indexed", 17),
+            latest,
+            result("repeat", "indexed", 17),
+            result("original", "original verified", 17),
+            result("different", "indexed", 18),
+        ];
+        let outbound = compact(&messages, &nonce);
+        assert!(outbound[3].content.contains("record body already shown"));
+        assert!(!outbound[3].content.contains(&raw));
+        assert_eq!(outbound[4].content, messages[4].content);
+        assert_eq!(outbound[5].content, messages[5].content);
+        assert_eq!(
+            compact(&messages[2..], &nonce)[1].content,
+            messages[3].content
+        );
+    }
+
+    #[test]
     fn only_a_retained_identical_projection_can_be_referenced() {
         let hash = "ab".repeat(32);
         let row = format!("2026-01-02T03:04:05Z source={hash}#17");
