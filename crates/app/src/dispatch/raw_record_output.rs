@@ -145,12 +145,47 @@ pub(super) fn verified_record_schema(
         if manifest.source.sha256.as_str().eq_ignore_ascii_case(hash) {
             return Ok(match manifest.parser_id.as_str() {
                 "parser-evtx" => Some(GuardRecordSchema::Evtx),
-                "parser-json" | "parser-entra" => Some(GuardRecordSchema::Generic),
+                "parser-json" => Some(json_guard_schema(entries, &manifest.source.sha256)?),
+                "parser-entra" => Some(GuardRecordSchema::Generic),
                 _ => None,
             });
         }
     }
     Ok(None)
+}
+
+fn json_guard_schema(
+    entries: &[SignedEntry],
+    hash: &EvidenceHash,
+) -> Result<GuardRecordSchema, AppError> {
+    let mut matched = false;
+    for entry in entries
+        .iter()
+        .filter(|entry| entry.kind == AuditEventKind::MappingRunV1)
+    {
+        let mapping = irmind_domain::MappingRunV1::decode(&entry.payload)
+            .map_err(|_| AppError::InvalidChain(entry.seq))?;
+        for route in mapping
+            .routes()
+            .iter()
+            .filter(|route| route.source() == hash)
+        {
+            // File-level lookup can exempt a typed value only if every signed
+            // route for this source confirms the same schema.
+            if !route
+                .mapping()
+                .is_some_and(|identity| identity.id() == "mapping-cloudtrail")
+            {
+                return Ok(GuardRecordSchema::Generic);
+            }
+            matched = true;
+        }
+    }
+    Ok(if matched {
+        GuardRecordSchema::CloudTrail
+    } else {
+        GuardRecordSchema::Generic
+    })
 }
 
 /// Separate the renderer's authenticated coordinate from an untrusted excerpt.
