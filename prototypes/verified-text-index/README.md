@@ -10,10 +10,10 @@ snapshot. The scratch writer uses `RamDirectory`.
 
 The synthetic benchmark checks exact IPv4 tokens and up to 50 returned row
 coordinates against its independent fixture. It uses disposable test key
-material and a synthetic coverage digest. Production work still includes
-binding segments to the authenticated case inventory, Parquet page lookups,
-serialization to the case database, constructing and resuming disk-backed
-segments, and measuring sizes and reproducibility on the five release targets.
+material and a synthetic coverage digest. The sealed-case probe below exercises
+the authenticated case inventory and Parquet page lookups. Production work
+includes integration into the case database, incremental disk-backed segments
+and measurement of the distributed executable.
 
 ```console
 cargo test --release --locked --lib
@@ -72,6 +72,19 @@ The standalone reproduction workflow builds both configurations twice in
 separately staged workspaces, with the native release strip and linker settings.
 The resulting size delta measures the probe. The distributed `irmind` binaries
 are outside this experiment.
+
+Both pairs matched byte for byte on all five destinations at
+`f8f05b5de75e780bc793b209aef4de3bbf4f8854`. The
+[workflow artifacts](https://github.com/ns2switch/irmind/actions/runs/48451351110)
+record the executable checksums and sizes from each independent build.
+
+| Target | Signed Parquet only (bytes) | With Tantivy (bytes) | Increase (bytes) |
+| --- | ---: | ---: | ---: |
+| Linux x86-64 | 7,606,824 | 11,879,880 | 4,273,056 |
+| Linux arm64 | 6,771,056 | 10,441,456 | 3,670,400 |
+| macOS Intel | 7,648,584 | 11,995,068 | 4,346,484 |
+| macOS arm64 | 7,083,184 | 11,136,384 | 4,053,200 |
+| Windows x86-64 | 8,276,992 | 12,705,280 | 4,428,288 |
 
 Three independent release-mode constructions on four logical CPUs processed
 3,246,240 rows from 3,390 signed event artifacts with page indexes. The signed
