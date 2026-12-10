@@ -149,3 +149,10 @@ shared-capacity denial, a retry after released space, and the digest of the
 exact provisional bytes. This acceptance probe covers capture spools. The
 production one-pass route still needs to pass the same budget through copied
 originals, sort runs and final Parquet publication.
+
+The private spool now replays one bounded frame at a time. It checks the
+expected frame count, exact byte length and digest. A late CRC or changed
+spool byte prevents the staged rows from being used and releases the space.
+The replay test compares every captured frame with the canonical bytes of
+the existing decoder, using the same authenticated source digest. The spool
+is disposable work space and does not change the signed representation.

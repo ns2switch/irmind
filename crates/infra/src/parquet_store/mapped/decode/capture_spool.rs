@@ -4,12 +4,14 @@ use fs4::fs_std::FileExt;
 use sha2::{Digest, Sha256};
 use std::{
     fs::File,
-    io::{Seek as _, Write as _},
+    io::{Read as _, Seek as _, Write as _},
     path::PathBuf,
     sync::{Arc, Mutex},
 };
 
 const EXTENT: u64 = 8 * 1024 * 1024;
+const MAX_FRAME: usize = irmind_domain::SOURCE_MAX_BYTES;
+const HEADER_BYTES: u64 = 4;
 
 pub(super) struct CaptureQuota {
     root: PathBuf,
@@ -37,6 +39,7 @@ impl CaptureQuota {
                 allocated: 0,
             },
             size: 0,
+            rows: 0,
             hash: Sha256::new(),
             failed: false,
         })
@@ -105,6 +108,7 @@ pub(super) struct CaptureSpool {
     handle: File,
     quota: ExtentLease,
     size: u64,
+    rows: u64,
     hash: Sha256,
     failed: bool,
 }
@@ -114,15 +118,23 @@ impl CaptureSpool {
         if self.failed {
             return Err(invalid_source());
         }
+        self.failed = true;
+        if bytes.is_empty() || bytes.len() > MAX_FRAME {
+            return Err(invalid_source());
+        }
+        let header = (bytes.len() as u32).to_be_bytes();
         let next = self
             .size
-            .checked_add(bytes.len() as u64)
+            .checked_add(HEADER_BYTES + bytes.len() as u64)
             .ok_or_else(invalid_source)?;
-        self.failed = true;
+        let rows = self.rows.checked_add(1).ok_or_else(invalid_source)?;
         self.quota.before_write(&self.handle, next)?;
+        self.handle.write_all(&header).map_err(storage)?;
         self.handle.write_all(bytes).map_err(storage)?;
+        self.hash.update(header);
         self.hash.update(bytes);
         self.size = next;
+        self.rows = rows;
         self.failed = false;
         Ok(())
     }
@@ -138,16 +150,51 @@ impl CaptureSpool {
             file: self.handle,
             size: self.size,
             sha256: self.hash.finalize().into(),
+            rows: self.rows,
             _lease: self.quota,
         })
     }
 }
 
 pub(super) struct CompletedCapture {
-    pub(super) file: File,
+    file: File,
     pub(super) size: u64,
-    pub(super) sha256: [u8; 32],
+    sha256: [u8; 32],
+    rows: u64,
     _lease: ExtentLease,
+}
+
+impl CompletedCapture {
+    /// The callback may stage derived records. They can be used only after
+    /// this returns successfully and the original passes its own checks.
+    pub(super) fn replay(
+        mut self,
+        mut stage: impl FnMut(&[u8]) -> Result<(), AppError>,
+    ) -> Result<u64, AppError> {
+        let mut left = self.size;
+        let mut frame = Vec::new();
+        let mut hash = Sha256::new();
+        for _ in 0..self.rows {
+            let mut header = [0; HEADER_BYTES as usize];
+            self.file.read_exact(&mut header).map_err(storage)?;
+            let length = u32::from_be_bytes(header) as usize;
+            left = left
+                .checked_sub(HEADER_BYTES + length as u64)
+                .filter(|_| (1..=MAX_FRAME).contains(&length))
+                .ok_or_else(invalid_source)?;
+            frame.resize(length, 0);
+            self.file.read_exact(&mut frame).map_err(storage)?;
+            hash.update(header);
+            hash.update(&frame);
+            stage(&frame)?;
+        }
+        let mut extra = [0; 1];
+        let sha256: [u8; 32] = hash.finalize().into();
+        if left != 0 || self.file.read(&mut extra).map_err(storage)? != 0 || sha256 != self.sha256 {
+            return Err(invalid_source());
+        }
+        Ok(self.rows)
+    }
 }
 
 fn capacity(required: u64, available: u64) -> AppError {
@@ -160,7 +207,6 @@ fn capacity(required: u64, available: u64) -> AppError {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::io::Read as _;
 
     #[test]
     fn concurrent_capture_spools_share_the_reserved_capacity() {
@@ -173,20 +219,42 @@ mod tests {
             second.append(b"another frame"),
             Err(AppError::Fixed(
                 irmind_app::FixedAppError::StorageCaseStagingCapacity {
-                    required: 13,
+                    required: 17,
                     available: 0
                 }
             ))
         ));
         assert!(second.finish().is_err());
-        let mut first = first.finish().unwrap();
+        let first = first.finish().unwrap();
         let mut second = pool.create().unwrap();
         second.append(b"another frame").unwrap();
         let second = second.finish().unwrap();
-        assert_eq!(second.size, 13);
-        assert_eq!(second.sha256, irmind_app::sha256(b"another frame"));
-        let mut bytes = Vec::new();
-        first.file.read_to_end(&mut bytes).unwrap();
-        assert_eq!(bytes, b"first synthetic frame");
+        assert_eq!(second.size, 17);
+        assert_eq!(
+            first
+                .replay(|bytes| {
+                    assert_eq!(bytes, b"first synthetic frame");
+                    Ok(())
+                })
+                .unwrap(),
+            1
+        );
+    }
+
+    #[test]
+    fn corruption_in_the_last_frame_never_yields_a_valid_replay() {
+        use std::io::SeekFrom;
+
+        let root = tempfile::tempdir().unwrap();
+        let pool = CaptureQuota::new(root.path().to_owned(), EXTENT, 0);
+        let mut spool = pool.create().unwrap();
+        spool.append(b"first").unwrap();
+        spool.append(b"last").unwrap();
+        let mut stored = spool.finish().unwrap();
+        stored.file.seek(SeekFrom::End(-1)).unwrap();
+        stored.file.write_all(b"X").unwrap();
+        stored.file.rewind().unwrap();
+        assert!(stored.replay(|_| Ok(())).is_err());
+        assert_eq!(*pool.allocated.lock().unwrap(), 0);
     }
 }

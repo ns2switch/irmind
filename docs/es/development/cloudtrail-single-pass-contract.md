@@ -143,3 +143,11 @@ Las pruebas cubren una denegación por capacidad compartida, un reintento tras
 liberar espacio y el digest de los bytes provisionales exactos. La prueba
 cubre los spools de captura. La ruta de producción de una sola pasada todavía
 debe compartir ese presupuesto con copias, tramos de ordenación y Parquet.
+
+El spool privado ya se reproduce trama a trama, con un tamaño máximo por
+trama. Comprueba el número de tramas, la longitud exacta y el digest. Un CRC
+incorrecto al final o un byte alterado en el spool impide usar las filas
+preparadas y libera el espacio. La prueba compara cada trama capturada con
+los bytes canónicos del decodificador existente, con el mismo digest
+autenticado de la fuente. El spool es espacio de trabajo desechable y la
+representación firmada sigue siendo la misma.

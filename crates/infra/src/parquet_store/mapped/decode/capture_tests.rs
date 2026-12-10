@@ -12,7 +12,7 @@ const MAX_FIXTURE_SPOOL: usize = 1024 * 1024;
 fn capture(
     compressed: &[u8],
     digest: [u8; 32],
-    mut accept: impl FnMut(&SourceRecordV1),
+    mut accept: impl FnMut(&SourceRecordV1) -> Result<(), AppError>,
 ) -> Result<CapturedDecode, AppError> {
     let mut file = tempfile::tempfile().unwrap();
     file.write_all(compressed).unwrap();
@@ -44,7 +44,9 @@ fn capture(
         metadata,
         &mut |source| {
             if let Some(source) = source {
-                source.inspect(&mut accept);
+                let mut result = Ok(());
+                source.inspect(|row| result = accept(row));
+                return result;
             }
             Ok(())
         },
@@ -58,6 +60,7 @@ fn fixture_rows(digest: [u8; 32]) -> (CapturedDecode, Vec<SourceRecordV1>) {
         retained += row.retained_bytes();
         assert!(retained <= MAX_FIXTURE_SPOOL);
         rows.push(row.clone());
+        Ok(())
     })
     .unwrap();
     (captured, rows)
@@ -122,7 +125,10 @@ fn a_late_cloudtrail_crc_error_cannot_finalize_an_acquisition() {
     let crc = compressed.len() - 8;
     compressed[crc] ^= 1;
     let mut staged = 0;
-    let capture = capture(&compressed, [0; 32], |_| staged += 1);
+    let capture = capture(&compressed, [0; 32], |_| {
+        staged += 1;
+        Ok(())
+    });
     assert!(staged > 0);
     assert!(matches!(capture, Err(AppError::SourceFailure(source))
         if source.reason() == irmind_app::SourceFailureReason::Format));
@@ -131,16 +137,22 @@ fn a_late_cloudtrail_crc_error_cannot_finalize_an_acquisition() {
 #[test]
 fn cloudtrail_capture_reserves_a_private_spool_before_accepting_each_extent() {
     use super::capture_spool::CaptureQuota;
-    use std::io::Read as _;
     let root = tempfile::tempdir().unwrap();
     let pool = CaptureQuota::new(root.path().to_owned(), 8 * 1024 * 1024, 1024 * 1024);
     let mut spool = pool.create().unwrap();
     let digest = irmind_app::sha256(GZIP);
-    let captured = capture(GZIP, digest, |row| spool.append(&canonical(row)).unwrap()).unwrap();
+    let captured = capture(GZIP, digest, |row| spool.append(&canonical(row))).unwrap();
     assert_eq!(captured.sha256, digest);
-    let mut stored = spool.finish().unwrap();
-    let mut bytes = Vec::new();
-    stored.file.read_to_end(&mut bytes).unwrap();
-    assert_eq!(stored.size, bytes.len() as u64);
-    assert_eq!(stored.sha256, irmind_app::sha256(&bytes));
+    let expected = fixture_rows(digest).1;
+    let stored = spool.finish().unwrap();
+    let mut replayed = 0;
+    let rows = stored
+        .replay(|bytes| {
+            assert_eq!(bytes, canonical(&expected[replayed]));
+            replayed += 1;
+            Ok(())
+        })
+        .unwrap();
+    assert_eq!(rows, captured.report.accepted as u64);
+    assert_eq!(replayed, expected.len());
 }
