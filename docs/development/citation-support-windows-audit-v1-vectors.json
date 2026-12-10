@@ -46,6 +46,20 @@
         "SubcategoryGuid": "{0CCE9215-69AE-11D9-BED3-505054503030}",
         "AuditPolicyChanges": "%%8449"
       }
+    },
+    {
+      "provider": "Microsoft-Windows-Security-Auditing",
+      "data": {
+        "SubcategoryGuid": "{0CCE9249-69AE-11D9-BED3-505054503030}",
+        "AuditPolicyChanges": "%%8451"
+      }
+    },
+    {
+      "provider": "Microsoft-Windows-Security-Auditing",
+      "data": {
+        "SubcategoryGuid": "{0CCE922B-69AE-11D9-BED3-505054503030}",
+        "AuditPolicyChanges": "%%8448, %%8449"
+      }
     }
   ],
   "claims": [
@@ -119,6 +133,20 @@
         6
       ],
       "expected": "unsupported"
+    },
+    {
+      "text": "Audit subcategory Group Membership recorded failure added.",
+      "rows": [
+        7
+      ],
+      "expected": "supported"
+    },
+    {
+      "text": "Audit subcategory Process Creation recorded success added.",
+      "rows": [
+        8
+      ],
+      "expected": "not checkable"
     }
   ]
 }

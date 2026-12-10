@@ -99,3 +99,19 @@ tras 34.866 filas de un día y 47.936 de siete días. El corpus contiene
 Se mantienen los límites actuales. Las consultas amplias medidas necesitan
 poder excluir filas mediante el predicado antes de cargar todas las columnas
 que se muestran al modelo.
+
+## Clasificación antes de la presentación
+
+Con un índice de páginas autenticado, la consulta puede evaluar categoría,
+tipo de evento y resultado en páginas de clasificación acotadas antes de
+cargar la columna de texto. Los predicados sobre campos de origen siguen
+requiriendo el registro autenticado y su presentación cribada. Si ContentGuard
+impide mostrar el valor pedido, la cobertura sigue siendo parcial.
+
+Las mismas 18 consultas por campo de origen, sobre 80.000 fuentes sintéticas,
+dieron seis `time_limit`, todos en búsquedas negativas de uno o siete días.
+Otras 18 consultas filtraron por clasificación firmada y pidieron el mismo
+campo para la presentación. Las positivas devolvieron diez filas y una
+coincidencia adicional observada. Las negativas de un día se completaron en
+0,729 s de mediana. Las de siete días se detuvieron con `scan_limit` en 0,777 s
+de mediana tras 47.870 filas. Se mantienen los límites de 2 s y 128 MiB.

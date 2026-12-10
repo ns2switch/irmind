@@ -91,3 +91,19 @@ contains 40,344 and 283,824 rows in those windows, respectively.
 
 Keep the shipping bounds. The measured wider scans need a way to exclude rows
 by their actual predicate before loading the full presentation columns.
+
+## Classification before presentation
+
+On artifacts that carry authenticated page indexes, the scanner can check
+category, event type and outcome from bounded classification pages before
+loading the text column. Source-field predicates still require the authenticated
+record and its screened presentation. This preserves partial coverage when
+ContentGuard makes a requested value unavailable.
+
+The same 18 source-field probes on 80,000 synthetic sources had six
+`time_limit` outcomes, all in negative one-day or seven-day queries. An
+additional 18 probes filtered by signed classification and requested the
+same displayed field. The positive queries returned ten rows and an observed
+extra match. The negative one-day queries completed with a median of 0.729 s
+and the negative seven-day queries stopped at `scan_limit` in 0.777 s median
+after 47,870 rows. The 2 s and 128 MiB bounds remain in force.

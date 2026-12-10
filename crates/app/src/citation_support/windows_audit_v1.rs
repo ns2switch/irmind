@@ -1,5 +1,6 @@
 //! Windows audit subcategory GUIDs, table V1.
-//! <https://learn.microsoft.com/en-us/windows/win32/secauthz/auditing-constants>
+//! [Pinned Windows SDK header](https://github.com/microsoft/win32metadata/blob/c16762d41f1bd641ff8c4389ebf16ee50747129f/generation/WinSDK/RecompiledIdlHeaders/um/NTSecAPI.h)
+//! and [event 4719](https://learn.microsoft.com/en-us/previous-versions/windows/it-pro/windows-10/security/threat-protection/auditing/event-4719).
 
 const SUBCATEGORIES: &[(&str, &str, &str)] = &[
     (
@@ -10,22 +11,22 @@ const SUBCATEGORIES: &[(&str, &str, &str)] = &[
     (
         "0cce9211-69ae-11d9-bed3-505054503030",
         "Audit_System_SecuritySubsystemExtension",
-        "Security Subsystem Extension",
+        "Security System Extension",
     ),
     (
         "0cce9212-69ae-11d9-bed3-505054503030",
         "Audit_System_Integrity",
-        "Integrity",
+        "System Integrity",
     ),
     (
         "0cce9213-69ae-11d9-bed3-505054503030",
         "Audit_System_IPSecDriverEvents",
-        "IPSec Driver Events",
+        "IPsec Driver",
     ),
     (
         "0cce9214-69ae-11d9-bed3-505054503030",
         "Audit_System_Others",
-        "Others",
+        "Other System Events",
     ),
     (
         "0cce9215-69ae-11d9-bed3-505054503030",
@@ -55,7 +56,7 @@ const SUBCATEGORIES: &[(&str, &str, &str)] = &[
     (
         "0cce921a-69ae-11d9-bed3-505054503030",
         "Audit_Logon_IPSecUserMode",
-        "IPSec User Mode",
+        "IPsec Extended Mode",
     ),
     (
         "0cce921b-69ae-11d9-bed3-505054503030",
@@ -65,7 +66,7 @@ const SUBCATEGORIES: &[(&str, &str, &str)] = &[
     (
         "0cce921c-69ae-11d9-bed3-505054503030",
         "Audit_Logon_Others",
-        "Others",
+        "Other Logon/Logoff Events",
     ),
     (
         "0cce921d-69ae-11d9-bed3-505054503030",
@@ -80,12 +81,12 @@ const SUBCATEGORIES: &[(&str, &str, &str)] = &[
     (
         "0cce921f-69ae-11d9-bed3-505054503030",
         "Audit_ObjectAccess_Kernel",
-        "Kernel",
+        "Kernel Object",
     ),
     (
         "0cce9220-69ae-11d9-bed3-505054503030",
         "Audit_ObjectAccess_Sam",
-        "Sam",
+        "SAM",
     ),
     (
         "0cce9221-69ae-11d9-bed3-505054503030",
@@ -100,42 +101,42 @@ const SUBCATEGORIES: &[(&str, &str, &str)] = &[
     (
         "0cce9223-69ae-11d9-bed3-505054503030",
         "Audit_ObjectAccess_Handle",
-        "Handle",
+        "Handle Manipulation",
     ),
     (
         "0cce9224-69ae-11d9-bed3-505054503030",
         "Audit_ObjectAccess_Share",
-        "Share",
+        "File Share",
     ),
     (
         "0cce9225-69ae-11d9-bed3-505054503030",
         "Audit_ObjectAccess_FirewallPacketDrops",
-        "Firewall Packet Drops",
+        "Filtering Platform Packet Drop",
     ),
     (
         "0cce9226-69ae-11d9-bed3-505054503030",
         "Audit_ObjectAccess_FirewallConnection",
-        "Firewall Connection",
+        "Filtering Platform Connection",
     ),
     (
         "0cce9227-69ae-11d9-bed3-505054503030",
         "Audit_ObjectAccess_Other",
-        "Other",
+        "Other Object Access Events",
     ),
     (
         "0cce9228-69ae-11d9-bed3-505054503030",
         "Audit_PrivilegeUse_Sensitive",
-        "Sensitive",
+        "Sensitive Privilege Use",
     ),
     (
         "0cce9229-69ae-11d9-bed3-505054503030",
         "Audit_PrivilegeUse_NonSensitive",
-        "Non Sensitive",
+        "Non-Sensitive Privilege Use",
     ),
     (
         "0cce922a-69ae-11d9-bed3-505054503030",
         "Audit_PrivilegeUse_Others",
-        "Others",
+        "Other Privilege Use Events",
     ),
     (
         "0cce922b-69ae-11d9-bed3-505054503030",
@@ -150,92 +151,92 @@ const SUBCATEGORIES: &[(&str, &str, &str)] = &[
     (
         "0cce922d-69ae-11d9-bed3-505054503030",
         "Audit_DetailedTracking_DpapiActivity",
-        "Dpapi Activity",
+        "DPAPI Activity",
     ),
     (
         "0cce922e-69ae-11d9-bed3-505054503030",
         "Audit_DetailedTracking_RpcCall",
-        "Rpc Call",
+        "RPC Events",
     ),
     (
         "0cce922f-69ae-11d9-bed3-505054503030",
         "Audit_PolicyChange_AuditPolicy",
-        "Audit Policy",
+        "Audit Policy Change",
     ),
     (
         "0cce9230-69ae-11d9-bed3-505054503030",
         "Audit_PolicyChange_AuthenticationPolicy",
-        "Authentication Policy",
+        "Authentication Policy Change",
     ),
     (
         "0cce9231-69ae-11d9-bed3-505054503030",
         "Audit_PolicyChange_AuthorizationPolicy",
-        "Authorization Policy",
+        "Authorization Policy Change",
     ),
     (
         "0cce9232-69ae-11d9-bed3-505054503030",
         "Audit_PolicyChange_MpsscvRulePolicy",
-        "Mpsscv Rule Policy",
+        "MPSSVC Rule-Level Policy Change",
     ),
     (
         "0cce9233-69ae-11d9-bed3-505054503030",
         "Audit_PolicyChange_WfpIPSecPolicy",
-        "Wfp IPSec Policy",
+        "Filtering Platform Policy Change",
     ),
     (
         "0cce9234-69ae-11d9-bed3-505054503030",
         "Audit_PolicyChange_Others",
-        "Others",
+        "Other Policy Change Events",
     ),
     (
         "0cce9235-69ae-11d9-bed3-505054503030",
         "Audit_AccountManagement_UserAccount",
-        "User Account",
+        "User Account Management",
     ),
     (
         "0cce9236-69ae-11d9-bed3-505054503030",
         "Audit_AccountManagement_ComputerAccount",
-        "Computer Account",
+        "Computer Account Management",
     ),
     (
         "0cce9237-69ae-11d9-bed3-505054503030",
         "Audit_AccountManagement_SecurityGroup",
-        "Security Group",
+        "Security Group Management",
     ),
     (
         "0cce9238-69ae-11d9-bed3-505054503030",
         "Audit_AccountManagement_DistributionGroup",
-        "Distribution Group",
+        "Distribution Group Management",
     ),
     (
         "0cce9239-69ae-11d9-bed3-505054503030",
         "Audit_AccountManagement_ApplicationGroup",
-        "Application Group",
+        "Application Group Management",
     ),
     (
         "0cce923a-69ae-11d9-bed3-505054503030",
         "Audit_AccountManagement_Others",
-        "Others",
+        "Other Account Management Events",
     ),
     (
         "0cce923b-69ae-11d9-bed3-505054503030",
         "Audit_DSAccess_DSAccess",
-        "DSAccess",
+        "Directory Service Access",
     ),
     (
         "0cce923c-69ae-11d9-bed3-505054503030",
         "Audit_DsAccess_AdAuditChanges",
-        "Ad Audit Changes",
+        "Directory Service Changes",
     ),
     (
         "0cce923d-69ae-11d9-bed3-505054503030",
         "Audit_Ds_Replication",
-        "Replication",
+        "Directory Service Replication",
     ),
     (
         "0cce923e-69ae-11d9-bed3-505054503030",
         "Audit_Ds_DetailedReplication",
-        "Detailed Replication",
+        "Detailed Directory Service Replication",
     ),
     (
         "0cce923f-69ae-11d9-bed3-505054503030",
@@ -245,22 +246,62 @@ const SUBCATEGORIES: &[(&str, &str, &str)] = &[
     (
         "0cce9240-69ae-11d9-bed3-505054503030",
         "Audit_AccountLogon_Kerberos",
-        "Kerberos",
+        "Kerberos Service Ticket Operations",
     ),
     (
         "0cce9241-69ae-11d9-bed3-505054503030",
         "Audit_AccountLogon_Others",
-        "Others",
+        "Other Account Logon Events",
     ),
     (
         "0cce9242-69ae-11d9-bed3-505054503030",
         "Audit_AccountLogon_KerbCredentialValidation",
-        "Kerb Credential Validation",
+        "Kerberos Authentication Service",
     ),
     (
         "0cce9243-69ae-11d9-bed3-505054503030",
         "Audit_Logon_NPS",
-        "NPS",
+        "Network Policy Server",
+    ),
+    (
+        "0cce9244-69ae-11d9-bed3-505054503030",
+        "Audit_ObjectAccess_DetailedFileShare",
+        "Detailed File Share",
+    ),
+    (
+        "0cce9245-69ae-11d9-bed3-505054503030",
+        "Audit_ObjectAccess_RemovableStorage",
+        "Removable Storage",
+    ),
+    (
+        "0cce9246-69ae-11d9-bed3-505054503030",
+        "Audit_ObjectAccess_CbacStaging",
+        "Central Access Policy Staging",
+    ),
+    (
+        "0cce9247-69ae-11d9-bed3-505054503030",
+        "Audit_Logon_Claims",
+        "User / Device Claims",
+    ),
+    (
+        "0cce9248-69ae-11d9-bed3-505054503030",
+        "Audit_DetailedTracking_PnpActivity",
+        "Plug and Play Events",
+    ),
+    (
+        "0cce9249-69ae-11d9-bed3-505054503030",
+        "Audit_Logon_Groups",
+        "Group Membership",
+    ),
+    (
+        "0cce924a-69ae-11d9-bed3-505054503030",
+        "Audit_DetailedTracking_TokenRightAdjusted",
+        "Token Right Adjusted Events",
+    ),
+    (
+        "0cce924b-69ae-11d9-bed3-505054503030",
+        "Audit_Logon_AccessRights",
+        "Access Rights",
     ),
 ];
 
@@ -354,6 +395,12 @@ impl<'a> AuditPolicyChangeClaim<'a> {
         let same_subcategory = self.subcategory.eq_ignore_ascii_case(constant)
             || self.subcategory.eq_ignore_ascii_case(label)
             || guid_value(self.subcategory).eq_ignore_ascii_case(canonical);
+        let contradictory = [("%%8448", "%%8449"), ("%%8450", "%%8451")]
+            .into_iter()
+            .any(|(removed, added)| codes.contains(removed) && codes.contains(added));
+        if contradictory {
+            return CitationSupport::NotCheckable;
+        }
         if same_subcategory && self.change.is_none_or(|change| codes.contains(change)) {
             CitationSupport::Supported
         } else {
