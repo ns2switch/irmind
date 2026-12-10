@@ -1,3 +1,7 @@
+#[cfg(test)]
+#[allow(clippy::unwrap_used)]
+mod capture_tests;
+
 use super::super::{
     AppError, CaseId, HashingReader, ParquetStore, RecordRow, invalid_source, storage,
 };
