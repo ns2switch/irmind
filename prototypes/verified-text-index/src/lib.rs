@@ -84,6 +84,43 @@ impl Manifest {
         self.files.values().map(|member| member.length).sum()
     }
 
+    #[cfg(feature = "index-search")]
+    fn encode_benchmark_manifest(&self) -> io::Result<Vec<u8>> {
+        serde_json::to_vec(&serde_json::json!({
+            "tag": self.tag,
+            "members": self.files.iter().map(|(name, member)| (name, member.length, member.digest)).collect::<Vec<_>>(),
+        })).map_err(io::Error::other)
+    }
+
+    #[cfg(feature = "index-search")]
+    fn decode_benchmark_manifest(raw: &[u8], generation: Generation) -> io::Result<Self> {
+        let encoded: serde_json::Value = serde_json::from_slice(raw).map_err(io::Error::other)?;
+        let tag = serde_json::from_value(encoded.get("tag").ok_or_else(invalid)?.clone())
+            .map_err(io::Error::other)?;
+        let entries: Vec<(String, usize, Hash)> =
+            serde_json::from_value(encoded.get("members").ok_or_else(invalid)?.clone())
+                .map_err(io::Error::other)?;
+        if entries.len() > MAX_FILES {
+            return Err(invalid());
+        }
+        let mut files = BTreeMap::new();
+        let mut bytes = 0usize;
+        for (name, length, digest) in entries {
+            bytes = bytes
+                .checked_add(length)
+                .filter(|n| *n <= MAX_INDEX_BYTES)
+                .ok_or_else(invalid)?;
+            if name.len() > 128 || files.insert(name, Member { length, digest }).is_some() {
+                return Err(invalid());
+            }
+        }
+        Ok(Self {
+            generation,
+            files,
+            tag,
+        })
+    }
+
     fn authenticator(&self, cache_root: &[u8; 32]) -> io::Result<Hmac<Sha256>> {
         let mut key = Zeroizing::new([0u8; 32]);
         let generation = &self.generation;

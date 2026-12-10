@@ -115,3 +115,34 @@ The first sharded attempt hit the host's descriptor limit. The current reader
 uses an authenticated digest table and scoped no-follow reads so it can check
 file bytes without retaining one descriptor per index member. The local
 prototype test confirms that changed bytes are rejected even after opening.
+
+## Full executable and fresh-process startup
+
+The isolated `prototype/v087-distribution` branch links the probe into the full
+IRMind v0.8.4 executable behind `prototype-distribution-index`. The actual
+release settings run on the five native CI targets. On the local x86-64 build,
+with the same release profile and stripping for both executables and without
+runner ThinLTO or mold, the feature increased the executable from 60,051,880
+bytes to 64,070,568 bytes (+4,018,688 bytes). The probe runs against pre-existing
+signed Parquet and does not change IRMind's production search path.
+
+This restart experiment builds the cache once and reopens it three times in
+fresh processes, with the host's ordinary filesystem cache. Each process
+validates the signed catalog, checks the authenticated shard manifests, opens
+the on-disk index and verifies 50 matching rows. The benchmark uses a public
+fixture key. A production integration requires the dedicated keystore key from
+the contract.
+
+| Metric | Median | Range |
+| --- | ---: | ---: |
+| Authenticate the signed catalog | 12.62 s | 12.33–13.06 s |
+| Reopen and authenticate 80 index shards | 1.60 s | 1.57–1.62 s |
+| Reopen index and return first verified result, catalog already authenticated | 1.64 s | 1.61–1.66 s |
+| Fresh process to first verified result | 14.41 s | 14.09–14.81 s |
+| Warm exact-IP query in the full executable | 3.48 ms | 3.27–3.58 ms |
+
+Peak RSS on restart was 1,211,564 KiB. Initialized readers comfortably meet the
+one-second query goal for the exact-IP probe. Opening all shard readers on the
+first query misses it even with an authenticated catalog. For production,
+measure lazy opening of the authenticated shards in the selected time window,
+and keep the Parquet fallback until the index can establish full coverage.

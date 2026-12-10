@@ -261,19 +261,11 @@ pub fn run(
 ) -> Result<()> {
     let (schema, fields) = Fields::new();
     let root = tempfile::tempdir()?;
-    let mut by_day = BTreeMap::<&str, Vec<usize>>::new();
-    for (number, artifact) in artifacts.artifacts.iter().enumerate() {
-        by_day
-            .entry(artifact.partition_date())
-            .or_default()
-            .push(number);
-    }
+    let by_day = by_day(artifacts);
     let mut build = Build {
         artifacts,
         dir: root.path(),
-        case: hex::decode(id.as_str().replace('-', ""))?
-            .try_into()
-            .map_err(|_| custody::invalid())?,
+        case: case_bytes(id)?,
         measurements: Measurements::default(),
         scatter: Scatter {
             selected: (0..50)
@@ -357,4 +349,101 @@ pub fn run(
         );
     }
     Ok(())
+}
+
+// A public fixture constant, with no production key material or credentials.
+const BENCHMARK_KEY: [u8; 32] = [42; 32];
+
+pub fn build_benchmark_cache(id: &CaseId, artifacts: &SignedArtifacts, cache: &Path) -> Result<()> {
+    std::fs::create_dir(cache)?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(cache, std::fs::Permissions::from_mode(0o700))?;
+    }
+    let (schema, fields) = Fields::new();
+    let case = case_bytes(id)?;
+    let mut builder = Build {
+        artifacts,
+        dir: cache,
+        case,
+        measurements: Measurements::default(),
+        scatter: Scatter {
+            selected: BTreeSet::new(),
+            pointers: BTreeMap::new(),
+        },
+    };
+    for (number, selected) in by_day(artifacts).values().enumerate() {
+        let shard = builder.shard(number + 1, selected, &schema, &fields, &BENCHMARK_KEY)?;
+        let manifest = shard.manifest.encode_benchmark_manifest()?;
+        let target = cache.join(format!("manifest-{}.json", number + 1));
+        std::fs::write(&target, manifest)?;
+        std::fs::File::open(target)?.sync_all()?;
+    }
+    Ok(())
+}
+
+pub fn reopen_benchmark_cache(
+    id: &CaseId,
+    artifacts: &SignedArtifacts,
+    cache: &Path,
+) -> Result<()> {
+    use std::io::Read as _;
+    let start = Instant::now();
+    let (_, fields) = Fields::new();
+    let case = case_bytes(id)?;
+    let mut readers = Vec::new();
+    for (number, selected) in by_day(artifacts).values().enumerate() {
+        let number = number + 1;
+        let generation = Generation {
+            case,
+            epoch: 1,
+            number: number as u64,
+            schema: 1,
+            covered_artifact_digest: coverage_digest(artifacts, selected)?,
+        };
+        let mut data = Vec::new();
+        let relative = PathBuf::from(format!("manifest-{number}.json"));
+        irmind_fs::open_regular_no_follow(cache, &relative)?
+            .take(65_537)
+            .read_to_end(&mut data)?;
+        if data.len() > 65_536 {
+            return Err(custody::invalid().into());
+        }
+        let manifest = Manifest::decode_benchmark_manifest(&data, generation.clone())?;
+        let shard = CachedShard {
+            root: cache.join(number.to_string()),
+            generation,
+            manifest,
+        };
+        readers.push(shard.open(&BENCHMARK_KEY)?);
+    }
+    let authenticated_ms = start.elapsed().as_secs_f64() * 1000.0;
+    let (count, _, pointers) = find_hits(&readers, &fields, QUERIES[0])?;
+    let (verified, _) = verify_hits(artifacts, &pointers, QUERIES[0])?;
+    if count != 80_864 || verified != 50 {
+        return Err(custody::invalid().into());
+    }
+    println!(
+        "restart_index_open_ms={authenticated_ms:.3} restart_index_first_verified_ms={:.3} matches={count} verified={verified}",
+        start.elapsed().as_secs_f64() * 1000.0
+    );
+    Ok(())
+}
+
+fn case_bytes(id: &CaseId) -> Result<[u8; 16]> {
+    Ok(hex::decode(id.as_str().replace('-', ""))?
+        .try_into()
+        .map_err(|_| custody::invalid())?)
+}
+
+fn by_day(artifacts: &SignedArtifacts) -> BTreeMap<&str, Vec<usize>> {
+    let mut by_day = BTreeMap::<&str, Vec<usize>>::new();
+    for (number, artifact) in artifacts.artifacts.iter().enumerate() {
+        by_day
+            .entry(artifact.partition_date())
+            .or_default()
+            .push(number);
+    }
+    by_day
 }

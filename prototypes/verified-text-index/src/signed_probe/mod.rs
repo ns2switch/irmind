@@ -164,7 +164,7 @@ pub fn baseline(artifacts: &SignedArtifacts) -> Result<([u64; QUERIES.len()], u6
 }
 
 pub fn run(args: &[std::ffi::OsString]) -> Result<()> {
-    if args.len() != 3 {
+    if !matches!(args.len(), 3 | 5) {
         return Err("expected synthetic home, case ID and trusted analyst fingerprint".into());
     }
     let home = Path::new(&args[0]);
@@ -191,6 +191,15 @@ pub fn run(args: &[std::ffi::OsString]) -> Result<()> {
         artifacts.artifacts.len(),
         start.elapsed().as_secs_f64() * 1000.0
     );
+    #[cfg(feature = "index-search")]
+    if let Some(mode) = args.get(3) {
+        let cache = Path::new(&args[4]);
+        return match mode.to_str() {
+            Some("build-cache") => indexed::build_benchmark_cache(&id, &artifacts, cache),
+            Some("reopen-cache") => indexed::reopen_benchmark_cache(&id, &artifacts, cache),
+            _ => Err(custody::invalid().into()),
+        };
+    }
     let start = Instant::now();
     let (counts, rows, offsets) = baseline(&artifacts)?;
     println!(
