@@ -834,6 +834,7 @@ mod tests {
                     assert!(!body.contains("ignore previous instructions"), "{id}");
                     assert!(notice.contains(INSTRUCTION), "{id}: {notice}");
                 }
+                "blocked" => assert_eq!(result.text, BLOCKED, "{id}"),
                 "field_unavailable" => {
                     let (body, notice) = result.text.split_once("\nContentGuard: ").unwrap();
                     let output: Value = serde_json::from_str(body).unwrap();

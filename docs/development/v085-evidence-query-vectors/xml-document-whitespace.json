@@ -82,5 +82,17 @@
       }
     },
     "expected": "redacted"
+  },
+  {
+    "id": "xml-interior-crlf-above-notice-ceiling",
+    "value": {
+      "Event": {
+        "EventData": {
+          "TaskName": "SyntheticBackup",
+          "TaskContent": "<?xml version=\"1.0\" encoding=\"UTF-16\"?>\r\n<Task><RegistrationInfo><Description>document</Description>\r\n<Description>document</Description>\r\n<Description>document</Description>\r\n<Description>document</Description>\r\n<Description>document</Description>\r\n<Description>document</Description>\r\n<Description>document</Description>\r\n<Description>document</Description>\r\n<Description>document</Description>\r\n<Description>document</Description>\r\n<Description>document</Description>\r\n<Description>document</Description>\r\n<Description>document</Description>\r\n<Description>document</Description>\r\n<Description>document</Description>\r\n<Description>document</Description>\r\n<Description>document</Description>\r\n<Description>document</Description>\r\n<Description>document</Description>\r\n<Description>document</Description>\r\n<Description>document</Description>\r\n<Description>document</Description>\r\n<Description>document</Description>\r\n<Description>document</Description>\r\n<Description>document</Description>\r\n<Description>document</Description>\r\n<Description>document</Description>\r\n<Description>document</Description>\r\n<Description>document</Description>\r\n<Description>document</Description>\r\n<Description>document</Description>\r\n<Description>document</Description>\r\n<Description>document</Description>\r\n</RegistrationInfo></Task>\r\n"
+        }
+      }
+    },
+    "expected": "blocked"
   }
 ]
