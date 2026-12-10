@@ -187,6 +187,10 @@ La fase 0 consolida el [formato de caso 7 y la exportación V11](development/cas
 
 - Añadir decodificadores nativos aislados para el registro de Windows, `$MFT`,
   Prefetch, LNK, Amcache y SRUM.
+- Cualificar ESE en solo lectura para SRUM en v0.9 y después UAL, WebCache
+  y Windows Search. [Propuesta de lector y custodia](development/database-evidence-roadmap.md#ese-de-windows).
+- Evaluar evidencia de navegadores para v0.9 o posterior, empezando por
+  historial y descargas de Chromium y Firefox. [Propuesta de alcance y SQLite](development/database-evidence-roadmap.md#evidencia-de-navegadores).
 - Añadir escaneo local con YARA y admisión y evaluación acotadas de reglas,
   siguiendo el modelo de Sigma.
 - Exportar líneas temporales con citas verificables para Timesketch y en CSV

@@ -179,6 +179,10 @@ Phase 0 consolidates [case format 7 and export V11](case-7-export-v11-contract.m
 
 - Add isolated native decoders for Windows registry hives, `$MFT`, Prefetch,
   LNK, Amcache and SRUM.
+- Qualify read-only ESE for SRUM in v0.9, followed by UAL, WebCache and
+  Windows Search. [Reader and custody proposal](database-evidence-roadmap.md#windows-ese).
+- Evaluate browser evidence for v0.9 or later, starting with Chromium and
+  Firefox history and downloads. [Scope and SQLite proposal](database-evidence-roadmap.md#browser-evidence).
 - Add local YARA scanning with bounded rule admission and execution, following
   the Sigma admission model.
 - Export timelines with verifiable evidence citations for Timesketch and
