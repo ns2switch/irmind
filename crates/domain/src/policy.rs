@@ -130,6 +130,7 @@ pub enum Tool {
     TextSearch,
     RawRecords,
     EvtxQuery,
+    EventQuery,
     CaseAddFinding,
     SiemSearch,
     SiemGetAlert,
@@ -153,6 +154,7 @@ mod scope;
 mod siem_query;
 mod validation;
 pub use evtx_query::{EvtxFieldPredicate, EvtxMatch, EvtxProjectionField, EvtxQuery};
+pub use scope::event_query_interval;
 use scope::{in_scope, scope_gate};
 pub use siem_query::{SiemAggregation, SiemField, SiemOperator, SiemQuery};
 pub use validation::valid_entity;
@@ -171,6 +173,7 @@ impl Tool {
             "text_search" => Ok(Self::TextSearch),
             "raw_records" => Ok(Self::RawRecords),
             "evtx_query" => Ok(Self::EvtxQuery),
+            "event_query" => Ok(Self::EventQuery),
             "case_add_finding" => Ok(Self::CaseAddFinding),
             "siem_search" => Ok(Self::SiemSearch),
             "siem_get_alert" => Ok(Self::SiemGetAlert),
@@ -203,6 +206,7 @@ impl Tool {
             Self::TextSearch => "text_search",
             Self::RawRecords => "raw_records",
             Self::EvtxQuery => "evtx_query",
+            Self::EventQuery => "event_query",
             Self::CaseAddFinding => "case_add_finding",
             Self::SiemSearch => "siem_search",
             Self::SiemGetAlert => "siem_get_alert",
