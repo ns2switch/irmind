@@ -123,8 +123,24 @@ IRMind v0.8.4 executable behind `prototype-distribution-index`. The actual
 release settings run on the five native CI targets. On the local x86-64 build,
 with the same release profile and stripping for both executables and without
 runner ThinLTO or mold, the feature increased the executable from 60,051,880
-bytes to 64,070,568 bytes (+4,018,688 bytes). The probe runs against pre-existing
-signed Parquet and does not change IRMind's production search path.
+bytes to 64,070,568 bytes (+4,018,688 bytes). The probe reads pre-existing signed
+Parquet through an experimental command.
+
+| Native release target | Baseline bytes | With Tantivy | Added bytes |
+| --- | ---: | ---: | ---: |
+| Linux x86-64 | 53,013,576 | 56,539,976 | 3,526,400 |
+| Linux ARM64 | 44,994,928 | 47,944,432 | 2,949,504 |
+| macOS Intel | 52,311,088 | 55,929,044 | 3,617,956 |
+| macOS Apple Silicon | 47,524,560 | 50,848,640 | 3,324,080 |
+| Windows x86-64 | 53,460,480 | 57,156,608 | 3,696,128 |
+
+Each runner built one release-profile executable per configuration and recorded
+its size and SHA-256. The stand-alone probe has a separate bit-for-bit
+reproducibility check. The full linked executable still needs that check on all
+five targets before distribution. The Linux x86-64 retry changed the measurement
+script's use of the Python standard library. The Rust inputs match the original
+run. [Four native targets](https://github.com/ns2switch/irmind/actions/runs/48460729456).
+[Linux x86-64](https://github.com/ns2switch/irmind/actions/runs/48462737484).
 
 This restart experiment builds the cache once and reopens it three times in
 fresh processes, with the host's ordinary filesystem cache. Each process
