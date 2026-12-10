@@ -318,13 +318,13 @@ impl EvidenceGraph for LocalStore {
 }
 
 fn format_raw(hash: &str, index: usize, raw: &str) -> String {
-    let excerpt = raw.chars().take(2_000).collect::<String>();
-    let suffix = if raw.chars().count() > 2_000 {
-        " [truncated]"
-    } else {
-        ""
-    };
-    format!("source={hash}#{index} {excerpt}{suffix}")
+    const RECORD_BYTES: usize = 64 * 1024;
+    let mut end = raw.len().min(RECORD_BYTES);
+    while !raw.is_char_boundary(end) {
+        end -= 1;
+    }
+    let suffix = if raw.len() > end { " [truncated]" } else { "" };
+    format!("source={hash}#{index} {}{suffix}", &raw[..end])
 }
 
 impl LocalStore {

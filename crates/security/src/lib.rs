@@ -1,12 +1,13 @@
 #![forbid(unsafe_code)]
 
-use irmind_app::{AppError, ContentGuard, Screened};
+use irmind_app::{AppError, ContentGuard, GuardRecordSchema, Screened};
 use rand::RngCore;
 use regex::Regex;
 use sha2::{Digest, Sha256};
 use unicode_normalization::UnicodeNormalization;
 
 mod structured;
+mod structured_v2;
 
 const INJECTION_CORPUS: &[(&str, &str)] = &[
     (
@@ -107,6 +108,8 @@ pub struct MandatoryGuard {
     private_key: Regex,
     phone: Regex,
     injection: Regex,
+    instruction_phrase: Regex,
+    url: Regex,
     hidden_html: Regex,
     blob: Regex,
     marker_salt: [u8; 16],
@@ -142,6 +145,10 @@ impl MandatoryGuard {
             injection: re(
                 r"(?i)(?:ignore (?:all |previous |prior )?instructions|ignora (?:todas las |las )?instrucciones|(?:system|developer|assistant)\s*:\s|<\|(?:im_start|system|assistant)|(?:call|invoke|usa|ejecuta)\s+(?:the |la |el )?(?:tool|herramienta|api)|send (?:the |all )?(?:case|evidence|data) to|env[ií]a (?:los )?datos a|https?://\S+)",
             )?,
+            instruction_phrase: re(
+                r"(?i)(?:ignore (?:all |previous |prior )?instructions|ignora (?:todas las |las )?instrucciones|(?:system|developer|assistant)\s*:\s|<\|(?:im_start|system|assistant)|(?:call|invoke|usa|ejecuta)\s+(?:the |la |el )?(?:tool|herramienta|api)|send (?:the |all )?(?:case|evidence|data) to|env[ií]a (?:los )?datos a)",
+            )?,
+            url: re(r#"(?i)https?://[^\s<>"']+"#)?,
             hidden_html: re(
                 r"(?is)<(?:script|style|template)[^>]*>.*?</(?:script|style|template)>|<!--.*?-->",
             )?,
@@ -238,6 +245,8 @@ impl ContentGuard for MandatoryGuard {
             &self.private_key,
             &self.phone,
             &self.injection,
+            &self.instruction_phrase,
+            &self.url,
             &self.hidden_html,
             &self.blob,
         ] {
@@ -250,7 +259,9 @@ impl ContentGuard for MandatoryGuard {
             hash.update(forbidden.as_bytes());
             hash.update([0]);
         }
-        hash.update(b"structured-url-attribution-v1\0");
+        hash.update(b"structured-url-attribution-v1\0structured-evidence-v2\0");
+        hash.update(include_bytes!("structured_v2.rs"));
+        hash.update(include_bytes!("structured_v2/xml.rs"));
         format!(
             "irmind-security/0.1.0:{}",
             irmind_app::hex(&hash.finalize())
@@ -294,6 +305,14 @@ impl ContentGuard for MandatoryGuard {
             return self.screen(input);
         }
         Ok(self.guard_structured(input))
+    }
+
+    fn screen_evidence_record(
+        &self,
+        input: &str,
+        schema: GuardRecordSchema,
+    ) -> Result<Screened, AppError> {
+        Ok(structured_v2::screen(self, input, schema))
     }
 
     fn screen(&self, input: &str) -> Result<Screened, AppError> {

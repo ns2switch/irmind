@@ -108,7 +108,9 @@ impl Engine<'_> {
             let source = EvidenceHash::parse(&row.source_sha256).map_err(|_| invalid_result())?;
             let time =
                 IndexedTime::from_rfc3339(&row.timestamp, false).map_err(|_| invalid_result())?;
-            let screened = self.guard.screen_structured_record(&row.fields)?;
+            let screened = self
+                .guard
+                .screen_evidence_record(&row.fields, crate::GuardRecordSchema::Evtx)?;
             self.audit_screening(
                 id,
                 AuditEventKind::ToolResult.as_str(),

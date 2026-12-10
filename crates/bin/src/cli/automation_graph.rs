@@ -273,9 +273,15 @@ impl AutomationContext<'_, '_> {
                 case_id,
                 hash,
                 index,
+                analyst_field,
             } => {
                 let id = parse_id(&case_id)?;
-                println!("{}", engine.guarded_indexed_record(&id, &hash, index)?);
+                let result = if let Some(field) = analyst_field {
+                    engine.analyst_indexed_field(&id, &hash, index, &field)?
+                } else {
+                    engine.guarded_indexed_record(&id, &hash, index)?
+                };
+                println!("{result}");
             }
             _ => return Err(anyhow!("invalid command dispatch")),
         }

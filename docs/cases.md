@@ -55,6 +55,13 @@ Without a supporting record, an answer should state what remains unverified.
 without session authorization returns an explicitly labeled indexed view.
 Use `/verify <root>` to authorize verified originals for this session.
 
+ContentGuard identifies a redaction by field, rule and UTF-8 byte range. To
+inspect a complete indexed field before redaction on the local analyst console,
+run `irmind raw-records <case-id> <hash> <index> --analyst-field Event.EventData.TaskContent`.
+IRMind verifies the citation and prints the value as escaped text for this
+explicit command. If the field is unavailable in the index, verify the original
+at its authorised root and inspect it locally.
+
 The record index must identify a row within the authenticated source’s signed
 record count. Both views and delegated reads use this bound. Replaying a large
 original can exceed the 10-second deadline. Use the indexed view to retrieve

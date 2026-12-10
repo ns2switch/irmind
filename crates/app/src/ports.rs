@@ -11,10 +11,10 @@ pub use audit::{
 pub(crate) use audit::{isolate_untrusted, remote_tool_error, run_async, safe_markdown};
 pub use local::{
     AuditLog, CaseExporter, CaseLock, CaseMutation, Clock, ContentGuard, EvidenceGraph,
-    EvidenceStore, EvtxDecodeSummary, ExportVerification, ExportVerifier, LargeCaseExporter,
-    LargeCaseStore, LogParser, MAX_COPIED_EVIDENCE_BYTES, ParseReport, ParserConfidence,
-    ParserIdentity, Repository, Screened, Signer, SourceParallelism, StreamingEventParser,
-    VerifiedIndexedCase, Verifier, startup_check,
+    EvidenceStore, EvtxDecodeSummary, ExportVerification, ExportVerifier, GuardRecordSchema,
+    LargeCaseExporter, LargeCaseStore, LogParser, MAX_COPIED_EVIDENCE_BYTES, ParseReport,
+    ParserConfidence, ParserIdentity, Repository, Screened, Signer, SourceParallelism,
+    StreamingEventParser, VerifiedIndexedCase, Verifier, startup_check,
 };
 pub use model::{
     CacheUsage, CacheWriteLifetime, CompletionMessage, CompletionRequest, LlmPort, MessageRole,

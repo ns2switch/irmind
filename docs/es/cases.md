@@ -62,6 +62,14 @@ los campos indexados. Si se pide un original local sin autorización para esa
 sesión, muestra la vista indexada y la identifica como tal. Usa `/verify <raíz>`
 para autorizar los originales verificados durante la sesión.
 
+ContentGuard identifica una redacción por campo, regla e intervalo de bytes
+UTF-8. Para consultar un campo indexado completo antes de la redacción en la
+consola local del analista, ejecuta
+`irmind raw-records <id-del-caso> <hash> <índice> --analyst-field Event.EventData.TaskContent`.
+IRMind verifica la cita y muestra el valor como texto escapado para ese comando
+explícito. Si el campo no está disponible en el índice, verifica el original
+en su raíz autorizada y consúltalo en local.
+
 El índice debe identificar una fila dentro del recuento firmado de la fuente
 autenticada. Ambas vistas y las consultas delegadas usan ese límite. Reproducir
 un original grande puede superar el plazo de 10 segundos. En ese caso, usa

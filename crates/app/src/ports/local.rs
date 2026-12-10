@@ -576,6 +576,14 @@ pub struct Screened {
     pub detections: Vec<String>,
 }
 
+/// Schema obtained from the authenticated source inventory, never from row text.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum GuardRecordSchema {
+    Generic,
+    Evtx,
+    CloudTrail,
+}
+
 pub trait ContentGuard: Send + Sync {
     fn fingerprint(&self) -> String;
     fn self_test(&self) -> Result<(), AppError>;
@@ -584,6 +592,14 @@ pub trait ContentGuard: Send + Sync {
     /// Call only for the complete structured text of a verified evidence row.
     fn screen_structured_record(&self, input: &str) -> Result<Screened, AppError> {
         self.screen(input)
+    }
+
+    fn screen_evidence_record(
+        &self,
+        input: &str,
+        _schema: GuardRecordSchema,
+    ) -> Result<Screened, AppError> {
+        self.screen_structured_record(input)
     }
 }
 

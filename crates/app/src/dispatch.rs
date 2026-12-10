@@ -585,18 +585,17 @@ impl Engine<'_> {
             preview_end -= 1;
         }
         let limit = self.policy.max_model_result_bytes;
-        let structured = if let Some((hash, _)) = pointer {
-            preview_end == text.len()
-                && raw_record_output::complete_structured_candidate(prefix, text)
-                && raw_record_output::verified_json_record_origin(
-                    &self.audit_log.entries(id)?,
-                    hash,
-                )?
-        } else {
-            false
+        let schema = match pointer {
+            Some((hash, _))
+                if preview_end == text.len()
+                    && raw_record_output::complete_structured_candidate(prefix, text) =>
+            {
+                raw_record_output::verified_record_schema(&self.audit_log.entries(id)?, hash)?
+            }
+            _ => None,
         };
-        let excerpt = if structured {
-            let screened = self.guard.screen_structured_record(text)?;
+        let excerpt = if let Some(schema) = schema {
+            let screened = self.guard.screen_evidence_record(text, schema)?;
             if screened.text.len() <= limit.saturating_sub(prefix.len()) {
                 self.audit_screening(id, source, evidence, &screened)?;
                 screened.text
