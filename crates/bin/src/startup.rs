@@ -191,7 +191,8 @@ impl PreparedStartup {
             active.signer.as_ref(),
             active.signer_backend.as_ref(),
         )?);
-        let guard = Arc::new(MandatoryGuard::new()?);
+        let guard =
+            Arc::new(MandatoryGuard::new()?.with_email_keystore(active.secret_backend.clone()));
         let preflight = Engine::new(
             EnginePorts::new(
                 store.clone(),

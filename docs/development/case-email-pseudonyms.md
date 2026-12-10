@@ -65,8 +65,13 @@ predicate. Repetition and known context can still reveal that mentions within
 a case refer to the same address. No mechanism can hide that equality from a
 model while also using a stable token. Candidate addresses never enter logs,
 telemetry, prompts, reports or responses through the pseudonymization path.
-This proposal permits local analyst access to evidence under the existing
-policy and case acquisition checks.
+The local analyst can resolve a field with
+`irmind raw-records <case> <source-sha256> <index> --analyst-field Event.EventData.Arguments`
+under the existing policy and case acquisition checks. Provisioning in this
+implementation occurs at explicit case creation. Existing cases without a
+case key retain opaque masking. The pseudonymized presentation is used for
+authenticated structured records, including raw records, `event_query` and
+`evtx_query`.
 
 A case setting for real email values is deferred. Loopback and a provider name
 cannot certify a local, offline model. A future option would require a local

@@ -610,6 +610,15 @@ pub trait ContentGuard: Send + Sync {
     fn self_test(&self) -> Result<(), AppError>;
     fn screen(&self, input: &str) -> Result<Screened, AppError>;
 
+    fn provision_new_case(&self, _case: &CaseId) -> Result<(), AppError> {
+        Ok(())
+    }
+
+    /// Scope a presentation to an authenticated case after admission.
+    fn case_evidence_guard(&self, _case: &CaseId) -> Option<Box<dyn ContentGuard + '_>> {
+        None
+    }
+
     /// Screen a complete response before the analyst sees it.
     fn screen_model_response(&self, input: &str) -> Result<Screened, AppError> {
         self.screen(input)

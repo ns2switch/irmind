@@ -11,11 +11,12 @@ impl Engine<'_> {
     ) -> Result<Vec<u8>, AppError> {
         let query = EventQuery::parse(call.proposal_args())?;
         let policy = self.policy_for_case_unlocked(call.case_id())?;
+        let scoped = self.guard.case_evidence_guard(call.case_id());
         let result = self.graph.query_indexed_events(
             call.case_id(),
             &query,
             EventReadContext {
-                guard: self.guard.as_ref(),
+                guard: scoped.as_deref().unwrap_or(self.guard.as_ref()),
                 decoders: self.parser_catalog.as_ref(),
                 organization_scope: policy.scope.as_ref(),
             },

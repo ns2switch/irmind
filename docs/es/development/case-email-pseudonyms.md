@@ -65,8 +65,14 @@ sin permisos ni capacidad de consulta. Ninguna API acepta la marca como
 predicado alternativo de búsqueda de correo. La repetición y el contexto
 conocido pueden revelar que varias menciones aluden a la misma dirección.
 Esa igualdad es inherente a un token estable. Las direcciones no llegan a
-logs, telemetría, prompts, informes ni respuestas por esta vía. El analista
-mantiene su acceso local con la política y los controles de adquisición del caso.
+logs, telemetría, prompts, informes ni respuestas por esta vía. El analista puede resolver
+un campo en local con
+`irmind raw-records <caso> <sha256-de-fuente> <índice> --analyst-field Event.EventData.Arguments`
+bajo la política y los controles de adquisición vigentes. Esta implementación
+crea la clave al crear expresamente el caso. Los casos existentes sin clave
+conservan el enmascaramiento opaco. La presentación con seudónimos se aplica
+a registros estructurados autenticados, incluidos raw records,
+`event_query` y `evtx_query`.
 
 Se aplaza la opción por caso para usar los correos reales. Ni la dirección
 de loopback ni el nombre del proveedor acreditan un modelo local sin red.
