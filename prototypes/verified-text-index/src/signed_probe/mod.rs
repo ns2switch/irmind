@@ -1,5 +1,3 @@
-#![forbid(unsafe_code)]
-
 mod custody;
 #[cfg(feature = "index-search")]
 mod indexed;
@@ -165,8 +163,7 @@ pub fn baseline(artifacts: &SignedArtifacts) -> Result<([u64; QUERIES.len()], u6
     Ok((counts, rows, offsets))
 }
 
-fn main() -> Result<()> {
-    let args: Vec<_> = std::env::args_os().skip(1).collect();
+pub fn run(args: &[std::ffi::OsString]) -> Result<()> {
     if args.len() != 3 {
         return Err("expected synthetic home, case ID and trusted analyst fingerprint".into());
     }

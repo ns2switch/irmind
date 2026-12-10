@@ -6,6 +6,7 @@ rust-version.workspace = true
 license.workspace = true
 
 [features]
+prototype-distribution-index = ["dep:irmind-verified-text-index-prototype"]
 default = [
     "sigma",
     "query-azure-log-analytics",
@@ -127,6 +128,7 @@ query-bigquery = ["dep:irmind-mod-query-bigquery", "mapping-gcp-audit"]
 query-azure-log-analytics = ["dep:irmind-mod-query-azure-log-analytics", "mapping-entra"]
 
 [dependencies]
+irmind-verified-text-index-prototype = { path = "../../prototypes/verified-text-index", version = "=0.0.0", optional = true, features = ["index-search"] }
 irmind-mod-query-azure-log-analytics = { path = "../modules/query-azure-log-analytics", version = "0.1.0", optional = true }
 irmind-mod-query-bigquery = { path = "../modules/query-bigquery", version = "0.1.0", optional = true }
 irmind-mod-query-athena = { path = "../modules/query-athena", version = "0.1.0", optional = true }

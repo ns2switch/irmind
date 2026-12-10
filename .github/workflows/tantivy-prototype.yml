@@ -1,14 +1,17 @@
-name: Tantivy prototype reproducibility
+name: Tantivy distribution linkage measurement
 on:
   push:
-    branches: [prototype/v087-tantivy]
+    branches: [prototype/v087-distribution]
     paths:
       - '.github/workflows/tantivy-prototype.yml'
       - 'prototypes/verified-text-index/src/**'
       - 'prototypes/verified-text-index/Cargo.*'
-      - 'prototypes/verified-text-index/reproduce.py'
+      - 'prototypes/verified-text-index/measure_distribution.py'
+      - 'crates/bin/**'
+      - 'Cargo.lock'
 permissions:
   contents: read
+  actions: read
 concurrency:
   group: tantivy-prototype-${{ github.ref }}
   cancel-in-progress: true
@@ -25,7 +28,7 @@ jobs:
           - {platform: macos-x86_64, runner: macos-15-intel}
           - {platform: windows-x86_64, runner: windows-2025-vs2026}
     runs-on: ${{ matrix.runner }}
-    timeout-minutes: 35
+    timeout-minutes: 115
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with: {persist-credentials: false}
@@ -33,12 +36,17 @@ jobs:
       - uses: taiki-e/install-action@cfdb7ed4ccc7c7dce37759eae89dc5674b469b39 # v2, reviewed mold manifest
         if: matrix.platform == 'linux-x86_64'
         with: {tool: 'mold@2.42.1', checksum: true, fallback: none}
-      - name: Compare linked size and repeat clean prototype builds
-        run: python prototypes/verified-text-index/reproduce.py "${{ matrix.platform }}"
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
-        if: ${{ always() }}
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
         with:
-          name: tantivy-${{ matrix.platform }}
-          path: prototype-reproducibility.json
-          if-no-files-found: warn
+          name: signed-release-dry-run
+          path: approved-inputs
+          run-id: 48447730625
+          github-token: ${{ github.token }}
+      - name: Compare the two native full IRMind builds
+        run: python prototypes/verified-text-index/measure_distribution.py "${{ matrix.platform }}" approved-inputs/NATIVE-MAPPING-INPUTS.json
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: tantivy-distribution-${{ matrix.platform }}
+          path: irmind-prototype-distribution.json
+          if-no-files-found: error
           retention-days: 7

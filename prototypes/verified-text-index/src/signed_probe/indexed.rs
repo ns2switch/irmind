@@ -1,6 +1,6 @@
 use super::{Coordinate, QUERIES, Query, Result, SignedArtifacts, address, custody};
+use crate::{Generation, Manifest, VerifiedDirectory};
 use irmind_domain::{CaseId, EvidenceHash};
-use irmind_verified_text_index_prototype::{Generation, Manifest, VerifiedDirectory};
 use sha2::{Digest, Sha256};
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -125,6 +125,26 @@ struct Scatter {
     pointers: Hits,
 }
 
+struct CachedShard {
+    root: PathBuf,
+    generation: Generation,
+    manifest: Manifest,
+}
+
+impl CachedShard {
+    fn open(&self, key: &[u8; 32]) -> Result<tantivy::IndexReader> {
+        Ok(Index::open(VerifiedDirectory::open(
+            &self.root,
+            &self.manifest,
+            &self.generation,
+            Some(key),
+        )?)?
+        .reader_builder()
+        .reload_policy(ReloadPolicy::Manual)
+        .try_into()?)
+    }
+}
+
 struct Build<'a> {
     artifacts: &'a SignedArtifacts,
     dir: &'a Path,
@@ -140,7 +160,8 @@ impl Build<'_> {
         selected: &[usize],
         schema: &Schema,
         fields: &Fields,
-    ) -> Result<tantivy::IndexReader> {
+        key: &[u8; 32],
+    ) -> Result<CachedShard> {
         let ram = RamDirectory::create();
         let started = Instant::now();
         let index = Index::create(ram.clone(), schema.clone(), IndexSettings::default())?;
@@ -176,27 +197,18 @@ impl Build<'_> {
             schema: 1,
             covered_artifact_digest: coverage_digest(self.artifacts, selected)?,
         };
-        // Disposable key material used only by the synthetic benchmark.
-        let key = [42; 32];
-        let admitted = Instant::now();
-        let manifest = Manifest::from_built_directory(&shard, generation.clone(), &key)?;
+        let manifest = Manifest::from_built_directory(&shard, generation.clone(), key)?;
         self.measurements.bytes = self
             .measurements
             .bytes
             .checked_add(manifest.bytes())
             .filter(|&bytes| bytes <= (8usize << 30))
             .ok_or_else(custody::invalid)?;
-        let reader = Index::open(VerifiedDirectory::open(
-            &shard,
-            &manifest,
-            &generation,
-            Some(&key),
-        )?)?
-        .reader_builder()
-        .reload_policy(ReloadPolicy::Manual)
-        .try_into()?;
-        self.measurements.verify_open_ms += admitted.elapsed().as_secs_f64() * 1000.0;
-        Ok(reader)
+        Ok(CachedShard {
+            root: shard,
+            generation,
+            manifest,
+        })
     }
 }
 
@@ -270,11 +282,28 @@ pub fn run(
             pointers: BTreeMap::new(),
         },
     };
-    let readers = by_day
+    // Disposable key material used only by the synthetic benchmark.
+    let key = [42; 32];
+    let shards = by_day
         .values()
         .enumerate()
-        .map(|(number, selected)| build.shard(number + 1, selected, &schema, &fields))
+        .map(|(number, selected)| build.shard(number + 1, selected, &schema, &fields, &key))
         .collect::<Result<Vec<_>>>()?;
+    let cold_start = Instant::now();
+    let readers = shards
+        .iter()
+        .map(|shard| shard.open(&key))
+        .collect::<Result<Vec<_>>>()?;
+    build.measurements.verify_open_ms = cold_start.elapsed().as_secs_f64() * 1000.0;
+    let (found, _, initial_hits) = find_hits(&readers, &fields, QUERIES[0])?;
+    let (checked, _) = verify_hits(artifacts, &initial_hits, QUERIES[0])?;
+    if found as u64 != expected[0] || checked != found.min(50) {
+        return Err(custody::invalid().into());
+    }
+    println!(
+        "first_query_from_open_ms={:.3}",
+        cold_start.elapsed().as_secs_f64() * 1000.0
+    );
     if readers.iter().map(|r| r.searcher().num_docs()).sum::<u64>() != rows {
         return Err(custody::invalid().into());
     }

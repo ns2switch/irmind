@@ -68,7 +68,7 @@ optional = true
 
 [[bin]]
 name = "signed-parquet-probe"
-path = "src/bin/signed_parquet_probe/main.rs"
+path = "src/bin/signed_parquet_probe.rs"
 required-features = ["signed-parquet"]
 
 [patch.crates-io]
