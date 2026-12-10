@@ -60,3 +60,34 @@ Keep the shipped 2 s limit pending review. After eliminating avoidable
 decoding, evaluate a 10 s default and a 30 s maximum for the scan itself.
 Retain the row and byte ceilings and confirm both positive and negative
 coverage before adopting a larger time window.
+
+## Authenticated page reads
+
+The scanner checks the whole artifact digest before reading page statistics or
+offsets. It keeps null timestamps and both boundary microseconds for the exact
+row check. For a wide group, it can read time coordinates and divide selected
+rows at the projected column's page boundaries. The byte accounting includes
+compressed pages, decoded pages and dictionaries. Each read remains bounded
+by 3 MiB and the scan retains its 128 MiB and 100,000-row ceilings. When safe
+page selection is unavailable, the original bounded group read or partial
+result applies.
+
+The sealed synthetic 80,000-source CloudTrail fixture was queried again in
+release mode. Each cell represents three repetitions. Positive probes
+returned ten rows and an observed additional match, reported as row-limited.
+
+| Window | Median positive wall time, default | Median negative wall time, default | Negative result |
+| --- | ---: | ---: | --- |
+| 1 hour | 0.376 s | 1.080 s | Complete |
+| 1 day | 0.388 s | 2.341 s | Time limit |
+| 7 days | 0.394 s | 2.349 s | Time limit |
+
+The first positive query took 8.30 s including the initial case-catalog
+authentication. The isolated 10 s and 30 s trials with the existing byte
+ceiling stopped at roughly 23,905 rows on the negative one-day and seven-day
+probes in 8.55–8.88 s. A separate 30 s experiment with 256 MiB remained partial
+at 34,866 rows for one day and 47,936 rows for seven days. The source fixture
+contains 40,344 and 283,824 rows in those windows, respectively.
+
+Keep the shipping bounds. The measured wider scans need a way to exclude rows
+by their actual predicate before loading the full presentation columns.

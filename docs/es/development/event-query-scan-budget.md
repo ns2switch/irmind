@@ -65,3 +65,37 @@ la decodificación evitable, evalúa un valor por defecto de 10 s y un máximo
 de 30 s para el escaneo. Mantén los techos de filas y bytes y comprueba la
 cobertura tanto con coincidencias como sin ellas antes de adoptar un plazo
 mayor.
+
+## Lectura de páginas autenticadas
+
+El escáner verifica el hash de todo el artefacto antes de leer estadísticas
+o desplazamientos de página. Conserva los tiempos nulos y los dos
+microsegundos de frontera para la comprobación exacta de cada fila. En grupos
+anchos puede leer las coordenadas temporales y dividir las filas seleccionadas
+en los límites de página de las columnas proyectadas. El cómputo incluye las
+páginas comprimidas, las páginas decodificadas y los diccionarios. Cada lectura
+sigue limitada a 3 MiB y el escaneo conserva los techos de 128 MiB y 100.000
+filas. Si no se puede seleccionar páginas con garantías, se aplica la
+lectura acotada por grupo o se devuelve un resultado parcial.
+
+Se repitieron las consultas en modo release sobre el caso sintético sellado
+de CloudTrail con 80.000 fuentes. Cada celda representa tres repeticiones.
+Las sondas positivas devolvieron diez filas y observaron una coincidencia
+adicional, señalada como límite de filas.
+
+| Ventana | Mediana de la positiva, con el valor por defecto | Mediana de la negativa, con el valor por defecto | Resultado negativo |
+| --- | ---: | ---: | --- |
+| 1 hora | 0,376 s | 1,080 s | Completo |
+| 1 día | 0,388 s | 2,341 s | Límite de tiempo |
+| 7 días | 0,394 s | 2,349 s | Límite de tiempo |
+
+La primera consulta positiva tardó 8,30 s incluida la autenticación inicial
+del catálogo. Las pruebas aisladas de 10 s y 30 s con el techo de bytes
+vigente se detuvieron cerca de 23.905 filas en las sondas negativas de uno y
+siete días, en 8,55–8,88 s. Un ensayo aparte de 30 s y 256 MiB seguía parcial
+tras 34.866 filas de un día y 47.936 de siete días. El corpus contiene
+40.344 y 283.824 filas en esas ventanas, respectivamente.
+
+Se mantienen los límites actuales. Las consultas amplias medidas necesitan
+poder excluir filas mediante el predicado antes de cargar todas las columnas
+que se muestran al modelo.
