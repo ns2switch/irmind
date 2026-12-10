@@ -464,3 +464,45 @@ fn cloudtrail_gzip_replacement_after_preparation_does_not_publish() {
     drop(prepared);
     assert!(artifacts.iter().all(|artifact| !artifact.exists()));
 }
+
+#[test]
+fn cloudtrail_gzip_late_crc_failure_leaves_the_group_unpublished() {
+    let root = tempfile::tempdir().unwrap();
+    let store = crate::parquet_store::fixtures::store(root.path());
+    let name = "cloudtrail.gz";
+    let mut compressed =
+        include_bytes!("../../../../../testkit/fixtures/common/cloudtrail-delivery.json.gz")
+            .to_vec();
+    let trailer_crc = compressed.len() - 8;
+    compressed[trailer_crc] ^= 1;
+    std::fs::write(root.path().join(name), compressed).unwrap();
+    let case = irmind_domain::CaseId::parse("11111111-1111-1111-1111-111111111111").unwrap();
+    let request = MappedIngestRequest {
+        case_id: &case,
+        source_root: root.path(),
+        relative_paths: &[name.into()],
+        copy_original: true,
+        parser: &irmind_mod_parser_json::JsonParser,
+        committed_artifacts: CommittedArtifacts::Slice(&[]),
+        limits: irmind_app::PartitionLimits::default(),
+    };
+    assert!(matches!(
+        store.prepare_direct(&request, &CancellationToken::new()),
+        Err(AppError::SourceFailure(source))
+            if source.reason() == irmind_app::SourceFailureReason::Format
+    ));
+    assert_eq!(
+        std::fs::read_dir(store.spool_dir(&case).unwrap())
+            .unwrap()
+            .count(),
+        0
+    );
+    let case_dir = store.case_dir(&case).unwrap();
+    assert!(!case_dir.join("originals").exists());
+    let spool = store.spool_dir(&case).unwrap();
+    assert!(
+        std::fs::read_dir(case_dir)
+            .unwrap()
+            .all(|entry| entry.unwrap().path() == spool)
+    );
+}
