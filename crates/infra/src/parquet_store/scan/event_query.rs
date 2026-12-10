@@ -168,7 +168,8 @@ impl Scan<'_> {
         format::validate_schema(artifact, builder.schema())?;
         format::validate_row_count(artifact, builder.metadata().file_metadata().num_rows())?;
         let previous = self.answer.rows_inspected;
-        self.groups(&file, &builder, artifact.source_hashes())?;
+        let irmind_domain::ParquetArtifact::V3(signed) = artifact;
+        self.groups(&file, &builder, signed)?;
         if self.answer.rows_inspected > previous {
             self.answer.files_inspected += 1;
         }
@@ -197,7 +198,7 @@ impl Scan<'_> {
         &mut self,
         file: &File,
         builder: &ParquetRecordBatchReaderBuilder<File>,
-        sources: &[EvidenceHash],
+        signed: &irmind_domain::ParquetArtifactV3,
     ) -> Result<(), AppError> {
         let mask = projection(builder, COLUMNS)?;
         let metadata =
@@ -234,7 +235,7 @@ impl Scan<'_> {
                 if self.stop()? {
                     break;
                 }
-                self.observe(&row, sources)?;
+                self.observe(&row, signed)?;
             }
         }
         Ok(())
@@ -243,7 +244,7 @@ impl Scan<'_> {
     fn observe(
         &mut self,
         row: &super::RecordBatch,
-        sources: &[EvidenceHash],
+        signed: &irmind_domain::ParquetArtifactV3,
     ) -> Result<(), AppError> {
         self.scanned_rows += 1;
         let time = time_cell::read_time(row, 0)?;
@@ -255,7 +256,12 @@ impl Scan<'_> {
         let hash = EvidenceHash::parse(query::text(row, "source_hash", 0)?)
             .map_err(|_| invalid_source())?;
         let index = query::number(row, "record_index", 0)?;
-        if !sources.contains(&hash) || !self.catalog.contains_record_ordinal(&hash, index) {
+        let binding = signed
+            .bindings()
+            .iter()
+            .find(|binding| binding.input().source() == &hash)
+            .ok_or_else(invalid_source)?;
+        if !self.catalog.contains_record_ordinal(&hash, index) {
             return Err(invalid_source());
         }
         let Some((parser, version)) = self
@@ -302,7 +308,18 @@ impl Scan<'_> {
             self.limit(EventQueryLimit::IndexIncomplete);
             return Ok(());
         };
-        let Some((fields, notice, detections)) = self.project(&event, raw, parser)? else {
+        let schema = match parser.as_str() {
+            "parser-evtx" => GuardRecordSchema::Evtx,
+            "parser-json"
+                if binding
+                    .mapping()
+                    .is_some_and(|identity| identity.id() == "mapping-cloudtrail") =>
+            {
+                GuardRecordSchema::CloudTrail
+            }
+            _ => GuardRecordSchema::Generic,
+        };
+        let Some((fields, notice, detections)) = self.project(&event, raw, parser, schema)? else {
             return Ok(());
         };
         self.add(
@@ -324,6 +341,7 @@ impl Scan<'_> {
         event: &CommonEventV1,
         raw: &str,
         parser: &str,
+        schema: GuardRecordSchema,
     ) -> Result<Option<ScreenedProjection>, AppError> {
         if !self.query.requests_screening() {
             return Ok(Some((default_projection(event), String::new(), Vec::new())));
@@ -334,13 +352,6 @@ impl Scan<'_> {
         }
         let origin = event.origin();
         let source = source_fields(raw, parser, origin.parser_version(), self.context.decoders);
-        let schema = match parser {
-            "parser-evtx" => GuardRecordSchema::Evtx,
-            "parser-json" if event.event().dataset() == Some("aws.cloudtrail") => {
-                GuardRecordSchema::CloudTrail
-            }
-            _ => GuardRecordSchema::Generic,
-        };
         let raw = json!({
             "source": source,
             "common": common_values(event),
