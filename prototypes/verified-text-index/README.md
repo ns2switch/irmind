@@ -72,3 +72,33 @@ The standalone reproduction workflow builds both configurations twice in
 separately staged workspaces, with the native release strip and linker settings.
 The resulting size delta measures the probe. The distributed `irmind` binaries
 are outside this experiment.
+
+Three independent release-mode constructions on four logical CPUs processed
+3,246,240 rows from 3,390 signed event artifacts with page indexes. The signed
+case held 80,000 sources and 3.159 GB of Parquet across all artifact classes.
+The original synthetic gzip delivery occupied 1.504 GB.
+
+| Metric | Median | Range |
+| --- | ---: | ---: |
+| Authenticate the sealed case catalog | 12.61 s | 12.52–13.24 s |
+| Full reference scan (four queries in one pass) | 9.24 s | 9.20–9.31 s |
+| Build and merge 80 daily shards | 42.45 s | 42.13–43.28 s |
+| Copy and sync the shards | 3.80 s | 3.78–3.82 s |
+| Create/authenticate manifests and open shard readers | 2.68 s | 2.68–2.69 s |
+| Index size | 1.453 GB | 1.453 GB across the three constructions |
+
+Across nine queries per term, lookup and verification took approximately 4 ms
+for the first IPv4 address, 3 ms for the second and below 0.22 ms for an absent
+address. The most frequent word matched all 3,246,240 rows. Its first lookup
+and verification took about 0.59 s, then about 1.4 ms with the same readers.
+The warm query timings exclude catalog and reader startup. The measured median
+spread check was about 30 ms to verify 50 coordinates from 50 signed Parquet
+files. Counts matched the full scan for all four probes and every returned
+coordinate verified. An out-of-range ordinal was rejected on each construction.
+The maximum RSS across the constructions was 1,610,856 KiB.
+
+A single in-memory snapshot exceeded the original 1 GiB index-admission cap.
+The first sharded attempt hit the host's descriptor limit. The current reader
+uses an authenticated digest table and scoped no-follow reads so it can check
+file bytes without retaining one descriptor per index member. The local
+prototype test confirms that changed bytes are rejected even after opening.
