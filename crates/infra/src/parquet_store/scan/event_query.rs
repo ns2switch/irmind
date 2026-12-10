@@ -1,3 +1,5 @@
+mod pages;
+
 use super::{AppError, CaseId, ParquetStore, ScanSpec, partition_matches, projection, storage};
 use crate::graph_port::QueryCatalog;
 use crate::parquet_store::{format, invalid_source, query, time_cell};
@@ -15,7 +17,10 @@ use irmind_domain::{
 use parquet::arrow::arrow_reader::{
     ArrowReaderMetadata, ArrowReaderOptions, ParquetRecordBatchReaderBuilder,
 };
-use parquet::file::{metadata::RowGroupMetaData, statistics::Statistics};
+use parquet::file::{
+    metadata::{PageIndexPolicy, RowGroupMetaData},
+    statistics::Statistics,
+};
 use serde_json::{Value, json};
 use std::{
     collections::BTreeSet,
@@ -38,8 +43,8 @@ const COLUMNS: &[&str] = &[
     "time_inferred",
     "source_hash",
     "record_index",
-    "text",
     "common_payload",
+    "text",
 ];
 
 type Key = (IndexedInstant, EvidenceHash, u64);
@@ -90,7 +95,11 @@ impl ParquetStore {
                 artifacts: catalog,
                 filter: &query.time,
                 schema: ArtifactSchemaV2::CommonEvents.as_str(),
-                columns: COLUMNS,
+                columns: if query.requests_screening() {
+                    COLUMNS
+                } else {
+                    &COLUMNS[..COLUMNS.len() - 1]
+                },
                 predicates: &[],
                 deadline,
                 cancel,
@@ -228,7 +237,9 @@ impl Scan<'_> {
         {
             return Ok(());
         }
-        let mask = projection(builder, COLUMNS)?;
+        let mask = projection(builder, self.spec.columns)?;
+        let load_pages = pages::bounded_index(builder.metadata(), signed.core().size);
+        let mut page_builder = None;
         let metadata =
             ArrowReaderMetadata::try_new(builder.metadata().clone(), ArrowReaderOptions::default())
                 .map_err(storage)?;
@@ -257,33 +268,136 @@ impl Scan<'_> {
             if self.outside_retained_order(edge) {
                 continue;
             }
-            let bytes = super::evtx::projected_group_bytes(group, &mask)?;
-            if bytes > MAX_GROUP_PAGE_BYTES
-                || self.decoded_bytes.saturating_add(bytes) > MAX_DECODED_BYTES
-            {
+            let group_bytes = super::evtx::projected_group_bytes(group, &mask)?;
+            let crosses_time_bound = time_bounds(group.column(time_column).statistics())
+                .is_some_and(|(first, last)| first < self.interval.0 || last >= self.interval.1);
+            if load_pages && (crosses_time_bound || group_bytes > MAX_GROUP_PAGE_BYTES) {
+                if page_builder.is_none() {
+                    let options =
+                        ArrowReaderOptions::new().with_page_index_policy(PageIndexPolicy::Optional);
+                    let builder = ParquetRecordBatchReaderBuilder::try_new_with_options(
+                        file.try_clone().map_err(storage)?,
+                        options,
+                    )
+                    .map_err(storage)?;
+                    page_builder = Some(
+                        ArrowReaderMetadata::try_new(
+                            builder.metadata().clone(),
+                            ArrowReaderOptions::default(),
+                        )
+                        .map_err(storage)?,
+                    );
+                }
+                if let Some(metadata) = &page_builder {
+                    let planner = pages::Group {
+                        file,
+                        metadata,
+                        index,
+                        time_column,
+                        interval: self.interval,
+                        deadline: self.spec.deadline,
+                        cancel: self.spec.cancel,
+                    };
+                    if let Some(plan) = planner.select(
+                        &mask,
+                        self.remaining_group_bytes(),
+                        &mut self.decoded_bytes,
+                    )? {
+                        self.read_pages(planner, &mask, signed, plan)?;
+                        continue;
+                    }
+                }
+            }
+            if self.stop()? {
+                break;
+            }
+            if group_bytes > self.remaining_group_bytes() {
                 self.limit(EventQueryLimit::ScanLimit);
                 continue;
             }
-            self.decoded_bytes += bytes;
-            let mut rows = ParquetRecordBatchReaderBuilder::new_with_metadata(
+            self.decoded_bytes += group_bytes;
+            let reader = ParquetRecordBatchReaderBuilder::new_with_metadata(
                 file.try_clone().map_err(storage)?,
                 metadata.clone(),
             )
             .with_projection(mask.clone())
-            .with_row_groups(vec![index])
+            .with_row_groups(vec![index]);
+            self.read_rows(reader, signed)?;
+        }
+        Ok(())
+    }
+
+    fn remaining_group_bytes(&self) -> usize {
+        MAX_GROUP_PAGE_BYTES.min(MAX_DECODED_BYTES.saturating_sub(self.decoded_bytes))
+    }
+
+    fn read_pages(
+        &mut self,
+        planner: pages::Group<'_>,
+        mask: &parquet::arrow::ProjectionMask,
+        signed: &irmind_domain::ParquetArtifactV3,
+        plan: pages::Plan,
+    ) -> Result<(), AppError> {
+        let parts = match plan {
+            pages::Plan::Single(selection) => {
+                return self.read_selection(&planner, mask, signed, selection);
+            }
+            pages::Plan::Parts(parts) => parts,
+        };
+        for part in parts {
+            if self.stop()? {
+                break;
+            }
+            if let Some(selection) =
+                planner.select_part(mask, part, self.remaining_group_bytes())?
+            {
+                self.read_selection(&planner, mask, signed, selection)?;
+            } else if !self.stop()? {
+                self.limit(EventQueryLimit::ScanLimit);
+            }
+        }
+        Ok(())
+    }
+
+    fn read_selection(
+        &mut self,
+        planner: &pages::Group<'_>,
+        mask: &parquet::arrow::ProjectionMask,
+        signed: &irmind_domain::ParquetArtifactV3,
+        selection: pages::Selection,
+    ) -> Result<(), AppError> {
+        if selection.bytes == 0 || self.stop()? {
+            return Ok(());
+        }
+        self.decoded_bytes += selection.bytes;
+        let reader = ParquetRecordBatchReaderBuilder::new_with_metadata(
+            planner.file.try_clone().map_err(storage)?,
+            planner.metadata.clone(),
+        )
+        .with_projection(mask.clone())
+        .with_row_groups(vec![planner.index])
+        .with_row_selection(selection.rows);
+        self.read_rows(reader, signed)
+    }
+
+    fn read_rows(
+        &mut self,
+        reader: ParquetRecordBatchReaderBuilder<File>,
+        signed: &irmind_domain::ParquetArtifactV3,
+    ) -> Result<(), AppError> {
+        let mut rows = reader
             .with_batch_size(BATCH_ROWS)
             .build()
             .map_err(storage)?;
-            while !self.stop()? {
-                let Some(batch) = rows.next().transpose().map_err(storage)? else {
+        while !self.stop()? {
+            let Some(batch) = rows.next().transpose().map_err(storage)? else {
+                break;
+            };
+            for row in 0..batch.num_rows() {
+                if self.stop()? {
                     break;
-                };
-                for row in 0..batch.num_rows() {
-                    if self.stop()? {
-                        break;
-                    }
-                    self.observe(&batch, row, signed)?;
                 }
+                self.observe(&batch, row, signed)?;
             }
         }
         Ok(())
@@ -368,7 +482,11 @@ impl Scan<'_> {
         if !self.query.admits_source(&hash, parser) {
             return Ok(());
         }
-        let raw = query::text(batch, "text", row)?;
+        let raw = if self.query.requests_screening() {
+            query::text(batch, "text", row)?
+        } else {
+            ""
+        };
         let common = query::text(batch, "common_payload", row)?;
         self.decoded_bytes = self
             .decoded_bytes

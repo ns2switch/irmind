@@ -94,6 +94,8 @@ otras comprobaciones de instrucciones al texto de la URI decodificado por XML
 y con una sola decodificación porcentual acotada. Los escapes URI inválidos
 impiden atribuir el tramo al esquema.
 
+En los márgenes de un documento XML autenticado, conserva los espacios en blanco de XML anteriores y posteriores a la raíz, incluidos CRLF. Muéstralos escapados en la cadena JSON. Conserva un único BOM UTF-8 al comienzo del documento XML. Dentro de la raíz, mantén las reglas de cribado existentes. [Vectores de espacios en blanco XML](../../development/v085-evidence-query-vectors/xml-document-whitespace.json).
+
 Usa el detector actual de fila completa como referencia antes de mostrar más
 texto. Contrasta las vistas sin tratar, decodificada localmente y estructural
 canónica. Escanea secuencias contiguas y separadas por espacios en orden de

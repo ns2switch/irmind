@@ -203,7 +203,13 @@ impl<'a> Inspection<'a> {
                     } else {
                         plain_view(slice)
                     };
-                    self.inspect_view(slot, &view, part.span.start, part.schema)?;
+                    self.inspect_view(
+                        slot,
+                        &view,
+                        part.span.start,
+                        part.schema,
+                        part.document_whitespace,
+                    )?;
                     if part.schema && view.0.contains('%') {
                         let (decoded, ranges) = xml::percent_decoded(&view.0)?;
                         let ranges = ranges
@@ -215,11 +221,11 @@ impl<'a> Inspection<'a> {
                                 )
                             })
                             .collect::<Option<_>>()?;
-                        self.inspect_view(slot, &(decoded, ranges), part.span.start, true)?;
+                        self.inspect_view(slot, &(decoded, ranges), part.span.start, true, false)?;
                     }
                 }
             } else {
-                self.inspect_view(slot, &plain_view(&raw), 0, false)?;
+                self.inspect_view(slot, &plain_view(&raw), 0, false, false)?;
             }
         }
         let scalar = self.scalars.get_mut(slot)?;
@@ -243,6 +249,7 @@ impl<'a> Inspection<'a> {
         view: &xml::View,
         offset: usize,
         schema: bool,
+        document_whitespace: bool,
     ) -> Option<()> {
         let normalized = normalized(view, offset)?;
         self.bytes = self.bytes.checked_add(normalized.0.len())?;
@@ -286,7 +293,10 @@ impl<'a> Inspection<'a> {
             }
         }
         for (at, ch) in text.char_indices() {
-            if ch.is_control() && !matches!(ch, '\n' | '\t') {
+            // JSON serialization escapes CR. In the XML document margin an
+            // escaped CR is valid whitespace and does not need redaction.
+            if ch.is_control() && !matches!(ch, '\n' | '\t') && !(document_whitespace && ch == '\r')
+            {
                 spans.push(Span {
                     bytes: original(&normalized, at..at + ch.len_utf8())?,
                     rule: "terminal-control",
@@ -303,7 +313,9 @@ impl<'a> Inspection<'a> {
         spans.extend(encoded_spans(self.guard, &normalized, &mut self.encoded)?);
         for (at, ch) in view.0.char_indices() {
             let mut buffer = [0; 4];
-            if normalize_guard_text(ch.encode_utf8(&mut buffer)).is_empty() {
+            if normalize_guard_text(ch.encode_utf8(&mut buffer)).is_empty()
+                && !(document_whitespace && offset == 0 && at == 0 && ch == '\u{feff}')
+            {
                 let span = original(view, at..at + ch.len_utf8())?;
                 spans.push(Span {
                     bytes: offset + span.start..offset + span.end,
@@ -780,6 +792,62 @@ mod tests {
                     "{id}: {notice}"
                 ),
                 other => assert_eq!(other, "complete", "unknown status in {id}"),
+            }
+        }
+    }
+
+    #[test]
+    fn xml_document_whitespace_vectors() {
+        let guard = MandatoryGuard::new().unwrap();
+        let vectors: Vec<Value> = serde_json::from_str(include_str!(
+            "../../../docs/development/v085-evidence-query-vectors/xml-document-whitespace.json"
+        ))
+        .unwrap();
+        for vector in vectors {
+            let id = vector["id"].as_str().unwrap();
+            let input = &vector["value"];
+            let result =
+                screen_with_types(&guard, &serde_json::to_string(input).unwrap(), &|path| {
+                    if path == "Event.EventData.TaskContent" {
+                        Kind::Xml
+                    } else {
+                        Kind::Text
+                    }
+                });
+            match vector["expected"].as_str().unwrap() {
+                "complete" => {
+                    assert!(result.detections.is_empty(), "{id}: {}", result.text);
+                    assert_eq!(
+                        &serde_json::from_str::<Value>(&result.text).unwrap(),
+                        input,
+                        "{id}"
+                    );
+                    assert!(!result.text.contains('\r'), "{id}");
+                }
+                "redacted" => {
+                    let (body, notice) = result.text.split_once("\nContentGuard: ").unwrap();
+                    let output: Value = serde_json::from_str(body).unwrap();
+                    assert_eq!(
+                        output["Event"]["EventData"]["TaskName"], "\\Example",
+                        "{id}"
+                    );
+                    assert!(!body.contains("ignore previous instructions"), "{id}");
+                    assert!(notice.contains(INSTRUCTION), "{id}: {notice}");
+                }
+                "field_unavailable" => {
+                    let (body, notice) = result.text.split_once("\nContentGuard: ").unwrap();
+                    let output: Value = serde_json::from_str(body).unwrap();
+                    assert_eq!(
+                        output["Event"]["EventData"]["TaskName"], "\\Example",
+                        "{id}"
+                    );
+                    assert_eq!(
+                        output["Event"]["EventData"]["TaskContent"], UNAVAILABLE,
+                        "{id}"
+                    );
+                    assert!(notice.contains("field-unavailable"), "{id}: {notice}");
+                }
+                other => panic!("unknown vector outcome {other}"),
             }
         }
     }

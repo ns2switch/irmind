@@ -416,3 +416,103 @@ fn model_event_query_uses_existing_custody_and_explains_partial_coverage() {
     );
     engine.verify(&case.id).unwrap();
 }
+
+#[test]
+fn event_query_reads_an_authenticated_row_group_in_bounded_page_ranges() {
+    let root = tempfile::tempdir().unwrap();
+    let (store, engine, catalog) = fixture(root.path());
+    let case = engine
+        .create_case("Synthetic paged query", "local only")
+        .unwrap();
+    let parser = catalog
+        .decoder_selection("parser-json", "json-source-v1")
+        .unwrap();
+    let events = (0..8000)
+        .map(|ordinal| {
+            serde_json::json!({
+                "eventTime": if ordinal == 5321 { "2026-01-03T02:05:00Z" } else { "2026-01-03T02:06:00Z" },
+                "eventName": "SyntheticEvent",
+                "requestParameters": {"detail": format!("{ordinal:04}-{}", "synthetic marker ".repeat(31))}
+            })
+        })
+        .collect::<Vec<_>>();
+    let raw = serde_json::to_vec(&events).unwrap();
+    let file = "synthetic-paged-trail.json";
+    fs::write(root.path().join(file), &raw).unwrap();
+    let selection = ParserSelection {
+        parser_id: "parser-json".into(),
+        parser_version: "json-source-v1".into(),
+        confidence: 90,
+        mode: ParserSelectionMode::Automatic,
+        timestamp_context: None,
+        cluster_context: None,
+        format_sample_sha256: sha256(&raw[..64 * 1024]),
+    };
+    let cancel = CancellationToken::new();
+    LargeCaseUseCases {
+        engine: &engine,
+        store: store.as_ref(),
+        parser: &parser,
+    }
+    .ingest_local_batch_selected(
+        &case.id,
+        root.path(),
+        &[file.into()],
+        false,
+        &BTreeMap::from([(file.into(), selection)]),
+        &cancel,
+    )
+    .unwrap();
+    let artifacts = irmind_app::artifact_catalog(&store.entries(&case.id).unwrap()).unwrap();
+    let event = artifacts
+        .active
+        .iter()
+        .find(|artifact| {
+            artifact.schema_version() == irmind_domain::ArtifactSchemaV2::CommonEvents.as_str()
+        })
+        .unwrap();
+    let path = root
+        .path()
+        .join("parquet")
+        .join(case.id.as_str())
+        .join(event.path());
+    let reader = parquet::arrow::arrow_reader::ParquetRecordBatchReaderBuilder::try_new(
+        fs::File::open(path).unwrap(),
+    )
+    .unwrap();
+    let payload = reader.schema().index_of("common_payload").unwrap();
+    assert!(reader.metadata().row_groups().iter().any(|group| {
+        let column = group.column(payload);
+        column.compressed_size() + column.uncompressed_size() > 3 * 1024 * 1024
+    }));
+    let query = EventQuery::parse(&BTreeMap::from([
+        ("from".into(), "2026-01-03T02:00:00Z".into()),
+        ("to".into(), "2026-01-03T02:10:00Z".into()),
+        ("parser".into(), "parser-json".into()),
+        ("order".into(), "asc".into()),
+        ("limit".into(), "1".into()),
+    ]))
+    .unwrap();
+    let outcome = store
+        .query_indexed_events(
+            &case.id,
+            &query,
+            EventReadContext {
+                guard: engine.guard.as_ref(),
+                decoders: None,
+                organization_scope: None,
+            },
+            &cancel,
+        )
+        .unwrap();
+    assert_eq!(
+        outcome.reasons,
+        [EventQueryLimit::RowLimit].into_iter().collect()
+    );
+    assert_eq!(outcome.rows.len(), 1);
+    assert_eq!(outcome.rows[0].record_index, 5321);
+    assert_eq!(
+        outcome.rows[0].source_sha256,
+        irmind_app::hex(&sha256(&raw))
+    );
+}

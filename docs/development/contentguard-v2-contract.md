@@ -90,6 +90,8 @@ a typed escaped display value rather than a clickable target. Apply remaining
 instruction checks to the XML-decoded and percent-decoded URI text with a
 bounded one-step percent decode. Invalid URI escapes fail schema attribution.
 
+At an authenticated XML document boundary, preserve XML whitespace before and after the root, including CRLF. Display it escaped in the JSON string. Preserve a single UTF-8 BOM only at the start of the XML document. Inside the root, keep the existing screening rules. [Document whitespace vectors](v085-evidence-query-vectors/xml-document-whitespace.json).
+
 Run the existing whole-record detector as an oracle before allowing more text.
 Compare the raw, locally decoded and canonical structural views, and scan
 contiguous and space-separated scalar sequences in source order and canonical

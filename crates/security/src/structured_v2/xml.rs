@@ -10,6 +10,7 @@ pub(super) struct Segment {
     pub span: Range<usize>,
     pub entities: bool,
     pub schema: bool,
+    pub document_whitespace: bool,
 }
 
 struct Element<'a> {
@@ -21,15 +22,22 @@ pub(super) fn segments(text: &str) -> Option<Vec<Segment>> {
     if text.len() > 8 * 1024 {
         return None;
     }
+    let start = if text.starts_with('\u{feff}') {
+        '\u{feff}'.len_utf8()
+    } else {
+        0
+    };
     let mut reader = Xml {
+        start,
         text,
-        pos: 0,
+        pos: start,
         seen_root: false,
         stack: Vec::new(),
         segments: Vec::new(),
         nodes: 0,
         attributes: 0,
     };
+    reader.add_document_whitespace(0..start);
     while reader.pos < text.len() {
         reader.next()?;
     }
@@ -38,6 +46,7 @@ pub(super) fn segments(text: &str) -> Option<Vec<Segment>> {
 
 struct Xml<'a> {
     text: &'a str,
+    start: usize,
     pos: usize,
     seen_root: bool,
     stack: Vec<Element<'a>>,
@@ -64,7 +73,7 @@ impl<'a> Xml<'a> {
             }
             let span = self.through("]]>")?;
             self.add(span, false, false);
-        } else if self.pos == 0 && self.take("<?xml ") {
+        } else if self.pos == self.start && self.take("<?xml ") {
             let span = self.through("?>")?;
             if self.text[span.clone()].contains(['<', '&']) {
                 return None;
@@ -85,10 +94,21 @@ impl<'a> Xml<'a> {
             self.pos += self.rest().find('<').unwrap_or(self.rest().len());
             let span = start..self.pos;
             let value = self.text.get(span.clone())?;
-            if value.contains("]]>") || (self.stack.is_empty() && !value.trim().is_empty()) {
+            if value.contains("]]>") {
                 return None;
             }
-            self.add(span, true, false);
+            if self.stack.is_empty()
+                && value
+                    .bytes()
+                    .all(|b| matches!(b, b' ' | b'\t' | b'\r' | b'\n'))
+            {
+                self.add_document_whitespace(span);
+            } else {
+                if self.stack.is_empty() && !value.trim().is_empty() {
+                    return None;
+                }
+                self.add(span, true, false);
+            }
         }
         Some(())
     }
@@ -223,12 +243,24 @@ impl<'a> Xml<'a> {
         self.pos += n;
         n != 0
     }
+    fn add_document_whitespace(&mut self, span: Range<usize>) {
+        if !span.is_empty() {
+            self.segments.push(Segment {
+                span,
+                entities: false,
+                schema: false,
+                document_whitespace: true,
+            });
+        }
+    }
+
     fn add(&mut self, span: Range<usize>, entities: bool, schema: bool) {
         if !span.is_empty() {
             self.segments.push(Segment {
                 span,
                 entities,
                 schema,
+                document_whitespace: false,
             });
         }
     }
