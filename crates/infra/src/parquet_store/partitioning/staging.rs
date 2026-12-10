@@ -160,26 +160,31 @@ impl ParquetStore {
                 inner: &mut reader,
                 sample: &mut sample,
             };
-            match decoder.normalized_source_budget_from_reader(&mut sampled, physical, cancel) {
-                Ok(Some(_)) if reader.io_failed || reader.bytes != physical => {
+            let result =
+                decoder.normalized_source_budget_from_reader(&mut sampled, physical, cancel);
+            let complete = !reader.io_failed && reader.bytes == physical;
+            let hash = reader.finish();
+            let snapshot = match before {
+                Ok(before) if sample.starts_with(&[0x1f, 0x8b]) && !cancel.is_cancelled() => {
+                    if before != irmind_fs::SourceFileSnapshot::capture(file).map_err(storage)? {
+                        return Err(changed_source(path)?);
+                    }
+                    Some(before)
+                }
+                _ => None,
+            };
+            match result {
+                Ok(Some(_)) if !complete => {
                     Err(AppError::Fixed(irmind_app::FixedAppError::SourceFormat))
                 }
                 Ok(Some(budget)) => {
                     // This prefix belongs to the same compressed bytes as the
                     // admitted hash. Decode and publication still recheck it.
-                    let hash = reader.finish();
-                    if let Ok(snapshot) = before {
-                        if snapshot
-                            != irmind_fs::SourceFileSnapshot::capture(file).map_err(storage)?
-                        {
-                            return Err(changed_source(path)?);
-                        }
-                        admitted = Some(AdmittedSource {
-                            hash,
-                            sample: Arc::from(sample),
-                            snapshot,
-                        });
-                    }
+                    admitted = snapshot.map(|snapshot| AdmittedSource {
+                        hash,
+                        sample: Arc::from(sample),
+                        snapshot,
+                    });
                     Ok(Some(budget))
                 }
                 Ok(None) => {
