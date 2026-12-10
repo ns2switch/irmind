@@ -90,9 +90,13 @@ impl ParquetStore {
             snapshots: catalog.snapshots().map_err(AppError::from)?,
             projections,
         };
+        let gzip_snapshots = budgets
+            .into_iter()
+            .filter_map(|(path, reservation)| Some((path, reservation.snapshot()?.clone())))
+            .collect();
         Ok(Some(Box::new(prepared::Prepared::new(
             self.case_dir(request.case_id)?,
-            request.source_root.to_owned(),
+            (request.source_root.to_owned(), gzip_snapshots),
             metadata,
             staged,
             request.copy_original,

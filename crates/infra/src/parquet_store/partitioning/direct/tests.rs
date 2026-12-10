@@ -413,3 +413,54 @@ fn fdr_direct_group_aborts_when_the_gzip_grows_after_admission() {
         0
     );
 }
+
+#[test]
+fn cloudtrail_gzip_replacement_after_preparation_does_not_publish() {
+    let root = tempfile::tempdir().unwrap();
+    let store = crate::parquet_store::fixtures::store(root.path());
+    let name = "cloudtrail.gz";
+    let path = root.path().join(name);
+    let stamp =
+        include_bytes!("../../../../../testkit/fixtures/common/cloudtrail-delivery.json.gz");
+    std::fs::write(&path, stamp).unwrap();
+    let case = irmind_domain::CaseId::parse("11111111-1111-1111-1111-111111111111").unwrap();
+    let request = MappedIngestRequest {
+        case_id: &case,
+        source_root: root.path(),
+        relative_paths: &[name.into()],
+        copy_original: false,
+        parser: &irmind_mod_parser_json::JsonParser,
+        committed_artifacts: CommittedArtifacts::Slice(&[]),
+        limits: irmind_app::PartitionLimits::default(),
+    };
+    let cancel = CancellationToken::new();
+    let mut prepared = store.prepare_direct(&request, &cancel).unwrap().unwrap();
+    let artifacts = prepared
+        .metadata()
+        .projections
+        .iter()
+        .map(|projection| {
+            store
+                .case_dir(&case)
+                .unwrap()
+                .join(&projection.physical().path)
+        })
+        .collect::<Vec<_>>();
+    assert!(!artifacts.is_empty());
+    let prior = std::fs::metadata(&path).unwrap().modified().unwrap();
+    std::fs::rename(&path, root.path().join("before.gz")).unwrap();
+    std::fs::write(&path, stamp).unwrap();
+    std::fs::File::options()
+        .write(true)
+        .open(&path)
+        .unwrap()
+        .set_times(std::fs::FileTimes::new().set_modified(prior))
+        .unwrap();
+    assert!(matches!(
+        prepared.publish(&cancel),
+        Err(AppError::SourceFailure(source))
+            if source.reason() == irmind_app::SourceFailureReason::Hash
+    ));
+    drop(prepared);
+    assert!(artifacts.iter().all(|artifact| !artifact.exists()));
+}

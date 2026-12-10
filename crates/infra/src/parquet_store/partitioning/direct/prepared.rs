@@ -30,9 +30,12 @@ pub(super) fn projections(
         })
         .collect()
 }
+type SourceSnapshots = Vec<(String, irmind_fs::SourceFileSnapshot)>;
+
 pub(super) struct Prepared {
     root: PathBuf,
     source_root: PathBuf,
+    gzip_snapshots: SourceSnapshots,
     metadata: PreparedMappedGroup,
     staged: Vec<StagedArtifact>,
     published: Vec<PathBuf>,
@@ -44,7 +47,7 @@ pub(super) struct Prepared {
 impl Prepared {
     pub(super) fn new(
         root: PathBuf,
-        source_root: PathBuf,
+        (source_root, gzip_snapshots): (PathBuf, SourceSnapshots),
         metadata: PreparedMappedGroup,
         staged: Vec<StagedArtifact>,
         copies: bool,
@@ -53,6 +56,7 @@ impl Prepared {
         Self {
             root,
             source_root,
+            gzip_snapshots,
             metadata,
             staged,
             published: Vec::new(),
@@ -128,6 +132,19 @@ impl PreparedMappedIngest for Prepared {
                     crate::parquet_store::profile::ConcurrencyPhase::Sync,
                     started.elapsed(),
                 );
+            }
+        }
+        // A byte-identical replacement after preparation must still leave a
+        // gzip source pending. Open beneath the same root after the durability
+        // barriers and before allowing the signed transaction to proceed.
+        for (path, expected) in &self.gzip_snapshots {
+            if cancel.is_cancelled() {
+                return Err(AppError::Cancelled);
+            }
+            let file = super::open_group_source(&self.source_root, path)?;
+            let current = irmind_fs::SourceFileSnapshot::capture(&file).map_err(storage)?;
+            if &current != expected {
+                return Err(super::super::staging::changed_source(path)?);
             }
         }
         Ok(())

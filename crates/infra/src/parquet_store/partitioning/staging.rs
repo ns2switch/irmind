@@ -32,6 +32,12 @@ pub(super) struct SourceReservation {
     admitted: Option<Arc<AdmittedSource>>,
 }
 
+impl SourceReservation {
+    pub(super) fn snapshot(&self) -> Option<&irmind_fs::SourceFileSnapshot> {
+        self.admitted.as_ref().map(|source| &source.snapshot)
+    }
+}
+
 pub(super) struct Input {
     pub file: File,
     pub path: String,
@@ -377,7 +383,7 @@ fn reserve_profile(
     })
 }
 
-fn changed_source(path: &str) -> Result<AppError, AppError> {
+pub(super) fn changed_source(path: &str) -> Result<AppError, AppError> {
     Ok(AppError::SourceFailure(
         irmind_app::RejectedSource::try_new(
             path.into(),
