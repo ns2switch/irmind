@@ -7,7 +7,7 @@ use std::fs::{File, read_dir};
 use std::io::{self, Read, Seek, SeekFrom};
 use std::ops::Range;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 use tantivy::HasLen;
 use tantivy::directory::error::{DeleteError, LockError, OpenReadError, OpenWriteError};
 use tantivy::directory::{
@@ -132,8 +132,9 @@ impl VerifiedDirectory {
             return Err(invalid());
         }
         let mut verified = BTreeMap::new();
+        let root = Arc::<Path>::from(root);
         for (name, member) in &manifest.files {
-            let mut file = open_file(root, name)?;
+            let mut file = open_file(&root, name)?;
             let (digest, chunks) = hash_file(&mut file, member.length)?;
             if digest != member.digest {
                 return Err(invalid());
@@ -142,7 +143,8 @@ impl VerifiedDirectory {
                 PathBuf::from(name),
                 Arc::new(VerifiedFile {
                     length: member.length,
-                    file: Mutex::new(file),
+                    root: Arc::clone(&root),
+                    name: name.clone(),
                     chunks,
                 }),
             );
@@ -199,7 +201,8 @@ fn hash_file(file: &mut File, length: usize) -> io::Result<(Hash, Vec<Hash>)> {
 #[derive(Debug)]
 struct VerifiedFile {
     length: usize,
-    file: Mutex<File>,
+    root: Arc<Path>,
+    name: String,
     chunks: Vec<Hash>,
 }
 
@@ -214,8 +217,13 @@ impl FileHandle for VerifiedFile {
         if range.start > range.end || range.end > self.length || range.len() > MAX_RANGE {
             return Err(invalid());
         }
+        if range.is_empty() {
+            return Ok(OwnedBytes::new(Vec::new()));
+        }
         let mut result = Vec::with_capacity(range.len());
-        let mut file = self.file.lock().map_err(|_| invalid())?;
+        // A fresh regular-file handle costs one bounded descriptor per read.
+        // Only chunks equal to the original authenticated bytes leave this API.
+        let mut file = open_file(&self.root, &self.name)?;
         if file.metadata()?.len() != self.length as u64 {
             return Err(invalid());
         }
@@ -270,8 +278,8 @@ impl Directory for VerifiedDirectory {
     }
     fn acquire_lock(&self, lock: &Lock) -> Result<DirectoryLock, LockError> {
         if lock.filepath == META_LOCK.filepath {
-            // This snapshot has no writer. Keep its file handles alive while
-            // Tantivy opens all readers for the immutable generation.
+            // Keep the authenticated snapshot alive while Tantivy opens its
+            // readers. Reader opens do not share an active writer.
             let guard = Box::new(self.clone());
             Ok(DirectoryLock::from(guard))
         } else {

@@ -17,3 +17,55 @@ zeroize = "=1.9.1"
 
 [workspace]
 resolver = "3"
+
+[features]
+signed-parquet = ["dep:arrow-array", "dep:bytes", "dep:ed25519-dalek", "dep:hex", "dep:irmind-app", "dep:irmind-domain", "dep:parquet", "dep:rusqlite", "dep:serde_json"]
+index-search = ["signed-parquet"]
+
+[dependencies.arrow-array]
+path = "../../vendor/arrow-array"
+optional = true
+
+[dependencies.bytes]
+version = "1"
+optional = true
+
+[dependencies.ed25519-dalek]
+version = "=3.0.0"
+optional = true
+
+[dependencies.hex]
+version = "0.4"
+optional = true
+
+[dependencies.irmind-app]
+path = "../../crates/app"
+optional = true
+
+[dependencies.irmind-domain]
+path = "../../crates/domain"
+optional = true
+
+[dependencies.parquet]
+path = "../../vendor/parquet"
+default-features = false
+features = ["arrow", "snap"]
+optional = true
+
+[dependencies.rusqlite]
+version = "=0.41.1"
+default-features = false
+features = ["bundled", "fallible_uint"]
+optional = true
+
+[dependencies.serde_json]
+version = "=1.0.157"
+optional = true
+
+[[bin]]
+name = "signed-parquet-probe"
+path = "src/bin/signed_parquet_probe/main.rs"
+required-features = ["signed-parquet"]
+
+[patch.crates-io]
+arrow-array = { path = "../../vendor/arrow-array" }

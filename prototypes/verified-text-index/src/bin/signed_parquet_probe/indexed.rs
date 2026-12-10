@@ -1,0 +1,331 @@
+use super::{Coordinate, QUERIES, Query, Result, SignedArtifacts, address, custody};
+use irmind_domain::{CaseId, EvidenceHash};
+use irmind_verified_text_index_prototype::{Generation, Manifest, VerifiedDirectory};
+use sha2::{Digest, Sha256};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    path::{Path, PathBuf},
+    time::Instant,
+};
+use tantivy::collector::{Count, TopDocs};
+use tantivy::directory::{Directory, RamDirectory};
+use tantivy::query::TermQuery;
+use tantivy::schema::{IndexRecordOption, STORED, STRING, Schema, TEXT, Value};
+use tantivy::{Index, IndexSettings, ReloadPolicy, TantivyDocument, Term, doc};
+
+struct Fields {
+    body: tantivy::schema::Field,
+    ip: tantivy::schema::Field,
+    source: tantivy::schema::Field,
+    ordinal: tantivy::schema::Field,
+    physical_artifact: tantivy::schema::Field,
+    physical_row: tantivy::schema::Field,
+}
+
+impl Fields {
+    fn new() -> (Schema, Self) {
+        let mut builder = Schema::builder();
+        let fields = Self {
+            body: builder.add_text_field("text", TEXT),
+            ip: builder.add_text_field("ip_exact", STRING),
+            source: builder.add_text_field("source_sha256", STORED),
+            ordinal: builder.add_u64_field("record", STORED),
+            physical_artifact: builder.add_u64_field("physical_artifact", STORED),
+            physical_row: builder.add_u64_field("physical_row", STORED),
+        };
+        (builder.build(), fields)
+    }
+}
+
+type Hits = BTreeMap<usize, BTreeMap<usize, Coordinate>>;
+
+fn verify_hits(artifacts: &SignedArtifacts, hits: &Hits, query: Query) -> Result<(usize, usize)> {
+    let mut verified = 0;
+    let mut offsets = 0;
+    for (&artifact, positions) in hits {
+        let selected = positions.keys().copied().collect();
+        offsets +=
+            usize::from(
+                artifacts.read(artifact, Some(selected), |offset, proof, text| {
+                    let expected = positions.get(&offset).ok_or_else(custody::invalid)?;
+                    if expected != &proof || !query.accepts(text, address(text).as_deref()) {
+                        return Err(custody::invalid().into());
+                    }
+                    verified += 1;
+                    Ok(())
+                })?,
+            );
+    }
+    Ok((verified, offsets))
+}
+
+fn export_snapshot(index: &Index, ram: &RamDirectory, root: &Path) -> Result<()> {
+    let mut files = index.directory().list_managed_files();
+    for path in [PathBuf::from("meta.json"), PathBuf::from(".managed.json")] {
+        if ram.exists(&path)? {
+            files.insert(path);
+        }
+    }
+    for path in files {
+        let joined = root.join(&path);
+        let bytes = ram.open_read(&path)?.read_bytes()?;
+        std::fs::write(&joined, bytes.as_slice())?;
+        std::fs::File::open(joined)?.sync_all()?;
+    }
+    Ok(())
+}
+
+fn coverage_digest(artifacts: &SignedArtifacts, selected: &[usize]) -> Result<[u8; 32]> {
+    let mut hash = Sha256::new();
+    hash.update(b"irmind-prototype-signed-parquet-coverage-v1\0");
+    for &position in selected {
+        match &artifacts.artifacts[position] {
+            irmind_domain::ParquetArtifact::V3(manifest) => hash.update(hex::decode(
+                manifest
+                    .identity()
+                    .map_err(|_| custody::invalid())?
+                    .as_str(),
+            )?),
+        }
+    }
+    Ok(hash.finalize().into())
+}
+
+fn hit_pointer(document: &TantivyDocument, fields: &Fields) -> Result<(usize, usize, Coordinate)> {
+    let number = |field| {
+        document
+            .get_first(field)
+            .and_then(|v| v.as_u64())
+            .ok_or_else(custody::invalid)
+    };
+    let source = document
+        .get_first(fields.source)
+        .and_then(|v| v.as_str())
+        .ok_or_else(custody::invalid)?;
+    Ok((
+        usize::try_from(number(fields.physical_artifact)?)?,
+        usize::try_from(number(fields.physical_row)?)?,
+        Coordinate {
+            source: EvidenceHash::parse(source).map_err(|_| custody::invalid())?,
+            ordinal: number(fields.ordinal)?,
+        },
+    ))
+}
+
+#[derive(Default)]
+struct Measurements {
+    build_ms: f64,
+    copy_ms: f64,
+    verify_open_ms: f64,
+    bytes: usize,
+}
+
+struct Scatter {
+    selected: BTreeSet<usize>,
+    pointers: Hits,
+}
+
+struct Build<'a> {
+    artifacts: &'a SignedArtifacts,
+    dir: &'a Path,
+    case: [u8; 16],
+    measurements: Measurements,
+    scatter: Scatter,
+}
+
+impl Build<'_> {
+    fn shard(
+        &mut self,
+        number: usize,
+        selected: &[usize],
+        schema: &Schema,
+        fields: &Fields,
+    ) -> Result<tantivy::IndexReader> {
+        let ram = RamDirectory::create();
+        let started = Instant::now();
+        let index = Index::create(ram.clone(), schema.clone(), IndexSettings::default())?;
+        let mut writer = index.writer_with_num_threads(2, 64 << 20)?;
+        for &artifact in selected {
+            self.artifacts.read(artifact, None, |offset, coordinate, text| {
+                let mut document = doc!(fields.body => text, fields.source => coordinate.source.as_str(), fields.ordinal => coordinate.ordinal,
+                    fields.physical_artifact => artifact as u64, fields.physical_row => offset as u64);
+                if let Some(ip) = address(text) {
+                    document.add_text(fields.ip, ip);
+                }
+                writer.add_document(document)?;
+                if offset == 0 && self.scatter.selected.contains(&artifact) {
+                    self.scatter.pointers.entry(artifact).or_default().insert(0, coordinate);
+                }
+                Ok(())
+            })?;
+        }
+        writer.commit()?;
+        writer.wait_merging_threads()?;
+        self.measurements.build_ms += started.elapsed().as_secs_f64() * 1000.0;
+        let shard = self.dir.join(number.to_string());
+        std::fs::create_dir(&shard)?;
+        let transfer = Instant::now();
+        export_snapshot(&index, &ram, &shard)?;
+        drop(index);
+        drop(ram);
+        self.measurements.copy_ms += transfer.elapsed().as_secs_f64() * 1000.0;
+        let generation = Generation {
+            case: self.case,
+            epoch: 1,
+            number: number as u64,
+            schema: 1,
+            covered_artifact_digest: coverage_digest(self.artifacts, selected)?,
+        };
+        // Disposable key material used only by the synthetic benchmark.
+        let key = [42; 32];
+        let admitted = Instant::now();
+        let manifest = Manifest::from_built_directory(&shard, generation.clone(), &key)?;
+        self.measurements.bytes = self
+            .measurements
+            .bytes
+            .checked_add(manifest.bytes())
+            .filter(|&bytes| bytes <= (8usize << 30))
+            .ok_or_else(custody::invalid)?;
+        let reader = Index::open(VerifiedDirectory::open(
+            &shard,
+            &manifest,
+            &generation,
+            Some(&key),
+        )?)?
+        .reader_builder()
+        .reload_policy(ReloadPolicy::Manual)
+        .try_into()?;
+        self.measurements.verify_open_ms += admitted.elapsed().as_secs_f64() * 1000.0;
+        Ok(reader)
+    }
+}
+
+fn find_hits(
+    readers: &[tantivy::IndexReader],
+    fields: &Fields,
+    query: Query,
+) -> Result<(usize, usize, Hits)> {
+    let term = match query {
+        Query::Ip(ip) => Term::from_field_text(fields.ip, ip),
+        Query::Word(word) => Term::from_field_text(fields.body, word),
+    };
+    let filter = TermQuery::new(term, IndexRecordOption::Basic);
+    let mut candidates: Hits = BTreeMap::new();
+    let mut total = 0;
+    let mut selected = 0;
+    for reader in readers {
+        let searcher = reader.searcher();
+        if selected == 50 {
+            total += searcher.search(&filter, &Count)?;
+            continue;
+        }
+        let (count, docs) = searcher.search(
+            &filter,
+            &(Count, TopDocs::with_limit(50 - selected).order_by_score()),
+        )?;
+        total += count;
+        selected += docs.len();
+        for (_, pointer) in &docs {
+            let document: TantivyDocument = searcher.doc(*pointer)?;
+            let (artifact, row, coord) = hit_pointer(&document, fields)?;
+            if candidates
+                .entry(artifact)
+                .or_default()
+                .insert(row, coord)
+                .is_some()
+            {
+                return Err(custody::invalid().into());
+            }
+        }
+    }
+    Ok((total, selected, candidates))
+}
+
+pub fn run(
+    id: &CaseId,
+    artifacts: &SignedArtifacts,
+    expected: &[u64; QUERIES.len()],
+    rows: u64,
+) -> Result<()> {
+    let (schema, fields) = Fields::new();
+    let root = tempfile::tempdir()?;
+    let mut by_day = BTreeMap::<&str, Vec<usize>>::new();
+    for (number, artifact) in artifacts.artifacts.iter().enumerate() {
+        by_day
+            .entry(artifact.partition_date())
+            .or_default()
+            .push(number);
+    }
+    let mut build = Build {
+        artifacts,
+        dir: root.path(),
+        case: hex::decode(id.as_str().replace('-', ""))?
+            .try_into()
+            .map_err(|_| custody::invalid())?,
+        measurements: Measurements::default(),
+        scatter: Scatter {
+            selected: (0..50)
+                .map(|p| p * artifacts.artifacts.len() / 50)
+                .collect(),
+            pointers: BTreeMap::new(),
+        },
+    };
+    let readers = by_day
+        .values()
+        .enumerate()
+        .map(|(number, selected)| build.shard(number + 1, selected, &schema, &fields))
+        .collect::<Result<Vec<_>>>()?;
+    if readers.iter().map(|r| r.searcher().num_docs()).sum::<u64>() != rows {
+        return Err(custody::invalid().into());
+    }
+    let measurements = build.measurements;
+    println!(
+        "shards={} index_bytes={} build_ms={:.3} copy_ms={:.3} verified_open_ms={:.3}",
+        readers.len(),
+        measurements.bytes,
+        measurements.build_ms,
+        measurements.copy_ms,
+        measurements.verify_open_ms
+    );
+    for trial in 1..=3 {
+        for (number, (query, expected)) in QUERIES.iter().zip(expected).enumerate() {
+            let start = Instant::now();
+            let (count, selected, mut candidates) = find_hits(&readers, &fields, *query)?;
+            let lookup = start.elapsed().as_secs_f64() * 1000.0;
+            let verify = Instant::now();
+            let (checked, offsets) = verify_hits(artifacts, &candidates, *query)?;
+            let checked_ms = verify.elapsed().as_secs_f64() * 1000.0;
+            if count as u64 != *expected || checked != selected || checked != count.min(50) {
+                return Err(custody::invalid().into());
+            }
+            println!(
+                "trial={trial} query={number} matches={count} verified={checked} files={} files_with_page_indexes={offsets} lookup_ms={lookup:.3} verified_ms={checked_ms:.3} total_ms={:.3}",
+                candidates.len(),
+                start.elapsed().as_secs_f64() * 1000.0
+            );
+            if trial == 1 && number == 0 {
+                let forged = candidates
+                    .values_mut()
+                    .next()
+                    .and_then(|p| p.values_mut().next())
+                    .ok_or_else(custody::invalid)?;
+                forged.ordinal = u64::MAX;
+                if verify_hits(artifacts, &candidates, *query).is_ok() {
+                    return Err(custody::invalid().into());
+                }
+                println!("wrong_ordinal_rejected=true");
+            }
+        }
+        let start = Instant::now();
+        let (checked, offsets) =
+            verify_hits(artifacts, &build.scatter.pointers, Query::Word("getobject"))?;
+        if checked != 50 || offsets != 50 {
+            return Err(custody::invalid().into());
+        }
+        println!(
+            "trial={trial} scattered_verified={checked} files_with_page_indexes={offsets} total_ms={:.3}",
+            start.elapsed().as_secs_f64() * 1000.0
+        );
+    }
+    Ok(())
+}
