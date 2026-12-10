@@ -172,9 +172,9 @@ fn json_guard_schema(
         {
             // File-level lookup can exempt a typed value only if every signed
             // route for this source confirms the same schema.
-            if !route
+            if route
                 .mapping()
-                .is_some_and(|identity| identity.id() == "mapping-cloudtrail")
+                .is_none_or(|identity| identity.id() != "mapping-cloudtrail")
             {
                 return Ok(GuardRecordSchema::Generic);
             }
