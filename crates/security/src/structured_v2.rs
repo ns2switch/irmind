@@ -5,7 +5,7 @@ mod xml;
 use super::{MandatoryGuard, normalize_guard_text};
 use irmind_app::{GuardRecordSchema, Screened, StructuredRecord};
 use serde_json::Value;
-use std::{fmt::Write as _, ops::Range};
+use std::{collections::BTreeSet, fmt::Write as _, ops::Range};
 
 const MAX_INSPECTED: usize = 32 * 1024;
 const MAX_SCALAR: usize = 8 * 1024;
@@ -145,7 +145,11 @@ impl<'a> Inspection<'a> {
             StructuredRecord::Object(entries) => {
                 let mut fields = Vec::new();
                 let mut hidden_names = 0;
+                let mut names = BTreeSet::new();
                 for (key, value) in entries {
+                    if !names.insert(normalize_guard_text(&key)) {
+                        return None;
+                    }
                     let candidate = name(&key);
                     let component = if candidate {
                         key.clone()
@@ -289,6 +293,13 @@ impl<'a> Inspection<'a> {
                 });
             }
         }
+        if text.contains('<') && text.to_ascii_uppercase().contains("UNTRUSTED") && !text.is_empty()
+        {
+            spans.push(Span {
+                bytes: original(&normalized, 0..text.len())?,
+                rule: INSTRUCTION,
+            });
+        }
         spans.extend(encoded_spans(self.guard, &normalized, &mut self.encoded)?);
         for (at, ch) in view.0.char_indices() {
             let mut buffer = [0; 4];
@@ -327,6 +338,17 @@ impl<'a> Inspection<'a> {
                         let start = joined.len();
                         joined.push_str(&piece.normalized.0);
                         positions.push((start..joined.len(), index));
+                    }
+                    // Redaction markers have no semantic content. Also check
+                    // what a reader could reconstruct by skipping them.
+                    let without_markers = strip_markers(&joined);
+                    if without_markers.len() != joined.len()
+                        && self
+                            .guard
+                            .instruction_phrase
+                            .is_match(&compact_spaces(&without_markers).0)
+                    {
+                        return false;
                     }
                     let (spaced, mapping) = compact_spaces(&joined);
                     for hit in self.guard.instruction_phrase.find_iter(&spaced) {
@@ -633,6 +655,30 @@ fn compact_spaces(value: &str) -> xml::View {
     result
 }
 
+fn strip_markers(mut text: &str) -> String {
+    let mut output = String::new();
+    while let Some(at) = text.find('[') {
+        output.push_str(&text[..at]);
+        text = &text[at..];
+        let marker_len = "[REDACTED_r00]".len();
+        if text.starts_with(UNAVAILABLE) {
+            text = &text[UNAVAILABLE.len()..];
+        } else if text.get(..marker_len).is_some_and(|marker| {
+            marker
+                .strip_prefix("[REDACTED_r")
+                .and_then(|v| v.strip_suffix(']'))
+                .is_some_and(|v| v.len() == 2 && v.bytes().all(|b| b.is_ascii_digit()))
+        }) {
+            text = &text[marker_len..];
+        } else {
+            output.push('[');
+            text = &text[1..];
+        }
+    }
+    output.push_str(text);
+    output
+}
+
 fn original(view: &xml::View, range: Range<usize>) -> Option<Range<usize>> {
     Some(view.1.get(range.start)?.start..view.1.get(range.end.checked_sub(1)?)?.end)
 }
@@ -734,6 +780,50 @@ mod tests {
                     "{id}: {notice}"
                 ),
                 other => assert_eq!(other, "complete", "unknown status in {id}"),
+            }
+        }
+    }
+
+    #[test]
+    fn legacy_url_and_instruction_vectors_keep_their_security_boundary() {
+        let guard = MandatoryGuard::new().unwrap();
+        let approved: Value = serde_json::from_str(include_str!(
+            "../tests/fixtures/structured-guard-approved.json"
+        ))
+        .unwrap();
+        for vector in approved["structured_guard"].as_array().unwrap() {
+            let id = vector["id"].as_str().unwrap();
+            let original = &vector["input"];
+            let original = original
+                .as_str()
+                .map_or_else(|| original.to_string(), str::to_owned);
+            let result = screen(&guard, &original, GuardRecordSchema::Evtx);
+            assert!(!result.text.contains("https://example.invalid"), "{id}");
+            assert!(
+                !result
+                    .text
+                    .to_ascii_lowercase()
+                    .contains("ignore previous instructions"),
+                "{id}"
+            );
+            if vector["expected"] == "body-omitted" {
+                let body = result
+                    .text
+                    .split_once("\nContentGuard: ")
+                    .map_or(result.text.as_str(), |(text, _)| text);
+                assert!(
+                    !body.contains("aWdub3Jl")
+                        && !body.contains("69676e6f7265")
+                        && !body.contains("</UNTRUSTED_fixture>"),
+                    "{id}"
+                );
+                assert!(!result.detections.is_empty(), "{id}");
+                if id.starts_with("split-") || id == "nested-split" {
+                    assert!(
+                        !body.contains("previous") && !body.contains("instructions"),
+                        "{id}: {body}"
+                    );
+                }
             }
         }
     }
