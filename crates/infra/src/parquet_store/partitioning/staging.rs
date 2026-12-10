@@ -19,7 +19,6 @@ const MARGIN: u64 = 64 * 1024 * 1024;
 const SOURCE_SAMPLE_BYTES: usize = 64 * 1024;
 pub(super) const MAX_STAGED_ROW: u64 = 64 * 1024 * 1024;
 
-#[derive(Clone)]
 struct AdmittedSource {
     hash: [u8; 32],
     sample: Arc<[u8]>,
@@ -30,7 +29,7 @@ struct AdmittedSource {
 pub(super) struct SourceReservation {
     pub(super) normalized_bytes: u64,
     pub(super) decoded_byte_ceiling: Option<u64>,
-    admitted: Option<AdmittedSource>,
+    admitted: Option<Arc<AdmittedSource>>,
 }
 
 pub(super) struct Input {
@@ -38,7 +37,7 @@ pub(super) struct Input {
     pub path: String,
     pub budget: u64,
     pub(super) decode_budget: irmind_app::source_mapping::DecodeBudget,
-    admitted: Option<AdmittedSource>,
+    admitted: Option<Arc<AdmittedSource>>,
 }
 
 impl Input {
@@ -180,10 +179,12 @@ impl ParquetStore {
                 Ok(Some(budget)) => {
                     // This prefix belongs to the same compressed bytes as the
                     // admitted hash. Decode and publication still recheck it.
-                    admitted = snapshot.map(|snapshot| AdmittedSource {
-                        hash,
-                        sample: Arc::from(sample),
-                        snapshot,
+                    admitted = snapshot.map(|snapshot| {
+                        Arc::new(AdmittedSource {
+                            hash,
+                            sample: Arc::from(sample),
+                            snapshot,
+                        })
                     });
                     Ok(Some(budget))
                 }

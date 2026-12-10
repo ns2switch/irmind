@@ -101,7 +101,7 @@ pub fn open_regular_no_follow(root: &Path, relative: &Path) -> io::Result<fs::Fi
                 "source is not a file",
             ));
         }
-        return Ok(opened);
+        Ok(opened)
     }
     #[cfg(not(windows))]
     {
