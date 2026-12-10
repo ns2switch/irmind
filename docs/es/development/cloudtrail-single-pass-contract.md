@@ -57,8 +57,9 @@ que el sistema de ficheros entregó un estado de un solo instante. Para esa
 garantía se requiere una instantánea estable o impedir escrituras durante la
 adquisición. Una copia opcional conserva lo leído. Sin copia, verificar más
 adelante puede detectar que la ruta cambió o que ya no existe.
-`/verify --source-root <raíz>` sigue calculando el hash de cada original y
-cotejándolo con el SHA-256 firmado de adquisición. La reconstrucción también
+`/verify <raíz>` en la TUI y `irmind verify <id> --source-root <raíz>` en la CLI
+siguen calculando el hash de cada original y cotejándolo con el SHA-256 firmado
+de adquisición. La reconstrucción también
 calcula el hash de los originales que lee. Los entornos que exijan la
 prueba independiente de los bytes en la ruta conservan la relectura actual.
 Eliminarla bajo el contrato de captura es el cambio de custodia que se revisa.

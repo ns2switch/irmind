@@ -60,8 +60,9 @@ cannot prove that a live filesystem supplied a single point-in-time state. A
 stable snapshot or write-excluding acquisition handle is necessary for that
 stronger guarantee. An optional copy preserves exactly what was read. Without a
 copy, later verification of the original path can report a mismatch or its
-absence. `/verify --source-root <root>` still hashes each original and compares it
-against the signed acquisition SHA-256. Replay also hashes originals it consumes. Keep the existing
+absence. `/verify <root>` in the TUI and `irmind verify <id> --source-root <root>`
+on the command line still hash each original and compare it against the signed
+acquisition SHA-256. Replay also hashes originals it consumes. Keep the existing
 final re-read wherever the independent byte-at-location guarantee is required.
 Removing it for the capture contract is the explicit custody change for review.
 
