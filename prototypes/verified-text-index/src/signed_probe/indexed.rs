@@ -545,7 +545,12 @@ pub(super) fn measure_session(
     // second authentication, even when it arrives during background warmup.
     let artifacts = catalog_rx.recv()?;
     let (_, fields) = Fields::new();
-    let (fallback_count, fallback_ms) = first_day_fallback(&artifacts)?;
+    let (fallback_count, fallback_ms) = partition_fallback(&artifacts, 1, QUERIES[0])?;
+    let (seven_day_count, seven_day_ms) = partition_fallback(&artifacts, 7, QUERIES[2])?;
+    if seven_day_count != 0 {
+        return Err(custody::invalid().into());
+    }
+    println!("range_days=7 route=parquet matches={seven_day_count} total_ms={seven_day_ms:.3}");
     let readers = index_rx.recv()?;
     warmup.join().map_err(|_| custody::invalid())?;
     let Ok(readers) = readers else {
@@ -567,6 +572,23 @@ pub(super) fn measure_session(
         "parquet_fallback_ms={fallback_ms:.3} fallback_matches={fallback_count} session_ready_ms={ready_ms:.3} retained_readers={}",
         readers.retained.len()
     );
+    for trial in 1..=3 {
+        let query_start = Instant::now();
+        let Ok((count, _, pointers)) = find_hits(readers.readers().take(7), &fields, QUERIES[2])
+        else {
+            println!(
+                "range_days=7 route=parquet reason=index_unavailable matches={seven_day_count}"
+            );
+            break;
+        };
+        if count != seven_day_count || !pointers.is_empty() {
+            return Err(custody::invalid().into());
+        }
+        println!(
+            "range_days=7 trial={trial} route=verified_index matches={count} total_ms={:.3}",
+            query_start.elapsed().as_secs_f64() * 1000.0,
+        );
+    }
     for query in QUERIES {
         let query_start = Instant::now();
         let Ok((count, _, pointers)) = find_hits(readers.readers(), &fields, query) else {
@@ -587,14 +609,20 @@ pub(super) fn measure_session(
     Ok(())
 }
 
-fn first_day_fallback(artifacts: &SignedArtifacts) -> Result<(usize, f64)> {
+fn partition_fallback(
+    artifacts: &SignedArtifacts,
+    days: usize,
+    query: Query,
+) -> Result<(usize, f64)> {
     let start = Instant::now();
-    let days = by_day(artifacts);
-    let files = days.values().next().ok_or_else(custody::invalid)?;
+    let partitions = by_day(artifacts);
+    if partitions.len() < days {
+        return Err(custody::invalid().into());
+    }
     let mut count = 0;
-    for &file in files {
+    for &file in partitions.values().take(days).flatten() {
         artifacts.read(file, None, |_, _, text| {
-            count += usize::from(QUERIES[0].accepts(text, address(text).as_deref()));
+            count += usize::from(query.accepts(text, address(text).as_deref()));
             Ok(())
         })?;
     }

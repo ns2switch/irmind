@@ -254,3 +254,17 @@ ThinLTO and one codegen unit reached 506.6 MiB median peak RSS in three runs
 (506.4–506.6 MiB). Verified queries took 113–830 ms after catalog warmup.
 The median warmup was 13.96 s and startup with `--version` took 2.84 ms.
 This test uses the executable's experimental probe entry point.
+
+The linked Linux session acceptance now includes an exact-IP query with zero
+matches in seven consecutive signed day partitions. The cache must authenticate
+the expected coverage for each partition before answering. The authenticated
+Parquet scan of the same seven partitions is the reference. A one-byte index
+session budget exercises the fallback without relying on an empty index result.
+
+In three fresh processes on the 80,000-source fixture, the nine warm indexed
+measurements had a 9.93 ms median (9.70–14.45 ms). The whole-window Parquet
+reference took 962 ms median (955–2,258 ms). Both found zero matches. The
+one-byte budget also completed the Parquet negative control, in 959 ms. Peak
+process RSS was at most 519,784 KiB (507.6 MiB). These measurements exercise
+the linked synthetic acceptance probe. The engine's case-session lifecycle
+still needs separate qualification.
