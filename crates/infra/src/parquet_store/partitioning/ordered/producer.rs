@@ -75,6 +75,7 @@ impl ParquetStore {
             .decode_mapped(
                 request.case_id,
                 &mut stream::VerifiedInput {
+                    private_capture: input.has_private_capture(),
                     source: &mut input.file,
                     sample: &sample,
                     relative_path: &input.path,

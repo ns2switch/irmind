@@ -52,6 +52,10 @@ pub(super) struct Input {
 }
 
 impl Input {
+    pub(super) fn has_private_capture(&self) -> bool {
+        self.original.is_some()
+    }
+
     pub(super) fn initial_hash(
         &mut self,
         cancel: &CancellationToken,
@@ -295,6 +299,7 @@ impl ParquetStore {
         let (report, mapping) = self.decode_mapped(
             case,
             &mut stream::VerifiedInput {
+                private_capture: input.has_private_capture(),
                 source: &mut input.file,
                 sample: &sample,
                 relative_path: &input.path,
