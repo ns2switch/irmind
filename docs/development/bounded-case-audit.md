@@ -172,3 +172,37 @@ allocation sizes. Even the diagnostic still needs to reduce its retained
 mapping-lineage state. Integrating a paged audit view and the remaining
 custody reductions into normal opening is required before qualifying the
 512 MiB and 20% criteria.
+
+## Normal opening with verified ingestion groups
+
+The regular local workspace opener now verifies the signed chain in bounded
+windows and validates independent ingestion groups with the same manifest and
+catalog checks. It holds the case lock, verifies the seal inventory and the
+operational chain, and checks that the head is still current before returning
+or recording the checkpoint. The workspace retains the source manifests,
+ordinary conversation entries and the latest artifact marker. The TUI
+tracks history by the signed sequence. The complete verification path
+continues to cover journals and layouts outside the streaming replay grammar,
+including report checkpoints, hooks, MCP, Sigma and cross-group dependencies.
+
+The sealed synthetic 80,000-source fixture was opened by the regular
+`Engine::open_case_workspace` entry point, using fresh release processes and
+four pinned logical CPUs. Both executables used the same public trust anchor
+and the same SQLite case. The SQLite file was read once before each timed
+process, and candidate and reference runs alternated. The search cache was
+inactive throughout. The timed interval includes the process start.
+
+| Sealed opening | Full materialization | Verified ingestion groups |
+| --- | ---: | ---: |
+| Median peak RSS | 1,379.19 MiB | 229.61 MiB |
+| RSS range | 1,376.46–1,379.95 MiB | 228.92–229.89 MiB |
+| Median elapsed | 13.04 s | 13.20 s |
+| Elapsed range | 12.82–19.28 s | 12.78–21.77 s |
+
+Median latency increased by 1.2% and peak RSS fell by 83.4%. All 172,220
+signatures remain part of the verification. The sparse workspace delivered
+80,003 signed records to the caller. The test suite also checks that a normal
+model turn with a local tool call remains on the bounded path and that a change
+to an earlier signed entry invalidates opening. The measurement qualifies
+initial engine opening for this shape of case. The full opening fallback and
+later history refreshes still need separate memory qualification.
