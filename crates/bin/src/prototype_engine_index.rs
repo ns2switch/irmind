@@ -43,10 +43,13 @@ pub(super) fn verify_audit(args: &[std::ffi::OsString]) -> ProbeResult<()> {
     let started = Instant::now();
     let key = signed_probe::fixture_key(home, &id, fingerprint)?;
     let (engine, _) = engine(home, key)?;
-    let count =
-        engine.inspect_streamed_audit_signatures(&id, &irmind_app::CancellationToken::new())?;
+    let views = engine.inspect_streamed_case_views(&id, &irmind_app::CancellationToken::new())?;
     println!(
-        "signed_entries={count} audit_prefix_ms={:.3}",
+        "signed_entries={} approvals={} findings={} model_tokens={} audit_views_ms={:.3}",
+        views.count,
+        views.approvals.len(),
+        views.findings.len(),
+        views.budget.usage.model_tokens,
         started.elapsed().as_secs_f64() * 1000.0
     );
     Ok(())

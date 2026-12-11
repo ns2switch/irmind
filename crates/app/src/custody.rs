@@ -133,3 +133,13 @@ mod migration;
 mod seal_verify;
 pub(crate) use seal_verify::VerifiedCase;
 pub use seal_verify::VerifiedCaseNotices;
+
+/// Diagnostic projection tied to an authenticated audit head.
+#[doc(hidden)]
+pub struct StreamedCaseViews {
+    pub head: [u8; 32],
+    pub count: usize,
+    pub approvals: Vec<crate::ApprovalRequest>,
+    pub findings: Vec<crate::Finding>,
+    pub budget: crate::CaseBudgetStatus,
+}

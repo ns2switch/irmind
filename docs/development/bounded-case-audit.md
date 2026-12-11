@@ -84,3 +84,27 @@ reducers and the complete seal inventory check. The V12 verifier already
 processes signature windows in batches of 4,096 entries or 16 MiB. Its
 batching and streaming reducers are the natural implementation reference
 for the remaining opening work.
+
+## Head-bound approval, finding and budget views
+
+The inspection route now feeds authenticated entries to the same approval,
+finding and budget state reducers used by the engine. It holds the case lock
+and refuses to return a projection if the cursor's final entry and the current
+head differ. It checks the seal signature for sealed cases. Repeating the
+inspection rebuilds the projections for the new head. Approval challenge
+checks are unchanged. Finding replay retains current findings and their proposal
+sequences, while source and limited-query membership are collected as hashes.
+Budget replay consumes the signed allocations and usage events.
+
+In three fresh release processes on the sealed 80,000-source fixture, the
+inspect-and-project operation processed all 172,220 entries in 7.35, 6.03 and
+6.05 seconds. The group reached 30,588 KiB RSS. The same-path regression
+checks a new finding against an authenticated workspace, proves its head
+changes, and rejects tampering before returning a projection. The fixture
+itself has no finding or approval load. Further qualification needs cases
+with populated approval, finding and budget histories.
+
+This inspection does not replace full opening. Signed artifact and evidence
+bindings, operational journals, report checkpoints, seal inventory validation
+and a paged workspace audit view still need to share the bounded path. The
+full-open RSS and latency acceptance criteria remain pending.

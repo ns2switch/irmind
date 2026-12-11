@@ -137,6 +137,52 @@ fn explicit_verify_rechecks_old_entries_and_invalidates_the_checkpoint() {
 }
 
 #[test]
+fn streamed_views_match_the_authenticated_workspace_and_follow_a_new_head() {
+    let (_root, store, engine, id) = fixture();
+    let cancel = CancellationToken::new();
+    let before = engine.inspect_streamed_case_views(&id, &cancel).unwrap();
+    let evidence = store
+        .entries(&id)
+        .unwrap()
+        .into_iter()
+        .find_map(|entry| {
+            irmind_domain::SourceManifestV1::decode_signed(entry.kind, &entry.payload)
+                .ok()
+                .flatten()
+        })
+        .unwrap();
+    engine
+        .add_finding(
+            &id,
+            irmind_app::FindingKind::Impact,
+            "Synthetic impact",
+            evidence.sha256.as_str(),
+        )
+        .unwrap();
+    let workspace = engine.open_case_workspace(&id, &cancel).unwrap();
+    let expected_budget = engine.case_budget(&id).unwrap();
+    let after = engine.inspect_streamed_case_views(&id, &cancel).unwrap();
+
+    assert_ne!(before.head, after.head);
+    assert_eq!(after.head, workspace.audit.last().unwrap().hash);
+    assert_eq!(after.count, workspace.audit.len());
+    assert_eq!(after.approvals.len(), workspace.approvals.len());
+    assert_eq!(after.findings.len(), 1);
+    assert_eq!(after.findings[0].id, workspace.findings[0].id);
+    assert_eq!(after.budget.allocated, expected_budget.allocated);
+    assert_eq!(
+        after.budget.usage.model_tokens,
+        expected_budget.usage.model_tokens
+    );
+
+    corrupt_old_entry(&store, &id);
+    assert!(matches!(
+        engine.inspect_streamed_case_views(&id, &cancel),
+        Err(AppError::InvalidChain(1))
+    ));
+}
+
+#[test]
 fn streamed_signature_inspection_rechecks_the_prefix_and_stops_on_cancellation() {
     let (_root, store, engine, id) = fixture();
     engine.seal(&id).unwrap();

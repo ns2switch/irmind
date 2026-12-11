@@ -12,6 +12,66 @@ type SignedResolution = (
     Option<AuthorizedCall>,
 );
 
+/// Current requests and the scope needed to verify their historical challenge.
+#[derive(Default)]
+pub(crate) struct ApprovalReplay {
+    open: BTreeMap<String, ApprovalRequest>,
+    scope: super::scope::ScopeReplay,
+}
+
+impl ApprovalReplay {
+    pub(crate) fn accept(
+        &mut self,
+        case: &Case,
+        verifier: &dyn crate::Verifier,
+        entry: &SignedEntry,
+    ) -> Result<(), AppError> {
+        self.scope.accept(entry)?;
+        if entry.kind == irmind_domain::AuditEventKind::NeedsApproval {
+            let request = Engine::parse_pending_event(&self.scope.case(case, entry.seq)?, entry)?;
+            if self.open.insert(request.id.clone(), request).is_some() {
+                return Err(AppError::InvalidChain(entry.seq));
+            }
+        } else if entry.kind == irmind_domain::AuditEventKind::ApprovalGranted
+            || entry.kind == irmind_domain::AuditEventKind::ApprovalDenied
+        {
+            let event: ApprovalEvent = serde_json::from_str(&entry.payload)
+                .map_err(|_| AppError::InvalidChain(entry.seq))?;
+            let request = self
+                .open
+                .remove(&event.id)
+                .ok_or(AppError::InvalidChain(entry.seq))?;
+            if event.version != 1
+                || event.executed
+                || entry.actor != Actor::Analyst
+                || (entry.kind == irmind_domain::AuditEventKind::ApprovalGranted
+                    && event.reason.is_some())
+                || (entry.kind == irmind_domain::AuditEventKind::ApprovalDenied
+                    && event
+                        .reason
+                        .as_ref()
+                        .is_none_or(|reason| reason.trim().is_empty() || reason.len() > 500))
+            {
+                return Err(AppError::InvalidChain(entry.seq));
+            }
+            let mut message = request.challenge;
+            if entry.kind == irmind_domain::AuditEventKind::ApprovalDenied {
+                message.extend_from_slice(b"\0deny");
+            }
+            let signature =
+                hex::decode(&event.signature).map_err(|_| AppError::InvalidChain(entry.seq))?;
+            if !AnalystVerifierAdapter(verifier).verify_analyst(&message, &signature) {
+                return Err(AppError::InvalidChain(entry.seq));
+            }
+        }
+        Ok(())
+    }
+
+    pub(crate) fn finish(self) -> Vec<ApprovalRequest> {
+        self.open.into_values().collect()
+    }
+}
+
 impl Engine<'_> {
     pub(crate) fn historical_pending_request_unlocked(
         &self,
@@ -373,49 +433,11 @@ impl Engine<'_> {
         case: &Case,
         entries: &[SignedEntry],
     ) -> Result<Vec<ApprovalRequest>, AppError> {
-        let mut open = BTreeMap::<String, ApprovalRequest>::new();
-        let verifier = AnalystVerifierAdapter(self.verifier.as_ref());
-        let mut scope = super::scope::ScopeReplay::default();
+        let mut replay = ApprovalReplay::default();
         for entry in entries {
-            scope.accept(entry)?;
-            if entry.kind == irmind_domain::AuditEventKind::NeedsApproval {
-                let request = Self::parse_pending_event(&scope.case(case, entry.seq)?, entry)?;
-                if open.insert(request.id.clone(), request).is_some() {
-                    return Err(AppError::InvalidChain(entry.seq));
-                }
-            } else if entry.kind == irmind_domain::AuditEventKind::ApprovalGranted
-                || entry.kind == irmind_domain::AuditEventKind::ApprovalDenied
-            {
-                let event: ApprovalEvent = serde_json::from_str(&entry.payload)
-                    .map_err(|_| AppError::InvalidChain(entry.seq))?;
-                let request = open
-                    .remove(&event.id)
-                    .ok_or(AppError::InvalidChain(entry.seq))?;
-                if event.version != 1
-                    || event.executed
-                    || entry.actor != Actor::Analyst
-                    || (entry.kind == irmind_domain::AuditEventKind::ApprovalGranted
-                        && event.reason.is_some())
-                    || (entry.kind == irmind_domain::AuditEventKind::ApprovalDenied
-                        && event
-                            .reason
-                            .as_ref()
-                            .is_none_or(|reason| reason.trim().is_empty() || reason.len() > 500))
-                {
-                    return Err(AppError::InvalidChain(entry.seq));
-                }
-                let mut message = request.challenge;
-                if entry.kind == irmind_domain::AuditEventKind::ApprovalDenied {
-                    message.extend_from_slice(b"\0deny");
-                }
-                let signature =
-                    hex::decode(&event.signature).map_err(|_| AppError::InvalidChain(entry.seq))?;
-                if !verifier.verify_analyst(&message, &signature) {
-                    return Err(AppError::InvalidChain(entry.seq));
-                }
-            }
+            replay.accept(case, self.verifier.as_ref(), entry)?;
         }
-        Ok(open.into_values().collect())
+        Ok(replay.finish())
     }
 
     pub(crate) fn parse_pending_event(

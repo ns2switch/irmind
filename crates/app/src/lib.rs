@@ -51,7 +51,7 @@ pub use common_event::{
     CommonGraphRecord, decode_common_event, encode_common_event, validate_common_record,
 };
 mod custody;
-pub use custody::check_case_prefix_entries;
+pub use custody::{StreamedCaseViews, check_case_prefix_entries};
 mod diagnostics;
 mod dispatch;
 pub use dispatch::{
