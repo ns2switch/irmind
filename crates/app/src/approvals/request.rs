@@ -107,9 +107,9 @@ impl Engine<'_> {
 
     pub fn pending_approvals(&self, id: &CaseId) -> Result<Vec<ApprovalRequest>, AppError> {
         let _case_lock = self.repo.lock_case(id)?;
-        self.verify_unlocked(id)?;
-        let case = self.repo.get_case(id)?;
-        self.pending_requests_unlocked(&case, &self.audit_log.entries(id)?)
+        Ok(self
+            .verified_case_unlocked(id, &crate::CancellationToken::new())?
+            .approvals)
     }
 
     pub fn approve(&self, id: &CaseId, request_id: &str) -> Result<String, AppError> {

@@ -55,41 +55,81 @@ pub fn verify_case_metadata(
     scope: &str,
     entries: &[SignedEntry],
 ) -> Result<(), AppError> {
+    verified_case_budget(title, severity, scope, entries, &PolicyRules::default()).map(|_| ())
+}
+
+pub(crate) fn verified_case_budget(
+    title: &str,
+    severity: Severity,
+    scope: &str,
+    entries: &[SignedEntry],
+    organization: &PolicyRules,
+) -> Result<crate::CaseBudgetStatus, AppError> {
     let first = entries.first().ok_or(AppError::InvalidChain(0))?;
-    if first.kind != irmind_domain::AuditEventKind::CaseCreated || first.actor != Actor::Analyst {
-        return Err(AppError::InvalidChain(first.seq));
-    }
-    let created = current_case_creation(first)?;
-    if created.title != title || created.severity.as_deref() != Some(severity.as_str()) {
-        return Err(AppError::InvalidChain(first.seq));
-    }
-    budgets::budget_status(entries, &PolicyRules::default())?;
-    let mut query_budgets = crate::source_queries::BudgetReplay::new(first, created.source_queries);
-    let mut current = created.scope;
-    CaseScope::parse(&current).map_err(|_| AppError::InvalidChain(first.seq))?;
+    let mut metadata = CaseMetadataReplay::new(title, severity, first)?;
+    let mut budget = BudgetReplay::default();
+    budget.accept(first)?;
     for entry in entries.iter().skip(1) {
-        query_budgets.accept(entry)?;
-        if entry.kind != irmind_domain::AuditEventKind::CaseScopeChanged {
-            crate::source_scopes::verify_entry(entry, &current)?;
-            continue;
+        budget.accept(entry)?;
+        metadata.accept(entry)?;
+    }
+    metadata.finish(scope)?;
+    budget.status(organization)
+}
+
+/// Replays signed case metadata and source-query allocations in chain order.
+pub(crate) struct CaseMetadataReplay {
+    scope: String,
+    sequence: u64,
+    query_budgets: crate::source_queries::BudgetReplay,
+}
+
+impl CaseMetadataReplay {
+    pub(crate) fn new(
+        title: &str,
+        severity: Severity,
+        first: &SignedEntry,
+    ) -> Result<Self, AppError> {
+        if first.kind != AuditEventKind::CaseCreated || first.actor != Actor::Analyst {
+            return Err(AppError::InvalidChain(first.seq));
+        }
+        let created = current_case_creation(first)?;
+        if created.title != title || created.severity.as_deref() != Some(severity.as_str()) {
+            return Err(AppError::InvalidChain(first.seq));
+        }
+        CaseScope::parse(&created.scope).map_err(|_| AppError::InvalidChain(first.seq))?;
+        Ok(Self {
+            scope: created.scope,
+            sequence: first.seq,
+            query_budgets: crate::source_queries::BudgetReplay::new(first, created.source_queries),
+        })
+    }
+
+    pub(crate) fn accept(&mut self, entry: &SignedEntry) -> Result<(), AppError> {
+        self.sequence = entry.seq;
+        self.query_budgets.accept(entry)?;
+        if entry.kind != AuditEventKind::CaseScopeChanged {
+            return crate::source_scopes::verify_entry(entry, &self.scope);
         }
         let change: ScopeChangedEvent =
             serde_json::from_str(&entry.payload).map_err(|_| AppError::InvalidChain(entry.seq))?;
         if entry.actor != Actor::Analyst
             || change.version != 1
-            || change.previous_scope != current
+            || change.previous_scope != self.scope
             || CaseScope::parse(&change.new_scope).is_err()
         {
             return Err(AppError::InvalidChain(entry.seq));
         }
-        current = change.new_scope;
+        self.scope = change.new_scope;
+        Ok(())
     }
-    if current != scope {
-        return Err(AppError::InvalidChain(
-            entries.last().map_or(0, |entry| entry.seq),
-        ));
+
+    pub(crate) fn finish(self, expected_scope: &str) -> Result<(), AppError> {
+        if self.scope != expected_scope {
+            return Err(AppError::InvalidChain(self.sequence));
+        }
+        Ok(())
     }
-    Ok(())
 }
 
 type ObjectProgressMap = Arc<

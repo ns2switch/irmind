@@ -27,8 +27,9 @@ impl Engine<'_> {
     }
     pub fn case_budget(&self, id: &CaseId) -> Result<CaseBudgetStatus, AppError> {
         let _lock = self.repo.lock_case(id)?;
-        self.verify_unlocked(id)?;
-        self.case_budget_unlocked(id)
+        Ok(self
+            .verified_case_unlocked(id, &crate::CancellationToken::new())?
+            .budget)
     }
     pub(crate) fn case_budget_unlocked(&self, id: &CaseId) -> Result<CaseBudgetStatus, AppError> {
         budget_status(&self.audit_log.entries(id)?, &self.policy)

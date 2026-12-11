@@ -151,7 +151,7 @@ fn streamed_views_match_the_authenticated_workspace_and_follow_a_new_head() {
                 .flatten()
         })
         .unwrap();
-    engine
+    let finding = engine
         .add_finding(
             &id,
             irmind_app::FindingKind::Impact,
@@ -159,6 +159,10 @@ fn streamed_views_match_the_authenticated_workspace_and_follow_a_new_head() {
             evidence.sha256.as_str(),
         )
         .unwrap();
+    engine.confirm_finding(&id, &finding).unwrap();
+    let mut limits = before.budget.allocated.unwrap();
+    limits.tool_calls -= 1;
+    assert!(engine.change_case_budget(&id, limits, false).unwrap());
     let workspace = engine.open_case_workspace(&id, &cancel).unwrap();
     let expected_budget = engine.case_budget(&id).unwrap();
     let after = engine.inspect_streamed_case_views(&id, &cancel).unwrap();
@@ -169,6 +173,8 @@ fn streamed_views_match_the_authenticated_workspace_and_follow_a_new_head() {
     assert_eq!(after.approvals.len(), workspace.approvals.len());
     assert_eq!(after.findings.len(), 1);
     assert_eq!(after.findings[0].id, workspace.findings[0].id);
+    assert!(after.findings[0].confirmed);
+    assert_eq!(after.budget.allocated, Some(limits));
     assert_eq!(after.budget.allocated, expected_budget.allocated);
     assert_eq!(
         after.budget.usage.model_tokens,

@@ -356,8 +356,9 @@ impl Engine<'_> {
 
     pub fn findings(&self, id: &CaseId) -> Result<Vec<Finding>, AppError> {
         let _case_lock = self.repo.lock_case(id)?;
-        self.verify_unlocked(id)?;
-        self.findings_unlocked(id, &self.audit_log.entries(id)?)
+        Ok(self
+            .verified_case_unlocked(id, &crate::CancellationToken::new())?
+            .findings)
     }
 
     pub(crate) fn findings_unlocked(

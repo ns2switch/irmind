@@ -11,6 +11,7 @@ pub(crate) struct VerifiedCase {
     pub evidence_hashes: Vec<String>,
     pub approvals: Vec<crate::ApprovalRequest>,
     pub findings: Vec<crate::Finding>,
+    pub budget: crate::CaseBudgetStatus,
     pub(crate) report_catalog: crate::v10_proofs::ReportCheckpointCatalog,
 }
 
@@ -56,6 +57,7 @@ impl Engine<'_> {
         let case = self.repo.get_case(id)?;
         let mut approvals = crate::approvals::ApprovalReplay::default();
         let mut budget = crate::engine::BudgetReplay::default();
+        let mut metadata: Option<crate::engine::CaseMetadataReplay> = None;
         let mut evidence: BTreeSet<_> = self
             .evidence_store
             .evidence_hashes(id)?
@@ -66,6 +68,16 @@ impl Engine<'_> {
         let (head, count) = self.visit_verified_case_entries(&case, cancel, |entry| {
             approvals.accept(&case, self.verifier.as_ref(), entry)?;
             budget.accept(entry)?;
+            match &mut metadata {
+                Some(metadata) => metadata.accept(entry)?,
+                None => {
+                    metadata = Some(crate::engine::CaseMetadataReplay::new(
+                        &case.title,
+                        case.severity,
+                        entry,
+                    )?);
+                }
+            }
             if let Some(source) =
                 irmind_domain::SourceManifestV1::decode_signed(entry.kind, &entry.payload)
                     .map_err(|_| AppError::InvalidChain(entry.seq))?
@@ -84,6 +96,9 @@ impl Engine<'_> {
             }
             Ok(())
         })?;
+        metadata
+            .ok_or(AppError::InvalidChain(0))?
+            .finish(&case.scope)?;
         let limited = limited.iter().map(String::as_str).collect();
         Ok(super::StreamedCaseViews {
             head: head.hash,
@@ -447,7 +462,13 @@ impl Engine<'_> {
                 cancel,
             )?;
         }
-        verify_case_metadata(&case.title, case.severity, &case.scope, &entries)?;
+        let budget = crate::engine::verified_case_budget(
+            &case.title,
+            case.severity,
+            &case.scope,
+            &entries,
+            &self.policy,
+        )?;
         self.verify_source_query_journal(&entries, cancel, true)?;
         self.verify_mapping_events(entries.iter().map(|e| (e.kind, e.payload.as_str())))?;
         let has_reports = entries
@@ -473,6 +494,7 @@ impl Engine<'_> {
             evidence_hashes,
             approvals,
             findings,
+            budget,
             report_catalog,
         })
     }
