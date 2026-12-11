@@ -278,3 +278,34 @@ reader inflated and CRC-checked 2.37 GB without parsing records. It used
 `IRMIND_BENCH_CLOUDTRAIL_INFLATE_CALIBRATION=1` with the phase benchmark to
 reproduce it. This isolated rate is useful for ranking costs. The live
 decoder combines gzip and JSON parsing with a different read pattern.
+
+## Full-volume qualification with one inflation
+
+Three fresh release cases on four pinned logical CPUs each ingested all
+10,000 synthetic gzip files (1,935,022,600 compressed bytes and
+23,556,572,600 decoded bytes). Each trial counted 10,000 capture decode
+calls and zero bytes through the expansion preflight. The timed interval
+includes mapping, ordering, Parquet writing, artifact checks and signed
+custody. It excludes CLI format discovery, seal and export.
+
+| Trial | Ingest seconds | Compressed MB/s | Decoded MB/s |
+| --- | ---: | ---: | ---: |
+| 1 | 653.19 | 2.96 | 36.06 |
+| 2 | 677.92 | 2.85 | 34.75 |
+| 3 | 613.44 | 3.15 | 38.40 |
+| Median | 653.19 | 2.96 | 36.06 |
+
+Thread CPU medians were 5.14 s for acquisition and its hash,
+540.63 s for decoding, mapping and temporary rows, and
+323.18 s for replay and Parquet writing. The Parquet encode and I/O
+counter measured 108.32 s elapsed across writers and file
+sync measured 21.55 s elapsed. Signing used 0.271 s elapsed
+and audit append 1.56 s. No external sort was needed on this
+volume fixture. CPU counters accumulate across threads and nested phases.
+
+The full-volume median is below the earlier 5.24 compressed MB/s and the
+8.5 MB/s minimum. Those throughput measurements come from separate series.
+Reusing the case directory and row read buffer reduces the cost of replay,
+while serial JSON replay and Parquet remain substantial. Pipeline bounded
+preparation with the ordered writer and qualify the cost of typed staging
+before selecting a throughput candidate.

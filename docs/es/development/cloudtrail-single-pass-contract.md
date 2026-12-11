@@ -281,3 +281,37 @@ registros. Usó 1,21 s de CPU (1,20–1,23 s en tres ejecuciones de release).
 Para reproducirla, activa `IRMIND_BENCH_CLOUDTRAIL_INFLATE_CALIBRATION=1` en
 la prueba por fases. Esta medición permite ordenar los costes. La ruta de
 ingesta combina gzip y parseo JSON con otro patrón de lectura.
+
+## Medición del volumen completo con una sola descompresión
+
+Cada una de las tres ejecuciones de release con cuatro CPU lógicas fijas
+ingirió en un caso nuevo los 10.000 gzip sintéticos completos
+(1.935.022.600 bytes comprimidos y 23.556.572.600 descomprimidos). Cada
+ejecución contó 10.000 llamadas de decodificación de captura y cero bytes
+en la comprobación previa de expansión. El intervalo medido incluye mapeo,
+ordenación, escritura de Parquet, verificación de artefactos y custodia
+firmada. Quedan fuera la detección de formato de la CLI, sellado y export.
+
+| Ejecución | Segundos de ingesta | MB/s comprimidos | MB/s descomprimidos |
+| --- | ---: | ---: | ---: |
+| 1 | 653,19 | 2,96 | 36,06 |
+| 2 | 677,92 | 2,85 | 34,75 |
+| 3 | 613,44 | 3,15 | 38,40 |
+| Mediana | 653,19 | 2,96 | 36,06 |
+
+La mediana de CPU por fase fue 5,14 s para adquisición y hash,
+540,63 s para decodificar, mapear y preparar filas temporales, y
+323,18 s para releerlas y escribir Parquet. La codificación y E/S de
+Parquet sumaron 108,32 s transcurridos y la sincronización de
+ficheros 21,55 s. La firma requirió 0,271 s transcurridos y la
+escritura de auditoría 1,56 s. El corpus de volumen no requirió
+ordenación externa. Los contadores de CPU se acumulan entre hilos y las
+fases pueden estar anidadas.
+
+El caudal mediano queda por debajo de los 5,24 MB/s comprimidos de la
+medición anterior y del mínimo de 8,5 MB/s. Las mediciones corresponden a
+tandas distintas. Reutilizar el directorio del caso y el búfer de lectura
+reduce el coste de la relectura. La relectura secuencial de JSON temporal y
+Parquet siguen teniendo un coste alto. Falta medir el solapamiento de la
+preparación acotada con el escritor ordenado y el coste de un temporal
+tipado antes de elegir una candidata de rendimiento.
