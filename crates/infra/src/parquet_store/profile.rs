@@ -16,7 +16,9 @@ pub(crate) struct ParquetProfile {
     staging_peak: AtomicU64,
     pub(super) staging_live: AtomicU64,
     sort: [AtomicU64; 8],
-    partition_phases: [AtomicU64; 5],
+    partition_phases: [AtomicU64; 6],
+    #[cfg(test)]
+    cpu: BenchCpu,
     mapping_phases: [AtomicU64; 3],
     concurrency_phases: [AtomicU64; 6],
 }
@@ -94,6 +96,8 @@ impl ParquetProfile {
             profile: self,
             phase,
             started: Instant::now(),
+            #[cfg(test)]
+            cpu: self.cpu.sample_mapping(phase),
         }
     }
     #[cfg(test)]
@@ -159,6 +163,8 @@ impl ParquetProfile {
             profile: self,
             phase,
             started: Instant::now(),
+            #[cfg(test)]
+            cpu: self.cpu.start(),
         }
     }
 
@@ -188,16 +194,21 @@ pub(super) enum PartitionPhase {
     Replay,
     SourceVerify,
     Publish,
+    Capture,
 }
 
 pub(super) struct PhaseTimer<'a> {
     profile: &'a ParquetProfile,
     phase: PartitionPhase,
     started: Instant,
+    #[cfg(test)]
+    cpu: Option<u64>,
 }
 
 impl Drop for PhaseTimer<'_> {
     fn drop(&mut self) {
+        #[cfg(test)]
+        BenchCpu::finish(self.cpu, &self.profile.cpu.partition[self.phase as usize]);
         self.profile.partition_phases[self.phase as usize].fetch_add(
             ParquetProfile::nanos(self.started.elapsed()),
             Ordering::Relaxed,
@@ -238,9 +249,15 @@ pub(super) struct MappingTimer<'a> {
     profile: &'a ParquetProfile,
     phase: MappingPhase,
     started: Instant,
+    #[cfg(test)]
+    cpu: Option<u64>,
 }
 impl Drop for MappingTimer<'_> {
     fn drop(&mut self) {
+        #[cfg(test)]
+        if BenchCpu::finish(self.cpu, &self.profile.cpu.mapping[self.phase as usize]) {
+            self.profile.cpu.samples[self.phase as usize].fetch_add(1, Ordering::Relaxed);
+        }
         self.profile.mapping_phases[self.phase as usize].fetch_add(
             ParquetProfile::nanos(self.started.elapsed()),
             Ordering::Relaxed,
@@ -256,4 +273,87 @@ pub(super) enum ConcurrencyPhase {
     Encode,
     Sync,
     ArtifactHash,
+}
+
+#[cfg(test)]
+#[derive(Default)]
+struct BenchCpu {
+    enabled: std::sync::atomic::AtomicBool,
+    partition: [AtomicU64; 6],
+    mapping: [AtomicU64; 3],
+    seen: [AtomicU64; 3],
+    samples: [AtomicU64; 3],
+}
+
+#[cfg(test)]
+impl BenchCpu {
+    fn start(&self) -> Option<u64> {
+        self.enabled
+            .load(Ordering::Relaxed)
+            .then(ParquetProfile::thread_cpu_nanos)
+            .flatten()
+    }
+
+    fn sample_mapping(&self, phase: MappingPhase) -> Option<u64> {
+        if !self.enabled.load(Ordering::Relaxed) {
+            return None;
+        }
+        let count = self.seen[phase as usize].fetch_add(1, Ordering::Relaxed);
+        (count.is_multiple_of(256) || matches!(phase, MappingPhase::InputCommit))
+            .then(ParquetProfile::thread_cpu_nanos)
+            .flatten()
+    }
+
+    fn finish(started: Option<u64>, target: &AtomicU64) -> bool {
+        let Some(start) = started else {
+            return false;
+        };
+        let Some(end) = ParquetProfile::thread_cpu_nanos() else {
+            return false;
+        };
+        target.fetch_add(end.saturating_sub(start), Ordering::Relaxed);
+        true
+    }
+}
+
+#[cfg(test)]
+impl ParquetProfile {
+    pub(crate) fn thread_cpu_nanos() -> Option<u64> {
+        std::fs::read_to_string("/proc/thread-self/schedstat")
+            .ok()?
+            .split_ascii_whitespace()
+            .next()?
+            .parse()
+            .ok()
+    }
+
+    pub(crate) fn enable_cpu_profile(&self) -> bool {
+        let available = Self::thread_cpu_nanos().is_some();
+        self.cpu.enabled.store(available, Ordering::Relaxed);
+        available
+    }
+
+    pub(crate) fn report_cpu_profile(&self) {
+        if !self.cpu.enabled.load(Ordering::Relaxed) {
+            return;
+        }
+        let ns = |count: &AtomicU64| count.load(Ordering::Relaxed);
+        let seconds = |value: u64| Duration::from_nanos(value).as_secs_f64();
+        let [stage, sort, replay, verify, publish, capture] =
+            self.cpu.partition.each_ref().map(ns).map(seconds);
+        let estimated: [f64; 3] = std::array::from_fn(|i| {
+            let samples = ns(&self.cpu.samples[i]);
+            if samples == 0 {
+                return 0.0;
+            }
+            seconds(ns(&self.cpu.mapping[i])) * ns(&self.cpu.seen[i]) as f64 / samples as f64
+        });
+        println!(
+            "CLOUDTRAIL_CPU phase_capture={capture:.6} phase_stage={stage:.6} phase_sort={sort:.6} phase_replay={replay:.6} phase_source_verify={verify:.6} phase_publish={publish:.6} sampled_validate_map={:.6} sampled_projection={:.6} input_commit={:.6} mapping_samples={:?}",
+            estimated[0],
+            estimated[1],
+            estimated[2],
+            self.cpu.samples.each_ref().map(ns)
+        );
+    }
 }

@@ -77,6 +77,7 @@ impl ParquetStore {
                 request.case_id,
                 &mut stream::VerifiedInput {
                     private_capture: input.has_private_capture(),
+                    capture_expansion: None,
                     tuple_reservation,
                     source: &mut input.file,
                     sample: &sample,

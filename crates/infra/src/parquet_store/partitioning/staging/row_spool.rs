@@ -69,6 +69,10 @@ impl RowSpool {
         self.disk.add(count)
     }
 
+    pub(super) const fn written_bytes(&self) -> u64 {
+        self.bytes
+    }
+
     pub(in crate::parquet_store::partitioning) fn finish(
         mut self,
         accepted: usize,

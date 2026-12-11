@@ -162,9 +162,11 @@ impl ParquetStore {
                     admitted: None,
                 },
             };
-            required = required
-                .checked_add(reservation.normalized_bytes)
-                .ok_or_else(no_space)?;
+            if reservation.captured().is_none() {
+                required = required
+                    .checked_add(reservation.normalized_bytes)
+                    .ok_or_else(no_space)?;
+            }
             let (file, original) = if let Some(capture) = reservation.captured() {
                 (
                     capture
@@ -222,14 +224,25 @@ impl ParquetStore {
         file.rewind().map_err(storage)?;
         if matches!((id.name, id.version), ("parser-json", "json-source-v1"))
             && let Some(quota) = quota
-            && let Some((source, budget)) =
-                compressed_capture(file, decoder, path, physical, quota, cancel)?
+            && decoder.supports_capture_decode()
+            && let Some(source) = {
+                let _capture = self
+                    .profile
+                    .as_ref()
+                    .map(|p| p.measure(super::super::PartitionPhase::Capture));
+                compressed_capture(file, path, physical, quota, cancel)?
+            }
         {
             return Ok((
                 physical,
                 SourceReservation {
                     admitted: Some(Arc::new(source)),
-                    ..reserve_profile(id, budget)?
+                    // All staged writers consume the shared physical quota.
+                    // Enforce the exact expansion allowance before publication.
+                    normalized_bytes: standard_allowance(
+                        NormalizedSourceBudget::MAX_DECODED_BYTES,
+                    )?,
+                    decoded_byte_ceiling: Some(NormalizedSourceBudget::MAX_DECODED_BYTES),
                 },
             ));
         }
@@ -303,35 +316,39 @@ impl ParquetStore {
         let mut position = None;
         let mut needs_sort = false;
         let tuple_reservation = input.reserve_staging();
-        let (report, mapping) = self.decode_mapped(
-            case,
-            &mut stream::VerifiedInput {
-                private_capture: input.has_private_capture(),
-                tuple_reservation,
-                source: &mut input.file,
-                sample: &sample,
-                relative_path: &input.path,
-                hash,
-                hash_value: &value,
-                size,
-                cancel,
-                parser,
-                decode_budget: input.decode_budget,
-            },
-            &mut |row| {
-                if cancel.is_cancelled() {
-                    return Err(AppError::Cancelled);
-                }
-                let key = row.sort_key();
-                if let Some(old) = position {
-                    needs_sort |= irmind_domain::compare_record_keys(old, key, false)
-                        .map_err(|_| invalid_source())?
-                        .is_gt();
-                }
-                position = Some(key);
-                spool.push(&row)
-            },
-        )?;
+        let mut verified = stream::VerifiedInput {
+            private_capture: input.has_private_capture(),
+            capture_expansion: None,
+            tuple_reservation,
+            source: &mut input.file,
+            sample: &sample,
+            relative_path: &input.path,
+            hash,
+            hash_value: &value,
+            size,
+            cancel,
+            parser,
+            decode_budget: input.decode_budget,
+        };
+        let (report, mapping) = self.decode_mapped(case, &mut verified, &mut |row| {
+            if cancel.is_cancelled() {
+                return Err(AppError::Cancelled);
+            }
+            let key = row.sort_key();
+            if let Some(old) = position {
+                needs_sort |= irmind_domain::compare_record_keys(old, key, false)
+                    .map_err(|_| invalid_source())?
+                    .is_gt();
+            }
+            position = Some(key);
+            spool.push(&row)
+        })?;
+        if let Some(expansion) = verified.capture_expansion {
+            let allowance = expansion.allowance()?;
+            if spool.written_bytes() > allowance {
+                return Err(normalized_source_limit(spool.written_bytes(), allowance));
+            }
+        }
         let completed = spool.finish(report.accepted)?;
         input.verify_after_decode(&metadata, &value)?;
         Ok(StagedSource {
@@ -402,12 +419,11 @@ fn measure_json_size(
 /// Capture the original once before inflating or interpreting any of its bytes.
 fn compressed_capture(
     file: &mut File,
-    decoder: &dyn irmind_app::SourceDecoder,
     path: &str,
     physical: u64,
     quota: &Arc<super::super::mapped::CaptureQuota>,
     cancel: &CancellationToken,
-) -> Result<Option<(AdmittedSource, NormalizedSourceBudget)>, AppError> {
+) -> Result<Option<AdmittedSource>, AppError> {
     use sha2::{Digest, Sha256};
 
     let before = irmind_fs::SourceFileSnapshot::capture(file).map_err(storage)?;
@@ -454,26 +470,15 @@ fn compressed_capture(
     {
         return Err(changed_source(path)?);
     }
+    // Hide the unused backing extent from the gzip decoder and from promotion.
+    capture.read_handle()?;
     let hash: [u8; 32] = sha.finalize().into();
-    // While the normalized and Parquet sinks still use decoded-size
-    // allowances, get that bound from the private bytes.
-    let mut reader = super::super::HashingReader::new(capture.read_handle()?);
-    let result = decoder.normalized_source_budget_from_reader(&mut reader, size, cancel);
-    let bytes = reader.bytes;
-    let verified = reader.finish();
-    let budget = source_preflight_result(result, path)?.ok_or_else(invalid_source)?;
-    if bytes != size || verified != hash {
-        return Err(changed_source(path)?);
-    }
-    Ok(Some((
-        AdmittedSource {
-            hash,
-            sample: Arc::from(sample),
-            snapshot: before,
-            capture: Some(capture),
-        },
-        budget,
-    )))
+    Ok(Some(AdmittedSource {
+        hash,
+        sample: Arc::from(sample),
+        snapshot: before,
+        capture: Some(capture),
+    }))
 }
 
 struct SampleReader<'a, R> {

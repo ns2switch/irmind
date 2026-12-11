@@ -26,8 +26,8 @@ pub(super) fn prefix(mut input: impl Read) -> Result<(bool, impl Read), AppError
 
 pub(super) fn sample(input: &[u8]) -> Vec<u8> {
     let mut output = Vec::new();
-    // A truncated sample can positively identify the format. Admission reads
-    // every member and verifies its trailer before reserving staging space.
+    // A truncated sample can positively identify the format. The full
+    // decode authenticates every member before staged output can be published.
     let _ = MultiGzDecoder::new(&input[..input.len().min(SAMPLE_BYTES)])
         .take(SAMPLE_BYTES as u64)
         .read_to_end(&mut output);

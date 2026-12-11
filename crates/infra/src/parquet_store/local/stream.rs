@@ -9,6 +9,8 @@ pub(in crate::parquet_store) struct VerifiedInput<'a> {
     pub(in crate::parquet_store) tuple_reservation:
         Option<crate::parquet_store::mapped::ExtentLease>,
     pub(in crate::parquet_store) private_capture: bool,
+    pub(in crate::parquet_store) capture_expansion:
+        Option<irmind_app::source_mapping::NormalizedSourceBudget>,
     pub(in crate::parquet_store) source: &'a mut File,
     pub(in crate::parquet_store) sample: &'a [u8],
     pub(in crate::parquet_store) relative_path: &'a str,

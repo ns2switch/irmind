@@ -33,6 +33,7 @@ pub(super) fn plan_source(
         request.case_id,
         &mut VerifiedInput {
             private_capture: input.has_private_capture(),
+            capture_expansion: None,
             tuple_reservation,
             source: &mut input.file,
             sample: &sample,

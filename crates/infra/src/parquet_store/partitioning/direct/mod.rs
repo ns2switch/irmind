@@ -55,39 +55,50 @@ impl ParquetStore {
         let mut writing =
             DirectWriting::new(hash.clone(), identity, routes.clone(), self.profile.clone())
                 .with_capture_quota(quota.clone());
-        let Speculation {
-            mut sources,
-            disorder,
-        } = self.speculate_group(
-            request,
-            workers,
-            &mut writing,
-            &mut allocator,
-            &budgets,
-            cancel,
-        )?;
-        if let Some((path, source_hash)) = disorder {
-            drop(writing);
-            writing = DirectWriting::new(hash, identity, routes, self.profile.clone())
-                .with_capture_quota(quota);
-            allocator = super::Allocator::from_signed_iter(
-                request.committed_artifacts.iter(),
-                request.limits,
-            )?;
-            sources = fallback::Replay {
+        let sources = if quota.is_some() {
+            fallback::Replay {
                 store: self,
                 request,
                 cancel,
                 budgets: &budgets,
             }
-            .group(
-                sources,
-                (&path, &source_hash),
+            .staged_group(workers, &mut writing, &mut allocator)?
+        } else {
+            let Speculation {
+                mut sources,
+                disorder,
+            } = self.speculate_group(
+                request,
                 workers,
                 &mut writing,
                 &mut allocator,
+                &budgets,
+                cancel,
             )?;
-        }
+            if let Some((path, source_hash)) = disorder {
+                drop(writing);
+                writing = DirectWriting::new(hash, identity, routes, self.profile.clone())
+                    .with_capture_quota(quota);
+                allocator = super::Allocator::from_signed_iter(
+                    request.committed_artifacts.iter(),
+                    request.limits,
+                )?;
+                sources = fallback::Replay {
+                    store: self,
+                    request,
+                    cancel,
+                    budgets: &budgets,
+                }
+                .group(
+                    sources,
+                    (&path, &source_hash),
+                    workers,
+                    &mut writing,
+                    &mut allocator,
+                )?;
+            }
+            sources
+        };
         self.validate_direct_sources(request, &sources, &budgets, cancel)?;
         let staged = writing.finish(&self.case_dir(request.case_id)?, workers, cancel)?;
         self.prepare_direct_output(request, &catalog, budgets, sources, staged)
@@ -267,6 +278,10 @@ impl ParquetStore {
         let mut total = 0u64;
         let allowances = self.direct_source_allowances(request, workers, cancel)?;
         for (source, (physical, reservation)) in request.relative_paths.iter().zip(allowances) {
+            if reservation.captured().is_some() {
+                budgets.insert(source.clone(), reservation);
+                continue;
+            }
             // Preserve the historical group formula for default decoders, while
             // including the full expanded reservation for compact-source profiles.
             let expanded = reservation

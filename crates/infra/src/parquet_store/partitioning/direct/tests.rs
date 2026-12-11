@@ -3,7 +3,7 @@ use super::*;
 use irmind_app::mapped_ingest::CommittedArtifacts;
 
 #[test]
-fn cloudtrail_gzip_reserves_against_decoded_bytes_before_writing() {
+fn cloudtrail_capture_preserves_group_headroom_and_exact_physical_length() {
     let root = tempfile::tempdir().unwrap();
     let store = crate::parquet_store::fixtures::store(root.path());
     let name = "cloudtrail.gz";
@@ -19,8 +19,7 @@ fn cloudtrail_gzip_reserves_against_decoded_bytes_before_writing() {
         committed_artifacts: CommittedArtifacts::Slice(&[]),
         limits: irmind_app::PartitionLimits::default(),
     };
-    let decoded_bytes = 158;
-    let required = 2 * 16 * decoded_bytes + 5 * 64 * 1024 * 1024;
+    let required = 5 * 64 * 1024 * 1024;
     let cancel = CancellationToken::new();
     assert!(matches!(
         store.preflight_direct_group_with_space(&request, 1, &cancel, || Ok(required - 1)),
@@ -36,7 +35,12 @@ fn cloudtrail_gzip_reserves_against_decoded_bytes_before_writing() {
     let reservations = store
         .preflight_direct_group_with_space(&request, 1, &cancel, || Ok(required))
         .unwrap();
-    assert_eq!(reservations[name].decoded_byte_ceiling, Some(decoded_bytes));
+    let capture = reservations[name].captured().unwrap().reopen().unwrap();
+    assert_eq!(capture.metadata().unwrap().len(), gz.len() as u64);
+    assert_eq!(
+        reservations[name].decoded_byte_ceiling,
+        Some(irmind_app::source_mapping::NormalizedSourceBudget::MAX_DECODED_BYTES)
+    );
 }
 
 #[test]

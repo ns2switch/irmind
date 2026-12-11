@@ -152,20 +152,29 @@ fn decode_reader_capture(
 ) -> Result<CapturedDecode, AppError> {
     let mut reader = HashingReader::new(&mut *input.source);
     let mut callback_failed = false;
-    let result = decoder.decode_with_budget(
-        DecodeInput::Reader(SourceInput {
-            metadata,
-            reader: &mut reader,
-        }),
-        input.decode_budget,
-        &mut |record| {
-            let outcome = emit(Some(record));
-            if outcome.is_err() {
-                callback_failed = true;
-            }
-            outcome
-        },
-    );
+    let mut forward = |record| {
+        let outcome = emit(Some(record));
+        callback_failed |= outcome.is_err();
+        outcome
+    };
+    let stream = SourceInput {
+        metadata,
+        reader: &mut reader,
+    };
+    let result = if input.private_capture {
+        decoder
+            .decode_capture(stream, input.decode_budget, &mut forward)
+            .map(|(report, expansion)| {
+                input.capture_expansion = Some(expansion);
+                report
+            })
+    } else {
+        decoder.decode_with_budget(
+            DecodeInput::Reader(stream),
+            input.decode_budget,
+            &mut forward,
+        )
+    };
     if !callback_failed && !input.cancel.is_cancelled() {
         let pending = emit(None);
         callback_failed |= pending.is_err();

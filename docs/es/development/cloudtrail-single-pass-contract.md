@@ -130,14 +130,16 @@ descartan las salidas temporales. Las pruebas cubren la sustitución del
 original, la alteración de la captura, una copia con el mismo inodo y digest,
 un fallo tardío de CRC y la denegación de espacio de normalización.
 
-Las capturas comprimidas comparten una reserva física. Este incremento
-conserva una pasada de CRC sobre cada captura para calcular las cotas del
-spool de filas, de la ordenación y de Parquet. El mapeo se ejecuta en la
-siguiente pasada de la captura, que comprueba de nuevo SHA-256 y CRC.
-Para evitar esa descompresión adicional del temporal falta extender la
-reserva creciente a todos los escritores y sustituir la comprobación previa
-del tamaño descomprimido. El grupo conserva el margen de espacio obligatorio
-y las comprobaciones de integridad al publicar.
+La candidata actual usa una reserva física compartida para las capturas,
+los temporales de filas normalizadas y tuplas de mapeo, los tramos de
+ordenación y Parquet. Descomprime cada captura una vez. La misma lectura
+cuenta los bytes descomprimidos, comprueba el SHA-256 y valida el tráiler
+de cada segmento gzip. Se mantienen los límites de bytes descomprimidos y
+de filas normalizadas por fuente. La proyección queda en un temporal
+privado hasta poder ordenarla y pasarla al escritor Parquet. Los registros
+fuera de orden ya se pueden tratar sin volver a descomprimir la captura.
+El grupo conserva el margen de espacio obligatorio y las comprobaciones
+de publicación.
 
 ## Medición por volumen de las representaciones temporales
 
@@ -163,7 +165,7 @@ Se descartan las salidas provisionales si los bytes cambian o el CRC falla.
 El orden de la variante comprimida está aprobado. Sigue pendiente cualificar
 la ingesta completa.
 
-## Medición de la ingesta completa
+## Medición anterior de la ingesta completa
 
 El ensayo de release ejecutó adquisición directa, decodificación JSON,
 mapeo, ordenación, escritura de Parquet, verificación de artefactos y custodia

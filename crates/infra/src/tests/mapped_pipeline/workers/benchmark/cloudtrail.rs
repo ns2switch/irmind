@@ -25,8 +25,11 @@ struct Timings {
     admission_bytes: AtomicU64,
     admission_time: AtomicU64,
     admission_read_time: AtomicU64,
+    capture_decodes: AtomicU64,
+    decoded_bytes: AtomicU64,
     decode_bytes: AtomicU64,
     decode_time: AtomicU64,
+    decode_cpu: AtomicU64,
     decode_read_time: AtomicU64,
 }
 
@@ -69,6 +72,26 @@ impl SourceDecoder for MeasuredJson {
         result
     }
 
+    fn supports_capture_decode(&self) -> bool {
+        true
+    }
+
+    fn decode_capture(
+        &self,
+        input: SourceInput<'_>,
+        budget: DecodeBudget,
+        emit: &mut dyn FnMut(Tainted<SourceRecordV1>) -> Result<(), AppError>,
+    ) -> Result<(ParseReport, NormalizedSourceBudget), AppError> {
+        self.0.capture_decodes.fetch_add(1, Ordering::Relaxed);
+        let proof = self.measure_decode(input, emit, |input, forward| {
+            JsonSourceDecoder.decode_capture(input, budget, forward)
+        })?;
+        self.0
+            .decoded_bytes
+            .fetch_add(proof.1.decoded_bytes(), Ordering::Relaxed);
+        Ok(proof)
+    }
+
     fn decode_reader(
         &self,
         input: SourceInput<'_>,
@@ -83,20 +106,36 @@ impl SourceDecoder for MeasuredJson {
         budget: DecodeBudget,
         emit: &mut dyn FnMut(Tainted<SourceRecordV1>) -> Result<(), AppError>,
     ) -> Result<ParseReport, AppError> {
-        let SourceInput { metadata, reader } = input.into_reader();
+        self.measure_decode(input.into_reader(), emit, |input, forward| {
+            JsonSourceDecoder.decode_with_budget(DecodeInput::Reader(input), budget, forward)
+        })
+    }
+}
+
+impl MeasuredJson {
+    fn measure_decode<T>(
+        &self,
+        input: SourceInput<'_>,
+        emit: &mut dyn FnMut(Tainted<SourceRecordV1>) -> Result<(), AppError>,
+        read: impl FnOnce(
+            SourceInput<'_>,
+            &mut dyn FnMut(Tainted<SourceRecordV1>) -> Result<(), AppError>,
+        ) -> Result<T, AppError>,
+    ) -> Result<T, AppError> {
+        let SourceInput { metadata, reader } = input;
         let mut reader = MeasureRead {
             upstream: reader,
             bytes: &self.0.decode_bytes,
             time: &self.0.decode_read_time,
         };
         let mut callback = Duration::ZERO;
+        let cpu = crate::parquet_store::ParquetProfile::thread_cpu_nanos();
         let started = Instant::now();
-        let result = JsonSourceDecoder.decode_with_budget(
-            DecodeInput::Reader(SourceInput {
+        let result = read(
+            SourceInput {
                 metadata,
                 reader: &mut reader,
-            }),
-            budget,
+            },
             &mut |row| {
                 let start = Instant::now();
                 let result = emit(row);
@@ -104,6 +143,13 @@ impl SourceDecoder for MeasuredJson {
                 result
             },
         );
+        if let Some((start, end)) =
+            cpu.zip(crate::parquet_store::ParquetProfile::thread_cpu_nanos())
+        {
+            self.0
+                .decode_cpu
+                .fetch_add(end.saturating_sub(start), Ordering::Relaxed);
+        }
         elapsed(
             &self.0.decode_time,
             started.elapsed().saturating_sub(callback),
@@ -137,6 +183,71 @@ fn inputs(root: &Path, directory: &Path, output: &mut Vec<String>) {
             );
         }
     }
+}
+
+#[test]
+fn a_disordered_cloudtrail_capture_inflates_once_and_preserves_ordinals() {
+    use irmind_app::EvidenceGraph;
+
+    let source = tempfile::tempdir().unwrap();
+    let source_name = "out-of-order.json.gz";
+    let gzip = include_bytes!(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../testkit/fixtures/common/cloudtrail-out-of-order.json.gz"
+    ));
+    std::fs::write(source.path().join(source_name), gzip).unwrap();
+    let timings = Arc::new(Timings::default());
+    let catalog = Arc::new(
+        MappingCatalog::freeze(
+            vec![Arc::new(MeasuredJson(timings.clone()))],
+            vec![Arc::new(CloudTrailMapping::new().unwrap())],
+        )
+        .unwrap(),
+    );
+    let data = tempfile::tempdir().unwrap();
+    let ProfiledFixture {
+        store,
+        engine,
+        catalog,
+        ..
+    } = profiled_fixture_with_catalog(data.path(), catalog);
+    let case = engine
+        .create_case("Synthetic CloudTrail order", "local only")
+        .unwrap();
+    let parser = catalog
+        .decoder_selection("parser-json", "json-source-v1")
+        .unwrap();
+    let ingest = LargeCaseUseCases {
+        engine: &engine,
+        store: store.as_ref(),
+        parser: &parser,
+    };
+    let cancel = CancellationToken::new();
+    ingest
+        .ingest_local_batch(
+            &case.id,
+            source.path(),
+            &[source_name.into()],
+            false,
+            &cancel,
+        )
+        .unwrap();
+    assert_eq!(timings.capture_decodes.load(Ordering::Relaxed), 1);
+    assert_eq!(timings.admission_bytes.load(Ordering::Relaxed), 0);
+    let timeline = store.timeline(&case.id, 3).unwrap();
+    assert_eq!(timeline.len(), 3);
+    for (second, ordinal) in [(0, 1), (1, 2), (2, 0)] {
+        let event = timeline
+            .iter()
+            .find(|event| event.at == format!("2026-11-01T00:00:0{second}Z"))
+            .unwrap();
+        assert_eq!(event.record_index, ordinal);
+        assert_eq!(
+            event.evidence_hash,
+            irmind_app::hex(&irmind_app::sha256(gzip))
+        );
+    }
+    engine.verify(&case.id).unwrap();
 }
 
 #[test]
@@ -182,6 +293,10 @@ fn benchmark_cloudtrail_volume_phases() -> Result<(), &'static str> {
         .transpose()
         .map_err(|_| "benchmark worker cap must be a positive integer")?;
     store.set_parallel_worker_limit(workers);
+    println!(
+        "CLOUDTRAIL_THREAD_CPU available={}",
+        profile.enable_cpu_profile()
+    );
     let case = engine
         .create_case("Synthetic CloudTrail volume profile", "local only")
         .unwrap();
@@ -205,20 +320,29 @@ fn benchmark_cloudtrail_volume_phases() -> Result<(), &'static str> {
         )
         .unwrap();
     assert_eq!(result.len(), selected.len());
+    assert_eq!(
+        timings.capture_decodes.load(Ordering::Relaxed),
+        selected.len() as u64
+    );
+    assert_eq!(timings.admission_bytes.load(Ordering::Relaxed), 0);
     let wall = wall.elapsed().as_secs_f64();
     let bytes = |n: &AtomicU64| n.load(Ordering::Relaxed);
     let sec = |n: &AtomicU64| Duration::from_nanos(bytes(n)).as_secs_f64();
     println!(
-        "CLOUDTRAIL_PHASE files={} discovery_s={:.6} wall_s={wall:.6} admission_bytes={} admission_s={:.6} admission_read_and_hash_s={:.6} decode_bytes={} decode_without_callback_s={:.6} decode_read_and_hash_s={:.6}",
+        "CLOUDTRAIL_PHASE files={} discovery_s={:.6} wall_s={wall:.6} capture_decodes={} decoded_bytes={} admission_bytes={} admission_s={:.6} admission_read_and_hash_s={:.6} decode_bytes={} decode_without_callback_s={:.6} decode_read_and_hash_s={:.6} decode_cpu_including_callbacks_s={:.6}",
         selected.len(),
         discovery.as_secs_f64(),
+        bytes(&timings.capture_decodes),
+        bytes(&timings.decoded_bytes),
         bytes(&timings.admission_bytes),
         sec(&timings.admission_time),
         sec(&timings.admission_read_time),
         bytes(&timings.decode_bytes),
         sec(&timings.decode_time),
-        sec(&timings.decode_read_time)
+        sec(&timings.decode_read_time),
+        sec(&timings.decode_cpu)
     );
+    profile.report_cpu_profile();
     report_phases(&profile);
     custody.report();
     Ok(())

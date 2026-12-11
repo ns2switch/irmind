@@ -267,6 +267,9 @@ impl DirectWriting {
         let mut partition = key.0.clone();
         partition.segment = *segment;
         *segment = segment.checked_add(1).ok_or_else(invalid_source)?;
+        // Recheck the private parent at file creation even when callers reuse
+        // the case path across many buffered rows.
+        irmind_fs::private_dir(dir).map_err(super::storage)?;
         let sink = ArtifactSink::new(
             dir,
             &self.hash,

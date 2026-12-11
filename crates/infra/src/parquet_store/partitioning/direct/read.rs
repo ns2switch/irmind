@@ -70,13 +70,47 @@ fn parallel_plan(
     hints: OrderHints<'_>,
     cancel: &CancellationToken,
 ) -> Result<Vec<Plan>, AppError> {
+    parallel_in_order(inputs, cancel, |input, operation| {
+        plan_one(store, request, input, hints, operation)
+    })
+}
+
+pub(super) fn stage_once(
+    store: &ParquetStore,
+    request: &MappedIngestRequest<'_>,
+    inputs: Vec<Input>,
+    cancel: &CancellationToken,
+) -> Result<Vec<StagedSource>, AppError> {
+    parallel_in_order(inputs, cancel, |mut input, operation| {
+        let initial = input.initial_hash(operation, store.profile.as_deref())?;
+        let path = input.path.clone();
+        hash_failure(
+            store.stage_hashed_source(
+                request.case_id,
+                input,
+                request.parser,
+                request.copy_original,
+                operation,
+                initial,
+            ),
+            &path,
+        )
+    })
+}
+
+fn parallel_in_order<T: Send>(
+    inputs: Vec<Input>,
+    cancel: &CancellationToken,
+    work: impl Fn(Input, &CancellationToken) -> Result<T, AppError> + Sync,
+) -> Result<Vec<T>, AppError> {
     let operation = cancel.child_token();
     std::thread::scope(|scope| {
         let handles = inputs
             .into_iter()
             .map(|input| {
                 let operation = &operation;
-                scope.spawn(move || plan_one(store, request, input, hints, operation))
+                let work = &work;
+                scope.spawn(move || work(input, operation))
             })
             .collect::<Vec<_>>();
         let mut output = Vec::new();
@@ -97,10 +131,7 @@ fn parallel_plan(
                 }
             }
         }
-        match failure {
-            Some(error) => Err(error),
-            None => Ok(output),
-        }
+        failure.map_or(Ok(output), Err)
     })
 }
 
@@ -112,6 +143,10 @@ pub(super) fn replay(
     allocator: &mut super::super::Allocator,
     cancel: &CancellationToken,
 ) -> Result<(), AppError> {
+    let _replay = store
+        .profile
+        .as_ref()
+        .map(|p| p.measure(crate::parquet_store::PartitionPhase::Replay));
     let mut file = source.spool.reopen().map_err(storage)?;
     if source.report.accepted != 0 {
         writing.register_source(
@@ -121,11 +156,13 @@ pub(super) fn replay(
     }
     file.rewind().map_err(storage)?;
     let mut reader = std::io::BufReader::new(crate::parquet_store::HashingReader::new(file));
+    let directory = store.case_dir(request.case_id)?;
+    let mut bytes = Vec::new();
     loop {
         if cancel.is_cancelled() {
             return Err(AppError::Cancelled);
         }
-        let mut bytes = Vec::new();
+        bytes.clear();
         (&mut reader)
             .take(MAX_STAGED_ROW + 1)
             .read_until(b'\n', &mut bytes)
@@ -137,7 +174,7 @@ pub(super) fn replay(
             return Err(invalid_source());
         }
         let row: RecordRow = serde_json::from_slice(&bytes).map_err(storage)?;
-        writing.push(row, allocator, &store.case_dir(request.case_id)?, cancel)?;
+        writing.push(row, allocator, &directory, cancel)?;
     }
     if reader.into_inner().finish() != source.normalized_hash {
         return Err(invalid_source());

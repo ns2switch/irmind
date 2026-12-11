@@ -135,13 +135,15 @@ publication failures discard temporary outputs. A regression checks original
 replacement, a mutated capture, a valid copied digest on the same inode,
 a bad late CRC, and a denied decoded-space admission.
 
-The compressed captures share a physical quota. This increment still uses a
-CRC-checked pass over each private capture to compute the bounds for existing
-row, sort and Parquet sinks. Mapping runs in the next pass over the private
-capture, which verifies its SHA-256 and CRC again. Replacing the decoded-size
-preflight with one growing quota for all writers is needed to eliminate the
-extra private inflation. The group retains the current mandatory site-wide
-storage headroom and the existing publication integrity controls.
+The current candidate uses the shared physical reservation for capture,
+normalized-row spools, mapping tuples, external sort runs and Parquet.
+It inflates each capture once. The same decode counts expanded bytes,
+checks SHA-256 and completes every gzip trailer. The decoded-byte ceiling
+and per-source normalized-row limit still apply. The verified projection
+is held in a private spool until it can be ordered and passed to the
+Parquet writer. A disorder in record times no longer requires another
+inflation. The group retains its mandatory free-space headroom and the
+existing publication checks.
 
 ## Volume qualification of temporary representations
 
@@ -165,7 +167,7 @@ recalculates the digest and checks the gzip CRC during decode of the snapshot.
 Reject staged output when the captured bytes differ. The amended ordering is
 approved. Full pipeline qualification remains required.
 
-## Full ingestion measurement
+## Earlier full ingestion measurement
 
 The release phase harness ran the direct acquisition, JSON decode, mapping,
 ordering, Parquet writing, artifact checks and signed custody for all 10,000

@@ -1,4 +1,4 @@
-//! Rebuild a provisional mixed-order group. Only disordered sources get a row spool.
+//! Replay verified staged sources, including the fallback for mixed-order groups.
 use super::super::{
     Allocator,
     ordered::DirectChunk,
@@ -47,6 +47,39 @@ impl Replay<'_, '_> {
             )?;
             let plan = read::plan(self.store, self.request, inputs, hints, self.cancel)?;
             self.replay_plan(plan, writing, allocator, &mut sources)?;
+        }
+        Ok(sources)
+    }
+
+    pub(super) fn staged_group(
+        &self,
+        workers: usize,
+        writing: &mut DirectWriting,
+        allocator: &mut Allocator,
+    ) -> Result<Vec<MappedSourceAcquisition>, AppError> {
+        let mut sources = Vec::new();
+        for paths in self.request.relative_paths.chunks(workers) {
+            let inputs = self.store.direct_inputs(
+                self.request,
+                paths,
+                workers,
+                self.budgets,
+                self.cancel,
+            )?;
+            let mut rows = read::stage_once(self.store, self.request, inputs, self.cancel)?;
+            self.store
+                .sort_staged_sources(self.request.case_id, &mut rows, self.cancel)?;
+            for source in rows {
+                read::replay(
+                    self.store,
+                    self.request,
+                    &source,
+                    writing,
+                    allocator,
+                    self.cancel,
+                )?;
+                sources.push(read::acquisition(source));
+            }
         }
         Ok(sources)
     }
