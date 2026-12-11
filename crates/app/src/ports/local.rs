@@ -219,6 +219,15 @@ pub trait AuditLog: Send + Sync {
     ) -> Result<usize, AppError> {
         Err(AppError::Policy("bounded audit cursor unavailable".into()))
     }
+    /// Optional cursor for workspace opening. Returning None selects the
+    /// existing full verification path for stores without a snapshot cursor.
+    fn visit_workspace_entries(
+        &self,
+        _id: &CaseId,
+        _visitor: &mut dyn FnMut(SignedEntry) -> Result<(), AppError>,
+    ) -> Result<Option<usize>, AppError> {
+        Ok(None)
+    }
     fn last_operation(&self, id: &CaseId) -> Result<Option<SignedOperation>, AppError>;
     fn append_operation(&self, entry: &SignedOperation) -> Result<(), AppError>;
     fn operations(&self, id: &CaseId) -> Result<Vec<SignedOperation>, AppError>;

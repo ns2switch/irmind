@@ -93,6 +93,23 @@ impl ManifestIndexBuilder {
         Ok(self.source_hashes)
     }
 
+    pub(crate) fn visit_complete_batch(
+        self,
+        seq: u64,
+        mut source: impl FnMut(SourceManifestV1),
+        mut artifact: impl FnMut(&ParquetArtifactV3) -> Result<(), AppError>,
+    ) -> Result<(), AppError> {
+        let catalog = self.catalog.verified_catalog()?;
+        self.validate_links(seq, &catalog)?;
+        for entry in catalog.artifacts {
+            artifact(entry)?;
+        }
+        for entry in self.sources {
+            source(entry);
+        }
+        Ok(())
+    }
+
     fn validate_links(
         &self,
         seq: u64,

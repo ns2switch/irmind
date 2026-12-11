@@ -10,6 +10,8 @@ pub struct CaseWorkspaceSnapshot {
     pub approvals: Vec<crate::ApprovalRequest>,
     pub findings: Vec<crate::Finding>,
     pub hashes: Vec<String>,
+    /// Verified presentation entries. Bulk mapping records are loaded by
+    /// the purpose-specific custody readers rather than retained in the UI.
     pub audit: Vec<crate::SignedEntry>,
     pub operations: Vec<crate::SignedOperation>,
 }
@@ -50,6 +52,9 @@ impl<'a> Engine<'a> {
         cancel: &crate::CancellationToken,
     ) -> Result<Case, AppError> {
         let _case_lock = self.repo.lock_case(id)?;
+        if let Some(snapshot) = self.try_open_case_batched(id, cancel, false)? {
+            return Ok(snapshot.case);
+        }
         Ok(self.open_case_unlocked(id, cancel)?.case)
     }
 
@@ -59,11 +64,43 @@ impl<'a> Engine<'a> {
         cancel: &crate::CancellationToken,
     ) -> Result<CaseWorkspaceSnapshot, AppError> {
         let _case_lock = self.repo.lock_case(id)?;
+        if let Some(snapshot) = self.try_open_case_batched(id, cancel, true)? {
+            return Ok(snapshot);
+        }
         let snapshot = self.open_case_unlocked(id, cancel)?;
         if cancel.is_cancelled() {
             return Err(AppError::Cancelled);
         }
         Ok(snapshot.into())
+    }
+
+    fn try_open_case_batched(
+        &self,
+        id: &CaseId,
+        cancel: &crate::CancellationToken,
+        with_history: bool,
+    ) -> Result<Option<CaseWorkspaceSnapshot>, AppError> {
+        self.clear_verified_checkpoint(id)?;
+        let case = self.repo.get_case(id)?;
+        if !case.sealed && !self.source_scopes.is_empty() {
+            return Ok(None);
+        }
+        let Some((snapshot, head)) = self.verify_workspace_batched(case, with_history, cancel)?
+        else {
+            return Ok(None);
+        };
+        self.finish_case_open(&snapshot.case, cancel)?;
+        if self.audit_log.last_entry(id)?.map(|entry| entry.hash) != Some(head.hash) {
+            return Ok(None);
+        }
+        if cancel.is_cancelled() {
+            return Err(AppError::Cancelled);
+        }
+        self.remember_verified_checkpoint(id, Some(&head))?;
+        if let Some(lifecycle) = &self.case_lifecycle {
+            lifecycle.session_verified(id, head.hash);
+        }
+        Ok(Some(snapshot))
     }
 
     fn open_case_unlocked(
@@ -72,10 +109,28 @@ impl<'a> Engine<'a> {
         cancel: &crate::CancellationToken,
     ) -> Result<crate::custody::VerifiedCase, AppError> {
         let mut snapshot = self.verified_case_unlocked(id, cancel)?;
+        self.finish_case_open(&snapshot.case, cancel)?;
+        if self.audit_log.last_entry(id)?.map(|entry| entry.hash)
+            != snapshot.entries.last().map(|entry| entry.hash)
+        {
+            snapshot = self.verified_case_unlocked(id, cancel)?;
+        }
+        if let (Some(lifecycle), Some(head)) = (&self.case_lifecycle, snapshot.entries.last()) {
+            lifecycle.session_verified(id, head.hash);
+        }
+        Ok(snapshot)
+    }
+
+    fn finish_case_open(
+        &self,
+        case: &Case,
+        cancel: &crate::CancellationToken,
+    ) -> Result<(), AppError> {
+        let id = &case.id;
         if cancel.is_cancelled() {
             return Err(AppError::Cancelled);
         }
-        if !snapshot.case.sealed
+        if !case.sealed
             && let Some(store) = &self.large_case_store
         {
             let removed = store.clean_orphan_spools(id)?;
@@ -90,16 +145,8 @@ impl<'a> Engine<'a> {
             }
         }
         self.select_original_case(id)?;
-        self.record_source_scopes_unlocked(&snapshot.case)?;
-        if self.audit_log.last_entry(id)?.map(|entry| entry.hash)
-            != snapshot.entries.last().map(|entry| entry.hash)
-        {
-            snapshot = self.verified_case_unlocked(id, cancel)?;
-        }
-        if let (Some(lifecycle), Some(head)) = (&self.case_lifecycle, snapshot.entries.last()) {
-            lifecycle.session_verified(id, head.hash);
-        }
-        Ok(snapshot)
+        self.record_source_scopes_unlocked(case)?;
+        Ok(())
     }
 
     /// Local diagnostic for this session, never part of the signed case.
