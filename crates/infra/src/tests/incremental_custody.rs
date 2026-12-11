@@ -189,6 +189,38 @@ fn streamed_views_match_the_authenticated_workspace_and_follow_a_new_head() {
 }
 
 #[test]
+fn streamed_views_validate_the_same_sealed_snapshot_as_opening() {
+    let (_root, store, engine, id) = fixture();
+    engine.seal(&id).unwrap();
+    let cancel = CancellationToken::new();
+    let full = engine.open_case_workspace(&id, &cancel).unwrap();
+    let streamed = engine.inspect_streamed_case_views(&id, &cancel).unwrap();
+    assert_eq!(streamed.count, full.audit.len());
+    assert_eq!(streamed.head, full.audit.last().unwrap().hash);
+
+    let entry = full
+        .audit
+        .iter()
+        .find(|row| row.kind == irmind_domain::AuditEventKind::SourceManifestV2)
+        .unwrap();
+    let connection = store.db.lock().unwrap();
+    connection
+        .execute_batch("DROP TRIGGER audit_no_update")
+        .unwrap();
+    connection
+        .execute(
+            "UPDATE audit SET evidence=?1 WHERE case_id=?2 AND seq=?3",
+            rusqlite::params!["42".repeat(32), id.as_str(), entry.seq],
+        )
+        .unwrap();
+    drop(connection);
+    assert!(matches!(
+        engine.inspect_streamed_case_views(&id, &cancel),
+        Err(AppError::InvalidChain(seq)) if seq == entry.seq
+    ));
+}
+
+#[test]
 fn streamed_signature_inspection_rechecks_the_prefix_and_stops_on_cancellation() {
     let (_root, store, engine, id) = fixture();
     engine.seal(&id).unwrap();

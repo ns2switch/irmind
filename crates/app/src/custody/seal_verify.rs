@@ -42,8 +42,8 @@ impl Engine<'_> {
     }
 
     /// Qualifies the approval, finding and budget reducers on the same head.
-    /// Full opening still verifies the remaining custody journals and seal
-    /// inventory before any projection can authorize an operation.
+    /// Full opening still verifies the remaining custody journals before
+    /// any projection can authorize an operation.
     #[doc(hidden)]
     pub fn inspect_streamed_case_views(
         &self,
@@ -58,11 +58,7 @@ impl Engine<'_> {
         let mut approvals = crate::approvals::ApprovalReplay::default();
         let mut budget = crate::engine::BudgetReplay::default();
         let mut metadata: Option<crate::engine::CaseMetadataReplay> = None;
-        let mut evidence: BTreeSet<_> = self
-            .evidence_store
-            .evidence_hashes(id)?
-            .into_iter()
-            .collect();
+        let mut evidence = super::streamed_evidence::EvidenceReplay::new(case.sealed);
         let mut findings = crate::report::FindingReplay::default();
         let mut limited = BTreeSet::new();
         let (head, count) = self.visit_verified_case_entries(&case, cancel, |entry| {
@@ -78,12 +74,7 @@ impl Engine<'_> {
                     )?);
                 }
             }
-            if let Some(source) =
-                irmind_domain::SourceManifestV1::decode_signed(entry.kind, &entry.payload)
-                    .map_err(|_| AppError::InvalidChain(entry.seq))?
-            {
-                evidence.insert(source.sha256.as_str().to_owned());
-            }
+            evidence.accept(entry)?;
             findings.accept(entry)?;
             if entry.kind == AuditEventKind::SourceQueryResultV1 {
                 let receipts =
@@ -99,6 +90,7 @@ impl Engine<'_> {
         metadata
             .ok_or(AppError::InvalidChain(0))?
             .finish(&case.scope)?;
+        let evidence = evidence.finish(self, id, &head, cancel)?;
         let limited = limited.iter().map(String::as_str).collect();
         Ok(super::StreamedCaseViews {
             head: head.hash,
@@ -162,14 +154,14 @@ impl Engine<'_> {
                 + entry.sig.len()
                 + entry.evidence.as_ref().map_or(0, String::len)
                 + std::mem::size_of::<SignedEntry>();
-            if owned > MAX_WINDOW_BYTES {
-                return Err(AppError::InvalidChain(entry.seq));
-            }
-            if window.len() == MAX_WINDOW_ENTRIES || bytes + owned > MAX_WINDOW_BYTES {
+            // Isolate a single large entry so the window is not a new
+            // admission limit for previously valid signed payloads.
+            if window.len() == MAX_WINDOW_ENTRIES || bytes.saturating_add(owned) > MAX_WINDOW_BYTES
+            {
                 authenticate(&mut window)?;
                 bytes = 0;
             }
-            bytes += owned;
+            bytes = bytes.saturating_add(owned);
             window.push(entry);
             Ok(())
         })?;

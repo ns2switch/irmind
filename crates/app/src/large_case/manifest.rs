@@ -2,106 +2,111 @@ use super::{
     AppError, AuditEventKind, BTreeMap, BTreeSet, EvidenceHash, ManifestIndex, ParquetArtifact,
     SourceCheckMode, SourceManifestV1, sha256,
 };
-use irmind_domain::{EvtxIngestSummaryV1, SourceManifestV2};
+use irmind_domain::SourceManifestV2;
 
 pub(crate) fn read_manifest_index(
     entries: &[crate::SignedEntry],
 ) -> Result<ManifestIndex, AppError> {
-    let artifacts = crate::artifact_catalog(entries)?.all;
-    let mut artifact_order = artifacts.iter();
-    let mut sources = Vec::new();
-    let mut source_hashes = BTreeSet::new();
-    let mut source_names = BTreeSet::new();
-    let mut parser_selections = BTreeMap::new();
+    let mut manifests = ManifestIndexBuilder::default();
     for entry in entries {
+        manifests.accept(entry)?;
+    }
+    manifests.finish(entries.last().map_or(0, |entry| entry.seq))
+}
+
+#[derive(Default)]
+pub(crate) struct ManifestIndexBuilder {
+    catalog: crate::ArtifactCatalogBuilder,
+    sources: Vec<SourceManifestV1>,
+    source_hashes: BTreeSet<EvidenceHash>,
+    parser_selections: Vec<ParserBinding>,
+    empty_manifests: BTreeSet<EvidenceHash>,
+}
+
+struct ParserBinding {
+    manifest: EvidenceHash,
+    version: String,
+    seq: u64,
+}
+
+impl ManifestIndexBuilder {
+    pub(crate) fn accept(&mut self, entry: &crate::SignedEntry) -> Result<(), AppError> {
+        self.catalog.accept(entry)?;
+        let invalid = || AppError::InvalidChain(entry.seq);
         match entry.kind {
             AuditEventKind::SourceManifestV2 => {
-                record_parser_manifest(
-                    entry,
-                    &mut source_names,
-                    &mut source_hashes,
-                    &mut sources,
-                    &mut parser_selections,
-                )?;
+                let selection = SourceManifestV2::decode(&entry.payload).map_err(|_| invalid())?;
+                self.parser_selections.push(ParserBinding {
+                    manifest: selection.identity().map_err(|_| invalid())?,
+                    version: selection.parser_version,
+                    seq: entry.seq,
+                });
+                self.source_hashes.insert(selection.source.sha256.clone());
+                self.sources.push(selection.source);
+            }
+            AuditEventKind::EvtxIngestSummaryV1 => {
+                let receipt = irmind_domain::EvtxIngestSummaryV1::decode(&entry.payload)
+                    .map_err(|_| invalid())?;
+                if receipt.retained_records == 0 {
+                    self.empty_manifests.insert(receipt.manifest);
+                }
             }
             AuditEventKind::ParquetArtifactV3 => {
-                if entry.evidence.is_some() {
-                    return Err(AppError::InvalidChain(entry.seq));
-                }
-                let artifact = artifact_order
-                    .next()
-                    .ok_or(AppError::InvalidChain(entry.seq))?;
+                let artifact = ParquetArtifact::V3(
+                    irmind_domain::ParquetArtifactV3::decode(&entry.payload)
+                        .map_err(|_| invalid())?,
+                );
                 if artifact
                     .source_hashes()
                     .iter()
-                    .any(|hash| !source_hashes.contains(hash))
+                    .any(|hash| !self.source_hashes.contains(hash))
                 {
-                    return Err(AppError::InvalidChain(entry.seq));
+                    return Err(invalid());
                 }
             }
             _ => {}
         }
+        Ok(())
     }
-    let empty_evtx_sources =
-        validate_manifest_links(entries, &sources, &artifacts, parser_selections)?;
-    Ok(ManifestIndex {
-        sources,
-        artifacts,
-        empty_evtx_sources,
-    })
+
+    pub(crate) fn finish(self, seq: u64) -> Result<ManifestIndex, AppError> {
+        let catalog = self.catalog.finish()?;
+        let artifacts = catalog.all;
+        let empty_evtx_sources = catalog.empty_evtx_sources;
+        validate_manifest_links(
+            seq,
+            &self.sources,
+            &artifacts,
+            &empty_evtx_sources,
+            self.parser_selections,
+            &self.empty_manifests,
+        )?;
+        Ok(ManifestIndex {
+            sources: self.sources,
+            artifacts,
+            empty_evtx_sources,
+        })
+    }
 }
 
 fn validate_manifest_links(
-    entries: &[crate::SignedEntry],
+    seq: u64,
     sources: &[SourceManifestV1],
     artifacts: &[ParquetArtifact],
-    parser_selections: BTreeMap<String, (SourceManifestV2, u64)>,
-) -> Result<BTreeSet<EvidenceHash>, AppError> {
+    empty_evtx_sources: &BTreeSet<EvidenceHash>,
+    parser_selections: Vec<ParserBinding>,
+    empty_manifests: &BTreeSet<EvidenceHash>,
+) -> Result<(), AppError> {
     let indexed: BTreeSet<_> = artifacts
         .iter()
         .flat_map(|artifact| artifact.source_hashes().iter())
-        .cloned()
         .collect();
-    let empty_manifests = entries
+    if sources
         .iter()
-        .filter(|entry| entry.kind == AuditEventKind::EvtxIngestSummaryV1)
-        .map(|entry| {
-            EvtxIngestSummaryV1::decode(&entry.payload)
-                .map_err(|_| AppError::InvalidChain(entry.seq))
-        })
-        .collect::<Result<Vec<_>, _>>()?
-        .into_iter()
-        .filter(|receipt| receipt.retained_records == 0)
-        .map(|receipt| receipt.manifest)
-        .collect::<BTreeSet<_>>();
-    let mut empty_source_hashes = BTreeSet::new();
-    for (selection, seq) in parser_selections.values() {
-        let id = selection
-            .identity()
-            .map_err(|_| AppError::InvalidChain(*seq))?;
-        if empty_manifests.contains(&id) {
-            empty_source_hashes.insert(selection.source.sha256.clone());
-        }
-    }
-    if artifacts.iter().any(|artifact| {
-        artifact
-            .source_hashes()
-            .iter()
-            .any(|hash| empty_source_hashes.contains(hash))
-    }) {
-        return Err(AppError::InvalidChain(
-            entries.last().map_or(0, |entry| entry.seq),
-        ));
-    }
-    let manifest_hashes = sources
-        .iter()
-        .filter(|source| !empty_source_hashes.contains(&source.sha256))
-        .map(|source| source.sha256.clone())
-        .collect::<BTreeSet<_>>();
-    if !manifest_hashes.is_subset(&indexed) {
-        return Err(AppError::InvalidChain(
-            entries.last().map_or(0, |entry| entry.seq),
-        ));
+        .filter(|source| !empty_evtx_sources.contains(&source.sha256))
+        .any(|source| !indexed.contains(&source.sha256))
+    {
+        return Err(AppError::InvalidChain(seq));
     }
     let parser_bindings = artifacts
         .iter()
@@ -118,43 +123,13 @@ fn validate_manifest_links(
                 .map(move |hash| (hash, version))
         })
         .collect::<BTreeSet<_>>();
-    for (_, (selection, seq)) in parser_selections {
-        let id = selection
-            .identity()
-            .map_err(|_| AppError::InvalidChain(seq))?;
-        if empty_manifests.contains(&id) {
-            continue;
-        }
-        if !parser_bindings.contains(&(&selection.source.sha256, selection.parser_version.as_str()))
+    for (source, selection) in sources.iter().zip(parser_selections) {
+        if !empty_manifests.contains(&selection.manifest)
+            && !parser_bindings.contains(&(&source.sha256, selection.version.as_str()))
         {
-            return Err(AppError::InvalidChain(seq));
+            return Err(AppError::InvalidChain(selection.seq));
         }
     }
-    Ok(empty_source_hashes)
-}
-
-fn record_parser_manifest(
-    entry: &crate::SignedEntry,
-    source_names: &mut BTreeSet<String>,
-    source_hashes: &mut BTreeSet<EvidenceHash>,
-    sources: &mut Vec<SourceManifestV1>,
-    parser_selections: &mut BTreeMap<String, (SourceManifestV2, u64)>,
-) -> Result<(), AppError> {
-    if entry.evidence.is_some() {
-        return Err(AppError::InvalidChain(entry.seq));
-    }
-    let selection =
-        SourceManifestV2::decode(&entry.payload).map_err(|_| AppError::InvalidChain(entry.seq))?;
-    let source = &selection.source;
-    if !source_names.insert(source.source.clone())
-        || parser_selections
-            .insert(source.source.clone(), (selection.clone(), entry.seq))
-            .is_some()
-    {
-        return Err(AppError::InvalidChain(entry.seq));
-    }
-    source_hashes.insert(source.sha256.clone());
-    sources.push(source.clone());
     Ok(())
 }
 

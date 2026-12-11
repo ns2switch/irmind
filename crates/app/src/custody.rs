@@ -142,6 +142,7 @@ impl SealPreview {
 pub(crate) mod incremental;
 mod migration;
 mod seal_verify;
+mod streamed_evidence;
 pub(crate) use seal_verify::VerifiedCase;
 pub use seal_verify::VerifiedCaseNotices;
 

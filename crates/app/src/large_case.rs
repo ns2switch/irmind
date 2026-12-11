@@ -11,8 +11,8 @@ mod verification;
 use irmind_domain::{
     EvidenceHash, ParquetArtifact, ParserSelectionMode, SourceManifestV1, SourceManifestV2,
 };
-pub(crate) use manifest::read_manifest_index;
 use manifest::select_sources;
+pub(crate) use manifest::{ManifestIndexBuilder, read_manifest_index};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
