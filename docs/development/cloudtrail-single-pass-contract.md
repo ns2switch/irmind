@@ -164,3 +164,33 @@ compares the open-file identity before and after the original read, then
 recalculates the digest and checks the gzip CRC during decode of the snapshot.
 Reject staged output when the captured bytes differ. The amended ordering is
 approved. Full pipeline qualification remains required.
+
+## Full ingestion measurement
+
+The release phase harness ran the direct acquisition, JSON decode, mapping,
+ordering, Parquet writing, artifact checks and signed custody for all 10,000
+generated deliveries, with four logical CPUs and a fresh synthetic case each
+time. The corpus contains 1,935,022,600 compressed bytes, 23,556,572,600 decoded
+bytes and 12,144,213 input records. The harness explicitly selects the
+CloudTrail decoder. Its timings exclude CLI format discovery, seal and export.
+
+| Run | Ingest wall time | Compressed MB/s | Decoded MB/s |
+| --- | ---: | ---: | ---: |
+| 1 | 554.05 s | 3.49 | 42.52 |
+| 2 | 439.77 s | 4.40 | 53.57 |
+| 3 | 386.63 s | 5.00 | 60.93 |
+| Median | 439.77 s | 4.40 | 53.57 |
+
+Each trial admitted all sources. The median admission phase did 14.86
+cumulative seconds of preliminary CRC and expansion measurement. The measured
+parser stage needed 168.71 cumulative seconds without its callbacks. These
+timers overlap across workers and with output writing. The largest
+improvement still depends on replacing the preliminary private inflation
+and coordinating the reservations for all derived writes. The median does
+not meet the throughput objective.
+
+Reproduce with `generate_cloudtrail_volume.py` and the ignored release test
+`benchmark_cloudtrail_volume_phases`. Set `IRMIND_BENCH_CLOUDTRAIL_FILES=10000`,
+`IRMIND_BENCH_CLOUDTRAIL_WORKERS=4` and set
+`IRMIND_BENCH_CLOUDTRAIL_ROOT` to the generated evidence directory. Use
+four pinned logical CPUs for comparison.

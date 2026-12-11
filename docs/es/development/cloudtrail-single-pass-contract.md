@@ -162,3 +162,34 @@ recalcula el digest y comprueba el CRC gzip al decodificar la instantánea.
 Se descartan las salidas provisionales si los bytes cambian o el CRC falla.
 El orden de la variante comprimida está aprobado. Sigue pendiente cualificar
 la ingesta completa.
+
+## Medición de la ingesta completa
+
+El ensayo de release ejecutó adquisición directa, decodificación JSON,
+mapeo, ordenación, escritura de Parquet, verificación de artefactos y custodia
+firmada para las 10.000 entregas generadas. Cada repetición usó cuatro CPU
+lógicas y un caso sintético nuevo. El corpus contiene 1.935.022.600 bytes
+comprimidos, 23.556.572.600 bytes descomprimidos y 12.144.213 registros de
+entrada. El ensayo seleccionó explícitamente el decodificador CloudTrail.
+Los tiempos excluyen la detección de formato de la CLI, el sello y el export.
+
+| Ejecución | Tiempo total de ingesta | MB/s comprimidos | MB/s descomprimidos |
+| --- | ---: | ---: | ---: |
+| 1 | 554,05 s | 3,49 | 42,52 |
+| 2 | 439,77 s | 4,40 | 53,57 |
+| 3 | 386,63 s | 5,00 | 60,93 |
+| Mediana | 439,77 s | 4,40 | 53,57 |
+
+Las tres admitieron todas las fuentes. La mediana de la fase de admisión
+empleó 14,86 segundos acumulados midiendo expansión y comprobando CRC
+preliminar. El parseo necesitó 168,71 segundos acumulados sin contar sus
+callbacks. Son tiempos que se solapan entre trabajadores y con la escritura.
+Para mejorar sigue pendiente evitar la inflación privada preliminar y
+coordinar la reserva de espacio de todas las escrituras derivadas. La
+mediana queda por debajo del objetivo de rendimiento.
+
+Para reproducirlo, ejecuta `generate_cloudtrail_volume.py` y la prueba bajo
+demanda de release `benchmark_cloudtrail_volume_phases` con
+`IRMIND_BENCH_CLOUDTRAIL_FILES=10000`, `IRMIND_BENCH_CLOUDTRAIL_WORKERS=4`
+e `IRMIND_BENCH_CLOUDTRAIL_ROOT` apuntando a la evidencia generada. Fija
+cuatro CPU lógicas para comparar.
