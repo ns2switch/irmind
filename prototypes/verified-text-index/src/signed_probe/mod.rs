@@ -17,7 +17,7 @@ use std::{
 };
 
 #[cfg(feature = "index-search")]
-pub use custody::fixture_key;
+pub use custody::{fixture_key, fixture_key_for_audit};
 #[cfg(feature = "index-search")]
 pub use indexed::measure_engine_session;
 

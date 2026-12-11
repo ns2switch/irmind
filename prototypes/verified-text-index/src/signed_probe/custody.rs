@@ -157,13 +157,26 @@ pub fn verified_file(
 
 #[cfg(feature = "index-search")]
 pub fn fixture_key(home: &Path, id: &CaseId, fingerprint: &str) -> Result<Vec<u8>> {
+    fixture_key_for_state(home, id, fingerprint, true)
+}
+
+pub fn fixture_key_for_audit(home: &Path, id: &CaseId, fingerprint: &str) -> Result<Vec<u8>> {
+    fixture_key_for_state(home, id, fingerprint, false)
+}
+
+fn fixture_key_for_state(
+    home: &Path,
+    id: &CaseId,
+    fingerprint: &str,
+    require_sealed: bool,
+) -> Result<Vec<u8>> {
     let conn =
         Connection::open_with_flags(home.join("irmind.db"), OpenFlags::SQLITE_OPEN_READ_ONLY)?;
     let (sealed,key):(bool,Vec<u8>) = conn.query_row(
         "SELECT cases.sealed,audit.public_key FROM cases JOIN audit ON audit.case_id=cases.id WHERE cases.id=?1 AND cases.seal_pending=0 AND audit.seq=1",
         [id.as_str()], |row| Ok((row.get(0)?,row.get(1)?)),
     )?;
-    if !sealed
+    if (require_sealed && !sealed)
         || key.len() != 32
         || EvidenceHash::from_bytes(Sha256::digest(&key).into()).as_str() != fingerprint
     {

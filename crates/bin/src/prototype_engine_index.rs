@@ -41,7 +41,7 @@ pub(super) fn verify_audit(args: &[std::ffi::OsString], full: bool) -> ProbeResu
         .ok_or_else(|| std::io::Error::other("invalid public fingerprint"))?;
     let home = Path::new(home);
     let started = Instant::now();
-    let key = signed_probe::fixture_key(home, &id, fingerprint)?;
+    let key = signed_probe::fixture_key_for_audit(home, &id, fingerprint)?;
     let (engine, _) = engine(home, key)?;
     if full {
         let workspace = engine.open_case_workspace(&id, &irmind_app::CancellationToken::new())?;
