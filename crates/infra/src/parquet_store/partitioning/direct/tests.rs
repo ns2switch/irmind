@@ -273,6 +273,15 @@ fn mixed_order_group_only_creates_row_spools_for_disordered_sources() {
 
 #[test]
 fn json_crc_admission_hash_is_rechecked_when_decoding() {
+    check_capture_replacement(|_| 4);
+}
+
+#[test]
+fn json_capture_digest_mismatch_takes_precedence_over_a_corrupt_crc() {
+    check_capture_replacement(|size| size - 8);
+}
+
+fn check_capture_replacement(mutation: impl FnOnce(usize) -> usize) {
     use irmind_app::{SourceFailureReason, source_mapping::MappingCatalog};
     use irmind_mod_parser_json::JsonSourceDecoder;
     use std::{fs, sync::Arc};
@@ -319,9 +328,10 @@ fn json_crc_admission_hash_is_rechecked_when_decoding() {
     );
     assert_eq!(inputs[0].source_sample().unwrap().as_ref(), gzip.as_slice());
 
-    // A changed capture timestamp leaves size, decoded bytes and CRC
-    // intact. The compressed digest must still match during the decode.
-    gzip[4] ^= 1;
+    // A gzip timestamp can change with no CRC change. A trailer mutation
+    // additionally makes the decoder fail. Both change the acquired bytes.
+    let position = mutation(gzip.len());
+    gzip[position] ^= 1;
     let snapshot = reservations[name].captured().unwrap().path().unwrap();
     fs::write(snapshot, gzip).unwrap();
     let identity = request.parser.identity_for_source(name).unwrap();

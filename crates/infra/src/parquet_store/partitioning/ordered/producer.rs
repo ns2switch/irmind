@@ -76,6 +76,7 @@ impl ParquetStore {
             .decode_mapped(
                 request.case_id,
                 &mut stream::VerifiedInput {
+                    private_capture: input.has_private_capture(),
                     tuple_reservation,
                     source: &mut input.file,
                     sample: &sample,

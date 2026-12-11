@@ -32,6 +32,7 @@ pub(super) fn plan_source(
     let (report, mapping) = match store.decode_mapped(
         request.case_id,
         &mut VerifiedInput {
+            private_capture: input.has_private_capture(),
             tuple_reservation,
             source: &mut input.file,
             sample: &sample,

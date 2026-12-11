@@ -53,6 +53,10 @@ pub(super) struct Input {
 }
 
 impl Input {
+    pub(super) fn has_private_capture(&self) -> bool {
+        self.original.is_some()
+    }
+
     pub(super) fn reserve_staging(&self) -> Option<ExtentLease> {
         Some(self.admitted.as_ref()?.capture.as_ref()?.pool().lease())
     }
@@ -302,6 +306,7 @@ impl ParquetStore {
         let (report, mapping) = self.decode_mapped(
             case,
             &mut stream::VerifiedInput {
+                private_capture: input.has_private_capture(),
                 tuple_reservation,
                 source: &mut input.file,
                 sample: &sample,

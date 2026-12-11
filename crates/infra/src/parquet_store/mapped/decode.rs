@@ -180,13 +180,27 @@ fn decode_reader_capture(
         input.cancel.is_cancelled(),
         result,
         callback_failed,
-    )?;
-    reader.drain(input.cancel)?;
-    Ok(CapturedDecode {
-        report,
-        size: reader.bytes,
-        sha256: reader.finish(),
-    })
+    );
+    let authenticate_rejected_capture =
+        input.private_capture && !callback_failed && !input.cancel.is_cancelled();
+    match report {
+        Err(error) if !authenticate_rejected_capture => Err(error),
+        report => {
+            reader.drain(input.cancel)?;
+            let size = reader.bytes;
+            let sha256 = reader.finish();
+            // A corrupted capture can also break the gzip trailer or JSON.
+            // Classify its byte mismatch before attributing failure to the original.
+            if input.private_capture && report.is_err() {
+                check_hash(sha256, size, input)?;
+            }
+            Ok(CapturedDecode {
+                report: report?,
+                size,
+                sha256,
+            })
+        }
+    }
 }
 fn source_result(
     relative_path: &str,
