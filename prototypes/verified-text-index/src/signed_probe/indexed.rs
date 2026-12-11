@@ -59,7 +59,7 @@ fn verify_hits(artifacts: &SignedArtifacts, hits: &Hits, query: Query) -> Result
     Ok((verified, offsets))
 }
 
-fn export_snapshot(index: &Index, ram: &RamDirectory, root: &Path) -> Result<()> {
+pub(super) fn export_snapshot(index: &Index, ram: &RamDirectory, root: &Path) -> Result<()> {
     let mut files = index.directory().list_managed_files();
     for path in [PathBuf::from("meta.json"), PathBuf::from(".managed.json")] {
         if ram.exists(&path)? {

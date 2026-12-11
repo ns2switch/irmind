@@ -1,6 +1,8 @@
 mod custody;
 #[cfg(feature = "index-search")]
 mod indexed;
+#[cfg(feature = "index-search")]
+mod parity;
 
 use arrow_array::{Array, StringArray, UInt64Array};
 use irmind_app::SearchArtifact;
@@ -211,6 +213,7 @@ pub fn run(args: &[std::ffi::OsString]) -> Result<()> {
         return match mode.to_str() {
             Some("build-cache") => indexed::build_benchmark_cache(&id, &artifacts, cache),
             Some("reopen-cache") => indexed::reopen_benchmark_cache(&id, &artifacts, cache),
+            Some("substring-parity") => parity::measure(&id, &artifacts, cache),
             _ => Err(custody::invalid().into()),
         };
     }
