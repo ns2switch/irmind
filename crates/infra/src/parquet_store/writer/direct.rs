@@ -37,6 +37,7 @@ pub(in crate::parquet_store) struct DirectWriting {
     parser: (String, String),
     routes: BTreeMap<String, Option<irmind_domain::MappingIdentityV1>>,
     sources: BTreeMap<String, String>,
+    quota: Option<Arc<crate::parquet_store::mapped::CaptureQuota>>,
 }
 impl DirectWriting {
     pub(in crate::parquet_store) fn new(
@@ -58,8 +59,17 @@ impl DirectWriting {
             parser: (parser.name.into(), parser.version.into()),
             routes,
             sources: BTreeMap::new(),
+            quota: None,
         }
     }
+    pub(in crate::parquet_store) fn with_capture_quota(
+        mut self,
+        quota: Option<Arc<crate::parquet_store::mapped::CaptureQuota>>,
+    ) -> Self {
+        self.quota = quota;
+        self
+    }
+
     pub(in crate::parquet_store) fn register_source(
         &mut self,
         hash: &EvidenceHash,
@@ -264,6 +274,9 @@ impl DirectWriting {
             batch,
             key.1,
             self.profile.clone(),
+            self.quota
+                .as_ref()
+                .map(crate::parquet_store::mapped::CaptureQuota::lease),
         )?;
         self.open.insert(
             key.clone(),

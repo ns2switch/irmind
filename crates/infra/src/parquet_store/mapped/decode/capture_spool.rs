@@ -33,6 +33,13 @@ impl CaptureQuota {
         })
     }
 
+    pub(in crate::parquet_store) fn lease(self: &Arc<Self>) -> ExtentLease {
+        ExtentLease {
+            pool: Arc::clone(self),
+            allocated: 0,
+        }
+    }
+
     #[cfg(test)]
     pub(super) fn create(self: &Arc<Self>) -> Result<CaptureSpool, AppError> {
         Ok(CaptureSpool {
@@ -50,10 +57,7 @@ impl CaptureQuota {
             // Close the anonymous file before crediting its extent reservation.
             file: tempfile::tempfile_in(&self.root).map_err(storage)?,
             path: None,
-            quota: ExtentLease {
-                pool: Arc::clone(self),
-                allocated: 0,
-            },
+            quota: self.lease(),
             size: 0,
             failed: false,
         })
@@ -71,23 +75,24 @@ impl CaptureQuota {
         Ok(ReservedOutput {
             file,
             path: Some(path),
-            quota: ExtentLease {
-                pool: Arc::clone(self),
-                allocated: 0,
-            },
+            quota: self.lease(),
             size: 0,
             failed: false,
         })
     }
 }
 
-struct ExtentLease {
+pub(in crate::parquet_store) struct ExtentLease {
     pool: Arc<CaptureQuota>,
     allocated: u64,
 }
 
 impl ExtentLease {
-    fn before_write(&mut self, file: &File, end: u64) -> Result<(), AppError> {
+    pub(in crate::parquet_store) fn before_write(
+        &mut self,
+        file: &File,
+        end: u64,
+    ) -> Result<(), AppError> {
         if end <= self.allocated {
             return Ok(());
         }
@@ -118,6 +123,12 @@ impl ExtentLease {
         }
         self.allocated += reserve;
         *used += reserve;
+        Ok(())
+    }
+
+    pub(in crate::parquet_store) fn trim(&mut self, file: &File, size: u64) -> std::io::Result<()> {
+        file.set_len(size)?;
+        self.resized(size);
         Ok(())
     }
 
@@ -266,8 +277,7 @@ impl ReservedOutput {
         if self.failed {
             return Err(invalid_source());
         }
-        self.file.set_len(self.size).map_err(storage)?;
-        self.quota.resized(self.size);
+        self.quota.trim(&self.file, self.size).map_err(storage)?;
         self.file.rewind().map_err(storage)
     }
 
@@ -291,6 +301,10 @@ impl ReservedOutput {
 
     pub(in crate::parquet_store) fn path(&self) -> Result<&std::path::Path, AppError> {
         self.path.as_deref().ok_or_else(invalid_source)
+    }
+
+    pub(in crate::parquet_store) fn pool(&self) -> &Arc<CaptureQuota> {
+        &self.quota.pool
     }
 
     pub(in crate::parquet_store) fn sync(&self) -> Result<(), AppError> {

@@ -48,8 +48,13 @@ impl ParquetStore {
             .into_iter()
             .map(|(mapping, route)| (route, mapping))
             .collect::<std::collections::BTreeMap<_, _>>();
+        let quota = budgets
+            .values()
+            .find_map(SourceReservation::captured)
+            .map(|capture| capture.pool().clone());
         let mut writing =
-            DirectWriting::new(hash.clone(), identity, routes.clone(), self.profile.clone());
+            DirectWriting::new(hash.clone(), identity, routes.clone(), self.profile.clone())
+                .with_capture_quota(quota.clone());
         let Speculation {
             mut sources,
             disorder,
@@ -63,7 +68,8 @@ impl ParquetStore {
         )?;
         if let Some((path, source_hash)) = disorder {
             drop(writing);
-            writing = DirectWriting::new(hash, identity, routes, self.profile.clone());
+            writing = DirectWriting::new(hash, identity, routes, self.profile.clone())
+                .with_capture_quota(quota);
             allocator = super::Allocator::from_signed_iter(
                 request.committed_artifacts.iter(),
                 request.limits,
