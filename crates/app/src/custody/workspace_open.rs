@@ -162,16 +162,9 @@ impl WorkspaceReplay {
         }
     }
 
-    fn accept(
-        &mut self,
-        engine: &Engine<'_>,
-        case: &Case,
-        entry: &SignedEntry,
-    ) -> Result<bool, AppError> {
-        // This is a closed admission grammar. Other journals require the
-        // full existing verifier, even when they have valid outer signatures.
-        if !matches!(
-            entry.kind,
+    fn accepts_kind(kind: Kind) -> bool {
+        matches!(
+            kind,
             Kind::CaseCreated
                 | Kind::CaseScopeChanged
                 | Kind::CaseBudgetChanged
@@ -211,7 +204,19 @@ impl WorkspaceReplay {
                 | Kind::GuardActivated
                 | Kind::PolicyActivated
                 | Kind::ModulesActivated
-        ) || crate::mcp::McpJournal::requires_verification(entry)
+        )
+    }
+
+    fn accept(
+        &mut self,
+        engine: &Engine<'_>,
+        case: &Case,
+        entry: &SignedEntry,
+    ) -> Result<bool, AppError> {
+        // The metadata preflight selects a verifier. Only authenticated
+        // entries can be used to construct the workspace.
+        if !Self::accepts_kind(entry.kind)
+            || crate::mcp::McpJournal::requires_verification(entry)
             || !self.batches.accept(entry)?
         {
             return Ok(false);
@@ -288,14 +293,19 @@ impl Engine<'_> {
         cancel: &CancellationToken,
     ) -> Result<Option<(CaseWorkspaceSnapshot, SignedEntry)>, AppError> {
         let mut replay = Some(WorkspaceReplay::new(&case, with_history));
-        let Some((head, _)) = self.visit_verified_case_entries(&case, cancel, true, |entry| {
-            if let Some(inner) = &mut replay
-                && !inner.accept(self, &case, entry)?
-            {
-                replay = None;
-            }
-            Ok(())
-        })?
+        let Some((head, _)) = self.visit_verified_case_entries(
+            &case,
+            cancel,
+            Some(WorkspaceReplay::accepts_kind),
+            |entry| {
+                if let Some(inner) = &mut replay
+                    && !inner.accept(self, &case, entry)?
+                {
+                    replay = None;
+                }
+                Ok(())
+            },
+        )?
         else {
             return Ok(None);
         };

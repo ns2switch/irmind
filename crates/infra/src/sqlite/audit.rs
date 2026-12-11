@@ -157,8 +157,25 @@ impl AuditLog for LocalStore {
     fn visit_workspace_entries(
         &self,
         id: &CaseId,
+        accepts_kind: &dyn Fn(irmind_domain::AuditEventKind) -> bool,
         visitor: &mut dyn FnMut(SignedEntry) -> Result<(), AppError>,
     ) -> Result<Option<usize>, AppError> {
+        self.reject_deleted(id)?;
+        {
+            let conn = self.conn()?;
+            let mut statement = conn
+                .prepare("SELECT DISTINCT kind FROM audit WHERE case_id=?1")
+                .map_err(storage)?;
+            let kinds = statement
+                .query_map([id.as_str()], |row| row.get::<_, String>(0))
+                .map_err(storage)?;
+            for kind in kinds {
+                let kind = kind.map_err(storage)?;
+                if !irmind_domain::AuditEventKind::parse(&kind).is_ok_and(accepts_kind) {
+                    return Ok(None);
+                }
+            }
+        }
         self.for_each_audit_entry(id, visitor).map(Some)
     }
 
