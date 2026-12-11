@@ -1,6 +1,4 @@
-#[cfg(test)]
-#[allow(clippy::unwrap_used)]
-mod capture_spool;
+pub(in crate::parquet_store) mod capture_spool;
 #[cfg(test)]
 #[allow(clippy::unwrap_used)]
 mod capture_tests;

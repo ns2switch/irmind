@@ -4,7 +4,7 @@ use super::{
 };
 use crate::parquet_store::{Path, PathBuf, StagedArtifact, storage};
 use irmind_app::source_mapping::{MappedArtifactProjection, MappingCatalog};
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 pub(super) fn projections(
     catalog: &MappingCatalog,
@@ -30,7 +30,7 @@ pub(super) fn projections(
         })
         .collect()
 }
-type SourceSnapshots = Vec<(String, irmind_fs::SourceFileSnapshot)>;
+type SourceSnapshots = BTreeMap<String, super::SourceReservation>;
 
 pub(super) struct Prepared {
     root: PathBuf,
@@ -137,7 +137,8 @@ impl PreparedMappedIngest for Prepared {
         // A byte-identical replacement after preparation must still leave a
         // gzip source pending. Open beneath the same root after the durability
         // barriers and before allowing the signed transaction to proceed.
-        for (path, expected) in &self.gzip_snapshots {
+        for (path, reservation) in &self.gzip_snapshots {
+            let expected = reservation.snapshot().ok_or_else(invalid_source)?;
             if cancel.is_cancelled() {
                 return Err(AppError::Cancelled);
             }
@@ -169,15 +170,50 @@ impl Prepared {
                 .ok_or_else(invalid_source)?,
         )?;
         for input in &self.metadata.sources {
-            let mut source = ParquetStore::open_source(&self.source_root, &input.manifest.source)?;
+            if cancel.is_cancelled() {
+                return Err(AppError::Cancelled);
+            }
             let copy = self
                 .root
                 .join("originals")
                 .join(input.manifest.sha256.as_str());
             let existed = copy.try_exists().map_err(storage)?;
+            if let Some(capture) = self
+                .gzip_snapshots
+                .get(&input.manifest.source)
+                .and_then(super::SourceReservation::captured)
+            {
+                if !existed {
+                    let dir = copy.parent().ok_or_else(invalid_source)?;
+                    std::fs::create_dir_all(dir).map_err(storage)?;
+                    irmind_fs::private_dir(dir).map_err(storage)?;
+                    capture.sync()?;
+                    irmind_fs::durable_rename(capture.path()?, &copy).map_err(storage)?;
+                    self.published.push(copy.clone());
+                }
+                // Validate the final path against the same acquisition
+                // digest. This reads the retained snapshot, not the original.
+                let relative = copy.strip_prefix(&self.root).map_err(storage)?;
+                let verified = (|| {
+                    let mut file =
+                        irmind_fs::open_regular_no_follow(&self.root, relative).map_err(storage)?;
+                    let (hash, size) = ParquetStore::hash_reader(&mut file, cancel)?;
+                    Ok::<_, AppError>(
+                        irmind_domain::EvidenceHash::from_bytes(hash) == input.manifest.sha256
+                            && size == input.manifest.size,
+                    )
+                })()?;
+                if !verified {
+                    return Err(super::super::staging::changed_source(
+                        &input.manifest.source,
+                    )?);
+                }
+                continue;
+            }
             if !existed {
                 self.published.push(copy);
             }
+            let mut source = ParquetStore::open_source(&self.source_root, &input.manifest.source)?;
             store.copy_source(&case, &mut source, &input.manifest.sha256, cancel)?;
         }
         Ok(())

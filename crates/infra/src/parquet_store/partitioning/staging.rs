@@ -23,6 +23,7 @@ struct AdmittedSource {
     hash: [u8; 32],
     sample: Arc<[u8]>,
     snapshot: irmind_fs::SourceFileSnapshot,
+    capture: Option<super::super::mapped::ReservedOutput>,
 }
 
 #[derive(Clone)]
@@ -36,10 +37,14 @@ impl SourceReservation {
     pub(super) fn snapshot(&self) -> Option<&irmind_fs::SourceFileSnapshot> {
         self.admitted.as_ref().map(|source| &source.snapshot)
     }
+    pub(super) fn captured(&self) -> Option<&super::super::mapped::ReservedOutput> {
+        self.admitted.as_ref()?.capture.as_ref()
+    }
 }
 
 pub(super) struct Input {
     pub file: File,
+    original: Option<File>,
     pub path: String,
     pub budget: u64,
     pub(super) decode_budget: irmind_app::source_mapping::DecodeBudget,
@@ -57,11 +62,19 @@ impl Input {
         }
         if let Some(admitted) = &self.admitted {
             if admitted.snapshot
-                != irmind_fs::SourceFileSnapshot::capture(&self.file).map_err(storage)?
+                != irmind_fs::SourceFileSnapshot::capture(
+                    self.original.as_ref().unwrap_or(&self.file),
+                )
+                .map_err(storage)?
             {
                 return Err(changed_source(&self.path)?);
             }
-            let metadata = self.file.metadata().map_err(storage)?;
+            let metadata = self
+                .original
+                .as_ref()
+                .unwrap_or(&self.file)
+                .metadata()
+                .map_err(storage)?;
             let size = metadata.len();
             return Ok((metadata, admitted.hash, size));
         }
@@ -74,7 +87,10 @@ impl Input {
         hash: &irmind_domain::EvidenceHash,
     ) -> Result<(), AppError> {
         if let Some(admitted) = &self.admitted {
-            let after = irmind_fs::SourceFileSnapshot::capture(&self.file).map_err(storage)?;
+            let after = irmind_fs::SourceFileSnapshot::capture(
+                self.original.as_ref().unwrap_or(&self.file),
+            )
+            .map_err(storage)?;
             if after != admitted.snapshot {
                 return Err(changed_source(&self.path)?);
             }
@@ -139,8 +155,19 @@ impl ParquetStore {
             required = required
                 .checked_add(reservation.normalized_bytes)
                 .ok_or_else(no_space)?;
+            let (file, original) = if let Some(capture) = reservation.captured() {
+                (
+                    capture
+                        .reopen()
+                        .map_err(|error| changed_source(path).unwrap_or(error))?,
+                    Some(file),
+                )
+            } else {
+                (file, None)
+            };
             inputs.push(Input {
                 file,
+                original,
                 path: path.clone(),
                 budget: reservation.normalized_bytes,
                 decode_budget: DecodeBudget::sequential()
@@ -152,11 +179,23 @@ impl ParquetStore {
         check_space(fs4::available_space(&dir).map_err(storage)?, required)?;
         Ok(inputs)
     }
+    #[cfg(test)]
     pub(super) fn normalized_allowance(
         &self,
         file: &mut File,
         parser: &dyn StreamingEventParser,
         path: &str,
+        cancel: &CancellationToken,
+    ) -> Result<(u64, SourceReservation), AppError> {
+        self.normalized_allowance_with_capture(file, parser, path, None, cancel)
+    }
+
+    pub(super) fn normalized_allowance_with_capture(
+        &self,
+        file: &mut File,
+        parser: &dyn StreamingEventParser,
+        path: &str,
+        quota: Option<&Arc<super::super::mapped::CaptureQuota>>,
         cancel: &CancellationToken,
     ) -> Result<(u64, SourceReservation), AppError> {
         if cancel.is_cancelled() {
@@ -170,6 +209,20 @@ impl ParquetStore {
             .ok_or_else(invalid_source)?
             .decoder(id.name, id.version)
             .map_err(AppError::from)?;
+        file.rewind().map_err(storage)?;
+        if matches!((id.name, id.version), ("parser-json", "json-source-v1"))
+            && let Some(quota) = quota
+            && let Some((source, budget)) =
+                compressed_capture(file, decoder, path, physical, quota, cancel)?
+        {
+            return Ok((
+                physical,
+                SourceReservation {
+                    admitted: Some(Arc::new(source)),
+                    ..reserve_profile(id, budget)?
+                },
+            ));
+        }
         file.rewind().map_err(storage)?;
         let mut admitted = None;
         let result = if matches!((id.name, id.version), ("parser-json", "json-source-v1")) {
@@ -205,6 +258,7 @@ impl ParquetStore {
                             hash,
                             sample: Arc::from(sample),
                             snapshot,
+                            capture: None,
                         })
                     });
                     Ok(Some(budget))
@@ -318,6 +372,84 @@ impl ParquetStore {
             disk: completed.disk,
         })
     }
+}
+
+/// Capture the original once before inflating or interpreting any of its bytes.
+fn compressed_capture(
+    file: &mut File,
+    decoder: &dyn irmind_app::SourceDecoder,
+    path: &str,
+    physical: u64,
+    quota: &Arc<super::super::mapped::CaptureQuota>,
+    cancel: &CancellationToken,
+) -> Result<Option<(AdmittedSource, NormalizedSourceBudget)>, AppError> {
+    use sha2::{Digest, Sha256};
+
+    let before = irmind_fs::SourceFileSnapshot::capture(file).map_err(storage)?;
+    let mut prefix = [0; 2];
+    match file.read_exact(&mut prefix) {
+        Ok(()) if prefix == [0x1f, 0x8b] => {}
+        Ok(()) => return Ok(None),
+        Err(error) if error.kind() == std::io::ErrorKind::UnexpectedEof => return Ok(None),
+        Err(error) => return Err(storage(error)),
+    }
+    if physical > NormalizedSourceBudget::MAX_DECODED_BYTES {
+        return source_preflight_result(
+            Err(AppError::Fixed(irmind_app::FixedAppError::SourceLimit)),
+            path,
+        )
+        .map(|_| None);
+    }
+    let mut sample = prefix.to_vec();
+    let mut capture = quota.stage_capture()?;
+    capture.append(&[&prefix])?;
+    let mut sha = Sha256::new();
+    sha.update(prefix);
+    let mut size = 2u64;
+    let mut buffer = vec![0u8; 128 * 1024];
+    loop {
+        if cancel.is_cancelled() {
+            return Err(AppError::Cancelled);
+        }
+        let read = file.read(&mut buffer).map_err(storage)?;
+        if read == 0 {
+            break;
+        }
+        size += read as u64;
+        if size > physical {
+            return Err(changed_source(path)?);
+        }
+        let bytes = &buffer[..read];
+        let keep = read.min(SOURCE_SAMPLE_BYTES - sample.len());
+        sample.extend_from_slice(&bytes[..keep]);
+        sha.update(bytes);
+        capture.append(&[bytes])?;
+    }
+    if size != physical
+        || before != irmind_fs::SourceFileSnapshot::capture(file).map_err(storage)?
+    {
+        return Err(changed_source(path)?);
+    }
+    let hash: [u8; 32] = sha.finalize().into();
+    // While the normalized and Parquet sinks still use decoded-size
+    // allowances, get that bound from the private bytes.
+    let mut reader = super::super::HashingReader::new(capture.read_handle()?);
+    let result = decoder.normalized_source_budget_from_reader(&mut reader, size, cancel);
+    let bytes = reader.bytes;
+    let verified = reader.finish();
+    let budget = source_preflight_result(result, path)?.ok_or_else(invalid_source)?;
+    if bytes != size || verified != hash {
+        return Err(changed_source(path)?);
+    }
+    Ok(Some((
+        AdmittedSource {
+            hash,
+            sample: Arc::from(sample),
+            snapshot: before,
+            capture: Some(capture),
+        },
+        budget,
+    )))
 }
 
 struct SampleReader<'a, R> {

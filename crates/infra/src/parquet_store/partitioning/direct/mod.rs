@@ -92,7 +92,7 @@ impl ParquetStore {
         };
         let gzip_snapshots = budgets
             .into_iter()
-            .filter_map(|(path, reservation)| Some((path, reservation.snapshot()?.clone())))
+            .filter(|(_, reservation)| reservation.snapshot().is_some())
             .collect();
         Ok(Some(Box::new(prepared::Prepared::new(
             self.case_dir(request.case_id)?,
@@ -182,11 +182,10 @@ impl ParquetStore {
                     irmind_app::FixedAppError::PolicyMappedSourceAlreadyIndexed,
                 ));
             }
-            let cloudtrail_gzip = !request.copy_original
-                && budgets
-                    .get(&source.manifest.source)
-                    .and_then(SourceReservation::snapshot)
-                    .is_some()
+            let cloudtrail_gzip = budgets
+                .get(&source.manifest.source)
+                .and_then(SourceReservation::captured)
+                .is_some()
                 && !source.decoded.routes().is_empty()
                 && source.decoded.routes().iter().all(|route| {
                     route
@@ -257,9 +256,14 @@ impl ParquetStore {
                 .normalized_bytes
                 .checked_sub(super::staging::MAX_STAGED_ROW)
                 .ok_or_else(invalid_source)?;
+            let copy_bytes = if request.copy_original && reservation.captured().is_none() {
+                physical
+            } else {
+                0
+            };
             total = total
                 .checked_add(expanded)
-                .and_then(|n| n.checked_add(if request.copy_original { physical } else { 0 }))
+                .and_then(|n| n.checked_add(copy_bytes))
                 .ok_or_else(invalid_source)?;
             if request.parser.identity_for_source(source)?.name == "parser-azure-flow" {
                 spool_sizes.push(reservation.normalized_bytes);
@@ -290,9 +294,20 @@ impl ParquetStore {
         workers: usize,
         cancel: &CancellationToken,
     ) -> Result<Vec<(u64, SourceReservation)>, AppError> {
+        let capture_quota = super::super::mapped::CaptureQuota::new(
+            self.spool_dir(request.case_id)?,
+            50 * 1024 * 1024 * 1024,
+            64 * 1024 * 1024,
+        );
         let allowance = |source: &str| {
             let mut file = open_group_source(request.source_root, source)?;
-            self.normalized_allowance(&mut file, request.parser, source, cancel)
+            self.normalized_allowance_with_capture(
+                &mut file,
+                request.parser,
+                source,
+                Some(&capture_quota),
+                cancel,
+            )
         };
         let concurrent = |source: &str| {
             request

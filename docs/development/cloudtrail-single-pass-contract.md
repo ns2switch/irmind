@@ -2,69 +2,63 @@
 
 [Español](../es/development/cloudtrail-single-pass-contract.md)
 
-Approved for v0.8.8 with the file identity checks below. Keep case 8, V12,
-the existing signed source and Parquet identities, and the original record
-numbering. The contract applies to the local gzip CloudTrail
-path. It requires a working private spool when the final source hash is not yet
-known or when the input rows arrive out of order.
+Approved for v0.8.8 with the amended compressed capture and file identity
+checks below. Keep case 8, V12, the existing signed source and Parquet identities,
+and the original record numbering. This contract applies to local gzip
+CloudTrail deliveries.
 
-## Acquire and project from the same stream
+## Acquire once, then decode the authenticated private capture
 
-1. Open a regular file beneath the authorised root without following links.
-   Capture a local acquisition snapshot of device or volume, inode or equivalent
-   file ID, length and modification time at the highest supported precision.
-   Include a change token where available. Pin this handle. Feed any detection prefix into the same buffered
-   stream from byte zero. Hash every compressed byte, count compressed bytes and
-   feed exactly those bytes to the streaming, multi-member gzip decoder. Record
-   the expanded byte count in the same decoder feeding the bounded JSON parser.
-2. Write unsigned intermediate rows into a private, quota-bound transaction spool
-   labelled by a provisional source slot and immutable source ordinal. Parse and
-   map once. The existing ordinal and ordering key become final only after the
-   compressed SHA-256 is available. If sorting is needed, sort or merge the spool
-   using that key and retain the original ordinals. Never replay the original to
-   recover from ordering changes. Optional copied originals receive the same
-   compressed bytes through the stream tee, under the copy quota.
-3. Require clean JSON termination, end of input and validation of every gzip
-   member and trailer, including CRC and per-member size. Compare total bytes to
-   the opened length and enforce the existing 50 GiB decoded ceiling. Record a
-   second snapshot from the same descriptor immediately after the pass. On a
-   change, discard the projection and any tentative copy. Keep the file pending
-   for retry with the fixed error `Source changed during acquisition.`
-   Finish source and artifact manifests only after these gates
-   succeed. Promote the eligible staged artifacts and source commitments in the
-   existing order, with the current durability barriers and one atomic case
-   transaction. Cites keep the source SHA-256 and ordinal. Cancellation and restart
-   can discard uncommitted spools and resume from signed receipts as today.
+1. Open a regular file beneath the authorized root without following links.
+   Pin that descriptor and record device or volume, inode or equivalent
+   file ID, byte length, modification time and any available change token.
+   Read the original once from byte zero. Preserve any detection prefix in the
+   stream. Compute SHA-256 and count bytes while writing the same compressed
+   bytes to a temporary file within the case's private directory. Use
+   restrictive file and directory permissions and reserve space before each
+   write. Re-stat the open original immediately after reading. If its identity
+   or metadata changes, or the byte count differs, discard the capture and leave
+   the source pending with the fixed diagnostic `Source changed during acquisition.`
+2. Decode and project from the capture. In that pass recompute SHA-256 over
+   the compressed bytes the decoder consumes and count them again. Require the
+   acquisition digest and length, clean JSON termination, valid CRC and size
+   trailers for every gzip member, and the existing 50 GiB decoded ceiling.
+   Reject a digest or length mismatch with the same fixed acquisition
+   diagnostic. Keep all projected rows private until these checks pass. Discard
+   all rows on a late failure, including rows from otherwise valid earlier
+   members. Sorting preserves the original ordinals and uses only private
+   staged data.
+3. Securely resolve the recorded original beneath the same root before
+   committing and compare its identity and change metadata to the acquisition
+   snapshot. A change discards the projection and leaves the source pending.
+   Promote eligible artifacts using the existing durability barriers and
+   signed transaction. Remove the private capture on publication, cancellation
+   or rollback, and clean owned orphan staging after interruption. With
+   `--copy-original`, promote that same verified capture to the existing
+   content-addressed original location, with the current manifest and
+   durability checks. The copy requires no second read of the original.
 
-If a late CRC or size check fails, discard all rows and any private copied blob
-for that source, including rows from earlier valid members. Use the existing
-failure result and group retry policy. Publish neither an index nor an accepted
-acquisition for that input. Never skip a bad member and accept a partial delivery.
-Use an interrupted publication test that checks the signed custody head and all
-referenced files before and after a retry.
+Unlinking a private temporary file removes its directory entry. Storage-level
+erasure of underlying blocks depends on the filesystem and storage device.
 
 ## What the receipt proves
 
-The acquisition digest is computed from exactly the compressed stream that
-produced the projection, including the validated gzip framing. Receipt path and
-metadata identify the location and handle at capture. After reading, re-stat the
-handle and securely resolve the recorded path beneath the same root immediately
-before committing, comparing its identifier and change metadata to the handle.
-Reject observable mutations, replacement, truncation, growth or vanished paths.
-Do not treat metadata equality as proof of the current path's byte digest.
+The signed acquisition digest commits to the captured compressed bytes that
+produced the projection. The capture is authenticated during decode, and the
+source path and metadata describe the original acquisition. Descriptor and
+path identity checks detect observable mutation, replacement, truncation,
+growth and disappearance.
 
-The current final re-read independently confirms the recorded path's bytes at its
-last check. The single-pass receipt instead commits to the captured stream. It
-cannot detect a same-length in-place writer that evades metadata checks, and
-cannot prove that a live filesystem supplied a single point-in-time state. A
-stable snapshot or write-excluding acquisition handle is necessary for that
-stronger guarantee. An optional copy preserves exactly what was read. Without a
-copy, later verification of the original path can report a mismatch or its
-absence. `/verify <root>` in the TUI and `irmind verify <id> --source-root <root>`
-on the command line still hash each original and compare it against the signed
-acquisition SHA-256. Replay also hashes originals it consumes. Keep the existing
-final re-read wherever the independent byte-at-location guarantee is required.
-Removing it for the capture contract is the explicit custody change for review.
+This proof covers the exact stream received from the pinned descriptor.
+A live source can evade detection if an in-place writer restores all observable
+metadata, and the capture alone cannot establish that the stream represents a
+single point-in-time filesystem state. A stable storage snapshot or a
+write-excluding acquisition handle provides that stronger guarantee. A
+retained copy preserves exactly the captured bytes. `/verify <root>` in the
+TUI and `irmind verify <id> --source-root <root>` on the command line still hash
+the current originals against the signed acquisition digests. The changed
+ordering and replacement of the final byte-level read at the originating path
+are approved for this capture route.
 
 ## Space without a decoded-size preflight
 
@@ -125,45 +119,29 @@ sealed citations and IDs on both paths, including a hostile same-size replacemen
 
 ## Implementation progress
 
-Direct ingestion of uncopied CloudTrail gzip in this branch uses the digest
-already confirmed by both admission and decoding. It checks the source
-snapshot on the pinned decoder handle after decoding and reopens the recorded
-path under the origin root immediately before the custody transaction.
-Copied originals and other sources retain their existing byte verification.
-Acquisition still includes the inflation preflight until provisional rows
-and quota growth are connected to the single acquisition stream. Verification
-against originals still hashes the current source bytes.
+The branch's direct local gzip ingestion path acquires the compressed source
+into a named private capture. The acquisition SHA-256 and source descriptor
+identity are recorded before using the capture. The mapped decoder rehashes
+the compressed capture while parsing it. A changed capture header with a
+valid CRC and unchanged content is rejected by the digest check. Before
+committing, the path to the original is securely reopened to verify identity;
+the projected original bytes are never read from it again in the successful
+CloudTrail path.
 
-The streaming decoder now returns its captured digest, compressed byte count
-and parse report together. The existing caller validates them before admission.
-This prepares the provisional spool path, which still needs to bind deferred
-record coordinates and enforce its growing space reservation. It does not
-remove the remaining preflight or add a new custody proof.
+With a copied original, the writer promotes the same temporary file and
+checks the final copy against the acquisition digest. Without a copy, the
+temporary capture is removed when the group releases it. Preparation and
+publication failures discard temporary outputs. A regression checks original
+replacement, a mutated capture, a valid copied digest on the same inode,
+a bad late CRC, and a denied decoded-space admission.
 
-The capture-spool prototype now obtains physical extents of up to 8 MiB before
-appending an unsigned frame. Spools in the same capture group share one
-bounded capacity and leave the configured filesystem headroom. The allocation
-is checked again on growth. A denied extension prevents completion. The last
-extent is truncated before its unused capacity is credited back. Tests cover a
-shared-capacity denial, a retry after released space, and the digest of the
-exact provisional bytes. This acceptance probe covers capture spools. The
-production one-pass route still needs to pass the same budget through copied
-originals, sort runs and final Parquet publication.
-
-The private spool now replays one bounded frame at a time. It checks the
-expected frame count, exact byte length and digest. A late CRC or changed
-spool byte prevents the staged rows from being used and releases the space.
-The replay test compares every captured frame with the canonical bytes of
-the existing decoder, using the same authenticated source digest. The spool
-is disposable work space and does not change the signed representation.
-
-The replay experiment also reconstructs each typed source record with the
-final SHA-256 from the single compressed capture. Tests compare canonical bytes
-with the ordinary, prehashed decode and cover exact numeric lexemes,
-nanosecond timestamps, absent timestamps and rejected ordinal changes. This
-private frame uses the existing bounded JSON field codec. It parses the
-temporary field representation a second time and still needs an end-to-end
-volume measurement before being selected for production.
+The compressed captures share a physical quota. This increment still uses a
+CRC-checked pass over each private capture to compute the bounds for existing
+row, sort and Parquet sinks. Mapping runs in the next pass over the private
+capture, which verifies its SHA-256 and CRC again. Replacing the decoded-size
+preflight with one growing quota for all writers is needed to eliminate the
+extra private inflation. The group retains the current mandatory site-wide
+storage headroom and the existing publication integrity controls.
 
 ## Volume qualification of temporary representations
 
@@ -184,6 +162,5 @@ run and a real Parquet writer. The typed-row JSON spill amplifies scratch I/O
 12.30× per direction. The compressed-snapshot prototype keeps it at 1×. It
 compares the open-file identity before and after the original read, then
 recalculates the digest and checks the gzip CRC during decode of the snapshot.
-Accept neither staged output nor changed bytes. The compressed variant is
-a measured alternative. Production activation would require review of the
-changed ordering between capture and decode and a full pipeline benchmark.
+Reject staged output when the captured bytes differ. The amended ordering is
+approved. Full pipeline qualification remains required.

@@ -153,8 +153,13 @@ fn benchmark_cloudtrail_volume_phases() -> Result<(), &'static str> {
     paths.sort_unstable();
     let discovery = discovery.elapsed();
     assert_eq!(paths.len(), 10_000);
-    // Take one file per group of ten sorted paths, preserving spread over dates and accounts.
-    let selected = paths.into_iter().step_by(10).collect::<Vec<_>>();
+    let count = std::env::var("IRMIND_BENCH_CLOUDTRAIL_FILES").unwrap_or_else(|_| "1000".into());
+    let step = match count.as_str() {
+        "1000" => 10,
+        "10000" => 1,
+        _ => return Err("select 1000 or 10000 synthetic files"),
+    };
+    let selected = paths.into_iter().step_by(step).collect::<Vec<_>>();
     let timings = Arc::new(Timings::default());
     let catalog = Arc::new(
         MappingCatalog::freeze(

@@ -1,19 +1,22 @@
-//! Extent reservations for the provisional CloudTrail capture prototype.
+//! Shared extent reservations for private CloudTrail staging.
 use super::{AppError, invalid_source, storage};
 use fs4::fs_std::FileExt;
+#[cfg(test)]
 use sha2::{Digest, Sha256};
 use std::{
     fs::File,
-    io::{Read as _, Seek as _, Write},
+    io::{Seek as _, Write},
     path::PathBuf,
     sync::{Arc, Mutex},
 };
 
 const EXTENT: u64 = 8 * 1024 * 1024;
+#[cfg(test)]
 const MAX_FRAME: usize = irmind_domain::SOURCE_MAX_BYTES;
+#[cfg(test)]
 const HEADER_BYTES: u64 = 4;
 
-pub(super) struct CaptureQuota {
+pub(in crate::parquet_store) struct CaptureQuota {
     root: PathBuf,
     cap: u64,
     headroom: u64,
@@ -21,7 +24,7 @@ pub(super) struct CaptureQuota {
 }
 
 impl CaptureQuota {
-    pub(super) fn new(root: PathBuf, cap: u64, headroom: u64) -> Arc<Self> {
+    pub(in crate::parquet_store) fn new(root: PathBuf, cap: u64, headroom: u64) -> Arc<Self> {
         Arc::new(Self {
             root,
             cap,
@@ -30,6 +33,7 @@ impl CaptureQuota {
         })
     }
 
+    #[cfg(test)]
     pub(super) fn create(self: &Arc<Self>) -> Result<CaptureSpool, AppError> {
         Ok(CaptureSpool {
             output: self.stage()?,
@@ -40,10 +44,33 @@ impl CaptureQuota {
         })
     }
 
+    #[cfg(test)]
     pub(super) fn stage(self: &Arc<Self>) -> Result<ReservedOutput, AppError> {
         Ok(ReservedOutput {
             // Close the anonymous file before crediting its extent reservation.
             file: tempfile::tempfile_in(&self.root).map_err(storage)?,
+            path: None,
+            quota: ExtentLease {
+                pool: Arc::clone(self),
+                allocated: 0,
+            },
+            size: 0,
+            failed: false,
+        })
+    }
+    /// A named private capture can be promoted as the copied original.
+    pub(in crate::parquet_store) fn stage_capture(
+        self: &Arc<Self>,
+    ) -> Result<ReservedOutput, AppError> {
+        let temp = tempfile::Builder::new()
+            .prefix("irmind-object-cloudtrail-")
+            .tempfile_in(&self.root)
+            .map_err(storage)?;
+        irmind_fs::private_file(temp.path()).map_err(storage)?;
+        let (file, path) = temp.into_parts();
+        Ok(ReservedOutput {
+            file,
+            path: Some(path),
             quota: ExtentLease {
                 pool: Arc::clone(self),
                 allocated: 0,
@@ -111,6 +138,7 @@ impl Drop for ExtentLease {
     }
 }
 
+#[cfg(test)]
 pub(super) struct CaptureSpool {
     output: ReservedOutput,
     size: u64,
@@ -119,6 +147,7 @@ pub(super) struct CaptureSpool {
     failed: bool,
 }
 
+#[cfg(test)]
 impl CaptureSpool {
     pub(super) fn append(&mut self, bytes: &[u8]) -> Result<(), AppError> {
         if self.failed {
@@ -158,6 +187,7 @@ impl CaptureSpool {
     }
 }
 
+#[cfg(test)]
 pub(super) struct CompletedCapture {
     file: File,
     pub(super) size: u64,
@@ -166,6 +196,7 @@ pub(super) struct CompletedCapture {
     _lease: ExtentLease,
 }
 
+#[cfg(test)]
 impl CompletedCapture {
     /// The callback may stage derived records. They can be used only after
     /// this returns successfully and the original passes its own checks.
@@ -173,6 +204,7 @@ impl CompletedCapture {
         mut self,
         mut stage: impl FnMut(&[u8]) -> Result<(), AppError>,
     ) -> Result<u64, AppError> {
+        use std::io::Read as _;
         let mut left = self.size;
         let mut frame = Vec::new();
         let mut hash = Sha256::new();
@@ -201,15 +233,16 @@ impl CompletedCapture {
 
 /// One unpublished output in the shared quota. The same sink can back a
 /// capture frame, copied original, merge run or Parquet writer.
-pub(super) struct ReservedOutput {
+pub(in crate::parquet_store) struct ReservedOutput {
     file: File,
+    path: Option<tempfile::TempPath>,
     quota: ExtentLease,
     size: u64,
     failed: bool,
 }
 
 impl ReservedOutput {
-    fn append(&mut self, buffers: &[&[u8]]) -> Result<(), AppError> {
+    pub(in crate::parquet_store) fn append(&mut self, buffers: &[&[u8]]) -> Result<(), AppError> {
         if self.failed {
             return Err(invalid_source());
         }
@@ -236,9 +269,30 @@ impl ReservedOutput {
         self.file.rewind().map_err(storage)
     }
 
-    pub(super) fn read_handle(&mut self) -> Result<&mut File, AppError> {
+    pub(in crate::parquet_store) fn read_handle(&mut self) -> Result<&mut File, AppError> {
         self.trim_and_rewind()?;
         Ok(&mut self.file)
+    }
+
+    pub(in crate::parquet_store) fn reopen(&self) -> Result<File, AppError> {
+        let path = self.path()?;
+        let root = path.parent().ok_or_else(invalid_source)?;
+        let name = path.file_name().ok_or_else(invalid_source)?;
+        let opened = irmind_fs::open_regular_no_follow(root, name.as_ref()).map_err(storage)?;
+        if irmind_fs::SourceFileSnapshot::capture(&opened).map_err(storage)?
+            != irmind_fs::SourceFileSnapshot::capture(&self.file).map_err(storage)?
+        {
+            return Err(invalid_source());
+        }
+        Ok(opened)
+    }
+
+    pub(in crate::parquet_store) fn path(&self) -> Result<&std::path::Path, AppError> {
+        self.path.as_deref().ok_or_else(invalid_source)
+    }
+
+    pub(in crate::parquet_store) fn sync(&self) -> Result<(), AppError> {
+        self.file.sync_all().map_err(storage)
     }
 }
 

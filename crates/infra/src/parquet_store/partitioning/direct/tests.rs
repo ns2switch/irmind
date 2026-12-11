@@ -20,7 +20,7 @@ fn cloudtrail_gzip_reserves_against_decoded_bytes_before_writing() {
         limits: irmind_app::PartitionLimits::default(),
     };
     let decoded_bytes = 158;
-    let required = 2 * 16 * decoded_bytes + gz.len() as u64 + 5 * 64 * 1024 * 1024;
+    let required = 2 * 16 * decoded_bytes + 5 * 64 * 1024 * 1024;
     let cancel = CancellationToken::new();
     assert!(matches!(
         store.preflight_direct_group_with_space(&request, 1, &cancel, || Ok(required - 1)),
@@ -83,6 +83,8 @@ fn cloudtrail_gzip_admission_cannot_be_reused_after_file_replacement() {
         inputs[0].initial_hash(&cancel, None),
         Err(AppError::SourceFailure(_))
     ));
+    drop(inputs);
+    drop(reservations);
     assert_eq!(
         std::fs::read_dir(store.spool_dir(&case).unwrap())
             .unwrap()
@@ -317,10 +319,11 @@ fn json_crc_admission_hash_is_rechecked_when_decoding() {
     );
     assert_eq!(inputs[0].source_sample().unwrap().as_ref(), gzip.as_slice());
 
-    // A changed gzip timestamp leaves size, decoded bytes and CRC intact.
-    // The pinned descriptor's identity must be rechecked before decoding.
+    // A changed capture timestamp leaves size, decoded bytes and CRC
+    // intact. The compressed digest must still match during the decode.
     gzip[4] ^= 1;
-    fs::write(&source, gzip).unwrap();
+    let snapshot = reservations[name].captured().unwrap().path().unwrap();
+    fs::write(snapshot, gzip).unwrap();
     let identity = request.parser.identity_for_source(name).unwrap();
     let routes = crate::parquet_store::mapped::projection_routes_for_direct(&catalog)
         .unwrap()
@@ -337,6 +340,7 @@ fn json_crc_admission_hash_is_rechecked_when_decoding() {
         matches!(failure, AppError::SourceFailure(rejected) if rejected.source() == name && rejected.reason() == SourceFailureReason::Hash)
     );
     drop(writer);
+    drop(reservations);
     assert_eq!(
         fs::read_dir(store.spool_dir(&case).unwrap())
             .unwrap()
@@ -566,10 +570,42 @@ fn cloudtrail_gzip_uses_the_captured_digest_for_uncopied_sources() {
         copy_original: true,
         ..request
     };
-    let group = store.prepare_direct(&copying, &cancel).unwrap().unwrap();
-    assert!(
-        profile.partition_snapshot()[crate::parquet_store::PartitionPhase::SourceVerify as usize]
-            > Duration::ZERO
+    let mut group = store.prepare_direct(&copying, &cancel).unwrap().unwrap();
+    assert_eq!(
+        profile.partition_snapshot()[crate::parquet_store::PartitionPhase::SourceVerify as usize],
+        Duration::ZERO
     );
+    let copied = &group.metadata().sources[0].manifest;
+    assert!(copied.copied);
+    let output = store
+        .case_dir(&case)
+        .unwrap()
+        .join("originals")
+        .join(copied.sha256.as_str());
+    let capture = std::fs::read_dir(store.spool_dir(&case).unwrap())
+        .unwrap()
+        .map(|entry| entry.unwrap().path())
+        .find(|path| {
+            path.file_name()
+                .unwrap()
+                .to_string_lossy()
+                .starts_with("irmind-object-cloudtrail-")
+        })
+        .unwrap();
+    let identity = std::fs::File::open(&capture).unwrap();
+    group.publish(&cancel).unwrap();
+    assert_eq!(std::fs::read(&output).unwrap(), original);
+    assert!(!capture.exists());
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt as _;
+        assert_eq!(
+            identity.metadata().unwrap().ino(),
+            std::fs::metadata(&output).unwrap().ino()
+        );
+    }
+    drop(identity);
+    group.retain_committed();
     drop(group);
+    assert!(output.exists());
 }

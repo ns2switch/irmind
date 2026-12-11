@@ -2,67 +2,64 @@
 
 [English](../../development/cloudtrail-single-pass-contract.md)
 
-Aprobado para v0.8.8 con las comprobaciones de identidad del fichero descritas
-abajo. Se mantienen el caso 8, V12, las identidades firmadas de las fuentes
-y de Parquet y los ordinales. El contrato se aplica a CloudTrail gzip local.
-Cuando todavía se desconoce el SHA-256 final o llegan filas desordenadas, usa un
-spool privado y acotado.
+Aprobado para v0.8.8 con la enmienda de captura comprimida y las comprobaciones
+de identidad descritas aquí. Conserva caso 8, V12, las identidades firmadas
+existentes de fuente y Parquet y los ordinales originales. Se aplica a entregas
+locales comprimidas con gzip de CloudTrail.
 
-## Adquirir y proyectar el mismo flujo
+## Adquirir una vez y procesar la captura privada autenticada
 
-1. Abre bajo la raíz autorizada un fichero regular, sin seguir enlaces. Registra
-   en una instantánea local el dispositivo o volumen, el inodo o identificador
-   equivalente, el tamaño y la fecha de modificación con la máxima precisión
-   disponible. Incluye el indicador de cambio cuando esté disponible.
-   Conserva el descriptor. Incluye la muestra de detección en el
-   mismo flujo desde el byte cero. Calcula el SHA-256 y cuenta todos los bytes
-   comprimidos. Entrega esos mismos bytes al decodificador gzip multimembro y
-   cuenta los bytes descomprimidos que llegan al parser JSON acotado.
-2. Escribe filas sin firmar en un spool transaccional privado con cuota. Usa una
-   referencia provisional a la fuente y el ordinal inmutable. Parsea y mapea
-   una vez. Al cerrar el SHA-256, fija la clave de ordenación y ordena o fusiona
-   el spool si hace falta, conservando el ordinal. No releas el original para
-   ordenar. Si se solicita copia, guarda en paralelo el mismo flujo comprimido
-   dentro de la cuota de copia.
-3. Exige JSON completo, fin del flujo y comprobación del CRC y del tamaño de cada
-   miembro gzip. Compara los bytes comprimidos con el tamaño al abrir y conserva
-   el límite de 50 GiB descomprimidos. Registra una segunda instantánea desde el
-   mismo descriptor al terminar la pasada. Si cambia, descarta la proyección y
-   cualquier copia provisional. Deja el fichero pendiente para reintento con el
-   error fijo `Source changed during acquisition.`
-   Completa entonces los manifiestos y promueve los ficheros elegibles con el
-   orden, las barreras de durabilidad y la transacción de custodia actuales.
-   Las citas conservan SHA-256 y ordinal. Tras cancelar o reiniciar se pueden
-   descartar spools sin confirmar y reanudar desde los recibos firmados.
+1. Abre un fichero regular bajo la raíz autorizada sin seguir enlaces. Fija el
+   descriptor y registra dispositivo o volumen, inodo o ID equivalente, tamaño,
+   fecha de modificación y cualquier indicador de cambio disponible. Lee el
+   original una sola vez desde el byte cero. Incorpora al flujo cualquier
+   prefijo de detección. Calcula SHA-256 y cuenta los bytes mientras escribes
+   esos mismos bytes comprimidos en un temporal del directorio privado del
+   caso. Usa permisos restrictivos y reserva espacio antes de cada escritura.
+   Comprueba de nuevo el descriptor inmediatamente después de la lectura.
+   Ante un cambio de identidad o metadatos o un recuento distinto, descarta
+   la captura y deja la fuente pendiente con el diagnóstico fijo
+   `Source changed during acquisition.`
+2. Decodifica y proyecta desde la captura. En esa pasada vuelve a calcular
+   SHA-256 sobre los bytes comprimidos que consume el decodificador y a
+   contarlos. Exige que coincidan el digest y el tamaño de adquisición,
+   verifica el cierre del JSON y el CRC y el tamaño de cada miembro gzip,
+   y conserva el límite de 50 GiB descomprimidos. Si difieren el digest o
+   el tamaño, usa el mismo diagnóstico fijo de adquisición. Mantén todas las
+   filas en privado hasta completar las comprobaciones. Descarta también las
+   filas de miembros anteriores válidos si el fallo llega al final. La
+   ordenación conserva los ordinales originales y usa solo datos privados.
+3. Antes de confirmar, resuelve el original registrado bajo la misma raíz sin
+   seguir enlaces y compara su identidad y metadatos con los de adquisición.
+   Un cambio descarta la proyección y deja la fuente pendiente. Publica los
+   artefactos aptos con las barreras de durabilidad y la transacción firmada
+   existentes. Elimina la captura privada al publicar, cancelar o revertir,
+   y limpia los temporales propios tras un corte. Con `--copy-original`,
+   publica esa misma captura verificada en la ubicación de originales
+   direccionada por contenido, con el manifiesto y las comprobaciones de
+   durabilidad actuales. La copia no requiere volver a leer el original.
 
-Un CRC incorrecto al final descarta toda la proyección y la posible copia de
-esa fuente, incluidas las filas de miembros anteriores válidos. Aplica el
-resultado de fallo y la política de reintento por grupo existentes. No publiques
-índice ni recibo de adquisición aceptada para esa entrada. Comprueba con un
-corte simulado la cabeza de custodia y sus ficheros antes y después del reintento.
+Eliminar el temporal privado quita su entrada de directorio. El borrado de
+los bloques físicos depende del sistema de ficheros y del dispositivo.
 
-## Garantía del recibo
+## Qué demuestra el recibo
 
-El hash de adquisición vincula los bytes comprimidos que produjeron la
-proyección, con el enmarcado gzip validado. La ruta y los metadatos describen
-el fichero abierto. Tras leer, comprueba los metadatos del descriptor y resuelve
-la ruta registrada bajo la raíz autorizada, sin enlaces, justo antes del commit.
-Compara la identidad de fichero y sus metadatos de cambio. Ante sustitución,
-modificación, truncamiento, crecimiento o ausencia observables, rechaza.
+El digest firmado compromete los bytes comprimidos capturados que produjeron
+la proyección. La captura se autentica durante la decodificación, y la ruta y
+los metadatos describen la adquisición del original. La identidad del fichero
+y de la ruta detecta cambios observables, sustitución, truncamiento,
+crecimiento y desaparición.
 
-La relectura actual prueba de forma independiente los bytes de la ruta en el
-momento de esa comprobación. El recibo de una pasada compromete el flujo capturado.
-La igualdad de metadatos no detecta toda escritura del mismo tamaño ni garantiza
-que el sistema de ficheros entregó un estado de un solo instante. Para esa
-garantía se requiere una instantánea estable o impedir escrituras durante la
-adquisición. Una copia opcional conserva lo leído. Sin copia, verificar más
-adelante puede detectar que la ruta cambió o que ya no existe.
+La prueba cubre el flujo exacto recibido del descriptor fijado. Un escritor
+que actúe sobre el fichero en uso puede eludir la detección si restaura todos
+los metadatos observables. La captura por sí sola tampoco demuestra que el
+flujo representa un único instante del sistema de ficheros. Para esa garantía
+hace falta una instantánea estable o un descriptor que excluya escrituras.
+Una copia conservada mantiene exactamente los bytes capturados.
 `/verify <raíz>` en la TUI y `irmind verify <id> --source-root <raíz>` en la CLI
-siguen calculando el hash de cada original y cotejándolo con el SHA-256 firmado
-de adquisición. La reconstrucción también
-calcula el hash de los originales que lee. Los entornos que exijan la
-prueba independiente de los bytes en la ruta conservan la relectura actual.
-Eliminarla bajo el contrato de captura es el cambio de custodia que se revisa.
+siguen comparando el hash de los originales actuales con los digests firmados.
+El nuevo orden y la sustitución de la lectura final de bytes en la ruta de
+origen están aprobados para esta modalidad de captura.
 
 ## Espacio sin pasada previa de tamaño descomprimido
 
@@ -117,48 +114,30 @@ mismo tamaño.
 
 ## Estado de la implementación
 
-En esta rama, la ingesta directa de CloudTrail gzip sin copia usa el digest
-ya confirmado durante la admisión y la decodificación. Comprueba la instantánea
-del fichero en el descriptor del decodificador al terminar y vuelve a resolver
-la ruta bajo la raíz de origen justo antes de la transacción de custodia. Los
-originales copiados y las demás fuentes conservan su verificación de bytes.
-La admisión todavía descomprime el fichero para estimar la reserva hasta
-conectar las filas provisionales y la ampliación de cuota al flujo de
-adquisición único. La verificación contra originales sigue calculando el hash
-de sus bytes en el momento de la comprobación.
+La ruta directa de ingesta local de gzip en la rama adquiere el original
+comprimido en una captura privada con nombre. Registra el SHA-256 de
+adquisición y la identidad del descriptor del original antes de usar la
+captura. El decodificador vuelve a hashear la captura comprimida al
+parsearla. El digest rechaza un cambio de cabecera aunque el CRC y el
+contenido descomprimido coincidan. Antes de confirmar, la ruta del original
+se abre de nuevo de forma segura para comprobar la identidad. Los bytes
+proyectados no se vuelven a leer de ella en la ruta CloudTrail correcta.
 
-El decodificador en streaming ya devuelve juntos el digest capturado, los
-bytes comprimidos y el resultado del parseo. El flujo existente los comprueba
-antes de la admisión. Esto prepara la vía del spool provisional, que todavía
-debe fijar las coordenadas diferidas de los registros y aplicar su reserva
-creciente de espacio. Se mantiene la comprobación previa que queda y la misma
-prueba de custodia.
+Para una copia del original, el escritor publica el mismo temporal y compara
+la copia final con el digest de adquisición. Sin copia, el grupo elimina la
+captura temporal cuando la libera. Los fallos de preparación o publicación
+descartan las salidas temporales. Las pruebas cubren la sustitución del
+original, la alteración de la captura, una copia con el mismo inodo y digest,
+un fallo tardío de CRC y la denegación de espacio de normalización.
 
-El prototipo del spool de captura reserva físicamente tramos de hasta 8 MiB
-antes de añadir una trama sin firmar. Los spools del mismo grupo comparten una
-capacidad acotada y conservan el margen configurado del sistema de ficheros.
-Se comprueba el espacio al ampliar. Una ampliación denegada impide finalizar.
-El último tramo se trunca antes de devolver su capacidad sobrante al grupo.
-Las pruebas cubren una denegación por capacidad compartida, un reintento tras
-liberar espacio y el digest de los bytes provisionales exactos. La prueba
-cubre los spools de captura. La ruta de producción de una sola pasada todavía
-debe compartir ese presupuesto con copias, tramos de ordenación y Parquet.
-
-El spool privado ya se reproduce trama a trama, con un tamaño máximo por
-trama. Comprueba el número de tramas, la longitud exacta y el digest. Un CRC
-incorrecto al final o un byte alterado en el spool impide usar las filas
-preparadas y libera el espacio. La prueba compara cada trama capturada con
-los bytes canónicos del decodificador existente, con el mismo digest
-autenticado de la fuente. El spool es espacio de trabajo desechable y la
-representación firmada sigue siendo la misma.
-
-La prueba de reproducción también reconstruye cada registro de origen tipado
-con el SHA-256 final de la única captura del fichero comprimido. Las pruebas
-comparan sus bytes canónicos con los de la decodificación con hash previo.
-Cubren números exactos, marcas de tiempo de nanosegundos y ausentes, y rechazo
-de cambios de ordinal. La trama privada usa el códec JSON acotado existente.
-Vuelve a parsear la representación temporal de los campos y necesita una
-medición de volumen del flujo completo antes de seleccionarla para producción.
+Las capturas comprimidas comparten una reserva física. Este incremento
+conserva una pasada de CRC sobre cada captura para calcular las cotas del
+spool de filas, de la ordenación y de Parquet. El mapeo se ejecuta en la
+siguiente pasada de la captura, que comprueba de nuevo SHA-256 y CRC.
+Para evitar esa descompresión adicional del temporal falta extender la
+reserva creciente a todos los escritores y sustituir la comprobación previa
+del tamaño descomprimido. El grupo conserva el margen de espacio obligatorio
+y las comprobaciones de integridad al publicar.
 
 ## Medición por volumen de las representaciones temporales
 
@@ -181,5 +160,5 @@ fusión y un escritor Parquet real. El spool JSON amplifica la E/S temporal
 Compara la identidad del descriptor antes y después de leer el original y
 recalcula el digest y comprueba el CRC gzip al decodificar la instantánea.
 Se descartan las salidas provisionales si los bytes cambian o el CRC falla.
-La variante comprimida es una comparación experimental. Para activarla hay
-que revisar el orden entre captura y decodificación y medir la ingesta completa.
+El orden de la variante comprimida está aprobado. Sigue pendiente cualificar
+la ingesta completa.
