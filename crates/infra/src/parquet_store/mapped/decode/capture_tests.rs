@@ -106,52 +106,9 @@ fn cloudtrail_reserved_replay_volume() {
             let (mut original_bytes, mut spool_bytes, mut rows, mut max_spool) = (0, 0, 0, 0);
             for (position, path) in inputs.iter().enumerate() {
                 let mut file = std::fs::File::open(path).unwrap();
-                let captured = if mode == "replay" {
-                    let mut spool = quota.create().unwrap();
-                    let captured = capture_file(&mut file, &[], [0; 32], |row| {
-                        spool.append(&super::deferred_json::encode(row)?)
-                    })
-                    .unwrap();
-                    let stored = spool.finish().unwrap();
-                    spool_bytes += stored.size;
-                    max_spool = max_spool.max(stored.size);
-                    let digest = EvidenceHash::from_bytes(captured.sha256);
-                    let mut row = 0u64;
-                    stored
-                        .replay(|bytes| {
-                            let restored =
-                                super::deferred_json::decode(bytes, &reference, &digest, row)?;
-                            std::hint::black_box(restored);
-                            row += 1;
-                            Ok(())
-                        })
-                        .unwrap();
-                    assert_eq!(row, captured.report.accepted as u64);
-                    captured
-                } else if mode == "compressed" {
-                    use irmind_fs::SourceFileSnapshot;
-
-                    let before = SourceFileSnapshot::capture(&file).unwrap();
-                    let mut staged = quota.stage().unwrap();
-                    let mut original = HashingReader::new(&mut file);
-                    let committed_size = std::io::copy(&mut original, &mut staged).unwrap();
-                    let committed_digest = original.finish();
-                    assert_eq!(before, SourceFileSnapshot::capture(&file).unwrap());
-                    let captured =
-                        capture_file(staged.read_handle().unwrap(), &[], committed_digest, |_| {
-                            Ok(())
-                        })
-                        .unwrap();
-                    assert_eq!(
-                        (captured.sha256, captured.size),
-                        (committed_digest, committed_size)
-                    );
-                    spool_bytes += committed_size;
-                    max_spool = max_spool.max(committed_size);
-                    captured
-                } else {
-                    capture_file(&mut file, &[], [0; 32], |_| Ok(())).unwrap()
-                };
+                let (captured, staged) = volume_probe(mode, &mut file, &quota, &reference);
+                spool_bytes += staged;
+                max_spool = max_spool.max(staged);
                 let proof = (captured.sha256, captured.report.accepted);
                 if trial == 1 && position >= expected.len() {
                     expected.push(proof);
@@ -167,6 +124,55 @@ fn cloudtrail_reserved_replay_volume() {
                 start.elapsed().as_secs_f64()
             );
         }
+    }
+}
+
+fn volume_probe(
+    mode: &str,
+    file: &mut std::fs::File,
+    quota: &std::sync::Arc<super::capture_spool::CaptureQuota>,
+    reference: &SourceReferenceV1,
+) -> (CapturedDecode, u64) {
+    if mode == "replay" {
+        let mut spool = quota.create().unwrap();
+        let captured = capture_file(file, &[], [0; 32], |row| {
+            spool.append(&super::deferred_json::encode(row)?)
+        })
+        .unwrap();
+        let stored = spool.finish().unwrap();
+        let stored_size = stored.size;
+        let digest = EvidenceHash::from_bytes(captured.sha256);
+        let mut row = 0u64;
+        stored
+            .replay(|bytes| {
+                let restored = super::deferred_json::decode(bytes, reference, &digest, row)?;
+                std::hint::black_box(restored);
+                row += 1;
+                Ok(())
+            })
+            .unwrap();
+        assert_eq!(row, captured.report.accepted as u64);
+        (captured, stored_size)
+    } else if mode == "compressed" {
+        use irmind_fs::SourceFileSnapshot;
+
+        let before = SourceFileSnapshot::capture(file).unwrap();
+        let mut staged = quota.stage().unwrap();
+        let mut original = HashingReader::new(&mut *file);
+        let committed_size = std::io::copy(&mut original, &mut staged).unwrap();
+        let committed_digest = original.finish();
+        assert_eq!(before, SourceFileSnapshot::capture(file).unwrap());
+        let captured = capture_file(staged.read_handle().unwrap(), &[], committed_digest, |_| {
+            Ok(())
+        })
+        .unwrap();
+        assert_eq!(
+            (captured.sha256, captured.size),
+            (committed_digest, committed_size)
+        );
+        (captured, committed_size)
+    } else {
+        (capture_file(file, &[], [0; 32], |_| Ok(())).unwrap(), 0)
     }
 }
 

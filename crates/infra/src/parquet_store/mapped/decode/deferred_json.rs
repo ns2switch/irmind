@@ -1,4 +1,4 @@
-//! Private spill frames for experimenting with deferred CloudTrail source hashes.
+//! Private spill frames for experimenting with deferred `CloudTrail` source hashes.
 use super::{AppError, SourceReferenceV1, invalid_source};
 use irmind_app::source_mapping::json::{
     SourceJsonLimits, decode_json_fields, render_source_fields,

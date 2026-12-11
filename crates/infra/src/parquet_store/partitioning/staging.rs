@@ -224,56 +224,16 @@ impl ParquetStore {
             ));
         }
         file.rewind().map_err(storage)?;
-        let mut admitted = None;
-        let result = if matches!((id.name, id.version), ("parser-json", "json-source-v1")) {
-            let before = irmind_fs::SourceFileSnapshot::capture(file);
-            let mut reader = super::super::HashingReader::new(&mut *file);
-            let mut sample = Vec::new();
-            let mut sampled = SampleReader {
-                inner: &mut reader,
-                sample: &mut sample,
-            };
-            let result =
-                decoder.normalized_source_budget_from_reader(&mut sampled, physical, cancel);
-            let complete = !reader.io_failed && reader.bytes == physical;
-            let hash = reader.finish();
-            let snapshot = match before {
-                Ok(before) if sample.starts_with(&[0x1f, 0x8b]) && !cancel.is_cancelled() => {
-                    if before != irmind_fs::SourceFileSnapshot::capture(file).map_err(storage)? {
-                        return Err(changed_source(path)?);
-                    }
-                    Some(before)
-                }
-                _ => None,
-            };
-            match result {
-                Ok(Some(_)) if !complete => {
-                    Err(AppError::Fixed(irmind_app::FixedAppError::SourceFormat))
-                }
-                Ok(Some(budget)) => {
-                    // This prefix belongs to the same compressed bytes as the
-                    // admitted hash. Decode and publication still recheck it.
-                    admitted = snapshot.map(|snapshot| {
-                        Arc::new(AdmittedSource {
-                            hash,
-                            sample: Arc::from(sample),
-                            snapshot,
-                            capture: None,
-                        })
-                    });
-                    Ok(Some(budget))
-                }
-                Ok(None) => {
-                    file.rewind().map_err(storage)?;
-                    decoder.normalized_source_budget(file, cancel)
-                }
-                Err(error) => Err(error),
-            }
+        let json = matches!((id.name, id.version), ("parser-json", "json-source-v1"));
+        let result = if json {
+            measure_json_size(file, decoder, path, physical, cancel)
         } else {
-            decoder.normalized_source_budget(file, cancel)
+            decoder
+                .normalized_source_budget(file, cancel)
+                .map(|budget| (budget, None))
         };
         let rewind = file.rewind().map_err(storage);
-        let declared = source_preflight_result(result, path)?;
+        let (declared, admitted) = source_preflight_result(result, path)?;
         rewind?;
         if cancel.is_cancelled() {
             return Err(AppError::Cancelled);
@@ -374,6 +334,57 @@ impl ParquetStore {
     }
 }
 
+fn measure_json_size(
+    file: &mut File,
+    decoder: &dyn irmind_app::SourceDecoder,
+    path: &str,
+    physical: u64,
+    cancel: &CancellationToken,
+) -> Result<(Option<NormalizedSourceBudget>, Option<Arc<AdmittedSource>>), AppError> {
+    let mut admitted = None;
+    let before = irmind_fs::SourceFileSnapshot::capture(file);
+    let mut reader = super::super::HashingReader::new(&mut *file);
+    let mut sample = Vec::new();
+    let mut sampled = SampleReader {
+        inner: &mut reader,
+        sample: &mut sample,
+    };
+    let result = decoder.normalized_source_budget_from_reader(&mut sampled, physical, cancel);
+    let complete = !reader.io_failed && reader.bytes == physical;
+    let hash = reader.finish();
+    let snapshot = match before {
+        Ok(before) if sample.starts_with(&[0x1f, 0x8b]) && !cancel.is_cancelled() => {
+            if before != irmind_fs::SourceFileSnapshot::capture(file).map_err(storage)? {
+                return Err(changed_source(path)?);
+            }
+            Some(before)
+        }
+        _ => None,
+    };
+    let budget = match result {
+        Ok(Some(_)) if !complete => Err(AppError::Fixed(irmind_app::FixedAppError::SourceFormat)),
+        Ok(Some(budget)) => {
+            // This prefix belongs to the same compressed bytes as the
+            // admitted hash. Decode and publication still recheck it.
+            admitted = snapshot.map(|snapshot| {
+                Arc::new(AdmittedSource {
+                    hash,
+                    sample: Arc::from(sample),
+                    snapshot,
+                    capture: None,
+                })
+            });
+            Ok(Some(budget))
+        }
+        Ok(None) => {
+            file.rewind().map_err(storage)?;
+            decoder.normalized_source_budget(file, cancel)
+        }
+        Err(error) => Err(error),
+    };
+    Ok((budget?, admitted))
+}
+
 /// Capture the original once before inflating or interpreting any of its bytes.
 fn compressed_capture(
     file: &mut File,
@@ -397,8 +408,7 @@ fn compressed_capture(
         return source_preflight_result(
             Err(AppError::Fixed(irmind_app::FixedAppError::SourceLimit)),
             path,
-        )
-        .map(|_| None);
+        );
     }
     let mut sample = prefix.to_vec();
     let mut capture = quota.stage_capture()?;
@@ -540,10 +550,7 @@ pub(super) fn changed_source(path: &str) -> Result<AppError, AppError> {
     ))
 }
 
-fn source_preflight_result(
-    result: Result<Option<NormalizedSourceBudget>, AppError>,
-    path: &str,
-) -> Result<Option<NormalizedSourceBudget>, AppError> {
+fn source_preflight_result<T>(result: Result<T, AppError>, path: &str) -> Result<T, AppError> {
     use irmind_app::{FixedAppError, RejectedSource, SourceFailureReason};
     let reason = match result {
         Err(AppError::Fixed(FixedAppError::SourceFormat)) => SourceFailureReason::Format,

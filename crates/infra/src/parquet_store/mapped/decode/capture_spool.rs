@@ -1,4 +1,4 @@
-//! Shared extent reservations for private CloudTrail staging.
+//! Shared extent reservations for private `CloudTrail` staging.
 use super::{AppError, invalid_source, storage};
 use fs4::fs_std::FileExt;
 #[cfg(test)]
@@ -157,7 +157,9 @@ impl CaptureSpool {
         if bytes.is_empty() || bytes.len() > MAX_FRAME {
             return Err(invalid_source());
         }
-        let header = (bytes.len() as u32).to_be_bytes();
+        let header = u32::try_from(bytes.len())
+            .map_err(|_| invalid_source())?
+            .to_be_bytes();
         let next = self
             .size
             .checked_add(HEADER_BYTES + bytes.len() as u64)
@@ -209,7 +211,7 @@ impl CompletedCapture {
         let mut frame = Vec::new();
         let mut hash = Sha256::new();
         for _ in 0..self.rows {
-            let mut header = [0; HEADER_BYTES as usize];
+            let mut header = [0; 4];
             self.file.read_exact(&mut header).map_err(storage)?;
             let length = u32::from_be_bytes(header) as usize;
             left = left
@@ -315,6 +317,7 @@ fn capacity(required: u64, available: u64) -> AppError {
 }
 
 #[cfg(test)]
+#[allow(clippy::unwrap_used)]
 mod tests {
     use super::*;
 

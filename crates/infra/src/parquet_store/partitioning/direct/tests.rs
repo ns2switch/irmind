@@ -575,14 +575,26 @@ fn cloudtrail_gzip_uses_the_captured_digest_for_uncopied_sources() {
         profile.partition_snapshot()[crate::parquet_store::PartitionPhase::SourceVerify as usize],
         Duration::ZERO
     );
+    let output = assert_preserved_capture(&store, &case, &mut *group, &cancel, &original);
+    drop(group);
+    assert!(output.exists());
+}
+
+fn assert_preserved_capture(
+    store: &ParquetStore,
+    case: &irmind_domain::CaseId,
+    group: &mut dyn PreparedMappedIngest,
+    cancel: &CancellationToken,
+    original: &[u8],
+) -> std::path::PathBuf {
     let copied = &group.metadata().sources[0].manifest;
     assert!(copied.copied);
     let output = store
-        .case_dir(&case)
+        .case_dir(case)
         .unwrap()
         .join("originals")
         .join(copied.sha256.as_str());
-    let capture = std::fs::read_dir(store.spool_dir(&case).unwrap())
+    let capture = std::fs::read_dir(store.spool_dir(case).unwrap())
         .unwrap()
         .map(|entry| entry.unwrap().path())
         .find(|path| {
@@ -593,7 +605,7 @@ fn cloudtrail_gzip_uses_the_captured_digest_for_uncopied_sources() {
         })
         .unwrap();
     let identity = std::fs::File::open(&capture).unwrap();
-    group.publish(&cancel).unwrap();
+    group.publish(cancel).unwrap();
     assert_eq!(std::fs::read(&output).unwrap(), original);
     assert!(!capture.exists());
     #[cfg(unix)]
@@ -606,6 +618,5 @@ fn cloudtrail_gzip_uses_the_captured_digest_for_uncopied_sources() {
     }
     drop(identity);
     group.retain_committed();
-    drop(group);
-    assert!(output.exists());
+    output
 }
