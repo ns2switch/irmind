@@ -115,21 +115,69 @@ impl Engine<'_> {
         cancel: &CancellationToken,
         mut verified: impl FnMut(&SignedEntry) -> Result<(), AppError>,
     ) -> Result<(SignedEntry, usize), AppError> {
+        const MAX_WINDOW_BYTES: usize = 8 * 1024 * 1024;
+        const MAX_WINDOW_ENTRIES: usize = 4_096;
+
         let id = &case.id;
         let mut last: Option<SignedEntry> = None;
-        let mut index = 0;
+        let mut checked = 0;
+        let mut bytes = 0usize;
+        let mut window = Vec::new();
+        let workers = self.repo.custody_worker_limit();
+        let mut authenticate = |window: &mut Vec<SignedEntry>| -> Result<(), AppError> {
+            if window.is_empty() {
+                return Ok(());
+            }
+            let previous = last.as_ref().map_or([0; 32], |tail| tail.hash);
+            super::check_case_window(
+                window,
+                previous,
+                workers,
+                512,
+                cancel,
+                |index, preceding, entry| {
+                    self.verify_chain_entry(id, checked + index, preceding, entry)
+                        .map(|_| ())
+                },
+            )?;
+            let count = window.len();
+            for entry in window.drain(..) {
+                if cancel.is_cancelled() {
+                    return Err(AppError::Cancelled);
+                }
+                verified(&entry)?;
+                last = Some(entry);
+            }
+            checked += count;
+            Ok(())
+        };
         let count = self.audit_log.visit_audit_prefix(id, &mut |entry| {
             if cancel.is_cancelled() {
                 return Err(AppError::Cancelled);
             }
-            let previous = last.as_ref().map_or([0; 32], |tail| tail.hash);
-            self.verify_chain_entry(id, index, previous, &entry)?;
-            verified(&entry)?;
-            last = Some(entry);
-            index += 1;
+            let owned = entry.payload.len()
+                + entry.origin.len()
+                + entry.case_id.len()
+                + entry.public_key.len()
+                + entry.sig.len()
+                + entry.evidence.as_ref().map_or(0, String::len)
+                + std::mem::size_of::<SignedEntry>();
+            if owned > MAX_WINDOW_BYTES {
+                return Err(AppError::InvalidChain(entry.seq));
+            }
+            if window.len() == MAX_WINDOW_ENTRIES || bytes + owned > MAX_WINDOW_BYTES {
+                authenticate(&mut window)?;
+                bytes = 0;
+            }
+            bytes += owned;
+            window.push(entry);
             Ok(())
         })?;
+        authenticate(&mut window)?;
         let last = last.ok_or(AppError::InvalidChain(0))?;
+        if checked != count {
+            return Err(AppError::InvalidChain(last.seq));
+        }
         if case.sealed {
             self.verify_seal_head(id, &last)?;
         }

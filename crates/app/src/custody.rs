@@ -10,9 +10,20 @@ pub fn check_case_prefix_entries(
     cancel: &CancellationToken,
     check: impl Sync + Fn(usize, [u8; 32], &SignedEntry) -> Result<(), AppError>,
 ) -> Result<(), AppError> {
+    check_case_window(entries, [0; 32], workers, 4_096, cancel, check)
+}
+
+fn check_case_window(
+    entries: &[SignedEntry],
+    preceding_hash: [u8; 32],
+    workers: usize,
+    parallel_threshold: usize,
+    cancel: &CancellationToken,
+    check: impl Sync + Fn(usize, [u8; 32], &SignedEntry) -> Result<(), AppError>,
+) -> Result<(), AppError> {
     let check_range = |offset: usize, range: &[SignedEntry]| {
         let mut previous = if offset == 0 {
-            [0; 32]
+            preceding_hash
         } else {
             entries[offset - 1].hash
         };
@@ -25,7 +36,7 @@ pub fn check_case_prefix_entries(
         }
         Ok(())
     };
-    if workers < 2 || entries.len() < 4_096 {
+    if workers < 2 || entries.len() < parallel_threshold {
         return check_range(0, entries);
     }
     let size = entries.len().div_ceil(workers.min(7));
