@@ -159,4 +159,16 @@ KiB RSS in the three sealed-case repeats. The full workspace measured 11.73 s
 and 1,666,160 KiB RSS in the same trials. The raw payload window alone was
 therefore not the main remaining allocation. The reducer now checks the
 catalog using borrowed artifact metadata and only keeps owned copies for
-callers that request them. That change still needs its own volume measurement.
+callers that request them.
+
+| Sealed 80,000-source case, three release processes | Median elapsed | Peak RSS, median (range) |
+| --- | ---: | ---: |
+| Stream evidence, seal, outcomes and operational checks with the borrowed catalog | 12.56 s | 592.63 MiB (591.89–593.00) |
+| Ordinary workspace open with the borrowed catalog | 12.33 s | 1,377.88 MiB (1,377.17–1,378.48) |
+
+The two rows use the same four logical CPUs. The preceding 1,059,448 KiB
+figure used a different four-CPU affinity, so it only supports comparing
+allocation sizes. Even the diagnostic still needs to reduce its retained
+mapping-lineage state. Integrating a paged audit view and the remaining
+custody reductions into normal opening is required before qualifying the
+512 MiB and 20% criteria.
