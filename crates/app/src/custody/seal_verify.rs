@@ -38,7 +38,7 @@ impl Engine<'_> {
         let _lock = self.repo.lock_case(id)?;
         let case = self.repo.get_case(id)?;
         let (_, count) = self
-            .visit_verified_case_entries(&case, cancel, false, |_| Ok(()))?
+            .visit_verified_case_entries(&case, cancel, None, |_| Ok(()))?
             .ok_or(AppError::InvalidChain(0))?;
         Ok(count)
     }
@@ -65,7 +65,7 @@ impl Engine<'_> {
         let mut file_outcomes = crate::ingest_outcome::FileOutcomeReplay::default();
         let mut limited = BTreeSet::new();
         let (head, count) = self
-            .visit_verified_case_entries(&case, cancel, false, |entry| {
+            .visit_verified_case_entries(&case, cancel, None, |entry| {
                 approvals.accept(&case, self.verifier.as_ref(), entry)?;
                 budget.accept(entry)?;
                 match &mut metadata {
@@ -114,7 +114,7 @@ impl Engine<'_> {
         &self,
         case: &Case,
         cancel: &CancellationToken,
-        workspace: bool,
+        workspace: Option<fn(crate::AuditEventKind) -> bool>,
         mut verified: impl FnMut(&SignedEntry) -> Result<(), AppError>,
     ) -> Result<Option<(SignedEntry, usize)>, AppError> {
         const MAX_WINDOW_BYTES: usize = 8 * 1024 * 1024;
@@ -175,8 +175,11 @@ impl Engine<'_> {
             window.push(entry);
             Ok(())
         };
-        let count = if workspace {
-            let Some(count) = self.audit_log.visit_workspace_entries(id, &mut visit)? else {
+        let count = if let Some(accepts_kind) = workspace {
+            let Some(count) =
+                self.audit_log
+                    .visit_workspace_entries(id, &accepts_kind, &mut visit)?
+            else {
                 return Ok(None);
             };
             count

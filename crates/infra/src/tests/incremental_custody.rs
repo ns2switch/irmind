@@ -250,6 +250,24 @@ fn streamed_views_reject_a_modified_operation_inside_the_chain() {
 }
 
 #[test]
+fn workspace_kind_preflight_selects_fallback_before_reading_payloads() {
+    let (_root, store, engine, id) = fixture();
+    let count = store.entries(&id).unwrap().len();
+    let mut visited = 0;
+    assert_eq!(
+        store
+            .visit_workspace_entries(&id, &|_| false, &mut |_| {
+                visited += 1;
+                Ok(())
+            })
+            .unwrap(),
+        None
+    );
+    assert_eq!(visited, 0);
+    assert_eq!(engine.verify(&id).unwrap(), count);
+}
+
+#[test]
 fn normal_open_retains_the_authoritative_head_and_latest_artifact_with_a_sparse_view() {
     use irmind_domain::AuditEventKind as Kind;
 

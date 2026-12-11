@@ -219,11 +219,12 @@ pub trait AuditLog: Send + Sync {
     ) -> Result<usize, AppError> {
         Err(AppError::Policy("bounded audit cursor unavailable".into()))
     }
-    /// Optional cursor for workspace opening. Returning None selects the
-    /// existing full verification path for stores without a snapshot cursor.
+    /// Optional cursor for workspace opening. Its kind predicate is only an
+    /// eligibility hint. None selects full verification without trusting it.
     fn visit_workspace_entries(
         &self,
         _id: &CaseId,
+        _accepts_kind: &dyn Fn(irmind_domain::AuditEventKind) -> bool,
         _visitor: &mut dyn FnMut(SignedEntry) -> Result<(), AppError>,
     ) -> Result<Option<usize>, AppError> {
         Ok(None)
