@@ -187,12 +187,30 @@ impl AuditLog for LocalStore {
     }
 
     fn operations(&self, id: &CaseId) -> Result<Vec<SignedOperation>, AppError> {
+        let mut operations = Vec::new();
+        self.visit_operations(id, &mut |entry| {
+            operations.push(entry);
+            Ok(())
+        })?;
+        Ok(operations)
+    }
+
+    fn visit_operations(
+        &self,
+        id: &CaseId,
+        visitor: &mut dyn FnMut(SignedOperation) -> Result<(), AppError>,
+    ) -> Result<(), AppError> {
         let conn = self.conn()?;
-        let mut stmt = conn.prepare("SELECT case_id,seq,at,actor,operation,prev,hash,sig,public_key FROM operational_audit WHERE case_id=?1 ORDER BY seq").map_err(storage)?;
-        stmt.query_map([id.as_str()], map_operation)
+        let mut stmt = conn
+            .prepare("SELECT case_id,seq,at,actor,operation,prev,hash,sig,public_key FROM operational_audit WHERE case_id=?1 ORDER BY seq")
+            .map_err(storage)?;
+        for entry in stmt
+            .query_map([id.as_str()], map_operation)
             .map_err(storage)?
-            .collect::<Result<Vec<_>, _>>()
-            .map_err(storage)
+        {
+            visitor(entry.map_err(storage)?)?;
+        }
+        Ok(())
     }
 
     fn lock_global_operations(&self) -> Result<Box<dyn CaseLock>, AppError> {

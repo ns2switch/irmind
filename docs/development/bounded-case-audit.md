@@ -146,3 +146,17 @@ signed seal inventory with the existing canonical builder. A regression
 compares its head and entry count with an authenticated sealed workspace and
 checks detection when a signed source reference is altered. The 38.05 MiB
 projection measurement above was collected before adding these checks.
+
+
+The diagnostic next added the same file outcome checks and operational audit
+verification used by full opening. Both SQLite paths share the ordered
+operation cursor and signature verifier. The diagnostic authenticates its
+case head again after the evidence and operation checks. A regression alters
+an earlier operational entry and checks that inspection rejects it.
+
+The first version of the evidence inspector measured 11.95 s and 1,059,448
+KiB RSS in the three sealed-case repeats. The full workspace measured 11.73 s
+and 1,666,160 KiB RSS in the same trials. The raw payload window alone was
+therefore not the main remaining allocation. The reducer now checks the
+catalog using borrowed artifact metadata and only keeps owned copies for
+callers that request them. That change still needs its own volume measurement.

@@ -239,14 +239,28 @@ impl Engine<'_> {
         id: &CaseId,
         cancel: &CancellationToken,
     ) -> Result<Vec<crate::SignedOperation>, AppError> {
-        let operations = self.audit_log.operations(id)?;
+        let mut operations = Vec::new();
+        self.visit_verified_operations(id, cancel, |entry| operations.push(entry))?;
+        Ok(operations)
+    }
+
+    pub(super) fn visit_verified_operations(
+        &self,
+        id: &CaseId,
+        cancel: &CancellationToken,
+        mut verified: impl FnMut(SignedOperation),
+    ) -> Result<(), AppError> {
         let mut previous = [0u8; 32];
-        for (index, operation) in operations.iter().enumerate() {
+        let mut sequence = 0u64;
+        self.audit_log.visit_operations(id, &mut |operation| {
             if cancel.is_cancelled() {
                 return Err(AppError::Cancelled);
             }
+            sequence = sequence
+                .checked_add(1)
+                .ok_or(AppError::InvalidChain(operation.seq))?;
             if operation.case_id != id.as_str()
-                || operation.seq != index as u64 + 1
+                || operation.seq != sequence
                 || operation.prev != previous
                 || sha256(&operation.canonical()) != operation.hash
                 || operation.public_key != self.verifier.trusted_public_key(&operation.actor)?
@@ -257,7 +271,8 @@ impl Engine<'_> {
                 .verify(&operation.public_key, &operation.hash, &operation.sig)
                 .map_err(|_| AppError::InvalidChain(operation.seq))?;
             previous = operation.hash;
-        }
-        Ok(operations)
+            verified(operation);
+            Ok(())
+        })
     }
 }

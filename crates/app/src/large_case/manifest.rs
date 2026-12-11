@@ -2,7 +2,7 @@ use super::{
     AppError, AuditEventKind, BTreeMap, BTreeSet, EvidenceHash, ManifestIndex, ParquetArtifact,
     SourceCheckMode, SourceManifestV1, sha256,
 };
-use irmind_domain::SourceManifestV2;
+use irmind_domain::{ParquetArtifactV3, SourceManifestV2};
 
 pub(crate) fn read_manifest_index(
     entries: &[crate::SignedEntry],
@@ -70,36 +70,56 @@ impl ManifestIndexBuilder {
     }
 
     pub(crate) fn finish(self, seq: u64) -> Result<ManifestIndex, AppError> {
-        let catalog = self.catalog.finish()?;
-        let artifacts = catalog.all;
-        let empty_evtx_sources = catalog.empty_evtx_sources;
+        let catalog = self.catalog.verified_catalog()?;
+        self.validate_links(seq, &catalog)?;
+        Ok(ManifestIndex {
+            sources: self.sources,
+            artifacts: catalog
+                .artifacts
+                .into_iter()
+                .cloned()
+                .map(ParquetArtifact::V3)
+                .collect(),
+            empty_evtx_sources: catalog.empty_evtx_sources,
+        })
+    }
+
+    pub(crate) fn verified_source_hashes(
+        self,
+        seq: u64,
+    ) -> Result<BTreeSet<EvidenceHash>, AppError> {
+        let catalog = self.catalog.verified_catalog()?;
+        self.validate_links(seq, &catalog)?;
+        Ok(self.source_hashes)
+    }
+
+    fn validate_links(
+        &self,
+        seq: u64,
+        catalog: &crate::artifact_catalog::VerifiedCatalog<'_>,
+    ) -> Result<(), AppError> {
         validate_manifest_links(
             seq,
             &self.sources,
-            &artifacts,
-            &empty_evtx_sources,
-            self.parser_selections,
+            &catalog.artifacts,
+            &catalog.empty_evtx_sources,
+            &self.parser_selections,
             &self.empty_manifests,
-        )?;
-        Ok(ManifestIndex {
-            sources: self.sources,
-            artifacts,
-            empty_evtx_sources,
-        })
+        )
     }
 }
 
 fn validate_manifest_links(
     seq: u64,
     sources: &[SourceManifestV1],
-    artifacts: &[ParquetArtifact],
+    artifacts: &[&ParquetArtifactV3],
     empty_evtx_sources: &BTreeSet<EvidenceHash>,
-    parser_selections: Vec<ParserBinding>,
+    parser_selections: &[ParserBinding],
     empty_manifests: &BTreeSet<EvidenceHash>,
 ) -> Result<(), AppError> {
     let indexed: BTreeSet<_> = artifacts
         .iter()
-        .flat_map(|artifact| artifact.source_hashes().iter())
+        .flat_map(|artifact| artifact.core().source_hashes.iter())
         .collect();
     if sources
         .iter()
@@ -111,14 +131,14 @@ fn validate_manifest_links(
     let parser_bindings = artifacts
         .iter()
         .filter(|artifact| {
-            artifact.source_hashes().len() == 1
-                || matches!(artifact, ParquetArtifact::V3(mapped)
-                    if mapped.core().builder_version == irmind_domain::COMMON_EVENT_DIRECT_BUILDER)
+            artifact.core().source_hashes.len() == 1
+                || artifact.core().builder_version == irmind_domain::COMMON_EVENT_DIRECT_BUILDER
         })
         .flat_map(|artifact| {
-            let version = artifact.parser_version();
+            let version = artifact.core().parser_version.as_str();
             artifact
-                .source_hashes()
+                .core()
+                .source_hashes
                 .iter()
                 .map(move |hash| (hash, version))
         })
