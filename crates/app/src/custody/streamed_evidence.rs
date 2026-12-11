@@ -6,21 +6,55 @@ use std::collections::BTreeSet;
 
 pub(super) struct EvidenceReplay {
     manifests: ManifestIndexBuilder,
-    references: BTreeSet<String>,
-    sealed_inventory: Option<SealInventoryBuilder>,
+    links: EvidenceLinks,
 }
 
 impl EvidenceReplay {
     pub(super) fn new(sealed: bool) -> Self {
         Self {
             manifests: ManifestIndexBuilder::default(),
+            links: EvidenceLinks::new(sealed),
+        }
+    }
+
+    pub(super) fn accept(&mut self, entry: &SignedEntry) -> Result<(), AppError> {
+        self.manifests.accept(entry)?;
+        self.links.accept(entry)
+    }
+
+    pub(super) fn finish(
+        self,
+        engine: &Engine<'_>,
+        id: &CaseId,
+        head: &SignedEntry,
+        cancel: &CancellationToken,
+    ) -> Result<BTreeSet<String>, AppError> {
+        let sources = self
+            .manifests
+            .verified_source_hashes(head.seq)?
+            .into_iter()
+            .map(|hash| hash.as_str().to_owned())
+            .collect();
+        self.links
+            .finish(engine, id, head, cancel, sources)
+            .map(|(_, evidence)| evidence)
+    }
+}
+
+pub(super) struct EvidenceLinks {
+    references: BTreeSet<String>,
+    sealed_inventory: Option<SealInventoryBuilder>,
+}
+
+impl EvidenceLinks {
+    pub(super) fn new(sealed: bool) -> Self {
+        Self {
             references: BTreeSet::new(),
             sealed_inventory: sealed.then(SealInventoryBuilder::default),
         }
     }
 
     pub(super) fn accept(&mut self, entry: &SignedEntry) -> Result<(), AppError> {
-        self.manifests.accept(entry)?;
         if let Some(reference) = &entry.evidence {
             self.references.insert(reference.clone());
         }
@@ -36,13 +70,8 @@ impl EvidenceReplay {
         id: &CaseId,
         head: &SignedEntry,
         cancel: &CancellationToken,
-    ) -> Result<BTreeSet<String>, AppError> {
-        let mut evidence: BTreeSet<_> = self
-            .manifests
-            .verified_source_hashes(head.seq)?
-            .into_iter()
-            .map(|hash| hash.as_str().to_owned())
-            .collect();
+        mut evidence: BTreeSet<String>,
+    ) -> Result<(Vec<String>, BTreeSet<String>), AppError> {
         let copied = engine.evidence_store.evidence_hashes(id)?;
         for hash in &copied {
             if cancel.is_cancelled() {
@@ -59,8 +88,8 @@ impl EvidenceReplay {
         }
         if let Some(mut inventory) = self.sealed_inventory {
             if inventory.has_mapped_artifacts() {
-                for hash in copied {
-                    inventory.add_evidence(&hash)?;
+                for hash in &copied {
+                    inventory.add_evidence(hash)?;
                 }
                 inventory
                     .verify(&head.payload)
@@ -69,6 +98,6 @@ impl EvidenceReplay {
                 return Err(AppError::InvalidChain(head.seq));
             }
         }
-        Ok(evidence)
+        Ok((copied, evidence))
     }
 }

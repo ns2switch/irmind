@@ -154,6 +154,14 @@ impl AuditLog for LocalStore {
         self.for_each_audit_entry_with_limit(id, Some(1024 * 1024), visitor)
     }
 
+    fn visit_workspace_entries(
+        &self,
+        id: &CaseId,
+        visitor: &mut dyn FnMut(SignedEntry) -> Result<(), AppError>,
+    ) -> Result<Option<usize>, AppError> {
+        self.for_each_audit_entry(id, visitor).map(Some)
+    }
+
     fn last_operation(&self, id: &CaseId) -> Result<Option<SignedOperation>, AppError> {
         self.conn()?.query_row("SELECT case_id,seq,at,actor,operation,prev,hash,sig,public_key FROM operational_audit WHERE case_id=?1 ORDER BY seq DESC LIMIT 1", [id.as_str()], map_operation)
             .optional().map_err(storage)

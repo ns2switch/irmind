@@ -37,7 +37,9 @@ impl Engine<'_> {
     ) -> Result<usize, AppError> {
         let _lock = self.repo.lock_case(id)?;
         let case = self.repo.get_case(id)?;
-        let (_, count) = self.visit_verified_case_entries(&case, cancel, |_| Ok(()))?;
+        let (_, count) = self
+            .visit_verified_case_entries(&case, cancel, false, |_| Ok(()))?
+            .ok_or(AppError::InvalidChain(0))?;
         Ok(count)
     }
 
@@ -62,33 +64,35 @@ impl Engine<'_> {
         let mut findings = crate::report::FindingReplay::default();
         let mut file_outcomes = crate::ingest_outcome::FileOutcomeReplay::default();
         let mut limited = BTreeSet::new();
-        let (head, count) = self.visit_verified_case_entries(&case, cancel, |entry| {
-            approvals.accept(&case, self.verifier.as_ref(), entry)?;
-            budget.accept(entry)?;
-            match &mut metadata {
-                Some(metadata) => metadata.accept(entry)?,
-                None => {
-                    metadata = Some(crate::engine::CaseMetadataReplay::new(
-                        &case.title,
-                        case.severity,
-                        entry,
-                    )?);
+        let (head, count) = self
+            .visit_verified_case_entries(&case, cancel, false, |entry| {
+                approvals.accept(&case, self.verifier.as_ref(), entry)?;
+                budget.accept(entry)?;
+                match &mut metadata {
+                    Some(metadata) => metadata.accept(entry)?,
+                    None => {
+                        metadata = Some(crate::engine::CaseMetadataReplay::new(
+                            &case.title,
+                            case.severity,
+                            entry,
+                        )?);
+                    }
                 }
-            }
-            evidence.accept(entry)?;
-            file_outcomes.accept(entry)?;
-            findings.accept(entry)?;
-            if entry.kind == AuditEventKind::SourceQueryResultV1 {
-                let receipts =
-                    crate::source_queries::result_limit_notices(std::slice::from_ref(entry))?;
-                limited.extend(
-                    receipts
-                        .iter()
-                        .map(|notice| notice.capture_sha256().to_owned()),
-                );
-            }
-            Ok(())
-        })?;
+                evidence.accept(entry)?;
+                file_outcomes.accept(entry)?;
+                findings.accept(entry)?;
+                if entry.kind == AuditEventKind::SourceQueryResultV1 {
+                    let receipts =
+                        crate::source_queries::result_limit_notices(std::slice::from_ref(entry))?;
+                    limited.extend(
+                        receipts
+                            .iter()
+                            .map(|notice| notice.capture_sha256().to_owned()),
+                    );
+                }
+                Ok(())
+            })?
+            .ok_or(AppError::InvalidChain(0))?;
         metadata
             .ok_or(AppError::InvalidChain(0))?
             .finish(&case.scope)?;
@@ -106,12 +110,13 @@ impl Engine<'_> {
         })
     }
 
-    fn visit_verified_case_entries(
+    pub(super) fn visit_verified_case_entries(
         &self,
         case: &Case,
         cancel: &CancellationToken,
+        workspace: bool,
         mut verified: impl FnMut(&SignedEntry) -> Result<(), AppError>,
-    ) -> Result<(SignedEntry, usize), AppError> {
+    ) -> Result<Option<(SignedEntry, usize)>, AppError> {
         const MAX_WINDOW_BYTES: usize = 8 * 1024 * 1024;
         const MAX_WINDOW_ENTRIES: usize = 4_096;
 
@@ -148,7 +153,7 @@ impl Engine<'_> {
             checked += count;
             Ok(())
         };
-        let count = self.audit_log.visit_audit_prefix(id, &mut |entry| {
+        let mut visit = |entry: SignedEntry| {
             if cancel.is_cancelled() {
                 return Err(AppError::Cancelled);
             }
@@ -169,7 +174,15 @@ impl Engine<'_> {
             bytes = bytes.saturating_add(owned);
             window.push(entry);
             Ok(())
-        })?;
+        };
+        let count = if workspace {
+            let Some(count) = self.audit_log.visit_workspace_entries(id, &mut visit)? else {
+                return Ok(None);
+            };
+            count
+        } else {
+            self.audit_log.visit_audit_prefix(id, &mut visit)?
+        };
         authenticate(&mut window)?;
         let last = last.ok_or(AppError::InvalidChain(0))?;
         if checked != count {
@@ -179,10 +192,10 @@ impl Engine<'_> {
             self.verify_seal_head(id, &last)?;
         }
         self.check_streamed_head(id, &last, cancel)?;
-        Ok((last, count))
+        Ok(Some((last, count)))
     }
 
-    fn check_streamed_head(
+    pub(super) fn check_streamed_head(
         &self,
         id: &CaseId,
         expected: &SignedEntry,

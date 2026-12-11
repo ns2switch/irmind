@@ -143,6 +143,7 @@ pub(crate) mod incremental;
 mod migration;
 mod seal_verify;
 mod streamed_evidence;
+mod workspace_open;
 pub(crate) use seal_verify::VerifiedCase;
 pub use seal_verify::VerifiedCaseNotices;
 

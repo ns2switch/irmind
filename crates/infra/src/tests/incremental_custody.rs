@@ -169,7 +169,7 @@ fn streamed_views_match_the_authenticated_workspace_and_follow_a_new_head() {
 
     assert_ne!(before.head, after.head);
     assert_eq!(after.head, workspace.audit.last().unwrap().hash);
-    assert_eq!(after.count, workspace.audit.len());
+    assert_eq!(after.count, store.entries(&id).unwrap().len());
     assert_eq!(after.approvals.len(), workspace.approvals.len());
     assert_eq!(after.findings.len(), 1);
     assert_eq!(after.findings[0].id, workspace.findings[0].id);
@@ -195,7 +195,7 @@ fn streamed_views_validate_the_same_sealed_snapshot_as_opening() {
     let cancel = CancellationToken::new();
     let full = engine.open_case_workspace(&id, &cancel).unwrap();
     let streamed = engine.inspect_streamed_case_views(&id, &cancel).unwrap();
-    assert_eq!(streamed.count, full.audit.len());
+    assert_eq!(streamed.count, store.entries(&id).unwrap().len());
     assert_eq!(streamed.head, full.audit.last().unwrap().hash);
 
     let entry = full
@@ -248,6 +248,44 @@ fn streamed_views_reject_a_modified_operation_inside_the_chain() {
         engine.inspect_streamed_case_views(&id, &cancel),
         Err(AppError::InvalidChain(1))
     ));
+}
+
+#[test]
+fn normal_open_retains_the_authoritative_head_and_latest_artifact_with_a_sparse_view() {
+    use irmind_domain::AuditEventKind as Kind;
+
+    for sealed in [false, true] {
+        let (_root, store, engine, id) = fixture();
+        if sealed {
+            engine.seal(&id).unwrap();
+        }
+        let cancel = CancellationToken::new();
+        let whole = store.entries(&id).unwrap();
+        let workspace = engine.open_case_workspace(&id, &cancel).unwrap();
+        assert_eq!(workspace.case.sealed, sealed);
+        assert!(workspace.audit.len() < whole.len());
+        assert_eq!(
+            workspace.audit.last().unwrap().hash,
+            whole.last().unwrap().hash
+        );
+        let last_artifact = |entries: &[irmind_app::SignedEntry]| {
+            entries
+                .iter()
+                .rfind(|entry| entry.kind == Kind::ParquetArtifactV3)
+                .unwrap()
+                .hash
+        };
+        assert_eq!(last_artifact(&workspace.audit), last_artifact(&whole));
+        assert_eq!(
+            workspace
+                .audit
+                .iter()
+                .filter(|entry| entry.kind == Kind::SourceManifestV2)
+                .count(),
+            2
+        );
+        assert!(engine.open_case_verified(&id, &cancel).is_ok());
+    }
 }
 
 #[test]
