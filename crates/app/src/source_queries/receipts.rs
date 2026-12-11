@@ -99,7 +99,7 @@ impl BudgetReplay {
         }
         Ok(SourceQueryBudgetV1 {
             version: 1,
-            case_id: self.case.to_owned(),
+            case_id: self.case.clone(),
             revision: self
                 .revision
                 .checked_add(1)

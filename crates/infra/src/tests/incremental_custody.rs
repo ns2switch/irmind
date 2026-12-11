@@ -222,8 +222,9 @@ fn streamed_views_validate_the_same_sealed_snapshot_as_opening() {
 
 #[test]
 fn streamed_views_reject_a_modified_operation_inside_the_chain() {
-    let (_root, store, engine, id) = fixture();
     use irmind_app::CancelledOperation;
+
+    let (_root, store, engine, id) = fixture();
     for operation in [
         CancelledOperation::Ingest,
         CancelledOperation::Investigation,
