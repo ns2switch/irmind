@@ -238,17 +238,19 @@ impl McpJournal {
         Ok(())
     }
 
+    pub(crate) fn requires_verification(entry: &SignedEntry) -> bool {
+        entry.kind == Kind::McpCallV1
+            || (entry.kind == Kind::ToolResult && entry.payload.ends_with(RESULT_SUFFIX))
+            || matches!(entry.kind, Kind::Allowed | Kind::ToolDispatch)
+                && entry.payload.starts_with(PREFIX)
+    }
+
     pub(crate) fn verify_local(
         entries: &[SignedEntry],
         engine: &crate::Engine<'_>,
         cancel: &CancellationToken,
     ) -> Result<(), AppError> {
-        if !entries.iter().any(|entry| {
-            entry.kind == Kind::McpCallV1
-                || (entry.kind == Kind::ToolResult && entry.payload.ends_with(RESULT_SUFFIX))
-                || matches!(entry.kind, Kind::Allowed | Kind::ToolDispatch)
-                    && entry.payload.starts_with(PREFIX)
-        }) {
+        if !entries.iter().any(Self::requires_verification) {
             return Ok(());
         }
         let journal = Self::from_entries(entries, cancel)?;

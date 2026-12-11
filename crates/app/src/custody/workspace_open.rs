@@ -183,7 +183,25 @@ impl WorkspaceReplay {
                 | Kind::MappingRunV1
                 | Kind::IngestFileOutcomeV1
                 | Kind::EvidenceIngested
+                | Kind::Allowed
+                | Kind::Denied
+                | Kind::BinaryResultOmitted
+                | Kind::BudgetExceeded
+                | Kind::Cancelled
+                | Kind::ConversationSummary
+                | Kind::FinalAnswer
+                | Kind::InjectionDetected
+                | Kind::ModelError
+                | Kind::ModelReply
+                | Kind::ModelRequest
+                | Kind::ModelSelected
+                | Kind::ModelUsage
+                | Kind::Prompt
+                | Kind::Proposal
+                | Kind::TaintDeclassified
+                | Kind::ToolDispatch
                 | Kind::ToolError
+                | Kind::ToolResult
                 | Kind::NeedsApproval
                 | Kind::ApprovalGranted
                 | Kind::ApprovalDenied
@@ -193,7 +211,8 @@ impl WorkspaceReplay {
                 | Kind::GuardActivated
                 | Kind::PolicyActivated
                 | Kind::ModulesActivated
-        ) || !self.batches.accept(entry)?
+        ) || crate::mcp::McpJournal::requires_verification(entry)
+            || !self.batches.accept(entry)?
         {
             return Ok(false);
         }

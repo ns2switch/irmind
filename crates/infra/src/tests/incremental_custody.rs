@@ -255,6 +255,13 @@ fn normal_open_retains_the_authoritative_head_and_latest_artifact_with_a_sparse_
 
     for sealed in [false, true] {
         let (_root, store, engine, id) = fixture();
+        engine
+            .investigate(
+                &id,
+                "Inspect the synthetic case",
+                &super::agent_loop::ProtocolModel::default(),
+            )
+            .unwrap();
         if sealed {
             engine.seal(&id).unwrap();
         }

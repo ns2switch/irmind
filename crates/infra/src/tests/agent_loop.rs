@@ -6,7 +6,7 @@ mod rpc;
 mod tool_lifecycle;
 
 #[derive(Default)]
-struct ProtocolModel {
+pub(super) struct ProtocolModel {
     requests: Mutex<Vec<CompletionRequest>>,
     always_call: bool,
     tool: Option<ProposedCall>,
