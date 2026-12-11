@@ -8,6 +8,8 @@ use irmind_app::{GuardRecordSchema, Screened, StructuredRecord};
 use serde_json::Value;
 use std::{collections::BTreeSet, fmt::Write as _, ops::Range};
 
+type EmailMarker<'a> = &'a dyn Fn(&str) -> Option<String>;
+
 const MAX_INSPECTED: usize = 32 * 1024;
 const MAX_SCALAR: usize = 8 * 1024;
 const MAX_NOTICES: usize = 32;
@@ -114,7 +116,7 @@ fn screen_with_schema(
     input: &str,
     schema: GuardRecordSchema,
     field_kind: &dyn Fn(&str) -> Kind,
-    email_marker: Option<&dyn Fn(&str) -> Option<String>>,
+    email_marker: Option<EmailMarker<'_>>,
 ) -> Screened {
     let Ok(body) = StructuredRecord::parse_guard_v2(input) else {
         return diagnostic(FORMAT, "structured-format");
@@ -335,8 +337,6 @@ impl<'a> Inspection<'a> {
         }
         let scalar = self.scalars.get_mut(slot)?;
         let text = &normalized.0;
-        let typed = identifier(scalar.kind, &scalar.raw);
-        let mut spans = Vec::new();
         let normalized_whole = normalize_guard_text(&view.0);
         if self.guard.instruction_phrase.is_match(&normalized_whole)
             && !self.guard.instruction_phrase.is_match(text)
@@ -346,38 +346,13 @@ impl<'a> Inspection<'a> {
             scalar.unavailable = true;
             return Some(());
         }
-        let rules = [
-            (&self.guard.ansi, "terminal-control", true),
-            (&self.guard.private_key, "private_key", true),
-            (&self.guard.secret, "secret", true),
-            (&self.guard.instruction_phrase, INSTRUCTION, true),
-            (&self.guard.url, INSTRUCTION, !schema),
-            (&self.guard.hidden_html, "hidden-html", true),
-            (&self.guard.blob, "encoded-blob", !typed),
-            (&self.guard.email, "email", !typed),
-            (
-                &self.guard.literal_email_marker,
-                "literal-email-marker",
-                self.escape_email_markers,
-            ),
-            (
-                &self.guard.phone,
-                "phone",
-                !typed && scalar.kind != Kind::DefenderVersion,
-            ),
-        ];
-        for (regex, rule, _) in rules.into_iter().filter(|(_, _, applies)| *applies) {
-            for m in regex.find_iter(text) {
-                let mut range = m.range();
-                if rule == "phone" && range.start > 0 && text.as_bytes()[range.start - 1] == b'+' {
-                    range.start -= 1;
-                }
-                spans.push(Span {
-                    bytes: original(&normalized, range)?,
-                    rule,
-                });
-            }
-        }
+        let mut spans = regex_spans(
+            self.guard,
+            scalar,
+            &normalized,
+            schema,
+            self.escape_email_markers,
+        )?;
         for (at, ch) in text.char_indices() {
             // JSON serialization escapes CR. In XML margins and proven
             // inter-element formatting it is valid whitespace.
@@ -489,7 +464,7 @@ impl<'a> Inspection<'a> {
     fn render(
         &mut self,
         tree: &Node,
-        email_marker: Option<&dyn Fn(&str) -> Option<String>>,
+        email_marker: Option<EmailMarker<'_>>,
     ) -> Option<(String, String, Vec<String>)> {
         let mut replacements = Vec::new();
         let mut notices = Vec::new();
@@ -549,6 +524,51 @@ impl<'a> Inspection<'a> {
         let json = serde_json::to_string(&tree.render(&replacements)?).ok()?;
         Some((json, notices.join("; "), detections))
     }
+}
+
+fn regex_spans(
+    guard: &MandatoryGuard,
+    scalar: &Scalar,
+    normalized: &xml::View,
+    schema: bool,
+    escape_email_markers: bool,
+) -> Option<Vec<Span>> {
+    let typed = identifier(scalar.kind, &scalar.raw);
+    let text = &normalized.0;
+    let mut spans = Vec::new();
+    let rules = [
+        (&guard.ansi, "terminal-control", true),
+        (&guard.private_key, "private_key", true),
+        (&guard.secret, "secret", true),
+        (&guard.instruction_phrase, INSTRUCTION, true),
+        (&guard.url, INSTRUCTION, !schema),
+        (&guard.hidden_html, "hidden-html", true),
+        (&guard.blob, "encoded-blob", !typed),
+        (&guard.email, "email", !typed),
+        (
+            &guard.literal_email_marker,
+            "literal-email-marker",
+            escape_email_markers,
+        ),
+        (
+            &guard.phone,
+            "phone",
+            !typed && scalar.kind != Kind::DefenderVersion,
+        ),
+    ];
+    for (regex, rule, _) in rules.into_iter().filter(|(_, _, applies)| *applies) {
+        for m in regex.find_iter(text) {
+            let mut range = m.range();
+            if rule == "phone" && range.start > 0 && text.as_bytes()[range.start - 1] == b'+' {
+                range.start -= 1;
+            }
+            spans.push(Span {
+                bytes: original(normalized, range)?,
+                rule,
+            });
+        }
+    }
+    Some(spans)
 }
 
 fn encoded_spans(

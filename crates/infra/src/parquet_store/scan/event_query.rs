@@ -125,27 +125,7 @@ impl ParquetStore {
             categories: BTreeMap::new(),
             answer: EventQueryAnswer::default(),
         };
-        if query
-            .source
-            .as_ref()
-            .is_some_and(|source| !catalog.source_decoders.contains_key(source))
-        {
-            scan.limit(EventQueryLimit::IndexIncomplete);
-        }
-        if query.observe_bounds
-            && catalog.source_decoders.iter().any(|(hash, decoder)| {
-                decoder.is_none() && query.source.as_ref().is_none_or(|source| source == hash)
-            })
-        {
-            scan.limit(EventQueryLimit::IndexIncomplete);
-        }
-        if catalog.source_decoders.iter().any(|(hash, decoder)| {
-            decoder.as_ref().is_some_and(|(parser, _)| {
-                query.admits_source(hash, parser) && !query.supports_fields(parser)
-            })
-        }) {
-            scan.limit(EventQueryLimit::FieldUnavailable);
-        }
+        scan.check_catalog_coverage();
         let root = self.case_dir(id)?;
         let mut candidates = catalog
             .iter()
@@ -176,6 +156,31 @@ impl ParquetStore {
 }
 
 impl<'case> Scan<'case> {
+    fn check_catalog_coverage(&mut self) {
+        let query = self.query;
+        if query
+            .source
+            .as_ref()
+            .is_some_and(|source| !self.catalog.source_decoders.contains_key(source))
+        {
+            self.limit(EventQueryLimit::IndexIncomplete);
+        }
+        if query.observe_bounds
+            && self.catalog.source_decoders.iter().any(|(hash, decoder)| {
+                decoder.is_none() && query.source.as_ref().is_none_or(|source| source == hash)
+            })
+        {
+            self.limit(EventQueryLimit::IndexIncomplete);
+        }
+        if self.catalog.source_decoders.iter().any(|(hash, decoder)| {
+            decoder.as_ref().is_some_and(|(parser, _)| {
+                query.admits_source(hash, parser) && !query.supports_fields(parser)
+            })
+        }) {
+            self.limit(EventQueryLimit::FieldUnavailable);
+        }
+    }
+
     fn limit(&mut self, reason: EventQueryLimit) {
         self.answer.reasons.insert(reason);
     }
@@ -776,15 +781,7 @@ impl<'case> Scan<'case> {
                 return Ok(None);
             }
         }
-        let fields = if self.query.has_projection() {
-            let (projection, unavailable) = self.query.projection(parser, &visible);
-            if unavailable || (self.query.requests_source_fields() && source.is_none()) {
-                self.limit(EventQueryLimit::FieldUnavailable);
-            }
-            projection
-        } else {
-            default_projection(event)
-        };
+        let fields = self.project_fields(event, parser, &visible, source.is_some());
         let hints = if ssh_context {
             ssh_hints(&visible, event)
         } else {
@@ -796,6 +793,24 @@ impl<'case> Scan<'case> {
             screened.detections,
             hints,
         )))
+    }
+
+    fn project_fields(
+        &mut self,
+        event: &CommonEventV1,
+        parser: &str,
+        visible: &Value,
+        has_source: bool,
+    ) -> Fields {
+        if self.query.has_projection() {
+            let (projection, unavailable) = self.query.projection(parser, visible);
+            if unavailable || (self.query.requests_source_fields() && !has_source) {
+                self.limit(EventQueryLimit::FieldUnavailable);
+            }
+            projection
+        } else {
+            default_projection(event)
+        }
     }
 
     fn count_categories(&mut self, event: &CommonEventV1) {

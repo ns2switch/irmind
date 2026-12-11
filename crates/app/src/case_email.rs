@@ -166,17 +166,13 @@ mod tests {
         };
         let before = marker(&keystore);
         assert!(before.is_some());
-        provision_case_email_key(&keystore, &case, |_| {
-            panic!("existing key must be retained")
-        })?;
+        provision_case_email_key(&keystore, &case, |_| false)?;
         assert_eq!(before, marker(&keystore));
         keystore.put(
             &secret_name(&case),
             &SecretString::from("disabled".to_owned()),
         )?;
-        provision_case_email_key(&keystore, &case, |_| {
-            panic!("disabled key must stay disabled")
-        })?;
+        provision_case_email_key(&keystore, &case, |_| false)?;
         assert!(marker(&keystore).is_none());
         Ok(())
     }

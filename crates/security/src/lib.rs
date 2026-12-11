@@ -164,6 +164,7 @@ impl MandatoryGuard {
         })
     }
 
+    #[must_use]
     pub fn with_email_keystore(mut self, backend: Arc<dyn SecretBackend>) -> Self {
         self.email_keystore = Some(backend);
         self

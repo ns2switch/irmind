@@ -252,7 +252,7 @@ mod network;
 fn structured_linux_query_returns_verified_ssh_password_logins_in_time_order() {
     use irmind_app::{
         EvidenceGraph,
-        event_query::{EventQuery, EventQueryLimit, EventReadContext},
+        event_query::{EventQuery, EventReadContext},
     };
     let root = tempfile::tempdir().unwrap();
     let sources = tempfile::tempdir().unwrap();
@@ -315,6 +315,16 @@ fn structured_linux_query_returns_verified_ssh_password_logins_in_time_order() {
             )
             .unwrap()
     };
+    assert_ssh_query_results(query);
+    engine.verify(&case.id).unwrap();
+}
+
+#[cfg(feature = "mapping-linux")]
+fn assert_ssh_query_results(
+    query: impl Fn(&BTreeMap<String, String>) -> irmind_app::event_query::EventQueryAnswer,
+) {
+    use irmind_app::event_query::{EventQuery, EventQueryLimit};
+
     let mut args = ssh_password_args();
     let result = query(&args);
     assert!(result.reasons.is_empty(), "{:?}", result.reasons);
@@ -326,7 +336,7 @@ fn structured_linux_query_returns_verified_ssh_password_logins_in_time_order() {
             .collect::<Vec<_>>(),
         vec![0, 3]
     );
-    let expected_hash = irmind_app::hex(&irmind_app::sha256(data));
+    let expected_hash = irmind_app::hex(&irmind_app::sha256(SSH_PASSWORD_FIXTURE));
     assert!(
         result
             .rows
@@ -381,8 +391,6 @@ fn structured_linux_query_returns_verified_ssh_password_logins_in_time_order() {
     assert_eq!(fields["source.sshd.from"], "203.0.113.12");
     assert_eq!(fields["source.sshd.method"], "password");
     assert_eq!(fields["common.event.outcome"], "success");
-
-    engine.verify(&case.id).unwrap();
 }
 
 #[cfg(feature = "mapping-linux")]

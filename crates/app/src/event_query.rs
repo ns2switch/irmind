@@ -113,24 +113,12 @@ impl EventQuery {
             .transpose()
             .map_err(|_| invalid())?;
         let entity = parse_entity(get("entity_kind"), get("entity_value"), get("entity_role"))?;
-        let observe_bounds = match get("observation") {
-            None => false,
-            Some("first_last")
-                if get("order").is_none()
-                    && get("limit").is_none()
-                    && entity.as_ref().is_some_and(|entity| {
-                        matches!(
-                            entity.kind,
-                            ObservedEntityKind::Ip
-                                | ObservedEntityKind::User
-                                | ObservedEntityKind::Account
-                        )
-                    }) =>
-            {
-                true
-            }
-            _ => return Err(invalid()),
-        };
+        let observe_bounds = parse_observation(
+            get("observation"),
+            get("order"),
+            get("limit"),
+            entity.as_ref(),
+        )?;
         let predicates: Vec<Predicate> = bounded_json(get("predicates"), 8 * 1024)?;
         if predicates.len() > MAX_PREDICATES {
             return Err(invalid());
@@ -138,16 +126,7 @@ impl EventQuery {
         for predicate in &predicates {
             predicate.validate(parser.as_deref())?;
         }
-        let display: Vec<String> = bounded_json(get("fields"), 2 * 1024)?;
-        if display.len() > MAX_FIELDS
-            || display.iter().collect::<BTreeSet<_>>().len() != display.len()
-        {
-            return Err(invalid());
-        }
-        let fields = display
-            .into_iter()
-            .map(Field::parse)
-            .collect::<Result<_, _>>()?;
+        let fields = parse_display_fields(get("fields"))?;
         if source.is_none()
             && parser.is_none()
             && category.is_none()
@@ -493,6 +472,41 @@ fn bounded_json<T: Default + for<'de> Deserialize<'de>>(
 
 fn valid_text(value: &str) -> bool {
     !value.is_empty() && value.len() <= MAX_SCALAR && !value.chars().any(char::is_control)
+}
+
+fn parse_observation(
+    observation: Option<&str>,
+    order: Option<&str>,
+    limit: Option<&str>,
+    entity: Option<&Entity>,
+) -> Result<bool, AppError> {
+    Ok(match observation {
+        None => false,
+        Some("first_last")
+            if order.is_none()
+                && limit.is_none()
+                && entity.is_some_and(|entity| {
+                    matches!(
+                        entity.kind,
+                        ObservedEntityKind::Ip
+                            | ObservedEntityKind::User
+                            | ObservedEntityKind::Account
+                    )
+                }) =>
+        {
+            true
+        }
+        _ => return Err(invalid()),
+    })
+}
+
+fn parse_display_fields(value: Option<&str>) -> Result<Vec<Field>, AppError> {
+    let display: Vec<String> = bounded_json(value, 2 * 1024)?;
+    if display.len() > MAX_FIELDS || display.iter().collect::<BTreeSet<_>>().len() != display.len()
+    {
+        return Err(invalid());
+    }
+    display.into_iter().map(Field::parse).collect()
 }
 
 pub(crate) fn invalid() -> AppError {
