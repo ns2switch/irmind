@@ -213,3 +213,19 @@ in the timing table. The quota releases temporary allocations with their
 files and checks physical capacity before writing. Until the input byte
 ceiling can be checked in the decoding pass, the private expansion preflight
 is still required.
+
+The extended shared-quota prototype also completed three fresh full runs
+of the 10,000-source profile on four logical CPUs. These runs include
+all the temporary writers listed above, mapped Parquet and custody.
+
+| Run | Ingest wall time | Compressed MB/s | Decoded MB/s |
+| --- | ---: | ---: | ---: |
+| 1 | 395.97 s | 4.89 | 59.49 |
+| 2 | 369.13 s | 5.24 | 63.82 |
+| 3 | 361.68 s | 5.35 | 65.13 |
+| Median | 369.13 s | 5.24 | 63.82 |
+
+All 10,000 sources were admitted in each run. The two sets of full timings
+were collected in separate groups of trials. They show achievable throughput
+for each implementation and do not isolate the cost of the quota. Both
+versions still inflate the private capture in preflight and during decode.

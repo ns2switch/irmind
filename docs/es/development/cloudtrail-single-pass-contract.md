@@ -212,3 +212,20 @@ no se incluyen en la tabla. La reserva se libera al retirar los ficheros
 temporales y comprueba la capacidad física antes de escribir. Hasta poder
 verificar el límite de bytes de entrada durante la propia decodificación,
 la comprobación previa de expansión de la captura sigue siendo necesaria.
+
+El prototipo ampliado de reserva compartida completó tres ingestas nuevas
+del perfil de 10.000 fuentes con cuatro CPU lógicas. Estas mediciones
+incluyen todos los escritores temporales indicados arriba, el Parquet
+mapeado y la custodia.
+
+| Ejecución | Tiempo total de ingesta | MB/s comprimidos | MB/s descomprimidos |
+| --- | ---: | ---: | ---: |
+| 1 | 395,97 s | 4,89 | 59,49 |
+| 2 | 369,13 s | 5,24 | 63,82 |
+| 3 | 361,68 s | 5,35 | 65,13 |
+| Mediana | 369,13 s | 5,24 | 63,82 |
+
+Las tres admitieron las 10.000 fuentes. Las dos series de ingesta completa
+se ejecutaron en tandas distintas. Miden el rendimiento alcanzado por cada
+implementación, sin aislar el coste de la reserva. Ambas versiones
+descomprimen el temporal durante la comprobación previa y la decodificación.
