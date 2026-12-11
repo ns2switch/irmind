@@ -13,7 +13,7 @@ use irmind_app::source_mapping::{
     DecodeInput, DecodedSourceCommitmentV1, MappingCatalog, SourceFileInput, SourceInput,
     SourceMetadata, SourceRecordAccumulator, SourceReferenceV1, decode_source_time_context,
 };
-use std::io::{Seek, SeekFrom, Write};
+use std::io::{Seek, SeekFrom};
 
 impl ParquetStore {
     pub(in crate::parquet_store) fn decode_mapped(
@@ -42,19 +42,27 @@ impl ParquetStore {
         let decoder = catalog
             .decoder(id.name, id.version)
             .map_err(AppError::from)?;
+        let mut reservation = input.tuple_reservation.take();
         let mut tuple_disk =
             crate::parquet_store::partitioning::temporary::DiskLease::new(self.profile.clone());
-        let mut tuples = self.create_private_object_spool(
-            case,
+        let tuple_allowance = if reservation.is_some() {
+            0
+        } else {
             input
                 .size
                 .min(10_000_000)
                 .checked_mul(49)
-                .ok_or_else(invalid_source)?,
-        )?;
+                .ok_or_else(invalid_source)?
+        };
+        let mut tuples = self.create_private_object_spool(case, tuple_allowance)?;
         let routes = projection_routes(&catalog)?;
         let mut acc = SourceRecordAccumulator::new(metadata, id, input.size, &catalog)?;
-        let mut tuple_writer = std::io::BufWriter::new(tuples.as_file_mut());
+        let mut tuple_spool = super::prepare::TupleSpool {
+            writer: std::io::BufWriter::new(tuples.as_file_mut()),
+            reservation: reservation.as_mut(),
+            bytes: 0,
+            disk: &mut tuple_disk,
+        };
         let report = super::prepare::decode_projected(
             self,
             input,
@@ -63,13 +71,12 @@ impl ParquetStore {
             &routes,
             super::prepare::OrderedOutput {
                 acc: &mut acc,
-                spool: &mut tuple_writer,
-                disk: &mut tuple_disk,
+                spool: &mut tuple_spool,
                 emit,
             },
         )?;
-        tuple_writer.flush().map_err(storage)?;
-        drop(tuple_writer);
+        tuple_spool.finish()?;
+        drop(tuple_spool);
         let _timer = self
             .profile
             .as_ref()

@@ -71,10 +71,12 @@ impl ParquetStore {
         );
         let mut stopped_for_restart = false;
         let mut mapping = None;
+        let tuple_reservation = input.reserve_staging();
         let result = self
             .decode_mapped(
                 request.case_id,
                 &mut stream::VerifiedInput {
+                    tuple_reservation,
                     source: &mut input.file,
                     sample: &sample,
                     relative_path: &input.path,

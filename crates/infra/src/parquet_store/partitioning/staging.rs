@@ -12,6 +12,7 @@ use std::{
     sync::Arc,
 };
 mod row_spool;
+use super::super::mapped::ExtentLease;
 pub(super) use row_spool::RowSpool;
 
 const EXPANSION_RESERVATION: u64 = 16;
@@ -52,6 +53,10 @@ pub(super) struct Input {
 }
 
 impl Input {
+    pub(super) fn reserve_staging(&self) -> Option<ExtentLease> {
+        Some(self.admitted.as_ref()?.capture.as_ref()?.pool().lease())
+    }
+
     pub(super) fn initial_hash(
         &mut self,
         cancel: &CancellationToken,
@@ -116,6 +121,7 @@ pub(super) struct StagedSource {
     pub normalized_hash: [u8; 32],
     pub needs_sort: bool,
     pub disk: DiskLease,
+    pub reservation: Option<ExtentLease>,
 }
 
 impl ParquetStore {
@@ -289,12 +295,14 @@ impl ParquetStore {
         let value = irmind_domain::EvidenceHash::parse(&irmind_app::hex(&hash))
             .map_err(|_| invalid_source())?;
         let sample = input.source_sample()?;
-        let mut spool = RowSpool::new(self, case, input.budget)?;
+        let mut spool = RowSpool::new(self, case, input.budget, input.reserve_staging())?;
         let mut position = None;
         let mut needs_sort = false;
+        let tuple_reservation = input.reserve_staging();
         let (report, mapping) = self.decode_mapped(
             case,
             &mut stream::VerifiedInput {
+                tuple_reservation,
                 source: &mut input.file,
                 sample: &sample,
                 relative_path: &input.path,
@@ -330,6 +338,7 @@ impl ParquetStore {
             normalized_hash: completed.hash,
             needs_sort,
             disk: completed.disk,
+            reservation: completed.reservation,
         })
     }
 }

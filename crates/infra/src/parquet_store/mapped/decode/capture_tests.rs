@@ -38,6 +38,7 @@ fn capture_file(
         cancel: &cancel,
     };
     let mut input = VerifiedInput {
+        tuple_reservation: None,
         source: file,
         sample,
         relative_path: reference.reference(),

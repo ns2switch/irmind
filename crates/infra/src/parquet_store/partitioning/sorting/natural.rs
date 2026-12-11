@@ -26,7 +26,14 @@ fn split_runs(
     cancel: &CancellationToken,
 ) -> Result<Option<Vec<Run>>, AppError> {
     let mut reader = super::staged_reader(source)?;
-    let mut writer = RunWriter::new(store, case)?;
+    let mut writer = RunWriter::new(
+        store,
+        case,
+        source
+            .reservation
+            .as_ref()
+            .map(crate::parquet_store::mapped::ExtentLease::sibling),
+    )?;
     let mut runs = Vec::new();
     let mut previous = None;
     while let Some((row, encoded)) = reader.next_encoded(cancel)? {
@@ -44,7 +51,14 @@ fn split_runs(
                 return Ok(None);
             }
             runs.push(finish_initial(store, writer)?);
-            writer = RunWriter::new(store, case)?;
+            writer = RunWriter::new(
+                store,
+                case,
+                source
+                    .reservation
+                    .as_ref()
+                    .map(crate::parquet_store::mapped::ExtentLease::sibling),
+            )?;
         }
         writer.push_encoded(&encoded)?;
         previous = Some(key);
@@ -81,7 +95,13 @@ fn merge_runs(
         }
         heads.push(head);
     }
-    let mut writer = RunWriter::new(store, case)?;
+    let mut writer = RunWriter::new(
+        store,
+        case,
+        runs.first()
+            .and_then(|run| run.reservation.as_ref())
+            .map(crate::parquet_store::mapped::ExtentLease::sibling),
+    )?;
     while let Some(index) = smallest_head(&heads)? {
         if cancel.is_cancelled() {
             return Err(AppError::Cancelled);

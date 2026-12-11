@@ -6,6 +6,8 @@ use super::super::{
 
 pub(in crate::parquet_store) struct VerifiedInput<'a> {
     pub(in crate::parquet_store) decode_budget: irmind_app::source_mapping::DecodeBudget,
+    pub(in crate::parquet_store) tuple_reservation:
+        Option<crate::parquet_store::mapped::ExtentLease>,
     pub(in crate::parquet_store) source: &'a mut File,
     pub(in crate::parquet_store) sample: &'a [u8],
     pub(in crate::parquet_store) relative_path: &'a str,

@@ -1,3 +1,4 @@
+use super::ExtentLease;
 use super::{
     AppError, CaseId, DiskLease, MAX_STAGED_ROW, ParquetStore, RecordRow, invalid_source, no_space,
     normalized_source_limit, storage,
@@ -12,12 +13,14 @@ pub(in crate::parquet_store::partitioning) struct RowSpool {
     bytes: u64,
     budget: u64,
     rows: usize,
+    reservation: Option<ExtentLease>,
 }
 
 pub(in crate::parquet_store::partitioning) struct CompletedSpool {
     pub(in crate::parquet_store::partitioning) file: tempfile::NamedTempFile,
     pub(in crate::parquet_store::partitioning) hash: [u8; 32],
     pub(in crate::parquet_store::partitioning) disk: DiskLease,
+    pub(in crate::parquet_store::partitioning) reservation: Option<ExtentLease>,
 }
 
 impl RowSpool {
@@ -25,6 +28,7 @@ impl RowSpool {
         store: &ParquetStore,
         case: &CaseId,
         budget: u64,
+        reservation: Option<ExtentLease>,
     ) -> Result<Self, AppError> {
         let file = store.create_normalized_spool(case)?;
         if let Some(profile) = &store.profile {
@@ -37,6 +41,7 @@ impl RowSpool {
             bytes: 0,
             budget,
             rows: 0,
+            reservation,
         })
     }
 
@@ -52,6 +57,9 @@ impl RowSpool {
         }
         if self.bytes > self.budget {
             return Err(normalized_source_limit(self.bytes, self.budget));
+        }
+        if let Some(reservation) = &mut self.reservation {
+            reservation.before_write(self.writer.get_ref().as_file(), self.bytes)?;
         }
         self.hash.update(&encoded);
         self.hash.update(b"\n");
@@ -70,11 +78,17 @@ impl RowSpool {
             return Err(invalid_source());
         }
         let mut file = self.writer.into_inner().map_err(storage)?;
+        if let Some(reservation) = &mut self.reservation {
+            reservation
+                .trim(file.as_file(), self.bytes)
+                .map_err(storage)?;
+        }
         file.as_file_mut().rewind().map_err(storage)?;
         Ok(CompletedSpool {
             file,
             hash: self.hash.finalize().into(),
             disk: self.disk,
+            reservation: self.reservation,
         })
     }
 }
@@ -107,7 +121,7 @@ mod tests {
         )
         .unwrap();
         let bytes = serde_json::to_vec(&row).unwrap().len() as u64 + 1;
-        let mut spool = RowSpool::new(&store, &case, bytes).unwrap();
+        let mut spool = RowSpool::new(&store, &case, bytes, None).unwrap();
         spool.push(&row).unwrap();
         assert_eq!(spool.rows, 1);
         assert!(matches!(

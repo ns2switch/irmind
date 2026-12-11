@@ -193,3 +193,22 @@ demanda de release `benchmark_cloudtrail_volume_phases` con
 `IRMIND_BENCH_CLOUDTRAIL_FILES=10000`, `IRMIND_BENCH_CLOUDTRAIL_WORKERS=4`
 e `IRMIND_BENCH_CLOUDTRAIL_ROOT` apuntando a la evidencia generada. Fija
 cuatro CPU lógicas para comparar.
+
+## Prototipo de reserva temporal compartida
+
+El primer prototipo amplía la reserva física de la captura comprimida a
+Parquet. Sobre las primeras 1.000 fuentes del perfil realista
+(194.733.307 bytes comprimidos), tres ejecuciones por variante con cuatro
+CPU lógicas fijas dieron estos tiempos de la ingesta completa.
+
+| Variante | Mediana (rango) | MB/s comprimidos |
+| --- | ---: | ---: |
+| Captura privada | 33,49 s (33,21–37,89) | 5,81 |
+| Captura privada y reserva compartida con Parquet | 33,78 s (33,28–33,91) | 5,77 |
+
+El prototipo ampliado también comparte la reserva con las filas
+normalizadas, los tramos de ordenación y las tuplas de mapeo. Esos cambios
+no se incluyen en la tabla. La reserva se libera al retirar los ficheros
+temporales y comprueba la capacidad física antes de escribir. Hasta poder
+verificar el límite de bytes de entrada durante la propia decodificación,
+la comprobación previa de expansión de la captura sigue siendo necesaria.

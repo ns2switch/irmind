@@ -194,3 +194,22 @@ Reproduce with `generate_cloudtrail_volume.py` and the ignored release test
 `IRMIND_BENCH_CLOUDTRAIL_WORKERS=4` and set
 `IRMIND_BENCH_CLOUDTRAIL_ROOT` to the generated evidence directory. Use
 four pinned logical CPUs for comparison.
+
+## Shared temporary quota prototype
+
+The first prototype adds physical Parquet allocation to the same quota as
+the compressed capture. On the first 1,000 sources of the realistic
+profile (194,733,307 compressed bytes), three runs per variant on four pinned
+logical CPUs gave the following full ingestion times.
+
+| Variant | Median (range) | Compressed MB/s |
+| --- | ---: | ---: |
+| Private capture | 33.49 s (33.21–37.89) | 5.81 |
+| Private capture and shared Parquet allocation | 33.78 s (33.28–33.91) | 5.77 |
+
+The extended prototype also uses the shared quota for normalized rows,
+external sort runs and mapping tuples. Those additions are not included
+in the timing table. The quota releases temporary allocations with their
+files and checks physical capacity before writing. Until the input byte
+ceiling can be checked in the decoding pass, the private expansion preflight
+is still required.

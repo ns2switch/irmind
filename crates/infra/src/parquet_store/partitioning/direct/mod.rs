@@ -90,7 +90,18 @@ impl ParquetStore {
         }
         self.validate_direct_sources(request, &sources, &budgets, cancel)?;
         let staged = writing.finish(&self.case_dir(request.case_id)?, workers, cancel)?;
-        let projections = prepared::projections(&catalog, &staged)?;
+        self.prepare_direct_output(request, &catalog, budgets, sources, staged)
+    }
+
+    fn prepare_direct_output(
+        &self,
+        request: &MappedIngestRequest<'_>,
+        catalog: &irmind_app::source_mapping::MappingCatalog,
+        budgets: BTreeMap<String, SourceReservation>,
+        sources: Vec<irmind_app::MappedSourceAcquisition>,
+        staged: Vec<super::super::StagedArtifact>,
+    ) -> Result<Option<Box<dyn PreparedMappedIngest>>, AppError> {
+        let projections = prepared::projections(catalog, &staged)?;
         let metadata = PreparedMappedGroup {
             sources,
             snapshots: catalog.snapshots().map_err(AppError::from)?,

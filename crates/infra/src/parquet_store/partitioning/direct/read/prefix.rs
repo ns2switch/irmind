@@ -3,7 +3,9 @@ use super::{
     AppError, CancellationToken, EvidenceHash, Initial, Input, MappedIngestRequest, ParquetStore,
     Plan, RecordRow, StagedSource, VerifiedInput, invalid_source,
 };
-use crate::parquet_store::{BATCH_BYTES, BATCH_ROWS, partitioning::staging::RowSpool};
+use crate::parquet_store::{
+    BATCH_BYTES, BATCH_ROWS, mapped::ExtentLease, partitioning::staging::RowSpool,
+};
 
 pub(super) fn plan_source(
     store: &ParquetStore,
@@ -24,10 +26,13 @@ pub(super) fn plan_source(
         previous: None,
         spool: None,
         must_replay: false,
+        reservation: input.reserve_staging(),
     };
+    let tuple_reservation = input.reserve_staging();
     let (report, mapping) = match store.decode_mapped(
         request.case_id,
         &mut VerifiedInput {
+            tuple_reservation,
             source: &mut input.file,
             sample: &sample,
             relative_path: &input.path,
@@ -75,6 +80,7 @@ pub(super) fn plan_source(
         normalized_hash: completed.hash,
         needs_sort: true,
         disk: completed.disk,
+        reservation: completed.reservation,
     })))
 }
 
@@ -84,6 +90,7 @@ struct Prefix {
     previous: Option<irmind_domain::StableRecordKey<'static>>,
     spool: Option<RowSpool>,
     must_replay: bool,
+    reservation: Option<ExtentLease>,
 }
 
 impl Prefix {
@@ -111,7 +118,7 @@ impl Prefix {
                 self.must_replay = true;
                 return Err(AppError::Cancelled);
             };
-            let mut spool = RowSpool::new(store, case, budget)?;
+            let mut spool = RowSpool::new(store, case, budget, self.reservation.take())?;
             for buffered in &rows {
                 if cancel.is_cancelled() {
                     return Err(AppError::Cancelled);

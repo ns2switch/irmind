@@ -88,6 +88,10 @@ pub(in crate::parquet_store) struct ExtentLease {
 }
 
 impl ExtentLease {
+    pub(in crate::parquet_store) fn sibling(&self) -> Self {
+        self.pool.lease()
+    }
+
     pub(in crate::parquet_store) fn before_write(
         &mut self,
         file: &File,
