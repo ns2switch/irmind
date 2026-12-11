@@ -231,3 +231,53 @@ Las tres admitieron las 10.000 fuentes. Las dos series de ingesta completa
 se ejecutaron en tandas distintas. Miden el rendimiento alcanzado por cada
 implementación, sin aislar el coste de la reserva. Ambas versiones
 descomprimen el temporal durante la comprobación previa y la decodificación.
+
+## Latencia de almacenamiento simulada y fases de CPU
+
+La candidata de una sola descompresión se midió en release con cuatro CPU
+lógicas fijas. Cada ejecución ingirió la misma muestra sistemática de 1.000
+fuentes del perfil de 10.000 en un caso nuevo. La muestra contiene
+194.733.307 bytes comprimidos y 2.370.837.087 descomprimidos. Cada ejecución
+comprobó 1.000 llamadas de decodificación de captura y cero bytes leídos
+por la comprobación previa de expansión. La prueba de registros fuera de
+orden conserva los ordinales con una única descompresión y verifica la
+cadena de custodia.
+
+La variante de almacenamiento lento añade 2 ms tras cada `fsync` o
+`fdatasync` real que termina bien mediante
+`scripts/benchmark_cloudtrail_sync_delay.c` en Linux. Cada ejecución añadió
+la espera a 368 llamadas a `fsync`. No hubo llamadas a `fdatasync`.
+La prueba simula una mayor latencia de sincronización del almacenamiento
+de adquisición y del caso. Las tasas de transferencia y búsqueda siguen
+siendo las nativas. Usa el mismo binario y pasa `LD_PRELOAD` solo al
+subproceso de la prueba sintética. Compila el auxiliar con
+`cc -O2 -Wall -Wextra -Werror -fPIC -shared scripts/benchmark_cloudtrail_sync_delay.c -o "$scratch/sync-delay.so" -ldl -pthread`.
+
+| Mediana de tres | Nativo | 2 ms por sincronización |
+| --- | ---: | ---: |
+| Ingesta, mediana (rango) | 64,57 s (62,15–83,94) | 67,82 s (66,41–70,78) |
+| Caudal comprimido | 3,02 MB/s | 2,87 MB/s |
+| Caudal descomprimido | 36,72 MB/s | 34,96 MB/s |
+| Captura y hash de adquisición, CPU | 0,58 s | 0,59 s |
+| Decodificación, mapeo y filas temporales, CPU | 58,42 s | 64,19 s |
+| Relectura de filas y escritura de Parquet, CPU | 36,33 s | 39,29 s |
+| Decodificador fuera de sus callbacks, tiempo acumulado | 17,72 s | 17,65 s |
+| Sincronización de Parquet, tiempo transcurrido | 1,28 s | 2,08 s |
+| Firmas de custodia, tiempo transcurrido | 0,031 s | 0,032 s |
+
+La CPU suma el tiempo de ejecución de los hilos participantes. Las fases y
+sus callbacks pueden solaparse y su suma no predice la duración. La muestra
+ordinaria siguió la ruta ordenada y no necesitó ordenación externa. El
+incremento de sincronización es coherente con la espera simulada. Los rangos
+de duración se solapan. La ruta sigue materializando filas normalizadas
+como JSON temporal y releyéndolas para escribir Parquet. El perfil señala
+que merece la pena medir esa materialización por separado y solapar la
+preparación con el escritor ordenado antes de elegir la candidata de
+rendimiento.
+
+Una calibración independiente sobre los mismos 1.000 ficheros descomprimió
+2,37 GB y comprobó el CRC con el lector gzip existente, sin parsear los
+registros. Usó 1,21 s de CPU (1,20–1,23 s en tres ejecuciones de release).
+Para reproducirla, activa `IRMIND_BENCH_CLOUDTRAIL_INFLATE_CALIBRATION=1` en
+la prueba por fases. Esta medición permite ordenar los costes. La ruta de
+ingesta combina gzip y parseo JSON con otro patrón de lectura.

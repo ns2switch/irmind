@@ -250,6 +250,33 @@ fn a_disordered_cloudtrail_capture_inflates_once_and_preserves_ordinals() {
     engine.verify(&case.id).unwrap();
 }
 
+fn calibrate_inflation(source: &Path, paths: &[String]) -> Result<(), AppError> {
+    let cancel = CancellationToken::new();
+    let mut compressed = 0;
+    let mut decoded = 0;
+    let started = Instant::now();
+    let cpu_start = crate::parquet_store::ParquetProfile::thread_cpu_nanos();
+    for path in paths {
+        let mut file = std::fs::File::open(source.join(path)).unwrap();
+        compressed += file.metadata().unwrap().len();
+        let budget = JsonSourceDecoder
+            .normalized_source_budget(&mut file, &cancel)?
+            .unwrap();
+        decoded += budget.decoded_bytes();
+    }
+    let cpu = cpu_start
+        .zip(crate::parquet_store::ParquetProfile::thread_cpu_nanos())
+        .map_or(0.0, |(start, end)| {
+            Duration::from_nanos(end - start).as_secs_f64()
+        });
+    println!(
+        "CLOUDTRAIL_INFLATE_CALIBRATION files={} compressed_bytes={compressed} decoded_bytes={decoded} cpu_s={cpu:.6} wall_s={:.6}",
+        paths.len(),
+        started.elapsed().as_secs_f64()
+    );
+    Ok(())
+}
+
 #[test]
 #[ignore = "manual release-only phase profile for the synthetic volume benchmark"]
 fn benchmark_cloudtrail_volume_phases() -> Result<(), &'static str> {
@@ -271,6 +298,10 @@ fn benchmark_cloudtrail_volume_phases() -> Result<(), &'static str> {
         _ => return Err("select 1000 or 10000 synthetic files"),
     };
     let selected = paths.into_iter().step_by(step).collect::<Vec<_>>();
+    // The independent run calibrates gzip and CRC without JSON parsing.
+    if std::env::var_os("IRMIND_BENCH_CLOUDTRAIL_INFLATE_CALIBRATION").is_some() {
+        return calibrate_inflation(&source, &selected).map_err(|_| "gzip calibration failed");
+    }
     let timings = Arc::new(Timings::default());
     let catalog = Arc::new(
         MappingCatalog::freeze(

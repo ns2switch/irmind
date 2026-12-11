@@ -231,3 +231,50 @@ All 10,000 sources were admitted in each run. The two sets of full timings
 were collected in separate groups of trials. They show achievable throughput
 for each implementation and do not isolate the cost of the quota. Both
 versions still inflate the private capture in preflight and during decode.
+
+## Controlled storage latency and CPU phases
+
+The single-inflation candidate was measured in release mode on four pinned
+logical CPUs. Each run ingested the same systematic sample of 1,000 sources
+from the 10,000-source profile into a fresh case. The sample contains
+194,733,307 compressed bytes and 2,370,837,087 decoded bytes. Each successful
+run asserted 1,000 capture decode calls and zero bytes read by the old
+expansion preflight. The reverse-order fixture also confirms the original
+ordinals with one inflation and a verified custody chain.
+
+The slower-storage condition adds 2 ms after each successful real `fsync`
+or `fdatasync` via `scripts/benchmark_cloudtrail_sync_delay.c` on Linux.
+Each run delayed 368 `fsync` calls. There were no `fdatasync` calls. This
+models acquisition and case storage with higher sync latency. Transfer and
+seek bandwidth remain native. Use the same binary and set `LD_PRELOAD` only
+for the synthetic benchmark subprocess. Build the harness with
+`cc -O2 -Wall -Wextra -Werror -fPIC -shared scripts/benchmark_cloudtrail_sync_delay.c -o "$scratch/sync-delay.so" -ldl -pthread`.
+
+| Median of three | Native | 2 ms per sync |
+| --- | ---: | ---: |
+| Ingest, median (range) | 64.57 s (62.15–83.94) | 67.82 s (66.41–70.78) |
+| Compressed throughput | 3.02 MB/s | 2.87 MB/s |
+| Decoded throughput | 36.72 MB/s | 34.96 MB/s |
+| Capture and acquisition hash, CPU | 0.58 s | 0.59 s |
+| Decode, map and stage rows, CPU | 58.42 s | 64.19 s |
+| Replay rows and write Parquet, CPU | 36.33 s | 39.29 s |
+| Decoder outside its callbacks, elapsed across workers | 17.72 s | 17.65 s |
+| Parquet file sync, elapsed | 1.28 s | 2.08 s |
+| Custody signatures, elapsed | 0.031 s | 0.032 s |
+
+CPU is the sum of participating thread runtime. Stage and callback timings
+can overlap and their totals do not predict the elapsed time. The ordinary
+sample took the ordered route and needed no external sort. The observed
+increase in Parquet sync time is consistent with the injected waits.
+The elapsed ranges overlap. The replay still materializes and re-reads
+normalized JSON rows before writing Parquet. The CPU profile calls for
+measuring that materialization separately from Parquet encoding and for
+overlapping preparation with the ordered writer before selecting the
+throughput candidate.
+
+In a separate calibration over the same 1,000 files, the existing gzip
+reader inflated and CRC-checked 2.37 GB without parsing records. It used
+1.21 s of CPU (1.20–1.23 s in three release runs). Use
+`IRMIND_BENCH_CLOUDTRAIL_INFLATE_CALIBRATION=1` with the phase benchmark to
+reproduce it. This isolated rate is useful for ranking costs. The live
+decoder combines gzip and JSON parsing with a different read pattern.
