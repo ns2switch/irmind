@@ -61,3 +61,34 @@ Run the probe with the sealed synthetic home, its case ID and trusted public
 fingerprint, the mode `substring-parity` and an empty scratch parent. Build
 `signed-parquet-probe` from the prototype manifest using the release profile
 and feature `index-search`.
+
+## Whole sealed case
+
+The `substring-parity-full` mode selects every active signed artifact in
+the case. Three release processes on four logical CPUs each checked 3,246,240
+rows in 3,390 Parquet artifacts covering all 80,000 sources. To avoid holding
+millions of matching rows in memory, the probe compares both the count and
+the SHA-256 of the full ordered coordinates. Each coordinate includes the
+artifact and row, source hash and committed ordinal. All 60 comparisons
+matched the independent authenticated Parquet results.
+
+| Measure, median of three | Exact-only | Trigram prefilter |
+| --- | ---: | ---: |
+| Cache bytes | 75,846,171 | 289,234,843 |
+| Build, write and authenticate | 18.40 s | 192.26 s |
+| Exact IP, zero hits | 0.021 ms | 0.051 ms |
+| Exact IP, 80,864 hits | 10.00 s | 9.97 s |
+| Same address as substring, 934,720 hits | 7.28 s | 7.29 s |
+| Negative ASCII substring | 7.61 s | 7.31 s |
+| Two-character substring | 3.82 s | 3.96 s |
+
+The timings are warm and exclude the one-time authentication of the signed
+catalog. Both variants fell back to Parquet for the common exact IP above
+the candidate limit, and for all tested substrings in the full scope.
+Trigram overflow rows alone defeated the candidate limit for the negative
+ASCII queries. The full-scope experiment confirms the recommendation
+for exact-only routing. Cached negative answers apply only to explicit
+exact predicates with complete verified coverage. Substrings stay on
+Parquet, including a negative search that cannot be expressed as an exact
+predicate. This is a standalone prototype and neither these three runs
+nor the sample qualify the production memory budget or distributed engine.

@@ -213,7 +213,8 @@ pub fn run(args: &[std::ffi::OsString]) -> Result<()> {
         return match mode.to_str() {
             Some("build-cache") => indexed::build_benchmark_cache(&id, &artifacts, cache),
             Some("reopen-cache") => indexed::reopen_benchmark_cache(&id, &artifacts, cache),
-            Some("substring-parity") => parity::measure(&id, &artifacts, cache),
+            Some("substring-parity") => parity::measure(&id, &artifacts, cache, false),
+            Some("substring-parity-full") => parity::measure(&id, &artifacts, cache, true),
             _ => Err(custody::invalid().into()),
         };
     }

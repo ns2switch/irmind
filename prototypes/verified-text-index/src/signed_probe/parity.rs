@@ -65,7 +65,34 @@ struct Fields {
     ordinal: tantivy::schema::Field,
 }
 
-type PositionSet = BTreeSet<(usize, usize)>;
+#[derive(Debug, Eq, PartialEq)]
+struct MatchSet {
+    count: u64,
+    ordered_coordinate_digest: [u8; 32],
+}
+
+#[derive(Default)]
+struct Matches {
+    count: u64,
+    digest: Sha256,
+}
+
+impl Matches {
+    fn push(&mut self, artifact: usize, row: usize, coordinate: &Coordinate) {
+        self.count += 1;
+        self.digest.update((artifact as u64).to_be_bytes());
+        self.digest.update((row as u64).to_be_bytes());
+        self.digest.update(coordinate.source.as_str());
+        self.digest.update(coordinate.ordinal.to_be_bytes());
+    }
+
+    fn finish(self) -> MatchSet {
+        MatchSet {
+            count: self.count,
+            ordered_coordinate_digest: self.digest.finalize().into(),
+        }
+    }
+}
 
 fn gram(window: &[u8]) -> String {
     hex::encode(
@@ -121,17 +148,17 @@ fn selector(predicate: Predicate, fields: &Fields, grams: bool) -> Option<Box<dy
     }
 }
 
-fn scan(artifacts: &SignedArtifacts, scope: &[usize], predicate: Predicate) -> Result<PositionSet> {
-    let mut result = PositionSet::new();
+fn scan(artifacts: &SignedArtifacts, scope: &[usize], predicate: Predicate) -> Result<MatchSet> {
+    let mut result = Matches::default();
     for &artifact in scope {
-        artifacts.read(artifact, None, |row, _, text| {
+        artifacts.read(artifact, None, |row, coordinate, text| {
             if predicate.accepts(text) {
-                result.insert((artifact, row));
+                result.push(artifact, row, &coordinate);
             }
             Ok(())
         })?;
     }
-    Ok(result)
+    Ok(result.finish())
 }
 
 fn candidates(
@@ -177,8 +204,8 @@ fn confirm(
     scope: &[usize],
     predicate: Predicate,
     candidates: BTreeMap<usize, BTreeMap<usize, Coordinate>>,
-) -> Result<PositionSet> {
-    let mut matches = PositionSet::new();
+) -> Result<MatchSet> {
+    let mut matches = Matches::default();
     for (artifact, positions) in candidates {
         if !scope.contains(&artifact) {
             return Err(custody::invalid().into());
@@ -189,12 +216,12 @@ fn confirm(
                 return Err(custody::invalid().into());
             }
             if predicate.accepts(text) {
-                matches.insert((artifact, row));
+                matches.push(artifact, row, &coordinate);
             }
             Ok(())
         })?;
     }
-    Ok(matches)
+    Ok(matches.finish())
 }
 
 fn compare(
@@ -202,7 +229,7 @@ fn compare(
     scope: &[usize],
     index: &Index,
     fields: &Fields,
-    expected: &[PositionSet],
+    expected: &[MatchSet],
     grams: bool,
 ) -> Result<()> {
     let searcher = index.reader()?.searcher();
@@ -227,19 +254,24 @@ fn compare(
             predicate.label(),
             matches!(predicate, Predicate::Address(_)),
             fast,
-            actual.len(),
+            actual.count,
         );
     }
     Ok(())
 }
 
-pub(super) fn measure(id: &CaseId, artifacts: &SignedArtifacts, root: &Path) -> Result<()> {
+pub(super) fn measure(
+    id: &CaseId,
+    artifacts: &SignedArtifacts,
+    root: &Path,
+    full_scope: bool,
+) -> Result<()> {
     let mut total = 0;
     let mut scope = Vec::new();
     for (position, artifact) in artifacts.artifacts.iter().enumerate() {
         total += artifact.rows;
         scope.push(position);
-        if total >= ROW_SCOPE {
+        if !full_scope && total >= ROW_SCOPE {
             break;
         }
     }
@@ -253,7 +285,7 @@ pub(super) fn measure(id: &CaseId, artifacts: &SignedArtifacts, root: &Path) -> 
                 "mode=parquet query={:?} exact={} matches={} elapsed_ms={:.3}",
                 predicate.label(),
                 matches!(predicate, Predicate::Address(_)),
-                matches.len(),
+                matches.count,
                 start.elapsed().as_secs_f64() * 1_000.0,
             );
             Ok(matches)
