@@ -744,13 +744,17 @@ fn main() -> std::process::ExitCode {
                 "--prototype-signed-search"
                     | "--prototype-engine-search"
                     | "--prototype-engine-audit-prefix"
+                    | "--prototype-engine-audit-open"
             )
         ) {
             let args = args.collect::<Vec<_>>();
             let result = match mode {
                 Some("--prototype-engine-search") => prototype_engine_index::run(&args),
                 Some("--prototype-engine-audit-prefix") => {
-                    prototype_engine_index::verify_audit(&args)
+                    prototype_engine_index::verify_audit(&args, false)
+                }
+                Some("--prototype-engine-audit-open") => {
+                    prototype_engine_index::verify_audit(&args, true)
                 }
                 _ => irmind_verified_text_index_prototype::signed_probe::run(&args),
             };

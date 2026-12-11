@@ -28,7 +28,7 @@ pub(super) fn run(
     irmind_verified_text_index_prototype::signed_probe::measure_engine_session(args, open)
 }
 
-pub(super) fn verify_audit(args: &[std::ffi::OsString]) -> ProbeResult<()> {
+pub(super) fn verify_audit(args: &[std::ffi::OsString], full: bool) -> ProbeResult<()> {
     let [home, case, fingerprint] = args else {
         return Err(std::io::Error::other("expected three synthetic audit arguments").into());
     };
@@ -43,6 +43,15 @@ pub(super) fn verify_audit(args: &[std::ffi::OsString]) -> ProbeResult<()> {
     let started = Instant::now();
     let key = signed_probe::fixture_key(home, &id, fingerprint)?;
     let (engine, _) = engine(home, key)?;
+    if full {
+        let workspace = engine.open_case_workspace(&id, &irmind_app::CancellationToken::new())?;
+        println!(
+            "signed_entries={} full_open_ms={:.3}",
+            workspace.audit.len(),
+            started.elapsed().as_secs_f64() * 1000.0
+        );
+        return Ok(());
+    }
     let views = engine.inspect_streamed_case_views(&id, &irmind_app::CancellationToken::new())?;
     println!(
         "signed_entries={} approvals={} findings={} model_tokens={} audit_views_ms={:.3}",
