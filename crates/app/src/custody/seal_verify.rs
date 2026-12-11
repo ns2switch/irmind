@@ -60,6 +60,7 @@ impl Engine<'_> {
         let mut metadata: Option<crate::engine::CaseMetadataReplay> = None;
         let mut evidence = super::streamed_evidence::EvidenceReplay::new(case.sealed);
         let mut findings = crate::report::FindingReplay::default();
+        let mut file_outcomes = crate::ingest_outcome::FileOutcomeReplay::default();
         let mut limited = BTreeSet::new();
         let (head, count) = self.visit_verified_case_entries(&case, cancel, |entry| {
             approvals.accept(&case, self.verifier.as_ref(), entry)?;
@@ -75,6 +76,7 @@ impl Engine<'_> {
                 }
             }
             evidence.accept(entry)?;
+            file_outcomes.accept(entry)?;
             findings.accept(entry)?;
             if entry.kind == AuditEventKind::SourceQueryResultV1 {
                 let receipts =
@@ -91,6 +93,8 @@ impl Engine<'_> {
             .ok_or(AppError::InvalidChain(0))?
             .finish(&case.scope)?;
         let evidence = evidence.finish(self, id, &head, cancel)?;
+        self.visit_verified_operations(id, cancel, |_| {})?;
+        self.check_streamed_head(id, &head, cancel)?;
         let limited = limited.iter().map(String::as_str).collect();
         Ok(super::StreamedCaseViews {
             head: head.hash,
@@ -98,6 +102,7 @@ impl Engine<'_> {
             approvals: approvals.finish(),
             findings: findings.finish(&evidence, &limited)?,
             budget: budget.status(&self.policy)?,
+            folder_outcomes: file_outcomes.finish(),
         })
     }
 
@@ -173,13 +178,23 @@ impl Engine<'_> {
         if case.sealed {
             self.verify_seal_head(id, &last)?;
         }
-        if self.audit_log.last_entry(id)?.map(|current| current.hash) != Some(last.hash) {
-            return Err(AppError::InvalidChain(last.seq));
+        self.check_streamed_head(id, &last, cancel)?;
+        Ok((last, count))
+    }
+
+    fn check_streamed_head(
+        &self,
+        id: &CaseId,
+        expected: &SignedEntry,
+        cancel: &CancellationToken,
+    ) -> Result<(), AppError> {
+        if self.audit_log.last_entry(id)?.map(|current| current.hash) != Some(expected.hash) {
+            return Err(AppError::InvalidChain(expected.seq));
         }
         if cancel.is_cancelled() {
             return Err(AppError::Cancelled);
         }
-        Ok((last, count))
+        Ok(())
     }
 
     pub fn seal(&self, id: &CaseId) -> Result<(), AppError> {

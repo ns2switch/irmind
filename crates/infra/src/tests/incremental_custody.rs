@@ -221,6 +221,35 @@ fn streamed_views_validate_the_same_sealed_snapshot_as_opening() {
 }
 
 #[test]
+fn streamed_views_reject_a_modified_operation_inside_the_chain() {
+    let (_root, store, engine, id) = fixture();
+    use irmind_app::CancelledOperation;
+    for operation in [
+        CancelledOperation::Ingest,
+        CancelledOperation::Investigation,
+    ] {
+        engine.record_cancellation(&id, operation).unwrap();
+    }
+    let cancel = CancellationToken::new();
+    engine.inspect_streamed_case_views(&id, &cancel).unwrap();
+    let connection = store.db.lock().unwrap();
+    connection
+        .execute_batch("DROP TRIGGER operational_audit_no_update")
+        .unwrap();
+    connection
+        .execute(
+            "UPDATE operational_audit SET operation='tampered' WHERE case_id=?1 AND seq=1",
+            [id.as_str()],
+        )
+        .unwrap();
+    drop(connection);
+    assert!(matches!(
+        engine.inspect_streamed_case_views(&id, &cancel),
+        Err(AppError::InvalidChain(1))
+    ));
+}
+
+#[test]
 fn streamed_signature_inspection_rechecks_the_prefix_and_stops_on_cancellation() {
     let (_root, store, engine, id) = fixture();
     engine.seal(&id).unwrap();

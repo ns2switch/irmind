@@ -154,4 +154,5 @@ pub struct StreamedCaseViews {
     pub approvals: Vec<crate::ApprovalRequest>,
     pub findings: Vec<crate::Finding>,
     pub budget: crate::CaseBudgetStatus,
+    pub folder_outcomes: crate::ingest_outcome::FileOutcomeReview,
 }

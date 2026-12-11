@@ -37,11 +37,11 @@ impl EvidenceReplay {
         head: &SignedEntry,
         cancel: &CancellationToken,
     ) -> Result<BTreeSet<String>, AppError> {
-        let manifests = self.manifests.finish(head.seq)?;
-        let mut evidence: BTreeSet<_> = manifests
-            .sources
+        let mut evidence: BTreeSet<_> = self
+            .manifests
+            .verified_source_hashes(head.seq)?
             .into_iter()
-            .map(|source| source.sha256.as_str().to_owned())
+            .map(|hash| hash.as_str().to_owned())
             .collect();
         let copied = engine.evidence_store.evidence_hashes(id)?;
         for hash in &copied {

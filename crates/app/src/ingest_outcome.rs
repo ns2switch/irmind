@@ -455,6 +455,99 @@ fn matches_original(
         && irmind_domain::EvidenceHash::from_bytes(fingerprint.sha256) == manifest.sha256
 }
 
+#[derive(Default)]
+pub(crate) struct FileOutcomeReplay {
+    originals: BTreeMap<String, (u64, FileFingerprint)>,
+    review: FileOutcomeReview,
+}
+
+impl FileOutcomeReplay {
+    pub(crate) fn accept(&mut self, entry: &SignedEntry) -> Result<(), AppError> {
+        if entry.kind == AuditEventKind::SourceManifestV2 {
+            let manifest = irmind_domain::SourceManifestV2::decode(&entry.payload)
+                .map_err(|_| AppError::InvalidChain(entry.seq))?
+                .source;
+            let mut sha256 = [0; 32];
+            hex::decode_to_slice(manifest.sha256.as_str(), &mut sha256)
+                .map_err(|_| AppError::InvalidChain(entry.seq))?;
+            let fingerprint = FileFingerprint {
+                size: manifest.size,
+                sha256,
+            };
+            self.originals
+                .insert(manifest.source, (entry.seq, fingerprint));
+            return Ok(());
+        }
+        let Some(outcome) = IngestFileOutcome::from_audit(entry)? else {
+            return Ok(());
+        };
+        let include = match &outcome {
+            IngestFileOutcome::Disposition { reason, .. } => {
+                if reason.failed() {
+                    self.review.failed += 1;
+                } else {
+                    self.review.skipped += 1;
+                }
+                !matches!(
+                    reason,
+                    FileReason::ChecksumCompanion
+                        | FileReason::SignatureCompanion
+                        | FileReason::CollectorLog
+                        | FileReason::IntegrityDigest
+                )
+            }
+            IngestFileOutcome::Integrity {
+                path,
+                observed,
+                declared,
+                ..
+            } => {
+                if self
+                    .originals
+                    .get(path)
+                    .is_some_and(|(_, original)| observed != original)
+                {
+                    return Err(AppError::InvalidChain(entry.seq));
+                }
+                if observed.sha256 == *declared {
+                    self.review.matched += 1;
+                    false
+                } else {
+                    self.review.mismatched += 1;
+                    true
+                }
+            }
+        };
+        if include {
+            self.review.limitations.push(FileOutcomeNotice {
+                sequence: entry.seq,
+                hash: irmind_domain::EvidenceHash::from_bytes(entry.hash),
+                outcome,
+            });
+        }
+        Ok(())
+    }
+
+    pub(crate) fn finish(mut self) -> FileOutcomeReview {
+        self.review
+            .limitations
+            .retain(|notice| match &notice.outcome {
+                IngestFileOutcome::Disposition {
+                    path,
+                    identity: FileIdentity::Complete(fingerprint),
+                    ..
+                } => !self
+                    .originals
+                    .get(path)
+                    .is_some_and(|(sequence, original)| {
+                        *sequence > notice.sequence && fingerprint == original
+                    }),
+                _ => true,
+            });
+        self.review
+    }
+}
+
 impl FileOutcomeReview {
     /// Derive coverage from the authenticated case prefix. Receipts stay in
     /// the audit even when a later manifest resolves the same original bytes.
@@ -465,73 +558,11 @@ impl FileOutcomeReview {
         {
             return Ok(Self::default());
         }
-        let originals = signed_originals(entries)?;
-        let mut review = Self::default();
-        let mut active_originals = BTreeMap::new();
+        let mut replay = FileOutcomeReplay::default();
         for entry in entries {
-            if entry.kind == AuditEventKind::SourceManifestV2 {
-                let manifest = irmind_domain::SourceManifestV2::decode(&entry.payload)
-                    .map_err(|_| AppError::InvalidChain(entry.seq))?
-                    .source;
-                active_originals.insert(manifest.source, (manifest.size, manifest.sha256));
-                continue;
-            }
-            let Some(outcome) = IngestFileOutcome::from_audit(entry)? else {
-                continue;
-            };
-            let include = match &outcome {
-                IngestFileOutcome::Disposition {
-                    path,
-                    identity,
-                    reason,
-                } => {
-                    if reason.failed() {
-                        review.failed += 1;
-                    } else {
-                        review.skipped += 1;
-                    }
-                    !matches!(
-                        reason,
-                        FileReason::ChecksumCompanion
-                            | FileReason::SignatureCompanion
-                            | FileReason::CollectorLog
-                            | FileReason::IntegrityDigest
-                    ) && !originals.get(path).is_some_and(|(seq, manifest)| {
-                        *seq > entry.seq
-                            && matches!(identity, FileIdentity::Complete(known)
-                                if matches_original(known, manifest))
-                    })
-                }
-                IngestFileOutcome::Integrity {
-                    path,
-                    observed,
-                    declared,
-                    ..
-                } => {
-                    if active_originals.get(path).is_some_and(|(size, hash)| {
-                        observed.size != *size
-                            || irmind_domain::EvidenceHash::from_bytes(observed.sha256) != *hash
-                    }) {
-                        return Err(AppError::InvalidChain(entry.seq));
-                    }
-                    if observed.sha256 == *declared {
-                        review.matched += 1;
-                        false
-                    } else {
-                        review.mismatched += 1;
-                        true
-                    }
-                }
-            };
-            if include {
-                review.limitations.push(FileOutcomeNotice {
-                    sequence: entry.seq,
-                    hash: irmind_domain::EvidenceHash::from_bytes(entry.hash),
-                    outcome,
-                });
-            }
+            replay.accept(entry)?;
         }
-        Ok(review)
+        Ok(replay.finish())
     }
 
     pub(crate) fn omitted_format_hints(&self) -> BTreeMap<OmittedFormatHint, usize> {

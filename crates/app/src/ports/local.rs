@@ -236,6 +236,17 @@ pub trait AuditLog: Send + Sync {
     fn last_operation(&self, id: &CaseId) -> Result<Option<SignedOperation>, AppError>;
     fn append_operation(&self, entry: &SignedOperation) -> Result<(), AppError>;
     fn operations(&self, id: &CaseId) -> Result<Vec<SignedOperation>, AppError>;
+    /// Visit the operational chain in sequence order using one read snapshot.
+    fn visit_operations(
+        &self,
+        id: &CaseId,
+        visitor: &mut dyn FnMut(SignedOperation) -> Result<(), AppError>,
+    ) -> Result<(), AppError> {
+        for entry in self.operations(id)? {
+            visitor(entry)?;
+        }
+        Ok(())
+    }
     fn lock_global_operations(&self) -> Result<Box<dyn CaseLock>, AppError>;
     fn global_operations(&self) -> Result<Vec<SignedOperation>, AppError>;
     fn append_global_operation(&self, entry: &SignedOperation) -> Result<(), AppError>;
