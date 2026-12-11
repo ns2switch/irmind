@@ -104,10 +104,10 @@ changes, and rejects tampering before returning a projection. The fixture
 itself has no finding or approval load. Further qualification needs cases
 with populated approval, finding and budget histories.
 
-This inspection does not replace full opening. Signed artifact and evidence
-bindings, operational journals, report checkpoints, seal inventory validation
-and a paged workspace audit view still need to share the bounded path. The
-full-open RSS and latency acceptance criteria remain pending.
+This inspection does not replace full opening. The operational journals,
+report checkpoints and a paged workspace audit view still need to share the
+bounded path. The full-open RSS and latency acceptance criteria remain
+pending.
 
 The normal approval, finding and budget read entry points now consume the
 same verified snapshot instead of reading and replaying the complete chain
@@ -117,8 +117,10 @@ the prototype branch. The engine's capture of the full workspace audit and
 the other custody reducers still need conversion.
 
 Signature windows now carry the exact prior verified hash and global ordinal
-into the next window. Each window is bounded by 8 MiB of owned entries and
-4,096 entries, and documents are reduced in signed order after verification.
+into the next window. A batch has at most 4,096 entries and flushes before
+adding an entry that would exceed 8 MiB. A record larger than the batch
+threshold is checked alone, subject to the cursor's admission rules. Entries
+are reduced in signed order after verification.
 The SQLite cursor and window boundary use the same signature and predecessor
 checks as the original prefix. Cancellation, modification and an append
 are covered by the local custody regression tests.
@@ -132,3 +134,15 @@ Both operations saw 172,220 entries in three fresh release processes. The
 full-open time includes process startup and the workspace verification. Its
 memory target is still unmet. These timings do not establish the percentage
 change against the earlier full-open run, which used a different CPU affinity.
+
+
+## Evidence and seal replay
+
+The streaming inspector now reuses the manifest index reducer. It checks
+source-to-artifact ordering and mappings, pending artifact bindings and empty
+EVTX receipts. It verifies all audit evidence references against the acquired
+sources and copied evidence, rehashes the copied bytes, and verifies the
+signed seal inventory with the existing canonical builder. A regression
+compares its head and entry count with an authenticated sealed workspace and
+checks detection when a signed source reference is altered. The 38.05 MiB
+projection measurement above was collected before adding these checks.
