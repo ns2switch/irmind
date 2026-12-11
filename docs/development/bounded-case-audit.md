@@ -115,3 +115,20 @@ a second time. This branch is based on the v0.8.6 candidate and contains no
 Tantivy code or dependency. The separately linked test executable remains on
 the prototype branch. The engine's capture of the full workspace audit and
 the other custody reducers still need conversion.
+
+Signature windows now carry the exact prior verified hash and global ordinal
+into the next window. Each window is bounded by 8 MiB of owned entries and
+4,096 entries, and documents are reduced in signed order after verification.
+The SQLite cursor and window boundary use the same signature and predecessor
+checks as the original prefix. Cancellation, modification and an append
+are covered by the local custody regression tests.
+
+| Operation on the same sealed synthetic case with four logical CPUs | Median | Range | Peak RSS, median |
+| --- | ---: | ---: | ---: |
+| Stream and project the verified audit | 3.16 s | 2.55–3.78 s | 38.05 MiB |
+| Full workspace open with all existing verification | 12.05 s | 11.79–14.13 s | 1.53 GiB |
+
+Both operations saw 172,220 entries in three fresh release processes. The
+full-open time includes process startup and the workspace verification. Its
+memory target is still unmet. These timings do not establish the percentage
+change against the earlier full-open run, which used a different CPU affinity.
