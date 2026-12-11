@@ -182,15 +182,20 @@ La fase 0 consolida el [formato de caso 7 y la exportación V11](development/cas
   y la [consulta estructurada](development/event-query-contract.md). Los dos
   contratos requieren aprobación. La validación mide tres ejecuciones de los
   controles Windows y Linux, con citas que respalden cada respuesta.
-- **v0.8.6** añade la ingesta de PCAP y PCAPNG desde fichero con el formato de
-  caso 8 y la exportación V12, tras completar la cualificación.
-  [PCAP #479](https://github.com/ns2switch/irmind/pull/479).
-- **v0.8.7** plantea el índice de texto derivado con Tantivy, condicionado a
-  verificar los resultados contra Parquet firmado, medir el tamaño enlazado y
-  la reproducibilidad en los cinco destinos, y aprobar el uso en producción.
-  [Contrato del índice](https://github.com/ns2switch/irmind/blob/docs/derived-text-index-contract/docs/es/development/derived-text-index-contract.md).
+- **v0.8.6** mejora la consulta estructurada, la primera y última observación,
+  la comprobación de respaldo de citas y la presentación privada de correos.
+- **v0.8.7** busca acotar la memoria del motor en casos grandes con verificación
+  de auditoría en streaming y proyecciones ligadas a la cabeza verificada.
 - **v0.8.8** agrupa rendimiento por volumen, lecturas y reserva de espacio de
   CloudTrail. La adquisición por lotes que cambia custodia sigue en v0.9.
+- **v0.8.9** plantea el índice de texto derivado con Tantivy tras el trabajo de
+  memoria del motor. Requiere equivalencia de la búsqueda por subcadena,
+  verificación contra Parquet firmado, medidas de tamaño enlazado y
+  reproducibilidad en los cinco destinos, y aprobación para producción.
+  [Contrato del índice](https://github.com/ns2switch/irmind/blob/docs/derived-text-index-contract/docs/es/development/derived-text-index-contract.md).
+- **v0.8.10**, propuesta, añade la ingesta de PCAP y PCAPNG desde fichero con el
+  formato de caso 8 y la exportación V12 tras completar la cualificación.
+  [PCAP #479](https://github.com/ns2switch/irmind/pull/479).
 
 Se puede proponer adelantar un bloque independiente tras completar sus pruebas
 y su revisión.

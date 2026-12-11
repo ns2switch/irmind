@@ -4,6 +4,16 @@ This file records user-visible changes. IRMind remains a pre-release for evaluat
 
 ## Unreleased
 
+## 0.8.6
+
+- Explain empty category filters with counts from a fully verified scan and
+  preserve useful SSH fields in limited query results.
+- Query first and last observations of an exact account or IP with citations.
+  A partial scan reports candidate observations and its limits.
+- Check cited Windows task, Defender and logon events and Linux SSH
+  authentication against their authenticated records.
+- Present isolated evidence email as stable case-specific pseudonyms.
+
 ## 0.8.5
 
 - Query authenticated indexed records by typed fields, time, source and
