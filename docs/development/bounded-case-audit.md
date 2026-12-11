@@ -206,3 +206,16 @@ model turn with a local tool call remains on the bounded path and that a change
 to an earlier signed entry invalidates opening. The measurement qualifies
 initial engine opening for this shape of case. The full opening fallback and
 later history refreshes still need separate memory qualification.
+
+The unsealed measurement uses an independent synthetic copy containing the
+172,219-entry verified prefix before the final seal. No signed entry was
+regenerated. The probe pins the same public fingerprint and opens the case
+as unsealed. The three release processes per variant use the same warm-up,
+CPU set and alternating order as above.
+
+| Unsealed opening | Full materialization | Verified ingestion groups |
+| --- | ---: | ---: |
+| Median peak RSS | 1,380.18 MiB | 205.07 MiB |
+| RSS range | 1,379.83–1,380.28 MiB | 205.05–205.36 MiB |
+| Median elapsed | 10.20 s | 9.99 s |
+| Elapsed range | 10.10–10.42 s | 9.90–10.04 s |
