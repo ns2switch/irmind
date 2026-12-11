@@ -177,7 +177,10 @@ custody reductions into normal opening is required before qualifying the
 
 The regular local workspace opener now verifies the signed chain in bounded
 windows and validates independent ingestion groups with the same manifest and
-catalog checks. It holds the case lock, verifies the seal inventory and the
+catalog checks. A kind-only SQLite preflight selects the complete path
+for unsupported journals before decoding their bodies. This selection uses
+no trusted state from the preflight. It took a median 0.14 s on the sealed
+fixture. The opener holds the case lock, verifies the seal inventory and the
 operational chain, and checks that the head is still current before returning
 or recording the checkpoint. The workspace retains the source manifests,
 ordinary conversation entries and the latest artifact marker. The TUI
@@ -194,12 +197,12 @@ inactive throughout. The timed interval includes the process start.
 
 | Sealed opening | Full materialization | Verified ingestion groups |
 | --- | ---: | ---: |
-| Median peak RSS | 1,379.19 MiB | 229.61 MiB |
-| RSS range | 1,376.46–1,379.95 MiB | 228.92–229.89 MiB |
-| Median elapsed | 13.04 s | 13.20 s |
-| Elapsed range | 12.82–19.28 s | 12.78–21.77 s |
+| Median peak RSS | 1,376.88 MiB | 229.48 MiB |
+| RSS range | 1,376.80–1,377.86 MiB | 229.44–229.60 MiB |
+| Median elapsed | 13.45 s | 13.37 s |
+| Elapsed range | 13.19–13.58 s | 13.26–13.52 s |
 
-Median latency increased by 1.2% and peak RSS fell by 83.4%. All 172,220
+Median latency fell by 0.6% and peak RSS fell by 83.3%. All 172,220
 signatures remain part of the verification. The sparse workspace delivered
 80,003 signed records to the caller. The test suite also checks that a normal
 model turn with a local tool call remains on the bounded path and that a change
@@ -215,7 +218,7 @@ CPU set and alternating order as above.
 
 | Unsealed opening | Full materialization | Verified ingestion groups |
 | --- | ---: | ---: |
-| Median peak RSS | 1,380.18 MiB | 205.07 MiB |
-| RSS range | 1,379.83–1,380.28 MiB | 205.05–205.36 MiB |
-| Median elapsed | 10.20 s | 9.99 s |
-| Elapsed range | 10.10–10.42 s | 9.90–10.04 s |
+| Median peak RSS | 1,379.46 MiB | 205.03 MiB |
+| RSS range | 1,379.11–1,379.80 MiB | 204.94–205.24 MiB |
+| Median elapsed | 11.42 s | 11.14 s |
+| Elapsed range | 10.50–11.52 s | 10.39–11.24 s |
