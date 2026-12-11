@@ -9,14 +9,16 @@ use std::time::Instant;
 use tantivy::collector::{Count, DocSetCollector};
 use tantivy::directory::RamDirectory;
 use tantivy::query::{BooleanQuery, Occur, Query, TermQuery};
-use tantivy::schema::{IndexRecordOption, STORED, STRING, Schema, Value};
+use tantivy::schema::{INDEXED, IndexRecordOption, STORED, STRING, Schema, Value};
 use tantivy::{Index, IndexSettings, TantivyDocument, Term, doc};
 
 const ROW_SCOPE: u64 = 120_000;
-const ROW_GRAM_LIMIT: usize = 512;
+const ROW_GRAM_LIMIT: usize = 1024;
+const ROW_TEXT_LIMIT: usize = 16 * 1024;
 const QUERY_GRAM_LIMIT: usize = 16;
+const QUERY_TEXT_LIMIT: usize = 256;
 const CANDIDATE_LIMIT: usize = 8_192;
-const OVERFLOW: &str = "overflow";
+const OVERFLOW: u64 = 1 << 24;
 
 #[derive(Clone, Copy)]
 enum Predicate {
@@ -41,6 +43,7 @@ impl Predicate {
     fn accepts(self, text: &str) -> bool {
         match self {
             Self::Address(ip) => address(text).as_deref() == Some(ip),
+            Self::Substring("") => true,
             Self::Substring(prefix) if prefix.is_ascii() => text
                 .as_bytes()
                 .windows(prefix.len())
@@ -94,27 +97,41 @@ impl Matches {
     }
 }
 
-fn gram(window: &[u8]) -> String {
-    hex::encode(
-        window
-            .iter()
-            .map(u8::to_ascii_lowercase)
-            .collect::<Vec<_>>(),
-    )
+fn gram(window: &[u8]) -> u64 {
+    window.iter().fold(0, |packed, &byte| {
+        (packed << 8) | u64::from(byte.to_ascii_lowercase())
+    })
 }
 
-fn row_grams(text: &str) -> BTreeSet<String> {
+fn is_sampled(gram: u64) -> bool {
+    // All three bytes influence this fixed quarter of the ASCII gram space.
+    gram.wrapping_mul(0x9e37_79b9) >> 30 & 3 == 0
+}
+
+fn row_grams(text: &str) -> BTreeSet<u64> {
+    if text.len() > ROW_TEXT_LIMIT {
+        return BTreeSet::from([OVERFLOW]);
+    }
     let mut keys = BTreeSet::new();
     for window in text.as_bytes().windows(3) {
         if window.is_ascii() {
-            keys.insert(gram(window));
-            if keys.len() > ROW_GRAM_LIMIT {
-                // All truncated rows must be candidates for every substring.
-                return BTreeSet::from([OVERFLOW.into()]);
+            let code = gram(window);
+            if is_sampled(code) {
+                keys.insert(code);
+                if keys.len() > ROW_GRAM_LIMIT {
+                    return BTreeSet::from([OVERFLOW]);
+                }
             }
         }
     }
     keys
+}
+
+fn gram_term(field: tantivy::schema::Field, gram: u64) -> Box<dyn Query> {
+    Box::new(TermQuery::new(
+        Term::from_field_u64(field, gram),
+        IndexRecordOption::Basic,
+    ))
 }
 
 fn term(field: tantivy::schema::Field, key: &str) -> Box<dyn Query> {
@@ -127,21 +144,27 @@ fn term(field: tantivy::schema::Field, key: &str) -> Box<dyn Query> {
 fn selector(predicate: Predicate, fields: &Fields, grams: bool) -> Option<Box<dyn Query>> {
     match predicate {
         Predicate::Address(ip) => Some(term(fields.ip, ip)),
-        Predicate::Substring(text) if grams && text.is_ascii() && text.len() >= 3 => {
+        Predicate::Substring(text)
+            if grams && text.is_ascii() && (3..=QUERY_TEXT_LIMIT).contains(&text.len()) =>
+        {
             let keys = text
                 .as_bytes()
                 .windows(3)
                 .map(gram)
+                .filter(|&key| is_sampled(key))
                 .take(QUERY_GRAM_LIMIT)
                 .collect::<BTreeSet<_>>();
+            if keys.is_empty() {
+                return None;
+            }
             let intersection = BooleanQuery::new(
                 keys.iter()
-                    .map(|key| (Occur::Must, term(fields.gram, key)))
+                    .map(|key| (Occur::Must, gram_term(fields.gram, *key)))
                     .collect(),
             );
             Some(Box::new(BooleanQuery::new(vec![
                 (Occur::Should, Box::new(intersection)),
-                (Occur::Should, term(fields.gram, OVERFLOW)),
+                (Occur::Should, gram_term(fields.gram, OVERFLOW)),
             ])))
         }
         Predicate::Substring(_) => None,
@@ -302,7 +325,7 @@ pub(super) fn measure(
         let mut builder = Schema::builder();
         let fields = Fields {
             ip: builder.add_text_field("address", STRING),
-            gram: builder.add_text_field("gram", STRING),
+            gram: builder.add_u64_field("gram", INDEXED),
             artifact: builder.add_u64_field("artifact", STORED),
             row: builder.add_u64_field("row", STORED),
             hash: builder.add_text_field("source", STORED),
@@ -312,6 +335,7 @@ pub(super) fn measure(
         let ram = RamDirectory::create();
         let index = Index::create(ram.clone(), builder.build(), IndexSettings::default())?;
         let mut writer = index.writer_with_num_threads(2, 64 << 20)?;
+        let mut overflow = 0u64;
         for &position in &scope {
             artifacts.read(position, None, |offset, coordinate, text| {
                 let mut doc = doc!(
@@ -323,7 +347,8 @@ pub(super) fn measure(
                 }
                 if with_grams {
                     for key in row_grams(text) {
-                        doc.add_text(fields.gram, key);
+                        overflow += u64::from(key == OVERFLOW);
+                        doc.add_u64(fields.gram, key);
                     }
                 }
                 writer.add_document(doc)?;
@@ -353,7 +378,7 @@ pub(super) fn measure(
         )?;
         let index = Index::open(directory)?;
         println!(
-            "mode={} bytes={} build_auth_ms={:.3}",
+            "mode={} bytes={} overflow_rows={overflow} build_auth_ms={:.3}",
             if with_grams { "trigrams" } else { "exact-only" },
             manifest.bytes(),
             start.elapsed().as_secs_f64() * 1_000.0,
@@ -367,4 +392,45 @@ fn uuid_bytes(id: &CaseId) -> Result<[u8; 16]> {
     let mut bytes = [0; 16];
     hex::decode_to_slice(id.as_str().replace('-', ""), &mut bytes)?;
     Ok(bytes)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn sampled_trigrams_keep_confirmable_rows_and_fall_back_for_unindexed_queries() -> Result<()> {
+        let mut builder = Schema::builder();
+        let fields = Fields {
+            ip: builder.add_text_field("address", STRING),
+            gram: builder.add_u64_field("gram", INDEXED),
+            artifact: builder.add_u64_field("artifact", STORED),
+            row: builder.add_u64_field("row", STORED),
+            hash: builder.add_text_field("source", STORED),
+            ordinal: builder.add_u64_field("ordinal", STORED),
+        };
+        let index = Index::create_in_ram(builder.build());
+        let mut writer = index.writer_with_num_threads(1, 16 << 20)?;
+        let large = format!("{}needle-in-field", "x".repeat(ROW_TEXT_LIMIT));
+        let rows = ["NEEDLE-IN-FIELD beside café", large.as_str(), "unrelated"];
+        for (position, row) in rows.iter().enumerate() {
+            let mut record = doc!(fields.row => position as u64);
+            for key in row_grams(row) {
+                record.add_u64(fields.gram, key);
+            }
+            writer.add_document(record)?;
+        }
+        writer.commit()?;
+        let searcher = index.reader()?.searcher();
+        let predicate = Predicate::Substring("needle-in-field");
+        let query = selector(predicate, &fields, true).ok_or("expected sampled trigrams")?;
+        assert_eq!(searcher.search(query.as_ref(), &Count)?, 2);
+        assert_eq!(rows.iter().filter(|row| predicate.accepts(row)).count(), 2);
+        for query in ["", "io", "café"] {
+            assert!(selector(Predicate::Substring(query), &fields, true).is_none());
+        }
+        assert!(Predicate::Substring("").accepts(""));
+        assert!(selector(predicate, &fields, false).is_none());
+        Ok(())
+    }
 }
