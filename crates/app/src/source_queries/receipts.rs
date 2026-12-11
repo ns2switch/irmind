@@ -42,19 +42,19 @@ impl SourceQueryBudgetV1 {
     }
 }
 
-pub(crate) struct BudgetReplay<'a> {
-    case: &'a str,
-    analyst_key: &'a [u8],
+pub(crate) struct BudgetReplay {
+    case: String,
+    analyst_key: Vec<u8>,
     revision: u64,
     previous: Option<String>,
     allocation: SourceQueryAllocationV1,
 }
 
-impl<'a> BudgetReplay<'a> {
-    pub(crate) fn new(first: &'a crate::SignedEntry, allocation: SourceQueryAllocationV1) -> Self {
+impl BudgetReplay {
+    pub(crate) fn new(first: &crate::SignedEntry, allocation: SourceQueryAllocationV1) -> Self {
         Self {
-            case: &first.case_id,
-            analyst_key: &first.public_key,
+            case: first.case_id.clone(),
+            analyst_key: first.public_key.clone(),
             revision: 0,
             previous: None,
             allocation,

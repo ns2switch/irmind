@@ -1,0 +1,117 @@
+# Bounded audit verification for large cases
+
+Proposed for v0.8.7 before enabling the derived text index. This proposal keeps
+the signed case, export, authorities and verification checks unchanged.
+
+## Measurements and paths
+
+The sealed synthetic 80,000-source CloudTrail fixture has 172,220 case
+entries. Their payloads occupy 565,453,440 bytes (539.26 MiB) before parsing
+and allocation overhead. Parquet artifact bodies account for 309,981,916 B,
+source manifests and record sets for 187,760,000 B, and mapping profiles and
+runs for 67,711,010 B. In three fresh release processes, ordinary engine
+opening had median peak RSS of 1.53 GiB and median elapsed time of 9.80 s.
+The experimental Tantivy session reached 1.95 GiB.
+
+| Operation | Materialization |
+| --- | --- |
+| TUI or RPC opening | Both run `open_case_unlocked`, which calls `verified_case_unlocked`. The latter reads `audit_log.entries` and constructs manifest, finding, seal and other verification state. The TUI takes the full vector in its workspace snapshot. |
+| Verification and ingest checkpoints | `verify_unlocked_cancelable` constructs the same verified case. `verify_since_checkpoint` re-reads the entire audit even when checking signatures only after the checkpoint. `verify_indexed_read_prefix` also builds a full vector. |
+| Approvals | `pending_requests_unlocked` consumes every entry for the scope history, open requests and their challenge signatures. Standalone approval commands can load the entries again after verifying the case. |
+| Findings | `findings_unlocked` builds an evidence membership set from the entries, then replays finding transitions. The standalone command verifies and reads the ledger again. |
+| Budget and model preparation | `case_budget_unlocked` loads a vector for `BudgetReplay`. An investigation also reads it for history, findings and detection counts. Turn usage and source-query allocations have separate replays. |
+
+The storage layer already has `for_each_audit_entry`, which iterates a
+consistent SQLite cursor in signed order. The main allocation occurs when
+`AuditLog::entries` converts those rows into a vector and later readers retain
+more projections or load another vector.
+
+## Proposed opening path
+
+1. Hold the existing case lock, open a read snapshot and record the selected
+   case, expected signed head and seal state. Stream fixed-byte batches from
+   SQLite. Run the existing case-root, sequence, predecessor, canonical
+   digest, trusted-actor and strict signature checks on every entry. Bound
+   parallel signature batches by bytes and the configured workers. Backpressure
+   the cursor rather than holding all payloads. Stage any state privately.
+2. Feed verified entries in order into the existing validators as incremental
+   reducers. Keep current signed metadata, scope history needed by open
+   approvals, verified challenge transitions, finding transitions, budget
+   limits and reservations, committed usage, and the bounded conversation
+   window. Carry enough state to validate later settlements and deny a
+   mismatch. A kind filter may reduce a view only after every entry is verified.
+3. Build the record bounds, artifact catalog, signed inventories and evidence
+   membership as compact projections. Bound their memory with temporary
+   SQLite tables if needed. Validate final references, copied evidence and
+   the operational chain and verify the seal challenge and inventory before
+   showing anything as verified. Retain the existing artifact verification at
+   use. Publish the snapshot only for the same head under the lock. A
+   concurrent change, cancellation or validation error discards it.
+4. Give TUI audit history a page reader pinned to that verified snapshot. The
+   ordinary workspace holds summaries and a bounded history instead of the
+   full chain. Use the same reducers for RPC, read views and checkpoint
+   extension. Invalidate a snapshot on a changed case, origin, signer set or
+   head. For a sealed case, validate its seal on opening as today. For an
+   extension, validate continuity from the authenticated in-memory head while
+   preserving the existing checks. Explicit full verification and export
+   traverse the complete history.
+5. Give Tantivy the engine's verified catalog, retaining neither a second
+   verified chain nor a second copy of the large metadata. Until the cache is
+   authorized and ready, keep the authenticated Parquet route. Any future
+   persisted summary is rebuildable. It requires its own integrity design and
+   cannot establish a trusted head from a mutable database by itself.
+
+The acceptance target is under 512 MiB RSS for the engine on the sealed and
+unsealed 80,000-source profile, across three fresh release processes. Repeat
+opening and queries after tool approvals, findings and budget transitions.
+Compare decisions, pages, reports, catalog and seal with the existing path.
+Test substituted keys, modified bodies, deleted/reordered entries, stale
+heads, interrupted verification, missing evidence and concurrently appended
+entries. Approvals and budget decisions must never use incomplete replay
+state. Run the five distribution targets once the combined path meets its
+memory target locally.
+
+## Isolated signature qualification
+
+The engine prototype now uses the SQLite cursor with the existing engine
+signature check and a fixed payload bound. Three fresh release processes
+read all 172,220 entries and authenticated the same sealed head. Median
+peak RSS was 19,516 KiB (19,312–19,648) and elapsed time was 6.19 s
+(5.73–7.89). A synthetic case test checks cancellation and modification of
+a non-root signed payload. The inspector does not mark the case verified or
+change its checkpoint. The ordinary opening path still runs all custody
+reducers and the complete seal inventory check. The V12 verifier already
+processes signature windows in batches of 4,096 entries or 16 MiB. Its
+batching and streaming reducers are the natural implementation reference
+for the remaining opening work.
+
+## Head-bound approval, finding and budget views
+
+The inspection route now feeds authenticated entries to the same approval,
+finding and budget state reducers used by the engine. It holds the case lock
+and refuses to return a projection if the cursor's final entry and the current
+head differ. It checks the seal signature for sealed cases. Repeating the
+inspection rebuilds the projections for the new head. Approval challenge
+checks are unchanged. Finding replay retains current findings and their proposal
+sequences, while source and limited-query membership are collected as hashes.
+Budget replay consumes the signed allocations and usage events.
+
+In three fresh release processes on the sealed 80,000-source fixture, the
+inspect-and-project operation processed all 172,220 entries in 7.35, 6.03 and
+6.05 seconds. The group reached 30,588 KiB RSS. The same-path regression
+checks a new finding against an authenticated workspace, proves its head
+changes, and rejects tampering before returning a projection. The fixture
+itself has no finding or approval load. Further qualification needs cases
+with populated approval, finding and budget histories.
+
+This inspection does not replace full opening. Signed artifact and evidence
+bindings, operational journals, report checkpoints, seal inventory validation
+and a paged workspace audit view still need to share the bounded path. The
+full-open RSS and latency acceptance criteria remain pending.
+
+The normal approval, finding and budget read entry points now consume the
+same verified snapshot instead of reading and replaying the complete chain
+a second time. This branch is based on the v0.8.6 candidate and contains no
+Tantivy code or dependency. The separately linked test executable remains on
+the prototype branch. The engine's capture of the full workspace audit and
+the other custody reducers still need conversion.

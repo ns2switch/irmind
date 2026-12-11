@@ -93,8 +93,24 @@ fn replay_findings(
     entries: &[SignedEntry],
     known_evidence: &std::collections::BTreeSet<String>,
 ) -> Result<Vec<Finding>, AppError> {
-    let mut findings = BTreeMap::<String, Finding>::new();
+    let mut replay = FindingReplay::default();
     for entry in entries {
+        replay.accept(entry)?;
+    }
+    let notices = crate::source_queries::result_limit_notices(entries)?;
+    let limited = notices
+        .iter()
+        .map(crate::source_queries::SourceQueryLimitNotice::capture_sha256)
+        .collect();
+    replay.finish(known_evidence, &limited)
+}
+
+/// State for validating finding transitions independently of the audit payloads.
+#[derive(Default)]
+pub(crate) struct FindingReplay(BTreeMap<String, (u64, Finding)>);
+
+impl FindingReplay {
+    pub(crate) fn accept(&mut self, entry: &SignedEntry) -> Result<(), AppError> {
         match entry.kind {
             AuditEventKind::FindingProposed => {
                 let finding: Finding = serde_json::from_str(&entry.payload)
@@ -108,14 +124,17 @@ fn replay_findings(
                     || finding.value.len() > 2_000
                     || finding.value.contains('\0')
                     || entry.evidence.as_deref() != Some(finding.evidence_hash.as_str())
-                    || !finding.valid_for(known_evidence)
-                    || findings.insert(finding.id.clone(), finding).is_some()
+                    || self
+                        .0
+                        .insert(finding.id.clone(), (entry.seq, finding))
+                        .is_some()
                 {
                     return Err(AppError::InvalidChain(entry.seq));
                 }
             }
             AuditEventKind::FindingConfirmed => {
-                let finding = findings
+                let (_, finding) = self
+                    .0
                     .get_mut(&entry.payload)
                     .ok_or(AppError::InvalidChain(entry.seq))?;
                 if entry.actor != Actor::Analyst
@@ -130,7 +149,8 @@ fn replay_findings(
             AuditEventKind::FindingDismissed => {
                 let event: FindingDismissal = serde_json::from_str(&entry.payload)
                     .map_err(|_| AppError::InvalidChain(entry.seq))?;
-                let finding = findings
+                let (_, finding) = self
+                    .0
                     .get_mut(&event.id)
                     .ok_or(AppError::InvalidChain(entry.seq))?;
                 if entry.actor != Actor::Analyst
@@ -146,19 +166,28 @@ fn replay_findings(
             }
             _ => {}
         }
+        Ok(())
     }
-    let notices = crate::source_queries::result_limit_notices(entries)?;
-    let limited = notices
-        .iter()
-        .map(crate::source_queries::SourceQueryLimitNotice::capture_sha256)
-        .collect::<std::collections::BTreeSet<_>>();
-    for finding in findings.values_mut() {
-        finding.source_query_limited = limited.contains(finding.evidence_hash.as_str())
-            || matches!(&finding.details, Some(EntityDetails::Hypothesis { supporting_evidence, refuting_evidence })
+
+    pub(crate) fn finish(
+        self,
+        known_evidence: &std::collections::BTreeSet<String>,
+        limited: &std::collections::BTreeSet<&str>,
+    ) -> Result<Vec<Finding>, AppError> {
+        self.0.into_values().map(|(seq, mut finding)| {
+            let confirmed = finding.confirmed;
+            finding.confirmed = false;
+            if !finding.valid_for(known_evidence) {
+                return Err(AppError::InvalidChain(seq));
+            }
+            finding.confirmed = confirmed;
+            finding.source_query_limited = limited.contains(finding.evidence_hash.as_str())
+                || matches!(&finding.details, Some(EntityDetails::Hypothesis { supporting_evidence, refuting_evidence })
                 if supporting_evidence.iter().chain(refuting_evidence)
                     .any(|hash| limited.contains(hash.as_str())));
+            Ok(finding)
+        }).collect()
     }
-    Ok(findings.into_values().collect())
 }
 
 impl Engine<'_> {
@@ -327,8 +356,9 @@ impl Engine<'_> {
 
     pub fn findings(&self, id: &CaseId) -> Result<Vec<Finding>, AppError> {
         let _case_lock = self.repo.lock_case(id)?;
-        self.verify_unlocked(id)?;
-        self.findings_unlocked(id, &self.audit_log.entries(id)?)
+        Ok(self
+            .verified_case_unlocked(id, &crate::CancellationToken::new())?
+            .findings)
     }
 
     pub(crate) fn findings_unlocked(

@@ -74,6 +74,7 @@ impl AnalystApprovalVerifier for AnalystVerifierAdapter<'_> {
 pub(crate) mod gui;
 mod request;
 mod resolution;
+pub(crate) use resolution::ApprovalReplay;
 mod scope;
 mod source;
 mod task;
