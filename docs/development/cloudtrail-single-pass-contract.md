@@ -18,7 +18,7 @@ CloudTrail deliveries.
    restrictive file and directory permissions and reserve space before each
    write. Re-stat the open original immediately after reading. If its identity
    or metadata changes, or the byte count differs, discard the capture and leave
-   the source pending with the fixed diagnostic `Source changed during acquisition.`
+   the source pending with the fixed diagnostic `source hash mismatch`
 2. Decode and project from the capture. In that pass recompute SHA-256 over
    the compressed bytes the decoder consumes and count them again. Require the
    acquisition digest and length, clean JSON termination, valid CRC and size

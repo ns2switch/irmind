@@ -19,7 +19,7 @@ locales comprimidas con gzip de CloudTrail.
    Comprueba de nuevo el descriptor inmediatamente después de la lectura.
    Ante un cambio de identidad o metadatos o un recuento distinto, descarta
    la captura y deja la fuente pendiente con el diagnóstico fijo
-   `Source changed during acquisition.`
+   `source hash mismatch`
 2. Decodifica y proyecta desde la captura. En esa pasada vuelve a calcular
    SHA-256 sobre los bytes comprimidos que consume el decodificador y a
    contarlos. Exige que coincidan el digest y el tamaño de adquisición,
