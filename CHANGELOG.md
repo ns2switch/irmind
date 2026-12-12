@@ -4,6 +4,14 @@ This file records user-visible changes. IRMind remains a pre-release for evaluat
 
 ## Unreleased
 
+## 0.8.7
+
+- Verify large case workspaces in streaming and keep bounded projections for
+  approvals, findings and budgets.
+- Stream signed report checkpoints during case verification and compatible
+  V12 export verification, including reports published after large ingests.
+- Document what first-open verification can establish for unsealed cases.
+
 ## 0.8.6
 
 - Explain empty category filters with counts from a fully verified scan and
