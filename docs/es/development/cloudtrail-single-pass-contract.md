@@ -315,3 +315,77 @@ reduce el coste de la relectura. La relectura secuencial de JSON temporal y
 Parquet siguen teniendo un coste alto. Falta medir el solapamiento de la
 preparación acotada con el escritor ordenado y el coste de un temporal
 tipado antes de elegir una candidata de rendimiento.
+
+## Preparación de capturas en paralelo con el escritor ordenado
+
+Los trabajadores abren y autentican capturas privadas, descomprimen,
+parsean y mapean fuentes distintas a la vez. El escritor recibe los
+resultados en el orden canónico de las rutas. Cada trabajador se comunica
+por un canal sin cola de resultados terminados. Se conservan los
+presupuestos de trabajadores y memoria. Con ocho CPU, el límite de 4 GiB
+reserva memoria para el escritor ordenado y permite siete decodificadores.
+
+Cada trabajador presupuesta 32 MiB para las filas proyectadas antes
+de entregarlas como valores tipados. Antes de entregarlas comprueba los
+mismos límites de fila y fuente, el SHA-256 de la captura, el CRC y la
+identidad del fichero. Si la fuente supera la cota de memoria o necesita
+ordenación, usa el temporal verificado de filas. El escritor asigna las
+particiones, construye Parquet y consigna las fuentes.
+
+La comparación usa casos nuevos en release y una muestra sistemática de
+1.000 ficheros para medir la escala. La muestra contiene 194.733.307 bytes
+comprimidos y 2.370.837.087 descomprimidos. La medición completa usa los
+mismos 10.000 ficheros y cuatro CPU fijas. Cada ejecución cuenta una
+decodificación de captura por fuente y cero bytes comprimidos por la
+comprobación previa. La regresión con fuentes CloudTrail de orden mixto
+compara todas las entradas firmadas y las identidades de los Parquet con
+límites de 1, 2, 4 y 256 trabajadores y verifica los artefactos
+reconstruidos.
+
+| Perfil | CPU | Decodificadores simultáneos, máximo | Tiempo total, mediana (rango) | MB/s comprimidos | MB/s descomprimidos | Núcleos ocupados, mediana |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| 1.000 ficheros | 2 | 2 | 45,34 s (44,61–50,63) | 4,29 | 52,29 | 1,76 |
+| 1.000 ficheros | 4 | 4 | 40,37 s (40,16–40,60) | 4,82 | 58,72 | 2,28 |
+| 1.000 ficheros | 8 | 7 | 34,96 s (32,55–38,40) | 5,57 | 67,81 | 2,50 |
+| 10.000 ficheros | 4 | 4 | 395,93 s (353,53–405,60) | 4,89 | 59,50 | 2,02 |
+
+Los tiempos incluyen el arranque de la prueba y la publicación de la
+ingesta firmada. Una serie independiente de tres ejecuciones del código
+de v0.8.6, con los mismos 1.000 ficheros y cuatro CPU, dio una mediana de
+3,30 MB/s comprimidos (59,03 s, rango 51,15–62,60). Las series no se
+intercalaron. En 10.000 ficheros, el resultado mejora los 2,96 MB/s de la
+versión anterior con una descompresión y los 4,40 MB/s de la primera
+captura privada. Queda un 7 % por debajo de los 5,24 MB/s del prototipo
+de reserva compartida y por debajo de los objetivos de 8,5 MB/s y 3,5
+núcleos.
+
+En los 10.000 ficheros se midieron 4,25 s de CPU en adquisición y hash,
+506,73 s en decodificación y mapeo, y 228,65 s en reproducción y
+escritura de Parquet. Antes, esta última fase usaba 323,18 s de CPU. El
+temporal de filas se usó en 352 fuentes. Las otras 9.648 entregaron filas
+tipadas directamente al escritor. El recuento incluye las fuentes que
+alcanzaron la cota de memoria. El corpus no necesitó ordenación externa.
+En la calibración separada, descomprimir 1.000 ficheros usó unos 1,21 s de
+CPU.
+
+La apertura de entradas sumó 1,85 s y el mutex de la reserva acumuló
+0,33 s de espera y 2,29 s adquirido. Los productores acumularon 934,89 s
+de espera de entrega entre un máximo de cuatro trabajadores. El
+escritor esperó 104,19 s a la siguiente fuente en orden firmado. Esos
+tiempos se solapan y la espera de productores no se suma al tiempo de
+reloj. La codificación y E/S de Parquet usaron 120,25 s y las
+sincronizaciones 19,36 s. La firma de custodia y la sincronización no
+explican los tiempos ociosos. El prototipo de reserva compartida usaba
+más descompresiones y otro traspaso entre decodificador y escritor, así
+que la diferencia de caudal no aísla el coste de la captura, la reserva
+ni gzip. La agrupación de filas, preparación de tablas y codificación
+siguen en un solo escritor. Queda pendiente solapar el trabajo
+independiente sin cambiar la salida del escritor ordenado.
+
+La ruta elegida repitió la muestra de 1.000 ficheros en cuatro CPU con
+la demora de 2 ms por sincronización. Tres pares alternados dieron
+34,28 s de mediana en disco normal (33,88–35,91) y 34,74 s con la demora
+(34,24–34,75). Cada ejecución retrasó 368 llamadas a fsync. La mediana
+de sincronización de Parquet pasó de 4,91 a 5,21 s. Los rangos de
+duración se solapan. Esta prueba afecta a la latencia de sincronización.
+Las tasas de transferencia de lectura y escritura son las del disco.

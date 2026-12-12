@@ -279,6 +279,10 @@ fn calibrate_inflation(source: &Path, paths: &[String]) -> Result<(), AppError> 
 
 #[test]
 #[ignore = "manual release-only phase profile for the synthetic volume benchmark"]
+#[expect(
+    clippy::too_many_lines,
+    reason = "qualify the complete volume and capture-read counters together"
+)]
 fn benchmark_cloudtrail_volume_phases() -> Result<(), &'static str> {
     if cfg!(debug_assertions) {
         return Err("run the volume profile in release mode");
@@ -356,12 +360,21 @@ fn benchmark_cloudtrail_volume_phases() -> Result<(), &'static str> {
         selected.len() as u64
     );
     assert_eq!(timings.admission_bytes.load(Ordering::Relaxed), 0);
-    let wall = wall.elapsed().as_secs_f64();
+    report_decode(&timings, selected.len(), discovery, wall.elapsed());
+    profile.report_cpu_profile();
+    profile.report_capture_concurrency();
+    report_phases(&profile);
+    custody.report();
+    Ok(())
+}
+
+fn report_decode(timings: &Timings, files: usize, discovery: Duration, wall: Duration) {
+    let wall = wall.as_secs_f64();
     let bytes = |n: &AtomicU64| n.load(Ordering::Relaxed);
     let sec = |n: &AtomicU64| Duration::from_nanos(bytes(n)).as_secs_f64();
     println!(
         "CLOUDTRAIL_PHASE files={} discovery_s={:.6} wall_s={wall:.6} capture_decodes={} decoded_bytes={} admission_bytes={} admission_s={:.6} admission_read_and_hash_s={:.6} decode_bytes={} decode_without_callback_s={:.6} decode_read_and_hash_s={:.6} decode_cpu_including_callbacks_s={:.6}",
-        selected.len(),
+        files,
         discovery.as_secs_f64(),
         bytes(&timings.capture_decodes),
         bytes(&timings.decoded_bytes),
@@ -373,8 +386,4 @@ fn benchmark_cloudtrail_volume_phases() -> Result<(), &'static str> {
         sec(&timings.decode_read_time),
         sec(&timings.decode_cpu)
     );
-    profile.report_cpu_profile();
-    report_phases(&profile);
-    custody.report();
-    Ok(())
 }

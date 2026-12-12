@@ -264,9 +264,7 @@ fn table_batches(rows: &[RecordRow]) -> Result<(RecordBatch, RecordBatch, Record
     if rows.is_empty() || rows.iter().any(|row| row.common.is_none()) {
         return Err(invalid_source());
     }
-    Ok((
-        common::events(rows)?,
-        common::entities(rows, false)?,
-        common::entities(rows, true)?,
-    ))
+    let events = common::events(rows)?;
+    let (entities, coobservations) = common::entity_tables(rows)?;
+    Ok((events, entities, coobservations))
 }

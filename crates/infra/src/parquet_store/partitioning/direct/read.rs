@@ -75,29 +75,6 @@ fn parallel_plan(
     })
 }
 
-pub(super) fn stage_once(
-    store: &ParquetStore,
-    request: &MappedIngestRequest<'_>,
-    inputs: Vec<Input>,
-    cancel: &CancellationToken,
-) -> Result<Vec<StagedSource>, AppError> {
-    parallel_in_order(inputs, cancel, |mut input, operation| {
-        let initial = input.initial_hash(operation, store.profile.as_deref())?;
-        let path = input.path.clone();
-        hash_failure(
-            store.stage_hashed_source(
-                request.case_id,
-                input,
-                request.parser,
-                request.copy_original,
-                operation,
-                initial,
-            ),
-            &path,
-        )
-    })
-}
-
 fn parallel_in_order<T: Send>(
     inputs: Vec<Input>,
     cancel: &CancellationToken,
@@ -258,7 +235,7 @@ pub(super) fn source_changed(path: String) -> Result<AppError, AppError> {
     ))
 }
 
-fn hash_failure<T>(result: Result<T, AppError>, path: &str) -> Result<T, AppError> {
+pub(super) fn hash_failure<T>(result: Result<T, AppError>, path: &str) -> Result<T, AppError> {
     match result {
         Err(AppError::EvidenceMismatch(_)) => Err(source_changed(path.to_owned())?),
         other => other,

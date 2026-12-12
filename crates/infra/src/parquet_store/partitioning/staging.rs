@@ -304,22 +304,114 @@ impl ParquetStore {
         cancel: &CancellationToken,
         initial: (std::fs::Metadata, [u8; 32], u64),
     ) -> Result<StagedSource, AppError> {
-        let (metadata, hash, size) = initial;
+        let mut spool = RowSpool::new(self, case, input.budget, input.reserve_staging())?;
+        let mut order = RowOrder::default();
+        let (parsed, expansion) = self.decode_staged(
+            case,
+            &mut input,
+            parser,
+            copied,
+            cancel,
+            initial,
+            &mut |row| {
+                order.observe(&row)?;
+                spool.push(&row)
+            },
+        )?;
+        check_expansion(expansion, spool.written_bytes())?;
+        finish_spool(spool, parsed, order.disordered)
+    }
+
+    pub(super) fn stage_capture_rows(
+        &self,
+        request: &irmind_app::MappedIngestRequest<'_>,
+        mut input: Input,
+        cancel: &CancellationToken,
+    ) -> Result<CaptureRows, AppError> {
+        const BUFFER_BYTES: usize = 32 * 1024 * 1024;
+        let initial = input.initial_hash(cancel, self.profile.as_deref())?;
+        let budget = input.budget;
+        let mut reservation = input.reserve_staging();
+        let mut order = RowOrder::default();
+        let mut pending = Vec::new();
+        let mut retained = 0usize;
+        let mut encoded = 0u64;
+        let mut spool: Option<RowSpool> = None;
+        let (parsed, expansion) = self.decode_staged(
+            request.case_id,
+            &mut input,
+            request.parser,
+            request.copy_original,
+            cancel,
+            initial,
+            &mut |row| {
+                order.observe(&row)?;
+                if let Some(spool) = &mut spool {
+                    return spool.push(&row);
+                }
+                retained = retained
+                    .saturating_add(row.estimated_bytes())
+                    .saturating_add(2 * std::mem::size_of::<RecordRow>());
+                if order.disordered || retained > BUFFER_BYTES {
+                    let mut spill =
+                        RowSpool::new(self, request.case_id, budget, reservation.take())?;
+                    for old in std::mem::take(&mut pending) {
+                        if cancel.is_cancelled() {
+                            return Err(AppError::Cancelled);
+                        }
+                        spill.push(&old)?;
+                    }
+                    spill.push(&row)?;
+                    spool = Some(spill);
+                } else {
+                    encoded = encoded
+                        .checked_add(row_spool::encoded_size(&row)?)
+                        .ok_or_else(no_space)?;
+                    if encoded > budget {
+                        return Err(normalized_source_limit(encoded, budget));
+                    }
+                    pending.push(row);
+                }
+                Ok(())
+            },
+        )?;
+        if let Some(spool) = spool {
+            check_expansion(expansion, spool.written_bytes())?;
+            Ok(CaptureRows::Spool(Box::new(finish_spool(
+                spool,
+                parsed,
+                order.disordered,
+            )?)))
+        } else {
+            check_expansion(expansion, encoded)?;
+            if parsed.report.accepted == 0 || parsed.report.accepted != pending.len() {
+                return Err(invalid_source());
+            }
+            Ok(CaptureRows::Memory(Box::new(parsed), pending))
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn decode_staged(
+        &self,
+        case: &CaseId,
+        input: &mut Input,
+        parser: &dyn StreamingEventParser,
+        copied: bool,
+        cancel: &CancellationToken,
+        (metadata, hash, size): (std::fs::Metadata, [u8; 32], u64),
+        emit: &mut dyn FnMut(RecordRow) -> Result<(), AppError>,
+    ) -> Result<(super::ordered::ParsedSource, Option<NormalizedSourceBudget>), AppError> {
         let _stage = self
             .profile
             .as_ref()
             .map(|p| p.measure(super::super::PartitionPhase::Stage));
-        let value = irmind_domain::EvidenceHash::parse(&irmind_app::hex(&hash))
-            .map_err(|_| invalid_source())?;
+        let value = irmind_domain::EvidenceHash::from_bytes(hash);
         let sample = input.source_sample()?;
-        let mut spool = RowSpool::new(self, case, input.budget, input.reserve_staging())?;
-        let mut position = None;
-        let mut needs_sort = false;
-        let tuple_reservation = input.reserve_staging();
         let mut verified = stream::VerifiedInput {
             private_capture: input.has_private_capture(),
             capture_expansion: None,
-            tuple_reservation,
+            tuple_reservation: input.reserve_staging(),
             source: &mut input.file,
             sample: &sample,
             relative_path: &input.path,
@@ -334,35 +426,72 @@ impl ParquetStore {
             if cancel.is_cancelled() {
                 return Err(AppError::Cancelled);
             }
-            let key = row.sort_key();
-            if let Some(old) = position {
-                needs_sort |= irmind_domain::compare_record_keys(old, key, false)
-                    .map_err(|_| invalid_source())?
-                    .is_gt();
-            }
-            position = Some(key);
-            spool.push(&row)
+            emit(row)
         })?;
-        if let Some(expansion) = verified.capture_expansion {
-            let allowance = expansion.allowance()?;
-            if spool.written_bytes() > allowance {
-                return Err(normalized_source_limit(spool.written_bytes(), allowance));
-            }
-        }
-        let completed = spool.finish(report.accepted)?;
+        let expansion = verified.capture_expansion;
         input.verify_after_decode(&metadata, &value)?;
-        Ok(StagedSource {
-            mapping,
-            spool: completed.file,
-            manifest: Self::source_manifest(&input.path, &metadata, size, value, copied)?,
-            report,
-            sample_hash: irmind_app::sha256(&sample),
-            normalized_hash: completed.hash,
-            needs_sort,
-            disk: completed.disk,
-            reservation: completed.reservation,
-        })
+        Ok((
+            super::ordered::ParsedSource {
+                report,
+                mapping,
+                manifest: Self::source_manifest(&input.path, &metadata, size, value, copied)?,
+                sample_hash: irmind_app::sha256(&sample),
+            },
+            expansion,
+        ))
     }
+}
+
+pub(super) enum CaptureRows {
+    Memory(Box<super::ordered::ParsedSource>, Vec<RecordRow>),
+    Spool(Box<StagedSource>),
+}
+
+#[derive(Default)]
+struct RowOrder {
+    previous: Option<irmind_domain::StableRecordKey<'static>>,
+    disordered: bool,
+}
+impl RowOrder {
+    fn observe(&mut self, row: &RecordRow) -> Result<(), AppError> {
+        let key = row.sort_key();
+        if let Some(previous) = self.previous {
+            self.disordered |= irmind_domain::compare_record_keys(previous, key, false)
+                .map_err(|_| invalid_source())?
+                .is_gt();
+        }
+        self.previous = Some(key);
+        Ok(())
+    }
+}
+
+fn check_expansion(expansion: Option<NormalizedSourceBudget>, bytes: u64) -> Result<(), AppError> {
+    if let Some(expansion) = expansion {
+        let allowance = expansion.allowance()?;
+        if bytes > allowance {
+            return Err(normalized_source_limit(bytes, allowance));
+        }
+    }
+    Ok(())
+}
+
+fn finish_spool(
+    spool: RowSpool,
+    parsed: super::ordered::ParsedSource,
+    needs_sort: bool,
+) -> Result<StagedSource, AppError> {
+    let completed = spool.finish(parsed.report.accepted)?;
+    Ok(StagedSource {
+        mapping: parsed.mapping,
+        spool: completed.file,
+        manifest: parsed.manifest,
+        report: parsed.report,
+        sample_hash: parsed.sample_hash,
+        normalized_hash: completed.hash,
+        needs_sort,
+        disk: completed.disk,
+        reservation: completed.reservation,
+    })
 }
 
 fn measure_json_size(

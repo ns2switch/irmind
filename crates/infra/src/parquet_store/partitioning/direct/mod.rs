@@ -326,10 +326,11 @@ impl ParquetStore {
         workers: usize,
         cancel: &CancellationToken,
     ) -> Result<Vec<(u64, SourceReservation)>, AppError> {
-        let capture_quota = super::super::mapped::CaptureQuota::new(
+        let capture_quota = super::super::mapped::CaptureQuota::profiled(
             self.spool_dir(request.case_id)?,
             50 * 1024 * 1024 * 1024,
             64 * 1024 * 1024,
+            self.profile.clone(),
         );
         let allowance = |source: &str| {
             let mut file = open_group_source(request.source_root, source)?;

@@ -8,6 +8,7 @@ use std::{
     io::{Seek as _, Write},
     path::PathBuf,
     sync::{Arc, Mutex},
+    time::Instant,
 };
 
 const EXTENT: u64 = 8 * 1024 * 1024;
@@ -21,15 +22,27 @@ pub(in crate::parquet_store) struct CaptureQuota {
     cap: u64,
     headroom: u64,
     allocated: Mutex<u64>,
+    profile: Option<Arc<crate::parquet_store::ParquetProfile>>,
 }
 
 impl CaptureQuota {
+    #[cfg(test)]
     pub(in crate::parquet_store) fn new(root: PathBuf, cap: u64, headroom: u64) -> Arc<Self> {
+        Self::profiled(root, cap, headroom, None)
+    }
+
+    pub(in crate::parquet_store) fn profiled(
+        root: PathBuf,
+        cap: u64,
+        headroom: u64,
+        profile: Option<Arc<crate::parquet_store::ParquetProfile>>,
+    ) -> Arc<Self> {
         Arc::new(Self {
             root,
             cap,
             headroom,
             allocated: Mutex::new(0),
+            profile,
         })
     }
 
@@ -100,7 +113,9 @@ impl ExtentLease {
         if end <= self.allocated {
             return Ok(());
         }
+        let waiting = self.pool.profile.as_ref().map(|_| Instant::now());
         let mut used = self.pool.allocated.lock().map_err(storage)?;
+        let timing = waiting.map(|start| (start.elapsed(), Instant::now()));
         let disk = fs4::available_space(&self.pool.root).map_err(storage)?;
         let available = disk
             .saturating_sub(self.pool.headroom)
@@ -127,6 +142,10 @@ impl ExtentLease {
         }
         self.allocated += reserve;
         *used += reserve;
+        drop(used);
+        if let Some((profile, (wait, started))) = self.pool.profile.as_ref().zip(timing) {
+            profile.record_capture_quota(wait, started.elapsed());
+        }
         Ok(())
     }
 

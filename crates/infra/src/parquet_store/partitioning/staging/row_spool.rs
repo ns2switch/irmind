@@ -4,7 +4,7 @@ use super::{
     normalized_source_limit, storage,
 };
 use sha2::{Digest, Sha256};
-use std::io::{BufWriter, Seek as _, Write as _};
+use std::io::{BufWriter, Seek as _, Write};
 
 pub(in crate::parquet_store::partitioning) struct RowSpool {
     writer: BufWriter<tempfile::NamedTempFile>,
@@ -95,6 +95,28 @@ impl RowSpool {
             reservation: self.reservation,
         })
     }
+}
+
+/// Count the same JSON frame as the spill writer, without allocating its bytes.
+pub(super) fn encoded_size(row: &RecordRow) -> Result<u64, AppError> {
+    struct Counter(u64);
+    impl Write for Counter {
+        fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+            self.0 = self.0.saturating_add(bytes.len() as u64);
+            if self.0 > MAX_STAGED_ROW {
+                return Err(std::io::Error::other(
+                    "normalized record size limit exceeded",
+                ));
+            }
+            Ok(bytes.len())
+        }
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+    let mut counter = Counter(1);
+    serde_json::to_writer(&mut counter, row).map_err(|_| no_space())?;
+    Ok(counter.0)
 }
 
 #[cfg(test)]

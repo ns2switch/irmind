@@ -20,6 +20,13 @@ pub(crate) struct ParquetProfile {
     #[cfg(test)]
     cpu: BenchCpu,
     mapping_phases: [AtomicU64; 3],
+    capture_input: AtomicU64,
+    quota_wait: AtomicU64,
+    quota_locked: AtomicU64,
+    #[cfg(test)]
+    capture_active: AtomicU64,
+    #[cfg(test)]
+    capture_peak: AtomicU64,
     concurrency_phases: [AtomicU64; 6],
 }
 
@@ -36,6 +43,39 @@ impl ParquetProfile {
         std::array::from_fn(|i| {
             Duration::from_nanos(self.concurrency_phases[i].load(Ordering::Relaxed))
         })
+    }
+
+    pub(super) fn record_capture_input(&self, duration: Duration) {
+        self.capture_input
+            .fetch_add(Self::nanos(duration), Ordering::Relaxed);
+    }
+
+    pub(super) fn record_capture_quota(&self, wait: Duration, inside: Duration) {
+        self.quota_wait
+            .fetch_add(Self::nanos(wait), Ordering::Relaxed);
+        self.quota_locked
+            .fetch_add(Self::nanos(inside), Ordering::Relaxed);
+    }
+
+    #[cfg(test)]
+    pub(super) fn begin_capture_worker(&self) -> ActiveCapture<'_> {
+        let active = self.capture_active.fetch_add(1, Ordering::Relaxed) + 1;
+        self.capture_peak.fetch_max(active, Ordering::Relaxed);
+        ActiveCapture(self)
+    }
+
+    #[cfg(test)]
+    pub(crate) fn report_capture_concurrency(&self) {
+        let seconds =
+            |value: &AtomicU64| Duration::from_nanos(value.load(Ordering::Relaxed)).as_secs_f64();
+        println!(
+            "CLOUDTRAIL_CONCURRENCY max_decode_workers={} input_open_s={:.6} quota_wait_s={:.6} quota_locked_s={:.6} row_spools={}",
+            self.capture_peak.load(Ordering::Relaxed),
+            seconds(&self.capture_input),
+            seconds(&self.quota_wait),
+            seconds(&self.quota_locked),
+            self.staged_sources()
+        );
     }
 
     pub(super) fn record_hash(&self, duration: Duration) {
@@ -184,6 +224,16 @@ impl ParquetProfile {
             Duration::from_nanos(self.query_verify.load(Ordering::Relaxed)),
             Duration::from_nanos(self.query_scan.load(Ordering::Relaxed)),
         ]
+    }
+}
+
+#[cfg(test)]
+pub(super) struct ActiveCapture<'a>(&'a ParquetProfile);
+
+#[cfg(test)]
+impl Drop for ActiveCapture<'_> {
+    fn drop(&mut self) {
+        self.0.capture_active.fetch_sub(1, Ordering::Relaxed);
     }
 }
 
@@ -346,7 +396,9 @@ impl ParquetProfile {
             if samples == 0 {
                 return 0.0;
             }
-            seconds(ns(&self.cpu.mapping[i])) * ns(&self.cpu.seen[i]) as f64 / samples as f64
+            let estimate = u128::from(ns(&self.cpu.mapping[i])) * u128::from(ns(&self.cpu.seen[i]))
+                / u128::from(samples);
+            seconds(u64::try_from(estimate).unwrap_or(u64::MAX))
         });
         println!(
             "CLOUDTRAIL_CPU phase_capture={capture:.6} phase_stage={stage:.6} phase_sort={sort:.6} phase_replay={replay:.6} phase_source_verify={verify:.6} phase_publish={publish:.6} sampled_validate_map={:.6} sampled_projection={:.6} input_commit={:.6} mapping_samples={:?}",

@@ -309,3 +309,74 @@ Reusing the case directory and row read buffer reduces the cost of replay,
 while serial JSON replay and Parquet remain substantial. Pipeline bounded
 preparation with the ordered writer and qualify the cost of typed staging
 before selecting a throughput candidate.
+
+## Overlapping capture preparation with the ordered writer
+
+Workers open and authenticate private captures, inflate, parse and map
+different sources concurrently. The writer consumes source results in
+canonical path order. A rendezvous channel per worker retains no extra
+completed source. The existing worker and memory budgets still apply.
+The eight-CPU run can use seven decode workers because the 4 GiB
+configuration reserves memory for the ordered writer.
+
+Each worker budgets 32 MiB for projected rows before handing them off
+as typed values. The worker checks the same row and source size limits,
+capture SHA-256, CRC and file identity before release. A source over the
+memory bound, or one needing sort, uses the verified row spool. The
+ordered writer alone allocates partitions, creates Parquet and commits
+sources.
+
+The comparison uses fresh release cases and a systematic 1,000-file
+sample for scaling. The sample contains 194,733,307 compressed bytes and
+2,370,837,087 decoded bytes. The full-volume runs use the same
+10,000-file corpus as above and a fixed budget of four CPUs. Each run
+counts one capture decode per source and zero compressed bytes through
+preflight. The regression with mixed-order CloudTrail sources compares
+all signed entries and Parquet identities at worker caps 1, 2, 4 and 256
+and verifies the rebuilt artifacts.
+
+| Profile | CPUs | Peak decode workers | Receive-to-commit wall time, median (range) | Compressed MB/s | Decoded MB/s | Mean occupied cores, median |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| 1,000 files | 2 | 2 | 45.34 s (44.61–50.63) | 4.29 | 52.29 | 1.76 |
+| 1,000 files | 4 | 4 | 40.37 s (40.16–40.60) | 4.82 | 58.72 | 2.28 |
+| 1,000 files | 8 | 7 | 34.96 s (32.55–38.40) | 5.57 | 67.81 | 2.50 |
+| 10,000 files | 4 | 4 | 395.93 s (353.53–405.60) | 4.89 | 59.50 | 2.02 |
+
+The times above include the benchmark process startup and publication
+of signed ingests. A separate three-run spot check of the v0.8.6 release
+code with the same 1,000 files and four CPUs reached a median 3.30
+compressed MB/s (59.03 s, range 51.15–62.60). The elapsed runs were not
+interleaved. The 10,000-file result improves on the preceding 2.96 MB/s
+single-inflation result and the earlier 4.40 MB/s capture route. It is
+about 7% below the earlier 5.24 MB/s shared-quota prototype and remains
+below both the 8.5 MB/s and 3.5-core targets.
+
+In the 10,000-file comparison, acquisition and hash used 4.25 CPU
+seconds, decoding and mapping used 506.73, and replay plus Parquet used
+228.65, versus 323.18 CPU seconds for replay and Parquet before the change.
+352 sources used the row spool. The remaining 9,648 passed typed rows
+directly to the writer. Spool use includes the size-bound case. The volume
+fixture did not need an external sort. Decompression in isolation took
+approximately 1.21 CPU seconds per 1,000 files in the calibration above.
+
+The input-open stage took 1.85 accumulated seconds and the quota mutex
+took 0.33 seconds of wait and 2.29 seconds held. Producer handoff waits
+totaled 934.89 seconds across up to four workers. The writer waited
+104.19 seconds for the next source in signed order. These durations
+overlap and producer time must not be added to wall time. Parquet
+encoding and I/O took 120.25 seconds and file synchronization 19.36
+seconds. The signed commit and file sync costs do not explain the idle
+worker time. The old shared-quota run had more inflations but a different
+decode-to-writer handoff, so its throughput difference does not isolate
+the cost of capture, quota or gzip. A single Parquet writer still performs
+row grouping, table preparation and encoding sequentially. Preparing
+the independent work in parallel while preserving the ordered writer's
+output is the remaining opportunity.
+
+The selected pipeline also repeated the 1,000-file sample on four CPUs
+with the 2 ms sync delay. Three alternating pairs gave a native median
+of 34.28 s (33.88–35.91) and a delayed median of 34.74 s (34.24–34.75).
+The delay applied to 368 fsync calls in each run. Parquet sync time
+increased from 4.91 to 5.21 s at the median. The elapsed ranges
+overlap. This exercise changes sync latency, while read and write
+transfer rates remain native.
