@@ -139,3 +139,61 @@ independent SQLite WAL using `synchronous=FULL`. Subtracting the baseline,
 the added time falls from 15.02 s to 8.55 s. The WAL path is a prototype.
 Qualify its recovery boundaries and repeat the complete ingestion and
 approval benchmarks before drawing a production conclusion.
+
+
+## Qualification on the parallel CloudTrail writer
+
+The release-build profile uses synthetic sources. One thousand sources
+produce eight case transactions. The file witness records eight intents and
+eight promotions, with 16 file synchronizations and 16 directory
+synchronizations. The WAL prototype records 16 `synchronous=FULL` commits.
+The counters exclude case creation and journal initialization.
+
+The grouping prototype publishes the validated prefix of the prepared
+CloudTrail window in one atomic transaction. It retains each source group's
+existing Parquet boundaries and signed entries, checks the identity of the
+originals again before the append, and preserves every referenced Parquet
+artifact if the case commit is durable and witness promotion is pending.
+In a process-cut test with 129 sources, verification recovered the two groups
+and resumed with the same signed entry count.
+
+### Ingest of 80,000 sources
+
+Six interleaved release runs per design used four CPUs and 1.50 GB of
+compressed synthetic input. Each time is the median and range of three
+runs including acquisition, Parquet writing and signed publication.
+
+| Atomic publication | No witness | WAL | Throughput loss | WAL commits |
+| --- | ---: | ---: | ---: | ---: |
+| One source group | 180.40 s (165.51–196.38) | 202.40 s (158.81–208.38) | 10.87% | 1,250 |
+| One prepared window | 183.91 s (154.16–184.75) | 185.35 s (183.31–192.64) | 0.78% | 314 |
+
+Every run admitted all 80,000 files. An 80,000-source case moved from 625
+witness transitions to 157. The median time spent in the witness WAL commits
+fell from 8.00 s to 2.13 s. The wall-time ranges include the observed
+variation in ordinary Parquet synchronizations.
+
+### Approvals
+
+Each point below is the median of three interleaved rounds per transport,
+with 100 decisions and a simulated provider per round. The timer starts after
+recording the request and covers approval, dispatch, custody and screening.
+
+| Transaction boundaries | No witness | File witness | WAL witness | Added by WAL |
+| --- | ---: | ---: | ---: | ---: |
+| Separate policy and approval | 62.68 ms | 183.34 ms | 126.77 ms | 64.09 ms |
+| Policy and approval in one commit | 32.25 ms | 52.11 ms | 44.09 ms | 11.84 ms |
+
+Before grouping, 100 approval decisions made 500 transitions. The file
+transport spent a median of 92.59 ms per decision in intent preparation and
+30.04 ms in promotion, including 59.20 ms of directory synchronization and
+61.76 ms of file synchronization across both phases. The WAL prototype
+spent 34.01 ms in intent preparation and 31.66 ms in promotion, including
+65.36 ms across its ten durable commits per decision. The phase totals
+include their nested barriers.
+
+Grouping reduced the count to 400 transitions per 100 decisions and eight
+WAL commits per decision. The two signed entries commit before any dispatch.
+A cut between database commit and witness promotion preserves both entries
+and sends no request. The two measurement series ran under different disk
+conditions. Each added-latency result uses its own interleaved baseline.

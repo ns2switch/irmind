@@ -153,3 +153,64 @@ Al descontar la base, el tiempo añadido baja de 15,02 a 8,55 s. La ruta WAL
 es un prototipo. Hay que cualificar sus puntos de recuperación y repetir
 las mediciones completas de ingesta y aprobaciones antes de evaluar su uso
 en producción.
+
+
+## Cualificación sobre el escritor paralelo de CloudTrail
+
+El perfil se ejecuta en release con fuentes sintéticas. Mil fuentes producen
+ocho transacciones de caso. El testigo de archivo registra ocho intenciones
+y ocho promociones, con 16 sincronizaciones de fichero y 16 de directorio.
+El prototipo WAL registra 16 commits con `synchronous=FULL`. Los contadores
+excluyen la creación del caso y la inicialización del diario.
+
+El prototipo de agrupación publica el prefijo validado de la ventana
+preparada de CloudTrail en una transacción atómica. Conserva los límites de
+Parquet y las entradas firmadas de cada grupo, vuelve a comprobar la identidad
+de los originales antes de confirmar y conserva los artefactos Parquet
+referenciados si el caso se confirmó y queda pendiente promover el testigo.
+En una prueba de corte de proceso con 129 fuentes, la verificación recuperó
+los dos grupos y la reanudación conservó el número de entradas firmadas.
+
+### Ingesta de 80.000 fuentes
+
+Seis ejecuciones intercaladas por diseño en release usaron cuatro CPU y
+1,50 GB de entrada sintética comprimida. Cada tiempo es la mediana y el rango
+de tres ejecuciones, incluida la adquisición, la escritura de Parquet y la
+publicación firmada.
+
+| Publicación atómica | Sin testigo | WAL | Pérdida de caudal | Commits de WAL |
+| --- | ---: | ---: | ---: | ---: |
+| Un grupo de fuentes | 180,40 s (165,51–196,38) | 202,40 s (158,81–208,38) | 10,87 % | 1.250 |
+| Una ventana preparada | 183,91 s (154,16–184,75) | 185,35 s (183,31–192,64) | 0,78 % | 314 |
+
+Cada ejecución admitió los 80.000 ficheros. Un caso de 80.000 fuentes pasó
+de 625 a 157 transiciones del testigo. La mediana de tiempo de los commits
+del WAL del testigo bajó de 8,00 a 2,13 s. Los rangos del tiempo total
+incluyen la variación observada en las sincronizaciones ordinarias de Parquet.
+
+### Aprobaciones
+
+Cada cifra es la mediana de tres rondas intercaladas por almacenamiento, con
+100 decisiones y un proveedor simulado por ronda. El tiempo empieza después
+de registrar la solicitud e incluye la aprobación, el despacho, la custodia
+y el cribado.
+
+| Límites de la transacción | Sin testigo | Testigo de archivo | Testigo WAL | Coste añadido de WAL |
+| --- | ---: | ---: | ---: | ---: |
+| Política y aprobación separadas | 62,68 ms | 183,34 ms | 126,77 ms | 64,09 ms |
+| Política y aprobación en un commit | 32,25 ms | 52,11 ms | 44,09 ms | 11,84 ms |
+
+Antes de agrupar, 100 decisiones hacían 500 transiciones. El almacenamiento
+en archivo dedicó por decisión una mediana de 92,59 ms a preparar la
+intención y 30,04 ms a promoverla, con 59,20 ms de sincronización de
+directorio y 61,76 ms de fichero dentro de esas dos fases. El prototipo WAL
+dedicó 34,01 ms a preparar la intención y 31,66 ms a promoverla, incluidos
+65,36 ms en sus diez commits duraderos por decisión. Los tiempos de cada
+fase incluyen las sincronizaciones que realiza.
+
+La agrupación redujo el recuento a 400 transiciones por 100 decisiones y
+ocho commits de WAL por decisión. Las dos entradas firmadas se confirman
+antes del despacho. Un corte entre la confirmación de la base de datos y la
+promoción conserva las dos entradas y deja la llamada sin despachar. Las
+dos series se ejecutaron con condiciones de disco distintas. Cada coste
+adicional se calcula con su comparación intercalada.
