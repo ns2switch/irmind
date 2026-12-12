@@ -18,6 +18,10 @@ pub enum AppError {
     Fixed(#[from] FixedAppError),
     #[error("module secret not found")]
     SecretMissing,
+    #[error(
+        "The case write may have committed. Keep its artifacts and reopen the case to check the local head witness."
+    )]
+    CaseHeadCommitPending,
     #[error("operation cancelled")]
     Cancelled,
     #[error("remote tool execution failed")]
@@ -95,7 +99,8 @@ pub enum AppError {
 
 pub(crate) fn remote_tool_error(error: AppError) -> AppError {
     match error {
-        AppError::InvalidChain(_)
+        AppError::CaseHeadCommitPending
+        | AppError::InvalidChain(_)
         | AppError::EvidenceMismatch(_)
         | AppError::Signature(_)
         | AppError::Guard(_) => error,

@@ -149,8 +149,11 @@ impl Engine<'_> {
         if cancel.is_cancelled() {
             return Err(AppError::Cancelled);
         }
-        self.audit_log.append_batch(&entries[start..])?;
-        prepared.retain_committed();
+        let commit = self.audit_log.append_batch(&entries[start..]);
+        if matches!(commit, Ok(()) | Err(AppError::CaseHeadCommitPending)) {
+            prepared.retain_committed();
+        }
+        commit?;
         Ok(hash.clone())
     }
 }

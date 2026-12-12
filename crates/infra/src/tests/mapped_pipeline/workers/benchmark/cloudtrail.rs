@@ -294,12 +294,15 @@ fn benchmark_cloudtrail_volume_phases() -> Result<(), &'static str> {
     inputs(&source, &source, &mut paths);
     paths.sort_unstable();
     let discovery = discovery.elapsed();
-    assert_eq!(paths.len(), 10_000);
     let count = std::env::var("IRMIND_BENCH_CLOUDTRAIL_FILES").unwrap_or_else(|_| "1000".into());
-    let step = match count.as_str() {
-        "1000" => 10,
-        "10000" => 1,
-        _ => return Err("select 1000 or 10000 synthetic files"),
+    let step = match (count.as_str(), paths.len()) {
+        ("1000", 10_000) => 10,
+        ("10000", 10_000) | ("80000", 80_000) => 1,
+        _ => {
+            return Err(
+                "select 1000 or 10000 from the volume corpus, or the full 80000-source corpus",
+            );
+        }
     };
     let selected = paths.into_iter().step_by(step).collect::<Vec<_>>();
     // The independent run calibrates gzip and CRC without JSON parsing.
@@ -344,6 +347,7 @@ fn benchmark_cloudtrail_volume_phases() -> Result<(), &'static str> {
         parser: &parser,
     };
     custody.reset();
+    crate::sqlite::witness_metrics::start();
     let wall = Instant::now();
     let result = ingest
         .ingest_local_batch(
@@ -361,6 +365,7 @@ fn benchmark_cloudtrail_volume_phases() -> Result<(), &'static str> {
     );
     assert_eq!(timings.admission_bytes.load(Ordering::Relaxed), 0);
     report_decode(&timings, selected.len(), discovery, wall.elapsed());
+    crate::sqlite::witness_metrics::finish().report("ingest");
     profile.report_cpu_profile();
     profile.report_capture_concurrency();
     report_phases(&profile);

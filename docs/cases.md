@@ -38,12 +38,27 @@ timeline, graph and indexed records, and 30 for text search. All accept
 1 to 30 seconds. Chain verification and original record replay have separate
 controls. The options preserve the row, file and memory limits.
 
-Verification checks every entry that is present. If an unsealed case
-is opened for the first time and its final entries were removed cleanly,
-a still-valid signed prefix can verify without those entries. An already
-authenticated head in the current session, or the signed seal, can
-identify the missing suffix. Preserve a trusted copy of the complete
-case before recovery or transfer.
+## Local witness for the case head
+
+At the first complete verification on this installation, IRMind records the
+signed head in a local witness authenticated with a dedicated keystore key. An
+existing case can be opened as usual and the first-observation notice explains
+when this protection starts. The witness stays outside the case and its export.
+
+If the case alone loses valid signed entries after that observation, reopening
+reports that the head requires reconciliation. Preserve the case and its
+witness while you recover the expected suffix. If the keystore is unavailable,
+chain and seal verification can still report what their trusted keys prove.
+Restore keystore access before writing. A case transferred without its witness
+establishes a new first observation on the receiving installation.
+
+Close other IRMind sessions before running `irmind case rotate-witness-key`.
+If rotation is interrupted, run the same command to finish it. Verification
+is still available while rotation is pending. Writes wait for completion.
+
+A mutually consistent older copy of both the case and its witness can still
+verify. Seal the finished case and keep an independently verified export on
+separate storage for stronger protection.
 
 ## Check the evidence in a case
 

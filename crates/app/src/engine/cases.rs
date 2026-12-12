@@ -102,6 +102,7 @@ impl<'a> Engine<'a> {
         else {
             return Ok(None);
         };
+        self.remember_verified_checkpoint(id, Some(&verified.head))?;
         self.finish_case_open(&verified.snapshot.case, cancel)?;
         if self.audit_log.last_entry(id)?.map(|entry| entry.hash) != Some(verified.head.hash) {
             return Ok(None);
@@ -109,7 +110,6 @@ impl<'a> Engine<'a> {
         if cancel.is_cancelled() {
             return Err(AppError::Cancelled);
         }
-        self.remember_verified_checkpoint(id, Some(&verified.head))?;
         Ok(Some(verified.snapshot))
     }
 
@@ -154,6 +154,38 @@ impl<'a> Engine<'a> {
         self.select_original_case(id)?;
         self.record_source_scopes_unlocked(case)?;
         Ok(())
+    }
+
+    /// Local custody notice about the latest verified head.
+    pub fn case_head_notice(&self, id: &CaseId) -> Option<&'static str> {
+        self.case_head_notices
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .remove(id)
+    }
+
+    pub(crate) fn record_case_head_notice(
+        &self,
+        id: &CaseId,
+        observation: crate::case_head::CaseHeadObservation,
+    ) {
+        use crate::case_head::CaseHeadObservation::{Current, First, Recovered, Unavailable};
+        let message = match observation {
+            Current => return,
+            First => {
+                "First local observation of this verified case head. This witness cannot detect truncation that occurred before this observation."
+            }
+            Recovered => {
+                "The verified case head matches the interrupted write. The local witness has been restored."
+            }
+            Unavailable => {
+                "Local case head witness unavailable. Chain and seal verification still apply. Restore keystore access before writing."
+            }
+        };
+        self.case_head_notices
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .insert(id.clone(), message);
     }
 
     /// Local diagnostic for this session, never part of the signed case.
@@ -213,6 +245,7 @@ impl<'a> Engine<'a> {
             parser_catalog: None,
             pricing: None,
             verified_cases: Arc::new(std::sync::Mutex::new(std::collections::HashMap::new())),
+            case_head_notices: Arc::default(),
             object_progress: Arc::new(std::sync::Mutex::new(std::collections::HashMap::new())),
             orphan_cleanup: Arc::default(),
         };

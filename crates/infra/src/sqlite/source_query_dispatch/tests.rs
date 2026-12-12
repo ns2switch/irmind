@@ -102,6 +102,44 @@ fn crash_worker() {
 }
 
 #[test]
+fn coordinated_query_commit_advances_the_case_head_witness() {
+    use irmind_app::{Repository as _, case_head::CaseHeadObservation};
+
+    let root = tempfile::tempdir().unwrap();
+    let mut store = LocalStore::open(root.path()).unwrap();
+    store
+        .bind_case_head_witness(std::sync::Arc::new(irmind_testkit::MemorySecrets::default()))
+        .unwrap();
+    let chain = fixture();
+    let case = CaseId::parse(&chain[0].case_id).unwrap();
+    let _lease = store.lock_case(&case).unwrap();
+    create(&store, &chain);
+    let plan: serde_json::Value = serde_json::from_str(&chain[2].payload).unwrap();
+    let source = serde_json::from_value(plan["source"].clone()).unwrap();
+    let limits = serde_json::from_value(plan["limits"].clone()).unwrap();
+    let reservation = SourceQueryReservationV1::decode(chain[4].payload.as_bytes())
+        .unwrap()
+        .content_id()
+        .unwrap();
+    store
+        .append_coordinated_query(&chain[4..], &source, &limits, &reservation)
+        .unwrap();
+
+    assert!(consistent(&store.conn().unwrap()).unwrap());
+    assert_eq!(
+        store
+            .observe_verified_head(&case, chain.last().unwrap().into())
+            .unwrap(),
+        Some(CaseHeadObservation::Current),
+    );
+    assert!(
+        store
+            .check_existing_head(&case, (&chain[3]).into())
+            .is_err()
+    );
+}
+
+#[test]
 fn process_exit_between_writes_rolls_back_both_orders() {
     for order in ["quota", "case"] {
         let root = tempfile::tempdir().unwrap();

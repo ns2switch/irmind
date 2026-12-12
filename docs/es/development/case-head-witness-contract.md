@@ -1,6 +1,6 @@
 # Cabeza local autenticada del caso
 
-**Propuesta. La implementación requiere aprobación.**
+**Aprobado para v0.8.9. Pendiente de cualificación para publicación.**
 
 ## Comportamiento actual
 
@@ -53,9 +53,10 @@ pendiente de recuperación y bloquear las escrituras hasta que el
 analista coteje registros de confianza o restaure el sufijo esperado.
 Una cabeza distinta, un MAC inválido o la ausencia del registro
 esperado también requieren recuperación. La eliminación usa una marca
-autenticada junto con la intención de borrado existente. Dar de alta un
-caso anterior exige verificación completa, decisión explícita y dejar
-constancia del límite de esa primera observación.
+autenticada junto con la intención de borrado existente. Al abrir por
+primera vez un caso anterior, se registra su cabeza después de verificarlo
+por completo. El aviso identifica esa primera observación y explica el
+límite de su protección.
 
 Si el keystore no está disponible, la verificación de la cadena o del
 sello puede indicar lo que prueban las claves públicas de confianza.
@@ -76,3 +77,79 @@ actuales, los fallos entre las dos escrituras duraderas, las sesiones
 concurrentes, la instalación y el caso incorrectos, las restauraciones
 antiguas, el keystore ausente y la rotación. Mide también las
 sincronizaciones añadidas.
+
+## Cobertura de los escritores
+
+La creación de casos, los cambios de alcance, los hallazgos, las aprobaciones,
+los informes y el sellado avanzan la cabeza mediante la transacción de la
+entrada firmada. La ingesta con mapeo, Sigma y las demás escrituras por grupo
+usan la misma transición para la última entrada de la transacción. Las
+consultas coordinadas a fuentes avanzan la cabeza en la transacción SQLite
+que guarda también su estado de envío. El borrado firmado usa una marca de
+borrado autenticada, vinculada a su recibo global.
+
+Los recibos de cancelación del diario operativo separado comprueban la cabeza
+del caso antes de escribirse. El testigo cubre la cadena de auditoría del caso.
+El diario operativo independiente queda fuera de su alcance.
+
+La transferencia entre backends se realiza sin sesiones activas, con el
+bloqueo exclusivo de la generación de claves de la instalación. Autentica
+el inventario y comprueba el alta en el keystore de cada testigo y marca de
+borrado. Copia las altas verificadas por las interfaces de los keystores y
+comprueba la clave raíz del destino antes de seleccionar el nuevo backend.
+Una discrepancia en un alta o en la raíz interrumpe la transferencia. El
+origen se conserva y sigue seleccionado durante toda la transferencia. La
+migración interactiva necesita incorporar esta transferencia sin sesiones
+antes de seleccionar el nuevo backend de secretos.
+
+La prueba de ida y vuelta entre archivo cifrado y SO pasó con una colección
+aislada de Secret Service en Linux. Rechazó la migración durante una sesión
+activa, verificó una escritura firmada después del cambio y detectó un
+registro de testigo ausente cuya alta seguía presente.
+
+Si la base de datos pudo haber confirmado la transacción, se conservan los
+Parquet y las pruebas de informes y Sigma a los que el recibo pueda apuntar.
+La verificación siguiente autentica la cabeza nueva antes de completar la
+promoción. Si el fallo se produjo con certeza antes de confirmar la
+transacción, se retiran los ficheros recién preparados como de costumbre.
+
+## Cualificación de la ingesta
+
+La primera comparación en build de release usó 80.000 ficheros CloudTrail
+sintéticos y cuatro CPU lógicas. Se intercalaron seis ejecuciones con el mismo
+binario y las mismas entradas. Todas completaron los 625 grupos de ingesta.
+
+| Testigo | Segundos de ingesta, mediana (rango) | Segundos de escritura en auditoría, mediana |
+| --- | ---: | ---: |
+| Desactivado | 361,18 (360,60–366,05) | 13,01 |
+| Activado | 382,19 (374,01–388,49) | 29,18 |
+
+El caudal disminuyó un 5,50 %, por encima del límite del 3 %. Esta primera
+comparación es anterior a la preparación anticipada del estado autenticado
+siguiente.
+
+Un segundo conjunto de seis ejecuciones intercaladas, con las mismas
+entradas, midió la ruta revisada con preparación anticipada. Los tiempos
+incluyen ingesta y publicación firmada en un caso nuevo.
+
+| Testigo | Segundos de ingesta, mediana (rango) | Segundos de escritura en auditoría, mediana |
+| --- | ---: | ---: |
+| Desactivado | 362,90 (358,82–363,97) | 12,31 |
+| Activado | 381,68 (376,56–389,71) | 29,31 |
+
+El caudal disminuye un 4,92 % con la ruta revisada. El coste de escritura
+sigue por encima del límite del 3 % para publicar.
+
+En un ensayo sintético aparte se ejecutaron 100 aprobaciones con un proveedor
+local simulado. La mediana de tres ejecuciones intercaladas por modalidad fue
+de 6,78 s (6,48–7,58) sin testigo y de 22,72 s (20,66–23,73) con testigo. En
+todas se completaron las 100 aprobaciones y se verificó la cadena del caso.
+
+Un ensayo aislado de E/S en Linux midió 625 confirmaciones de caso en tres
+ejecuciones por modalidad. Las medianas fueron 3,72 s con la base del caso
+sola, 18,74 s con las dos sustituciones duraderas de fichero y 12,27 s con
+dos transacciones en un WAL de SQLite independiente con `synchronous=FULL`.
+Al descontar la base, el tiempo añadido baja de 15,02 a 8,55 s. La ruta WAL
+es un prototipo. Hay que cualificar sus puntos de recuperación y repetir
+las mediciones completas de ingesta y aprobaciones antes de evaluar su uso
+en producción.

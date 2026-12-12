@@ -85,6 +85,9 @@ impl LargeCaseUseCases<'_, '_> {
                             (!verified_existing).then_some(&mut ingested),
                         ) {
                             Ok(accepted) => accepted,
+                            Err(AppError::CaseHeadCommitPending) => {
+                                return Err(AppError::CaseHeadCommitPending);
+                            }
                             Err(error) => {
                                 drop(prepared);
                                 self.audit_rejections(request.id, &rejected)?;

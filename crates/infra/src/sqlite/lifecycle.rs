@@ -236,6 +236,12 @@ impl CaseLifecycleStore for LocalStore {
         {
             return Err(CaseLifecycleError::InvalidReceipt.into());
         }
+        self.complete_case_head_deletion(
+            &id,
+            inventory::witness_head(receipt)?,
+            operation.hash,
+            true,
+        )?;
         self.finish_deletion(receipt, &operation.public_key, cancel)
     }
 }

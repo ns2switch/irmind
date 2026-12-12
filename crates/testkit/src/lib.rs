@@ -35,6 +35,7 @@ pub use common_event_contract::{run_cluster_source_mapping_contract, run_source_
 mod edr_contract;
 mod fakes;
 mod keystore_contract;
+mod memory_secrets;
 mod mock_http;
 mod object_contract;
 mod parser_contract;
@@ -44,6 +45,7 @@ pub use parser_contract::{decode_source, run_decode_budget_contract, run_log_par
 pub use edr_contract::{EdrFixture, EdrScenario, run_edr_contract};
 pub use fakes::{FROM, FakeEdr, FixedClock, HOST, OUTSIDE, TO};
 pub use keystore_contract::{secret_backend_contract, signer_backend_contract};
+pub use memory_secrets::MemorySecrets;
 pub use mock_http::{MockResponse, MockServer, RecordedRequest, run_http_safety_contract};
 pub use object_contract::run_object_source_contract;
 pub use product_contracts::{

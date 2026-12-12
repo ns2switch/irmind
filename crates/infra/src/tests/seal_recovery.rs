@@ -179,8 +179,34 @@ fn crash_after_seal_transaction_without_seal_signature_is_inconsistent() {
     };
     entry.hash = sha256(&entry.canonical());
     entry.sig = signer.sign(&entry.hash).unwrap();
+    let seal = CaseSeal {
+        seq: entry.seq,
+        hash: entry.hash,
+        sig: signer
+            .sign(&irmind_app::seal_challenge(
+                &case.id,
+                entry.seq,
+                &entry.hash,
+                &entry.payload,
+            ))
+            .unwrap(),
+        public_key: signer.public_key(),
+        analyst_key_fingerprint: hex(&sha256(&signer.public_key())),
+    };
     store
-        .transact(&entry, CaseMutation::Seal(case.id.clone()))
+        .transact(
+            &entry,
+            CaseMutation::Seal {
+                id: case.id.clone(),
+                seal,
+            },
+        )
+        .unwrap();
+    // Reproduce a seal written by an older build before its separate intent.
+    store
+        .conn()
+        .unwrap()
+        .execute_batch("DROP TRIGGER seal_intent_no_delete; DELETE FROM seal_intent;")
         .unwrap();
     drop(engine);
     drop(store);

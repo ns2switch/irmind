@@ -337,6 +337,11 @@ pub(crate) fn run_case(
         }
     };
     let mut state = initial_state(engine, snapshot, model, io_ops, presentation.resumed)?;
+    if let Some(notice) = engine.case_head_notice(id) {
+        state
+            .conversation
+            .push(Card::new(CardKind::Notice, "", notice, false));
+    }
     if let Some(notice) = engine.orphan_cleanup_notice(id) {
         state
             .conversation

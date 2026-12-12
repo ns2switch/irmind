@@ -5,8 +5,20 @@ use irmind_domain::AuditEventKind as Kind;
 use std::path::Path;
 use std::time::Instant;
 
-fn benchmark_engine(root: &Path) -> (Arc<LocalStore>, Engine<'static>, Arc<LocalSigner>) {
-    let store = Arc::new(open_source_store(root).unwrap());
+fn benchmark_engine(
+    root: &Path,
+    witness: Option<bool>,
+) -> (Arc<LocalStore>, Engine<'static>, Arc<LocalSigner>) {
+    let mut store = open_source_store(root).unwrap();
+    if let Some(wal) = witness {
+        let backend = Arc::new(irmind_testkit::MemorySecrets::default());
+        if wal {
+            store.bind_case_head_witness_wal(backend).unwrap();
+        } else {
+            store.bind_case_head_witness(backend).unwrap();
+        }
+    }
+    let store = Arc::new(store);
     let signer = Arc::new(LocalSigner {
         key: SigningKey::from_bytes(&[65; 32]),
         actor: Actor::Analyst,
@@ -134,7 +146,7 @@ fn stage_pending(store: &LocalStore, signer: &LocalSigner, case: &CaseId) -> Str
     entry.at = SystemClock.now().unwrap();
     let call = ProposedCall {
         tool: Tool::ThreatIntelExternal,
-        args: BTreeMap::from([("ioc".into(), "example.invalid".into())]),
+        args: BTreeMap::from([("ioc".into(), "example.com".into())]),
     };
     let Decision::NeedsApproval(pending) = evaluate(
         &store.get_case(case).unwrap(),
@@ -167,6 +179,65 @@ fn stage_pending(store: &LocalStore, signer: &LocalSigner, case: &CaseId) -> Str
 }
 
 #[test]
+#[ignore = "manual release-only synthetic approval throughput"]
+fn approval_throughput_with_case_head_witness() {
+    const APPROVALS: usize = 100;
+    use crate::sqlite::witness_metrics;
+    let order = [
+        None,
+        Some(false),
+        Some(true),
+        Some(true),
+        None,
+        Some(false),
+        Some(false),
+        Some(true),
+        None,
+    ];
+    for transport in order {
+        let home = tempfile::tempdir().unwrap();
+        let (store, engine, signer) = benchmark_engine(home.path(), transport);
+        let label = transport.map_or("none", |wal| if wal { "wal" } else { "files" });
+        let port = FakeExternalIntel {
+            calls: Mutex::new(0),
+        };
+        let engine = engine.with_threat_intel(&port);
+        let case = engine
+            .create_case("Synthetic local approval timing", "local")
+            .unwrap();
+        let start = Instant::now();
+        let mut approvals = Vec::with_capacity(APPROVALS);
+        let mut request_metrics = witness_metrics::WitnessMetrics::default();
+        let mut approval_metrics = witness_metrics::WitnessMetrics::default();
+        for _ in 0..APPROVALS {
+            witness_metrics::start();
+            let request = stage_pending(&store, &signer, &case.id);
+            request_metrics.merge(&witness_metrics::finish());
+            witness_metrics::start();
+            let approval = Instant::now();
+            engine.approve(&case.id, &request).unwrap();
+            approvals.push(approval.elapsed());
+            approval_metrics.merge(&witness_metrics::finish());
+        }
+        let elapsed = start.elapsed().as_secs_f64();
+        request_metrics.report(&format!("transport={label} operation=request"));
+        approval_metrics.report(&format!("transport={label} operation=approve"));
+        approvals.sort_unstable();
+        let median = (approvals[APPROVALS / 2 - 1] + approvals[APPROVALS / 2]) / 2;
+        let approval_time: std::time::Duration = approvals.iter().sum();
+        assert_eq!(*port.calls.lock().unwrap(), APPROVALS);
+        assert!(engine.pending_approvals(&case.id).unwrap().is_empty());
+        assert!(engine.verify(&case.id).unwrap() > 3 * APPROVALS);
+        println!(
+            "CASE_HEAD_APPROVAL_BENCH transport={label} decisions={APPROVALS} wall_s={elapsed:.6} approval_only_s={:.6} median_ms={:.3} p95_ms={:.3}",
+            approval_time.as_secs_f64(),
+            median.as_secs_f64() * 1_000.0,
+            approvals[APPROVALS * 95 / 100 - 1].as_secs_f64() * 1_000.0
+        );
+    }
+}
+
+#[test]
 #[ignore = "manual release-only synthetic workspace benchmark"]
 #[expect(
     clippy::too_many_lines,
@@ -176,7 +247,7 @@ fn workspace_volume() {
     let mode = std::env::var("IRMIND_BENCH_CUSTODY_MODE").unwrap();
     let root = std::path::PathBuf::from(std::env::var_os("IRMIND_BENCH_CUSTODY_HOME").unwrap());
     let package = root.join("synthetic.v12");
-    let (store, engine, signer) = benchmark_engine(&root);
+    let (store, engine, signer) = benchmark_engine(&root, None);
     store.set_parallel_worker_limit(std::num::NonZeroU16::new(4));
     let fingerprint = irmind_app::hex(&sha256(&signer.public_key()));
     let cancel = CancellationToken::new();

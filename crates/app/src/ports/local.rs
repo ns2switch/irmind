@@ -203,10 +203,26 @@ pub enum CaseMutation {
     None,
     Create(Case),
     Scope { id: CaseId, new_scope: String },
-    Seal(CaseId),
+    Seal { id: CaseId, seal: CaseSeal },
 }
 
 pub trait AuditLog: Send + Sync {
+    /// Compare the local witness under the case lease after full verification.
+    fn observe_verified_head(
+        &self,
+        _id: &CaseId,
+        _head: crate::case_head::CaseHead,
+    ) -> Result<Option<crate::case_head::CaseHeadObservation>, AppError> {
+        Ok(None)
+    }
+    /// Check an authenticated prefix without enrolling it or promoting an intent.
+    fn check_existing_head(
+        &self,
+        _id: &CaseId,
+        _head: crate::case_head::CaseHead,
+    ) -> Result<(), AppError> {
+        Ok(())
+    }
     fn last_entry(&self, id: &CaseId) -> Result<Option<SignedEntry>, AppError>;
     fn transact(&self, entry: &SignedEntry, mutation: CaseMutation) -> Result<(), AppError>;
     /// Append every signed entry in one durable transaction, or none of them.
