@@ -86,10 +86,18 @@ Staging took 376.71 s, 249.53 s and 208.54 s, or 5.14, 7.76 and
 allowance is 227.65 s. The last staging run leaves about 19 s for work
 outside the probe.
 
-These figures are single-run staging measurements. The signed
-coordinator remains serial and still needs an integrated resource budget
-and a check of each prepared partition against the preceding signed
-inventory. The staging rate cannot establish the end-to-end target.
+A separate release-build run pinned each staging process to the measured
+CPU count and accounted for all of its threads. Four CPUs had a three-run
+median of 10.39 MB/s (9.78–10.53) and 3.69 occupied cores (3.66–3.73).
+Single runs on two and eight CPUs reached 5.71 and 18.04 MB/s, with
+1.93 and 7.07 occupied cores. All five runs produced the same digest of
+the 1,363 physical manifests. Observed peak RSS was at most 352 MiB for
+the four-CPU run and 629 MiB for the eight-CPU run.
+
+The signed coordinator remains serial and still needs an integrated
+resource budget and a check of each prepared partition against the
+preceding signed inventory. These staging rates cannot establish the
+end-to-end target.
 
 ## Options
 
