@@ -179,12 +179,15 @@ Phase 0 consolidates [case format 7 and export V11](case-7-export-v11-contract.m
   audit verification and projections bound to the verified case head.
 - **v0.8.8** covers CloudTrail throughput, reads and disk reservation at volume.
   Batch acquisition that changes custody stays in v0.9.
-- **v0.8.9** proposes the derived Tantivy text index after the engine memory
-  work. It requires verified substring parity, signed Parquet verification,
-  linked size and five-target reproducibility measurements, and production
-  approval. [Index contract](https://github.com/ns2switch/irmind/blob/docs/derived-text-index-contract/docs/development/derived-text-index-contract.md).
-- **v0.8.10**, proposed, adds offline PCAP and PCAPNG ingestion under case
-  format 8 and export V12 after qualification. [PCAP #479](https://github.com/ns2switch/irmind/pull/479).
+- **v0.8.9** parallelizes CloudTrail Parquet writing with deterministic
+  publication and uses existing authenticated Bloom filters in entity queries.
+- **v0.8.10** adds the case-head witness once
+  its durability and write overhead are qualified.
+- A later patch adds offline PCAP and PCAPNG ingestion under case 8 and
+  export V12 after qualification. [PCAP #479](https://github.com/ns2switch/irmind/pull/479).
+- The derived Tantivy text index is deferred. Its prototype and comparison
+  with Parquet search remain in the evaluation branch.
+  [Index contract](https://github.com/ns2switch/irmind/blob/docs/derived-text-index-contract/docs/development/derived-text-index-contract.md).
 
 An independent block may be proposed earlier once it has passed qualification
 and review.

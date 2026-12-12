@@ -382,7 +382,9 @@ fn verify_signed_inventory(
     let mut artifacts = store.signed_parquet_artifacts(case).unwrap().unwrap();
     artifacts.sort_by(|left, right| left.path().cmp(right.path()));
     let mut digest = Sha256::new();
+    let cancel = CancellationToken::new();
     for artifact in &artifacts {
+        irmind_app::LargeCaseStore::verify_artifact(store, case, artifact, &cancel).unwrap();
         let wire = artifact.encode().unwrap();
         digest.update((wire.len() as u64).to_be_bytes());
         digest.update(wire.as_bytes());

@@ -188,14 +188,17 @@ La fase 0 consolida el [formato de caso 7 y la exportación V11](development/cas
   de auditoría en streaming y proyecciones ligadas a la cabeza verificada.
 - **v0.8.8** agrupa rendimiento por volumen, lecturas y reserva de espacio de
   CloudTrail. La adquisición por lotes que cambia custodia sigue en v0.9.
-- **v0.8.9** plantea el índice de texto derivado con Tantivy tras el trabajo de
-  memoria del motor. Requiere equivalencia de la búsqueda por subcadena,
-  verificación contra Parquet firmado, medidas de tamaño enlazado y
-  reproducibilidad en los cinco destinos, y aprobación para producción.
-  [Contrato del índice](https://github.com/ns2switch/irmind/blob/docs/derived-text-index-contract/docs/es/development/derived-text-index-contract.md).
-- **v0.8.10**, propuesta, añade la ingesta de PCAP y PCAPNG desde fichero con el
+- **v0.8.9** paraleliza la escritura de Parquet para CloudTrail con publicación
+  determinista y aprovecha filtros de Bloom autenticados existentes en las
+  consultas de entidades.
+- **v0.8.10** añade el testigo de la cabeza del caso
+  tras cualificar su durabilidad y su coste de escritura.
+- Un parche posterior añade la ingesta de PCAP y PCAPNG desde fichero con el
   formato de caso 8 y la exportación V12 tras completar la cualificación.
   [PCAP #479](https://github.com/ns2switch/irmind/pull/479).
+- El índice de texto derivado con Tantivy queda aplazado. Su prototipo y la
+  comparación con la búsqueda por Parquet siguen en la rama de evaluación.
+  [Contrato del índice](https://github.com/ns2switch/irmind/blob/docs/derived-text-index-contract/docs/es/development/derived-text-index-contract.md).
 
 Se puede proponer adelantar un bloque independiente tras completar sus pruebas
 y su revisión.
