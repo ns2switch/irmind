@@ -179,6 +179,66 @@ fn stage_pending(store: &LocalStore, signer: &LocalSigner, case: &CaseId) -> Str
 }
 
 #[test]
+fn published_window_survives_witness_interruption_without_reingesting_groups() {
+    use flate2::{Compression, write::GzEncoder};
+    use irmind_app::{LargeCaseUseCases, mapped_ingest::MAPPED_GROUP_SOURCES};
+    use std::{io::Write as _, num::NonZeroU16};
+
+    if std::thread::available_parallelism().is_ok_and(|cpus| cpus.get() < 2) {
+        return;
+    }
+    let home = tempfile::tempdir().unwrap();
+    let original = tempfile::tempdir().unwrap();
+    let paths = (0..=MAPPED_GROUP_SOURCES)
+        .map(|index| {
+            let path = format!("{index:04}.json.gz");
+            let mut gzip = GzEncoder::new(fs::File::create(original.path().join(&path)).unwrap(), Compression::fast());
+            write!(gzip, r#"{{"Records":[{{"eventTime":"2026-01-01T00:00:00Z","eventSource":"s3.amazonaws.com","eventName":"GetObject","eventID":"00000000-0000-4000-8000-{index:012}","recipientAccountId":"111122223333","awsRegion":"us-east-1","sourceIPAddress":"192.0.2.1"}}]}}"#).unwrap();
+            gzip.finish().unwrap();
+            path
+        })
+        .collect::<Vec<_>>();
+    for wal in [false, true] {
+        let destination = home.path().join(if wal { "wal" } else { "files" });
+        let (store, engine, _) = benchmark_engine(&destination, Some(wal));
+        store.set_parallel_worker_limit(NonZeroU16::new(2));
+        let case = engine
+            .create_case("Synthetic witnessed source window", "local")
+            .unwrap();
+        let parser = json_source_parser();
+        let ingest = LargeCaseUseCases {
+            engine: &engine,
+            store: store.as_ref(),
+            parser: &parser,
+        };
+        let cancel = CancellationToken::new();
+        store.interrupt_case_head_after_commit().unwrap();
+        assert!(matches!(
+            ingest.ingest_local_batch(&case.id, original.path(), &paths, false, &cancel),
+            Err(AppError::CaseHeadCommitPending)
+        ));
+        let before = engine.verify(&case.id).unwrap();
+        assert!(ingest.verify_parquet(&case.id, &cancel).unwrap() > 0);
+        let stored = store.entries(&case.id).unwrap();
+        assert_eq!(
+            stored
+                .iter()
+                .filter(|entry| entry.kind == Kind::SourceManifestV2)
+                .count(),
+            paths.len()
+        );
+        assert_eq!(
+            ingest
+                .ingest_local_batch(&case.id, original.path(), &paths, false, &cancel)
+                .unwrap()
+                .len(),
+            paths.len()
+        );
+        assert_eq!(engine.verify(&case.id).unwrap(), before);
+    }
+}
+
+#[test]
 #[ignore = "manual release-only synthetic approval throughput"]
 fn approval_throughput_with_case_head_witness() {
     const APPROVALS: usize = 100;

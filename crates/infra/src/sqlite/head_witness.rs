@@ -231,6 +231,15 @@ impl LocalStore {
         Ok(())
     }
 
+    #[cfg(test)]
+    pub(crate) fn interrupt_case_head_after_commit(&self) -> Result<(), AppError> {
+        self.require_available_case_head()?
+            .ok_or_else(unavailable)?
+            .stop_after_commit
+            .store(true, std::sync::atomic::Ordering::Relaxed);
+        Ok(())
+    }
+
     pub(crate) fn require_available_case_head(&self) -> Result<Option<&HeadWitness>, AppError> {
         match (&self.head_witness, self.head_witness_configured) {
             (Some(witness), _) => Ok(Some(witness)),
