@@ -136,3 +136,16 @@ on Parquet, including negative queries. This preserves current substring
 results and avoids a 1.81× cache with no indexed substring result on this
 profile. Release qualification still needs the combined bounded engine,
 full search session RSS and reproducible binaries on all five targets.
+
+## Production decision
+
+Tantivy is deferred. Restricting indexed terms protects memory and disk
+usage, but every overflow row must remain a candidate to preserve
+substring semantics. In the 80,000-source run, that candidate set alone
+exceeded the 8,192-row limit. Short strings and Unicode also require the
+existing scan. Raising the cap would increase verification work without
+removing that coverage obligation. For exact predicates the relevant
+comparison is production `event_query` with authenticated pruning; the
+incremental benefit does not justify the new dependency and linked
+binary increase for the current release line. Keep the prototype as a
+reference and evaluate the existing Parquet Bloom filters independently.
