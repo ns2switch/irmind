@@ -1,5 +1,7 @@
 mod attempt;
 mod direct;
+#[cfg(test)]
+pub(crate) use direct::VolumeWindow;
 mod normalize;
 mod ordered;
 mod sorting;

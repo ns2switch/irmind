@@ -322,7 +322,9 @@ fn check_capture_replacement(mutation: impl FnOnce(usize) -> usize) {
         committed_artifacts: CommittedArtifacts::Slice(&[]),
         limits: irmind_app::PartitionLimits::default(),
     };
-    let reservations = store.preflight_direct_group(&request, 4, &cancel).unwrap();
+    let reservations = store
+        .preflight_direct_group(&request, 4, &cancel, None)
+        .unwrap();
     let mut inputs = store
         .direct_inputs(&request, &paths, 4, &reservations, &cancel)
         .unwrap();
@@ -392,7 +394,9 @@ fn fdr_direct_group_aborts_when_the_gzip_grows_after_admission() {
         committed_artifacts: CommittedArtifacts::Slice(&[]),
         limits: irmind_app::PartitionLimits::default(),
     };
-    let reservations = store.preflight_direct_group(&request, 4, &cancel).unwrap();
+    let reservations = store
+        .preflight_direct_group(&request, 4, &cancel, None)
+        .unwrap();
 
     // Expand the valid original after preflight and before hashing/normalizing.
     let mut mutated = fs::OpenOptions::new().append(true).open(&source).unwrap();

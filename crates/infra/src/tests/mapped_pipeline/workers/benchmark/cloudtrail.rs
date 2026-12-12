@@ -331,6 +331,12 @@ fn benchmark_cloudtrail_volume_phases() -> Result<(), &'static str> {
         .transpose()
         .map_err(|_| "benchmark worker cap must be a positive integer")?;
     store.set_parallel_worker_limit(workers);
+    if let Ok(value) = std::env::var("IRMIND_BENCH_CLOUDTRAIL_WINDOW") {
+        store
+            .parquet
+            .attach_volume_window(&selected, value.parse().unwrap())
+            .unwrap();
+    }
     println!(
         "CLOUDTRAIL_THREAD_CPU available={}",
         profile.enable_cpu_profile()
@@ -368,7 +374,33 @@ fn benchmark_cloudtrail_volume_phases() -> Result<(), &'static str> {
     profile.report_capture_concurrency();
     report_phases(&profile);
     custody.report();
+    if std::env::var_os("IRMIND_BENCH_CLOUDTRAIL_SIGNED_INVENTORY").is_some() {
+        verify_signed_inventory(store.as_ref(), &engine, &case.id);
+    }
     Ok(())
+}
+
+fn verify_signed_inventory(
+    store: &crate::LocalStore,
+    engine: &irmind_app::Engine<'_>,
+    case: &irmind_domain::CaseId,
+) {
+    use sha2::{Digest as _, Sha256};
+
+    let verified = engine.verify(case).unwrap();
+    let mut artifacts = store.signed_parquet_artifacts(case).unwrap().unwrap();
+    artifacts.sort_by(|left, right| left.path().cmp(right.path()));
+    let mut digest = Sha256::new();
+    for artifact in &artifacts {
+        let wire = artifact.encode().unwrap();
+        digest.update((wire.len() as u64).to_be_bytes());
+        digest.update(wire.as_bytes());
+    }
+    println!(
+        "CLOUDTRAIL_SIGNED_INVENTORY entries={verified} artifacts={} sha256={}",
+        artifacts.len(),
+        hex::encode(digest.finalize()),
+    );
 }
 
 fn report_decode(timings: &Timings, files: usize, discovery: Duration, wall: Duration) {
