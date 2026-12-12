@@ -38,6 +38,13 @@ timeline, graph and indexed records, and 30 for text search. All accept
 1 to 30 seconds. Chain verification and original record replay have separate
 controls. The options preserve the row, file and memory limits.
 
+Verification checks every entry that is present. If an unsealed case
+is opened for the first time and its final entries were removed cleanly,
+a still-valid signed prefix can verify without those entries. An already
+authenticated head in the current session, or the signed seal, can
+identify the missing suffix. Preserve a trusted copy of the complete
+case before recovery or transfer.
+
 ## Check the evidence in a case
 
 Run `/evidence` or ask “What have we ingested?” to see the signed source list,
