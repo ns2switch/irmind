@@ -14,9 +14,10 @@ using the synthetic analyst fingerprint.
 
 ## Results
 
-Opening reports the median of three fresh processes. Remaining rows are
-individual release-run measurements. Refresh with an open approval
-includes the authenticated source excerpt read used by the TUI.
+Opening and report operations marked as median used three fresh processes
+on four logical CPUs. Other rows are individual release measurements.
+Refresh with an open approval includes the authenticated evidence excerpt.
+The cases have 80,000 sources and independent mapping groups.
 
 | Operation | Peak RSS (MiB) | Wall (s) |
 | --- | ---: | ---: |
@@ -27,20 +28,22 @@ includes the authenticated source excerpt read used by the TUI.
 | Refresh after finding confirmation | 235.08 | 13.10 |
 | Seal | 137.08 | 28.94 |
 | Verify export | 167.93 | 34.02 |
-| Refresh, report checkpoint before ingestion | 237.11 | 10.90 |
-| Verify export, report checkpoint before ingestion | 170.15 | 43.05 |
-| Refresh, report checkpoint after ingestion | 1,558.11 | 46.47 |
-| Seal, report checkpoint after ingestion | 1,560.16 | 65.19 |
-| Verify export, report checkpoint after ingestion | 1,699.14 | 41.38 |
+| Refresh, report checkpoint before ingestion, median | 229.66 | 14.80 |
+| Verify export, report checkpoint before ingestion, median | 171.59 | 28.37 |
+| Open, report checkpoint after ingestion, median | 296.08 | 17.18 |
+| Refresh, report checkpoint after ingestion, median | 297.45 | 13.41 |
+| Verify case, report checkpoint after ingestion, median | 166.13 | 16.82 |
+| Verify export, report checkpoint after ingestion, median | 256.55 | 25.49 |
+| Seal, report checkpoint after ingestion | 164.47 | 33.12 |
 
-The release criterion is still open. Late report checkpoints retain
-complete mapped history, and both local and offline verification exceed
-512 MiB. The streamed path currently covers only report prefixes that
-fit its bound and cases with independent mapping groups. The export
-writer also still allocates the full chain (about 1.53 GiB in this
-fixture). The analyst denial itself peaked at 636.78 MiB, separately
-from its refresh, because the decision path can still read the full
-approval history.
+All table operations were below 512 MiB. The highest trial RSS among the
+late-report operations was 299.57 MiB. Before streaming report checkpoints,
+late refresh peaked at 1,558.11 MiB and late export verification at 1,699.14
+MiB with the same signed fixtures. The table measures verification of an
+existing report. Publishing a report, creating an export and taking the
+approval decision itself can still use the full verifier. In this fixture
+report publication and export creation reached about 1.53 GiB, and analyst
+denial reached 636.78 MiB.
 
 ## Implementation and trust boundary
 
@@ -50,11 +53,14 @@ projections against the authenticated head. The seal retains the canonical
 inventory commitment and the same analyst signature. The V12 verifier
 checks the same signatures, artifact bytes and signed receipts.
 
-When mapping groups cannot be verified independently, the adapter uses the
-complete catalog validator. For report and Sigma proofs the offline verifier
-keeps the signed checkpoint material required to rebuild the proof and the
-receipts that refer to it. Entries after the final proof checkpoint cannot
-contribute to its prefix. They still participate in the verified chain.
+The report verifier replays the authenticated chain to the receipt's
+checkpoint. It retains the cited proof entries and builds typed findings
+and coverage projections, then checks the rendered report and each cited
+Parquet row. Replay compares the hashes, signature bytes and head to the
+first, fully authenticated pass before accepting the report. The same
+verification runs for local operations and compatible V12 exports.
+Unsupported catalogs and Sigma-dependent proofs use the complete
+validator. They are outside these memory measurements.
 
 Within a session, replacing the audit database with an earlier, correctly
 signed prefix is detected against the last authenticated head. A sealed

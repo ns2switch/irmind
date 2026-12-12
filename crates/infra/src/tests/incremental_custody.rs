@@ -390,6 +390,15 @@ fn streamed_signature_inspection_rechecks_the_prefix_and_stops_on_cancellation()
         engine.inspect_streamed_audit_signatures(&id, &CancellationToken::new()),
         Err(AppError::InvalidChain(2))
     ));
+    let cancel = CancellationToken::new();
+    assert!(matches!(
+        engine.open_case_workspace(&id, &cancel),
+        Err(AppError::InvalidChain(2))
+    ));
+    assert!(matches!(
+        engine.verify_cancelable(&id, &cancel),
+        Err(AppError::InvalidChain(2))
+    ));
 }
 
 #[cfg(not(debug_assertions))]
