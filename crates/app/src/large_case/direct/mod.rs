@@ -44,6 +44,18 @@ impl LargeCaseUseCases<'_, '_> {
             if prepared_window.is_empty() {
                 prepared_window = self.prepare_window(request, &pending)?;
             }
+            let ready = prepared_window
+                .iter()
+                .take_while(|group| group.is_ok())
+                .count();
+            if ready > 1 {
+                self.verify_existing_once(request, &mut verified_existing, &mut ingested, &[])?;
+                let accepted =
+                    self.commit_prepared_prefix(request, &pending, prepared_window.drain(..ready))?;
+                record_accepted(request, &mut pending, &mut ingested, accepted);
+                used_direct = true;
+                continue;
+            }
             let mut rejected = Vec::new();
             loop {
                 if request.cancel.is_cancelled() {
@@ -181,6 +193,7 @@ impl LargeCaseUseCases<'_, '_> {
                 id: request.id,
                 selections: request.selections,
                 known_artifacts: request.known_artifacts,
+                staged_artifacts: &[],
                 empty_evtx_sources: request.empty_evtx_sources,
                 cancel: request.cancel,
             },
@@ -198,6 +211,72 @@ impl LargeCaseUseCases<'_, '_> {
         );
         Ok(accepted)
     }
+    fn commit_prepared_prefix(
+        &self,
+        request: &Request<'_>,
+        pending: &VecDeque<String>,
+        groups: impl Iterator<Item = Result<Box<dyn crate::PreparedMappedIngest>, AppError>>,
+    ) -> Result<Vec<commit::Accepted>, AppError> {
+        let mut offset = 0;
+        let mut events = Vec::new();
+        let mut staged = Vec::new();
+        let mut prepared = Vec::new();
+        let mut accepted = Vec::new();
+        for group in groups {
+            let mut group = group?;
+            let count = group.metadata().sources.len();
+            if count == 0 || count > MAPPED_GROUP_SOURCES {
+                return Err(invalid_manifest());
+            }
+            let paths = pending
+                .iter()
+                .skip(offset)
+                .take(count)
+                .cloned()
+                .collect::<Vec<_>>();
+            let (sources, group_events, outputs) = self.direct_events(
+                &commit::CommitContext {
+                    id: request.id,
+                    selections: request.selections,
+                    known_artifacts: request.known_artifacts,
+                    staged_artifacts: &staged,
+                    empty_evtx_sources: request.empty_evtx_sources,
+                    cancel: request.cancel,
+                },
+                &paths,
+                group.metadata(),
+                &[],
+            )?;
+            commit::publish_mapped_files(
+                self.store,
+                request.id,
+                group.as_mut(),
+                &outputs,
+                request.cancel,
+            )?;
+            offset += count;
+            events.extend(group_events);
+            staged.extend(outputs.iter().cloned());
+            accepted.extend(commit::accepted_sources(sources, outputs));
+            prepared.push(group);
+        }
+        // Reconfirm the earliest originals after publishing the whole prefix.
+        for group in &prepared {
+            group.recheck_source_snapshots(request.cancel)?;
+        }
+        if request.cancel.is_cancelled() {
+            return Err(AppError::Cancelled);
+        }
+        let commit = self.engine.audit_batch(request.id, &events);
+        if matches!(commit, Ok(()) | Err(AppError::CaseHeadCommitPending)) {
+            for group in &mut prepared {
+                group.retain_committed();
+            }
+        }
+        commit?;
+        Ok(accepted)
+    }
+
     fn prepare_window(
         &self,
         request: &Request<'_>,

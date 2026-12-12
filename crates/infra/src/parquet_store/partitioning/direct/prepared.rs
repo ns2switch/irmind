@@ -167,6 +167,9 @@ impl PreparedMappedIngest for Prepared {
                 );
             }
         }
+        self.recheck_source_snapshots(cancel)
+    }
+    fn recheck_source_snapshots(&self, cancel: &CancellationToken) -> Result<(), AppError> {
         // A byte-identical replacement after preparation must still leave a
         // gzip source pending. Open beneath the same root after the durability
         // barriers and before allowing the signed transaction to proceed.

@@ -9,6 +9,7 @@ pub(super) struct CommitContext<'a> {
     pub(super) id: &'a crate::CaseId,
     pub(super) selections: &'a std::collections::BTreeMap<String, crate::ParserSelection>,
     pub(super) known_artifacts: &'a std::collections::BTreeMap<String, ParquetArtifact>,
+    pub(super) staged_artifacts: &'a [ParquetArtifact],
     pub(super) empty_evtx_sources: &'a std::collections::BTreeSet<EvidenceHash>,
     pub(super) cancel: &'a crate::CancellationToken,
 }
@@ -38,22 +39,7 @@ impl LargeCaseUseCases<'_, '_> {
             prepared.retain_committed();
         }
         commit?;
-        let pairs = outputs
-            .into_iter()
-            .map(|a| (a.path().to_owned(), a))
-            .collect::<Vec<_>>();
-        Ok(sources
-            .into_iter()
-            .enumerate()
-            .map(|(i, source)| {
-                (
-                    source.source.source,
-                    source.source.sha256,
-                    source.source.size,
-                    if i == 0 { pairs.clone() } else { vec![] },
-                )
-            })
-            .collect())
+        Ok(accepted_sources(sources, outputs))
     }
     pub(super) fn direct_events(
         &self,
@@ -171,7 +157,7 @@ impl LargeCaseUseCases<'_, '_> {
             ));
         }
         let catalog = bound.profile.catalog_identity();
-        if !request.known_artifacts.values().any(|a| matches!(a, ParquetArtifact::V3(v) if v.bindings().iter().any(|b| b.catalog() == &catalog))) {
+        if !request.known_artifacts.values().chain(request.staged_artifacts).any(|a| matches!(a, ParquetArtifact::V3(v) if v.bindings().iter().any(|b| b.catalog() == &catalog))) {
             for snapshot in &bound.snapshots { events.push((AuditOrigin::System, AuditEventKind::MappingProfileV1,
                 MappingProfileRecordV1::Snapshot(snapshot.clone()).encode().map_err(|_| invalid_manifest())?)); }
         }
@@ -190,7 +176,12 @@ impl LargeCaseUseCases<'_, '_> {
         let mut outputs = Vec::new();
         for artifact in bound.artifacts {
             let artifact = ParquetArtifact::V3(artifact);
-            if request.known_artifacts.contains_key(artifact.path()) {
+            if request.known_artifacts.contains_key(artifact.path())
+                || request
+                    .staged_artifacts
+                    .iter()
+                    .any(|staged| staged.path() == artifact.path())
+            {
                 return Err(invalid_manifest());
             }
             events.push((
@@ -207,6 +198,27 @@ impl LargeCaseUseCases<'_, '_> {
         ));
         Ok(outputs)
     }
+}
+
+pub(super) fn accepted_sources(
+    sources: Vec<SourceManifestV2>,
+    outputs: Vec<ParquetArtifact>,
+) -> Vec<Accepted> {
+    let mut artifacts = outputs
+        .into_iter()
+        .map(|artifact| (artifact.path().to_owned(), artifact))
+        .collect::<Vec<_>>();
+    sources
+        .into_iter()
+        .map(|source| {
+            (
+                source.source.source,
+                source.source.sha256,
+                source.source.size,
+                std::mem::take(&mut artifacts),
+            )
+        })
+        .collect()
 }
 
 /// Duplicate empty logs have independent path receipts. A hash that already
@@ -226,6 +238,7 @@ fn reject_conflicting_source_hashes(
                 && request
                     .known_artifacts
                     .values()
+                    .chain(request.staged_artifacts)
                     .any(|artifact| artifact.source_hashes().contains(hash)))
             || (!empty && request.empty_evtx_sources.contains(hash))
         {
