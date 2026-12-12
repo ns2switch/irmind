@@ -4,6 +4,13 @@ This file records user-visible changes. IRMind remains a pre-release for evaluat
 
 ## Unreleased
 
+## 0.8.9
+
+- Write CloudTrail Parquet partitions from multiple source groups in parallel
+  when originals stay in place, and publish each group in source order.
+- Use existing `entity_value` Bloom filters to prune exact entity queries
+  after authenticating the signed Parquet artifacts.
+
 ## 0.8.8
 
 - Acquire CloudTrail gzip files once into a private capture and verify its
