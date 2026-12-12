@@ -1,0 +1,63 @@
+# Parallel CloudTrail Parquet writing
+
+**Proposal. Production scheduling requires review.**
+
+## Measured baseline
+
+The v0.8.8 candidate ingested the synthetic 10,000-source profile with
+1,935,022,600 compressed and 23,556,572,600 decoded bytes. The median of
+three four-CPU runs was 395.93 s, 4.89 compressed MB/s and 2.02 occupied
+cores. The median-duration run used 768.86 CPU seconds. Mapping and decode
+used a median 506.73 CPU seconds including callbacks. The ordered writer
+used 228.65 CPU seconds for replay and Parquet and spent 104.19 s waiting
+for the next source in signed order. Across workers, completed producers
+waited a cumulative 934.89 s. The disk quota mutex accounted for 0.33
+cumulative seconds of wait. Phase timers overlap.
+
+With the current total CPU work, perfect distribution gives CPU-only
+lower bounds of 384.43, 192.21 and 96.11 seconds on 2, 4 and 8 CPUs. Those
+are throughput ceilings of 5.03, 10.07 and 20.13 MB/s, before serial work
+or I/O. At 1,935 MB, 8.5 MB/s allows 227.65 s. Using 3.5 cores with the
+same CPU work would require 219.67 s. The present single writer's CPU
+alone is close to the entire wall-time budget.
+
+The source pathname tuple (UTC day, account and region) yields 40 input
+partitions in this corpus, each with 200–300 sources. The largest tuple
+holds 64.92 MB compressed, or 3.35% of the total. The largest four hold
+13.33%. Offline assignment by compressed size places the largest of 2,
+4 and 8 lane loads at 1.00002, 1.00016 and 1.01464 times the ideal load.
+That is an input-weight proxy. The runtime allocator, row expansion,
+mapping routes and skew in other cases still need measurement.
+
+## Options
+
+| Option | Ordering and throughput | Disk and memory |
+| --- | --- | --- |
+| Independent writers per partition, bounded by one shared worker budget | Assign partitions, source order, segment boundaries and artifact names before scheduling independent encoding work. Validate and publish results in the canonical sequence even if workers finish out of order. Forty balanced input partitions support eight lanes on this profile. A single hot partition requires splitting at deterministic segment boundaries. | Share the current 128 MiB writer memory envelope across lanes. Write final segments directly under the existing capture and output reservation. |
+| Parallel sorted runs by source group with a deterministic merge | Gives work to several cores even for a skewed partition. A merge still has a serial ordered boundary. If the merge repeats Arrow/Parquet construction it can reproduce the current ~229 CPU second bottleneck. A row-group copy design must separately verify dictionaries, offsets, statistics and footer construction. | If encoded temporary runs total S bytes, writing and reading them adds at least 2S bytes of I/O. If runs live until final files are durable, reserve at least S plus final output at the overlap. Measure with incompressible and high-expansion events. |
+
+Prefer partition and segment writers with a single ordered custody commit.
+Assign deterministic source and row boundaries. Decompress each verified
+private capture once, checking SHA-256 and CRC. Share the memory and disk
+envelope. Only the coordinator advances custody after checking every
+source and artifact of the group. Cancellation discards uncommitted parts.
+Resume recovers complete signed groups. The first experiment also times
+Arrow table construction and row-group encoding separately so the
+remaining serial work is visible.
+
+Qualification uses the full 10,000-file release profile and a
+single-partition stress profile. Run three trials each at 2, 4 and 8 CPUs,
+with native and delayed sync. Measure CPU utilization, compressed and
+decoded throughput, lane imbalance, memory/disk peaks and ordered commit
+waits. Target more than 3.5 occupied cores at four, 8.5 MB/s compressed,
+and at least 1.7× throughput from four to eight. Verify identical source
+and row coordinates, record content, artifact order and digests across
+worker limits and scheduling, plus interrupted ingestion and V12
+verification on the five release targets.
+
+The proposal keeps case 8, V12 and the signed manifest encoding. If
+deterministic segment boundaries or writer settings change the written
+Parquet bytes, the corresponding artifact hashes, manifests and seal
+inventory change. Measure the exact diff and obtain approval before
+choosing such an output plan. Earlier artifacts remain verified against
+their own signed bytes.
