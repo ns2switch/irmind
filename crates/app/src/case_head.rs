@@ -203,27 +203,24 @@ impl CaseHeadAuthenticator {
         installation: [u8; 16],
         generate: Option<impl FnOnce(&mut [u8; 32]) -> Result<(), AppError>>,
     ) -> Result<Self, AppError> {
-        let name = format!("CASE_HEAD_ROOT_V1_{}", hex::encode_upper(installation));
+        let name = root_name(installation);
         let secret = match backend.get(&name) {
             Ok(secret) => secret,
             Err(AppError::SecretMissing) => {
-                let generate = generate.ok_or(AppError::SecretMissing)?;
-                let mut key = Zeroizing::new([0; 32]);
-                generate(&mut key)?;
-                let secret = SecretString::from(format!("1:{}", hex::encode(key.as_ref())));
+                let key = RootKey::generate(1, generate.ok_or(AppError::SecretMissing)?)?;
+                let secret = SecretString::from(key.encode());
                 backend.put(&name, &secret)?;
                 secret
             }
             Err(error) => return Err(error),
         };
-        let (epoch, root) = secret.expose_secret().split_once(':').ok_or_else(invalid)?;
-        let value = epoch.parse::<u64>().map_err(|_| invalid())?;
-        if value == 0 || value.to_string() != epoch {
-            return Err(invalid());
+        let (active, pending) = parse_keyring(secret.expose_secret())?;
+        if pending.is_some() {
+            return Err(AppError::Policy(
+                "case head witness key rotation is pending".into(),
+            ));
         }
-        let mut key = Zeroizing::new([0; 32]);
-        hex::decode_to_slice(root.as_bytes(), key.as_mut()).map_err(|_| invalid())?;
-        Ok(Self::derive(installation, value, &key))
+        Ok(Self::derive(installation, active.epoch, &active.root))
     }
 
     /// The external witness cannot prove that a case has never been enrolled.
@@ -268,6 +265,88 @@ impl CaseHeadAuthenticator {
         let id = uuid::Uuid::parse_str(id.as_str()).map_err(|_| invalid())?;
         bytes.extend(id.as_bytes());
         Ok(bytes)
+    }
+}
+
+/// Rewrap installation records under an exclusive epoch lease. The keystore
+/// retains both keys until the caller has durably processed every record.
+pub fn rotate_installation_key(
+    backend: &dyn SecretBackend,
+    installation: [u8; 16],
+    generate: impl FnOnce(&mut [u8; 32]) -> Result<(), AppError>,
+    rewrap: impl FnOnce(CaseHeadAuthenticator, CaseHeadAuthenticator) -> Result<(), AppError>,
+) -> Result<(), AppError> {
+    let name = root_name(installation);
+    let secret = backend.get(&name)?;
+    let (active, pending) = parse_keyring(secret.expose_secret())?;
+    let next = match pending {
+        Some(next) => next,
+        None => {
+            let epoch = active.epoch.checked_add(1).ok_or_else(invalid)?;
+            let next = RootKey::generate(epoch, generate)?;
+            let active = Zeroizing::new(active.encode());
+            let next_encoded = Zeroizing::new(next.encode());
+            let both = SecretString::from(format!("{};{}", active.as_str(), next_encoded.as_str()));
+            backend.put(&name, &both)?;
+            next
+        }
+    };
+    rewrap(
+        CaseHeadAuthenticator::derive(installation, active.epoch, &active.root),
+        CaseHeadAuthenticator::derive(installation, next.epoch, &next.root),
+    )?;
+    backend.put(&name, &SecretString::from(next.encode()))
+}
+
+fn root_name(installation: [u8; 16]) -> String {
+    format!("CASE_HEAD_ROOT_V1_{}", hex::encode_upper(installation))
+}
+
+struct RootKey {
+    epoch: u64,
+    root: Zeroizing<[u8; 32]>,
+}
+
+impl RootKey {
+    fn generate(
+        epoch: u64,
+        generate: impl FnOnce(&mut [u8; 32]) -> Result<(), AppError>,
+    ) -> Result<Self, AppError> {
+        let mut root = Zeroizing::new([0; 32]);
+        generate(&mut root)?;
+        Ok(Self { epoch, root })
+    }
+
+    fn decode(encoded: &str) -> Result<Self, AppError> {
+        let (epoch, root) = encoded.split_once(':').ok_or_else(invalid)?;
+        let value = epoch.parse::<u64>().map_err(|_| invalid())?;
+        if value == 0 || value.to_string() != epoch {
+            return Err(invalid());
+        }
+        let mut key = Zeroizing::new([0; 32]);
+        hex::decode_to_slice(root.as_bytes(), key.as_mut()).map_err(|_| invalid())?;
+        Ok(Self {
+            epoch: value,
+            root: key,
+        })
+    }
+
+    fn encode(&self) -> String {
+        let hex = Zeroizing::new(hex::encode(self.root.as_ref()));
+        format!("{}:{}", self.epoch, hex.as_str())
+    }
+}
+
+fn parse_keyring(value: &str) -> Result<(RootKey, Option<RootKey>), AppError> {
+    if let Some((active, pending)) = value.split_once(';') {
+        let active = RootKey::decode(active)?;
+        let pending = RootKey::decode(pending)?;
+        if active.epoch.checked_add(1) != Some(pending.epoch) {
+            return Err(invalid());
+        }
+        Ok((active, Some(pending)))
+    } else {
+        Ok((RootKey::decode(value)?, None))
     }
 }
 

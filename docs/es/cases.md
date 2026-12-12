@@ -60,6 +60,11 @@ demuestran sus claves de confianza. Recupera el acceso al keystore antes de
 escribir. Un caso que se traslada sin su testigo establece una nueva primera
 observación en la instalación de destino.
 
+Cierra las demás sesiones de IRMind antes de ejecutar
+`irmind case rotate-witness-key`. Si la rotación se interrumpe, repite el
+comando para completarla. La verificación sigue disponible mientras
+la rotación está pendiente. Las escrituras esperan a que termine.
+
 Una copia antigua coherente del caso y su testigo puede superar la
 verificación. Sella el caso terminado y conserva una exportación verificada
 de forma independiente en otro almacenamiento para mayor protección.

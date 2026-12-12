@@ -52,6 +52,10 @@ chain and seal verification can still report what their trusted keys prove.
 Restore keystore access before writing. A case transferred without its witness
 establishes a new first observation on the receiving installation.
 
+Close other IRMind sessions before running `irmind case rotate-witness-key`.
+If rotation is interrupted, run the same command to finish it. Verification
+is still available while rotation is pending. Writes wait for completion.
+
 A mutually consistent older copy of both the case and its witness can still
 verify. Seal the finished case and keep an independently verified export on
 separate storage for stronger protection.

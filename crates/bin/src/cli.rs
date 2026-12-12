@@ -282,6 +282,8 @@ pub(super) enum CaseCommand {
         severity: String,
     },
     List,
+    /// Rotate or resume rotating the installation's witness key. Close other IRMind sessions first.
+    RotateWitnessKey,
     Show {
         case_id: String,
     },

@@ -184,6 +184,22 @@ impl PreparedStartup {
         descriptor_secret: &mut Option<secrecy::SecretString>,
     ) -> Result<Option<Self>> {
         let (home, store, active) = open_local(&cli, interactive, descriptor_secret)?;
+        if matches!(
+            cli.command,
+            Some(Command::Case {
+                command: cli::CaseCommand::RotateWitnessKey
+            })
+        ) {
+            if active.signer.actor() != irmind_domain::Actor::Analyst {
+                return Err(anyhow!(
+                    "rotating a case head witness key requires the analyst"
+                ));
+            }
+            store.rotate_case_head_witness(&home, active.secret_backend.as_ref())?;
+            println!("The local case head witness key was rotated.");
+            return Ok(None);
+        }
+
         let config_store = Arc::new(TomlConfigurationStore::new(&home));
         let manifests = configuration::compiled_manifests();
         let verifier = Arc::new(trusted_verifier(

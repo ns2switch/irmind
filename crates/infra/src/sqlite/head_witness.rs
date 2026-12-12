@@ -4,6 +4,7 @@ use irmind_app::{
     AppError, SecretBackend, SignedEntry,
     case_head::{
         CaseHead, CaseHeadAuthenticator, CaseHeadObservation, CaseHeadRecord, HeadRecovery,
+        rotate_installation_key,
     },
 };
 use irmind_domain::CaseId;
@@ -32,9 +33,7 @@ impl LocalStore {
     ) -> Result<(), AppError> {
         let home = fs::canonicalize(home).map_err(|_| unavailable())?;
         let root = home.join("case-head-witness");
-        let installation: [u8; 16] = irmind_app::sha256(home.as_os_str().as_encoded_bytes())[..16]
-            .try_into()
-            .map_err(|_| unavailable())?;
+        let installation = installation_identity(&home)?;
         let epoch_lease = self.lease_file("case-head-epoch.lock", true, true)?;
         let _init_lease = self.lease_file("case-head-init.lock", false, true)?;
         let empty = match fs::symlink_metadata(&root) {
@@ -63,6 +62,64 @@ impl LocalStore {
         };
         self.head_witness_configured = true;
         Ok(())
+    }
+
+    /// Rotate using a store with no bound witness session. Existing reader and
+    /// writer processes share the epoch lease and prevent rotation.
+    pub fn rotate_case_head_witness(
+        &self,
+        home: &Path,
+        keystore: &dyn SecretBackend,
+    ) -> Result<(), AppError> {
+        let _epoch = self.lease_file("case-head-epoch.lock", false, false)?;
+        let _initialize = self.lease_file("case-head-init.lock", false, true)?;
+        let home = fs::canonicalize(home).map_err(|_| unavailable())?;
+        let root = home.join("case-head-witness");
+        let installation = installation_identity(&home)?;
+        if fs::symlink_metadata(&root)
+            .map_err(|_| unavailable())?
+            .is_dir()
+        {
+            irmind_fs::private_dir(&root).map_err(|_| unavailable())?;
+        } else {
+            return Err(unavailable());
+        }
+        rotate_installation_key(keystore, installation, random_key, |old, next| {
+            let old = HeadWitnessDirectory {
+                root: root.clone(),
+                authenticator: old,
+            };
+            let next = HeadWitnessDirectory {
+                root: root.clone(),
+                authenticator: next,
+            };
+            let mut cases = Vec::new();
+            for entry in fs::read_dir(&root).map_err(|_| unavailable())? {
+                let entry = entry.map_err(|_| unavailable())?;
+                let name = entry.file_name();
+                let Some(stem) = name.to_str().and_then(|name| name.strip_suffix(".head")) else {
+                    continue;
+                };
+                let id = CaseId::parse(stem).map_err(|_| reconciliation())?;
+                if name != witness_name(&id).as_str() {
+                    return Err(reconciliation());
+                }
+                if cases.len() == 1_000_000 {
+                    return Err(unavailable());
+                }
+                cases.push(id);
+            }
+            cases.sort_unstable_by(|a, b| a.as_str().cmp(b.as_str()));
+            for id in cases {
+                let record = match next.read(&id) {
+                    Ok(Some(record)) => record,
+                    _ => old.read(&id)?.ok_or_else(reconciliation)?,
+                };
+                next.write(&id, record)?;
+                next.authenticator.enroll(keystore, &id)?;
+            }
+            Ok(())
+        })
     }
 
     pub(super) fn commit_case_entries(
@@ -233,6 +290,12 @@ impl HeadWitness {
         }
         Ok(observed)
     }
+}
+
+fn installation_identity(home: &Path) -> Result<[u8; 16], AppError> {
+    irmind_app::sha256(home.as_os_str().as_encoded_bytes())[..16]
+        .try_into()
+        .map_err(|_| unavailable())
 }
 
 fn random_key(bytes: &mut [u8; 32]) -> Result<(), AppError> {
@@ -541,6 +604,66 @@ mod tests {
             rotated.observe(&case, verified, true)?,
             CaseHeadObservation::Current
         );
+        Ok(())
+    }
+
+    #[test]
+    fn rotation_resumes_after_rewrapping_a_file_before_its_enrollment() -> Result<(), AppError> {
+        let home = tempfile::tempdir().map_err(crate::storage)?;
+        let keystore = Arc::new(irmind_testkit::MemorySecrets::default());
+        let mut store = LocalStore::open(home.path())?;
+        store.bind_case_head_witness(home.path(), keystore.clone())?;
+        let engine = test_engine(Arc::new(store), false)?;
+        let first = engine.create_case("Synthetic witness rotation alpha", "local scope")?;
+        let second = engine.create_case("Synthetic witness rotation beta", "local scope")?;
+        let maintenance = LocalStore::open(home.path())?;
+        assert!(matches!(
+            maintenance.rotate_case_head_witness(home.path(), keystore.as_ref()),
+            Err(AppError::CaseLifecycle(
+                irmind_app::CaseLifecycleError::Busy
+            ))
+        ));
+        drop(engine);
+
+        let canonical_home = fs::canonicalize(home.path()).map_err(crate::storage)?;
+        let root = canonical_home.join("case-head-witness");
+        let installation = installation_identity(&canonical_home)?;
+        let interrupted =
+            rotate_installation_key(keystore.as_ref(), installation, random_key, |old, next| {
+                let old = HeadWitnessDirectory {
+                    root: root.clone(),
+                    authenticator: old,
+                };
+                let record = old.read(&first.id)?.ok_or_else(reconciliation)?;
+                let updated = HeadWitnessDirectory {
+                    root,
+                    authenticator: next,
+                };
+                updated.write(&first.id, record)?;
+                Err(AppError::Cancelled)
+            });
+        assert!(matches!(interrupted, Err(AppError::Cancelled)));
+
+        let mut blocked = LocalStore::open(home.path())?;
+        blocked.bind_case_head_witness(home.path(), keystore.clone())?;
+        let engine = test_engine(Arc::new(blocked), false)?;
+        assert_eq!(engine.verify(&first.id)?, 1);
+        assert!(
+            engine
+                .change_scope(&second.id, "different synthetic scope")
+                .is_err()
+        );
+        drop(engine);
+        maintenance.rotate_case_head_witness(home.path(), keystore.as_ref())?;
+
+        let mut rotated = LocalStore::open(home.path())?;
+        rotated.bind_case_head_witness(home.path(), keystore)?;
+        let engine = test_engine(Arc::new(rotated), false)?;
+        for id in [&first.id, &second.id] {
+            assert_eq!(engine.verify(id)?, 1);
+            engine.change_scope(id, "different synthetic scope")?;
+            assert_eq!(engine.verify(id)?, 2);
+        }
         Ok(())
     }
 
