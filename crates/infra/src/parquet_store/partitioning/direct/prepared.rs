@@ -30,7 +30,6 @@ pub(super) fn projections(
         })
         .collect()
 }
-#[cfg(test)]
 use crate::parquet_store::writer::direct::AllocationProof;
 type SourceSnapshots = BTreeMap<String, super::SourceReservation>;
 
@@ -44,7 +43,6 @@ pub(super) struct Prepared {
     copies: bool,
     publication_started: bool,
     retained: bool,
-    #[cfg(test)]
     allocation_proof: Option<AllocationProof>,
     profile: Option<std::sync::Arc<crate::parquet_store::ParquetProfile>>,
 }
@@ -67,27 +65,34 @@ impl Prepared {
             copies,
             publication_started: false,
             retained: false,
-            #[cfg(test)]
             allocation_proof: None,
             profile,
         }
     }
 }
-#[cfg(test)]
 impl Prepared {
     pub(super) fn with_allocation_proof(mut self, proof: Option<AllocationProof>) -> Self {
         self.allocation_proof = proof;
         self
     }
 
-    pub(super) fn confirm_allocation(
+    pub(super) fn allocation_matches(
+        &self,
+        inventory: &super::super::Allocator,
+    ) -> Result<bool, AppError> {
+        self.allocation_proof
+            .as_ref()
+            .map_or(Ok(false), |proof| proof.matches(inventory))
+    }
+
+    pub(super) fn take_snapshots(&mut self) -> SourceSnapshots {
+        std::mem::take(&mut self.gzip_snapshots)
+    }
+
+    pub(super) fn observe_partitions(
         &self,
         inventory: &mut super::super::Allocator,
     ) -> Result<(), AppError> {
-        self.allocation_proof
-            .as_ref()
-            .ok_or_else(invalid_source)?
-            .confirm(inventory)?;
         for projection in &self.metadata.projections {
             inventory.observe(&projection.physical().partition)?;
         }

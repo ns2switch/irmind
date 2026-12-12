@@ -71,8 +71,6 @@ pub struct ParquetStore {
     profile: Option<Arc<ParquetProfile>>,
     mapping_catalog: Option<Arc<irmind_app::source_mapping::MappingCatalog>>,
     capture_origin: Option<query_capture::CaptureOrigin>,
-    #[cfg(test)]
-    volume_window: std::sync::Mutex<Option<partitioning::VolumeWindow>>,
 }
 
 impl ParquetStore {
@@ -92,8 +90,6 @@ impl ParquetStore {
             profile: None,
             mapping_catalog: None,
             capture_origin: None,
-            #[cfg(test)]
-            volume_window: std::sync::Mutex::default(),
         })
     }
 

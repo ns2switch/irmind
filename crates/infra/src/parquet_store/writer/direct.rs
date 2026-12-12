@@ -12,6 +12,10 @@ use std::sync::Arc;
 use std::time::Instant;
 
 const OPEN_FILES: usize = 192;
+// Eight speculative lanes leave headroom for capture and sort descriptors on
+// installations with a 1,024-descriptor budget. An over-wide group goes through
+// the ordinary writer so extra lanes never alter its physical file boundaries.
+const WINDOW_OPEN_FILES: usize = 80;
 const WRITER_MEMORY: usize = 128 * 1024 * 1024;
 const FINAL_FILE_BYTES: usize = 64 * 1024 * 1024;
 const FINAL_ROW_GROUPS: usize = 64;
@@ -26,20 +30,18 @@ struct ScopeCache {
     scope: irmind_domain::ArtifactPartitionV2,
 }
 
-#[cfg(test)]
 #[derive(Default)]
 pub(in crate::parquet_store) struct AllocationProof {
     transitions: Vec<ScopeCache>,
     retained_bytes: usize,
 }
 
-#[cfg(test)]
 impl AllocationProof {
-    fn record(&mut self, step: &ScopeCache) -> Result<(), AppError> {
+    fn record(&mut self, step: &ScopeCache) -> bool {
         let bytes = step.date.len() + step.values.iter().map(String::len).sum::<usize>();
         self.retained_bytes = self.retained_bytes.saturating_add(bytes);
         if self.transitions.len() == 8192 || self.retained_bytes > 1024 * 1024 {
-            return Err(invalid_source());
+            return false;
         }
         self.transitions.push(ScopeCache {
             date: step.date.clone(),
@@ -47,10 +49,13 @@ impl AllocationProof {
             values: step.values.clone(),
             scope: step.scope.clone(),
         });
-        Ok(())
+        true
     }
 
-    pub(in crate::parquet_store) fn confirm(&self, inventory: &Allocator) -> Result<(), AppError> {
+    pub(in crate::parquet_store) fn matches(
+        &self,
+        inventory: &Allocator,
+    ) -> Result<bool, AppError> {
         let mut allocator = inventory.clone();
         for step in &self.transitions {
             let [account, region, host, cluster] = step.values.each_ref().map(String::as_str);
@@ -61,10 +66,10 @@ impl AllocationProof {
                 cluster,
             )? != step.scope
             {
-                return Err(invalid_source());
+                return Ok(false);
             }
         }
-        Ok(())
+        Ok(true)
     }
 }
 
@@ -82,8 +87,9 @@ pub(in crate::parquet_store) struct DirectWriting {
     segments: BTreeMap<Key, u32>,
     clock: u64,
     last_scope: Option<ScopeCache>,
-    #[cfg(test)]
+
     allocation_proof: Option<AllocationProof>,
+    in_window: bool,
     staged: Vec<StagedArtifact>,
     hash: EvidenceHash,
     parser: (String, String),
@@ -107,8 +113,9 @@ impl DirectWriting {
             segments: BTreeMap::new(),
             clock: 0,
             last_scope: None,
-            #[cfg(test)]
+
             allocation_proof: None,
+            in_window: false,
             staged: Vec::new(),
             hash,
             parser: (parser.name.into(), parser.version.into()),
@@ -125,12 +132,11 @@ impl DirectWriting {
         self
     }
 
-    #[cfg(test)]
     pub(in crate::parquet_store) fn record_allocations(&mut self) {
         self.allocation_proof = Some(AllocationProof::default());
+        self.in_window = true;
     }
 
-    #[cfg(test)]
     pub(in crate::parquet_store) fn take_allocation_proof(&mut self) -> Option<AllocationProof> {
         self.allocation_proof.take()
     }
@@ -199,9 +205,11 @@ impl DirectWriting {
                 values: values.map(str::to_owned),
                 scope: scope.clone(),
             };
-            #[cfg(test)]
-            if let Some(proof) = &mut self.allocation_proof {
-                proof.record(&step)?;
+
+            if let Some(proof) = &mut self.allocation_proof
+                && !proof.record(&step)
+            {
+                self.allocation_proof = None;
             }
             self.last_scope = Some(step);
             scope
@@ -354,6 +362,11 @@ impl DirectWriting {
         if self.open.contains_key(key) {
             return Ok(());
         }
+        if self.in_window && self.open.len() >= WINDOW_OPEN_FILES {
+            return Err(AppError::Storage(
+                "parallel Parquet descriptor budget exhausted".into(),
+            ));
+        }
         if self.open.len() >= OPEN_FILES {
             self.evict(cancel)?;
         }
@@ -502,13 +515,13 @@ mod allocation_tests {
             values[3],
         )?;
         let mut proof = AllocationProof::default();
-        proof.record(&ScopeCache {
+        assert!(proof.record(&ScopeCache {
             date: date.into(),
             profile,
             values: values.map(str::to_owned),
             scope,
-        })?;
-        proof.confirm(&empty)?;
+        }));
+        assert!(proof.matches(&empty)?);
 
         let mut preceding_inventory = empty;
         preceding_inventory.assign_with_cluster(
@@ -517,7 +530,7 @@ mod allocation_tests {
             ["333322221111", "eu-west-1", ""],
             "",
         )?;
-        assert!(proof.confirm(&preceding_inventory).is_err());
+        assert!(!proof.matches(&preceding_inventory)?);
         Ok(())
     }
 }

@@ -35,6 +35,14 @@ impl LargeCaseStore for ParquetStore {
         self.prepare_direct(&request, cancel)
     }
 
+    fn prepare_mapped_window(
+        &self,
+        request: irmind_app::MappedIngestRequest<'_>,
+        cancel: &CancellationToken,
+    ) -> Result<irmind_app::mapped_ingest::PreparedMappedWindow, AppError> {
+        self.prepare_direct_window(&request, cancel)
+    }
+
     fn create_object_spool(
         &self,
         case_id: &CaseId,

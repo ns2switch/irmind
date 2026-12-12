@@ -470,6 +470,16 @@ pub trait LargeCaseStore: Send + Sync {
         Ok(None)
     }
 
+    /// Prepare a bounded prefix of the pending local groups. Only the caller
+    /// can publish it, one group at a time in canonical order.
+    fn prepare_mapped_window(
+        &self,
+        _request: crate::MappedIngestRequest<'_>,
+        _cancel: &CancellationToken,
+    ) -> Result<crate::mapped_ingest::PreparedMappedWindow, AppError> {
+        Ok(std::collections::VecDeque::new())
+    }
+
     /// Prepares one authenticated query capture with its mapped artifacts.
     fn prepare_source_query_capture(
         &self,

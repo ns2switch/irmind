@@ -328,12 +328,6 @@ fn benchmark_cloudtrail_volume_phases() -> Result<(), &'static str> {
         .transpose()
         .map_err(|_| "benchmark worker cap must be a positive integer")?;
     store.set_parallel_worker_limit(workers);
-    if let Ok(value) = std::env::var("IRMIND_BENCH_CLOUDTRAIL_WINDOW") {
-        store
-            .parquet
-            .attach_volume_window(&selected, value.parse().unwrap())
-            .unwrap();
-    }
     println!(
         "CLOUDTRAIL_THREAD_CPU available={}",
         profile.enable_cpu_profile()

@@ -5,7 +5,6 @@ mod prepared;
 mod read;
 #[cfg(test)]
 mod tests;
-#[cfg(test)]
 mod volume_window;
 use super::super::{AppError, CancellationToken, ParquetStore, invalid_source};
 use super::staging::SourceReservation;
@@ -13,8 +12,6 @@ use crate::parquet_store::{mapped::CaptureQuota, writer::direct::DirectWriting};
 use irmind_app::{MappedIngestRequest, PreparedMappedGroup, PreparedMappedIngest};
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
-#[cfg(test)]
-pub(crate) use volume_window::VolumeWindow;
 const RAW_GROUP_TARGET: u64 = 512 * 1024 * 1024;
 
 struct Speculation {
@@ -28,10 +25,6 @@ impl ParquetStore {
         request: &MappedIngestRequest<'_>,
         cancel: &CancellationToken,
     ) -> Result<Option<Box<dyn PreparedMappedIngest>>, AppError> {
-        #[cfg(test)]
-        if let Some(window) = self.volume_window.lock().map_err(crate::storage)?.as_mut() {
-            return window.prepare(self, request, cancel).map(Some);
-        }
         self.prepare_direct_with_workers(request, cancel, self.workers.count(), None)
             .map(|prepared| prepared.map(|value| Box::new(value) as Box<dyn PreparedMappedIngest>))
     }
@@ -78,10 +71,9 @@ impl ParquetStore {
         let mut writing =
             DirectWriting::new(hash.clone(), identity, routes.clone(), self.profile.clone())
                 .with_capture_quota(quota.clone());
-        #[cfg(test)]
         if shared_quota.is_some() {
-            if quota.is_none() {
-                return Err(invalid_source());
+            if !budgets.values().all(|budget| budget.captured().is_some()) {
+                return Ok(None);
             }
             writing.record_allocations();
         }
@@ -124,13 +116,54 @@ impl ParquetStore {
             sources
         };
         self.validate_direct_sources(request, &sources, &budgets, cancel)?;
-        #[cfg(test)]
         let proof = writing.take_allocation_proof();
         let staged = writing.finish(&self.case_dir(request.case_id)?, workers, cancel)?;
         let prepared = self.prepare_direct_output(request, &catalog, budgets, sources, staged)?;
-        #[cfg(test)]
         let prepared = prepared.with_allocation_proof(proof);
         Ok(Some(prepared))
+    }
+
+    fn prepare_captured_group(
+        &self,
+        request: &MappedIngestRequest<'_>,
+        cancel: &CancellationToken,
+        budgets: BTreeMap<String, SourceReservation>,
+        inventory: &super::Allocator,
+    ) -> Result<prepared::Prepared, AppError> {
+        let identity = request
+            .parser
+            .identity_for_source(&request.relative_paths[0])?;
+        let catalog = self
+            .mapping_catalog
+            .as_ref()
+            .ok_or_else(invalid_source)?
+            .for_decoder(identity);
+        let routes = crate::parquet_store::mapped::projection_routes_for_direct(&catalog)?
+            .into_iter()
+            .map(|(mapping, route)| (route, mapping))
+            .collect();
+        let quota = budgets
+            .values()
+            .find_map(SourceReservation::captured)
+            .map(|capture| capture.pool().clone())
+            .ok_or_else(invalid_source)?;
+        let mut writing = DirectWriting::new(
+            group_identity(request, identity),
+            identity,
+            routes,
+            self.profile.clone(),
+        )
+        .with_capture_quota(Some(quota));
+        let replay = fallback::Replay {
+            store: self,
+            request,
+            cancel,
+            budgets: &budgets,
+        };
+        let sources = replay.staged_group(1, &mut writing, &mut inventory.clone())?;
+        self.validate_direct_sources(request, &sources, &budgets, cancel)?;
+        let staged = writing.finish(&self.case_dir(request.case_id)?, 1, cancel)?;
+        self.prepare_direct_output(request, &catalog, budgets, sources, staged)
     }
 
     fn prepare_direct_output(

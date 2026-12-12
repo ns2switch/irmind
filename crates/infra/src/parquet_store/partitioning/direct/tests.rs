@@ -638,3 +638,150 @@ fn assert_preserved_capture(
     group.retain_committed();
     output
 }
+
+#[cfg(feature = "sigma")]
+#[test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "Compare both signed inventories and every physical file under an exhausted account cap"
+)]
+fn parallel_cloudtrail_reassigns_overflow_and_keeps_canonical_artifacts() {
+    use flate2::{Compression, write::GzEncoder};
+    use irmind_app::{MappedIngestRequest, PartitionLimits, mapped_ingest::MAPPED_GROUP_SOURCES};
+    use irmind_domain::{ParserSelectionMode, SourceManifestV2};
+    use std::{io::Write as _, num::NonZeroU16};
+
+    let root = tempfile::tempdir().unwrap();
+    let store = crate::parquet_store::fixtures::store(&root.path().join("store"));
+    let parser = crate::parquet_store::fixtures::parser();
+    let paths = (0..=MAPPED_GROUP_SOURCES)
+        .map(|index| {
+            let account = if index < MAPPED_GROUP_SOURCES {
+                "111122223333"
+            } else {
+                "444455556666"
+            };
+            let name = format!("{index:04}.json.gz");
+            let payload = serde_json::json!({"Records": [{
+                "eventTime": "2026-01-01T00:00:00Z",
+                "eventSource": "s3.amazonaws.com",
+                "eventName": "GetObject",
+                "eventID": format!("00000000-0000-4000-8000-{index:012}"),
+                "recipientAccountId": account,
+                "awsRegion": "us-east-1",
+                "sourceIPAddress": "192.0.2.1",
+                "userIdentity": {"accountId": account}
+            }]});
+            let mut gzip = GzEncoder::new(
+                std::fs::File::create(root.path().join(&name)).unwrap(),
+                Compression::fast(),
+            );
+            gzip.write_all(payload.to_string().as_bytes()).unwrap();
+            gzip.finish().unwrap();
+            name
+        })
+        .collect::<Vec<_>>();
+    let cancel = CancellationToken::new();
+    let serial = irmind_domain::CaseId::parse("11111111-1111-1111-1111-111111111111").unwrap();
+    let parallel = irmind_domain::CaseId::parse("22222222-2222-2222-2222-222222222222").unwrap();
+    let request = MappedIngestRequest {
+        case_id: &serial,
+        source_root: root.path(),
+        relative_paths: &paths,
+        copy_original: false,
+        parser: &parser,
+        committed_artifacts: CommittedArtifacts::Slice(&[]),
+        limits: PartitionLimits {
+            account: 1,
+            ..PartitionLimits::default()
+        },
+    };
+
+    let bind = |prepared: &dyn PreparedMappedIngest| {
+        let manifests = prepared
+            .metadata()
+            .sources
+            .iter()
+            .map(|source| SourceManifestV2 {
+                source: source.manifest.clone(),
+                parser_id: "parser-json".into(),
+                parser_version: "json-source-v1".into(),
+                confidence: 0,
+                selection: ParserSelectionMode::Analyst,
+                timestamp_context: None,
+                cluster_context: None,
+                rejected_records: source.report.rejected,
+                rejected_sample: source.report.samples.clone(),
+            })
+            .collect::<Vec<_>>();
+        prepared
+            .metadata()
+            .bind(&manifests)
+            .unwrap()
+            .artifacts
+            .into_iter()
+            .map(irmind_domain::ParquetArtifact::V3)
+            .collect::<Vec<_>>()
+    };
+    store.workers.set_limit(NonZeroU16::new(1));
+    let mut previous = Vec::new();
+    for group in paths.chunks(MAPPED_GROUP_SOURCES) {
+        let mut prepared = store
+            .prepare_direct(
+                &MappedIngestRequest {
+                    relative_paths: group,
+                    committed_artifacts: CommittedArtifacts::Slice(&previous),
+                    ..request
+                },
+                &cancel,
+            )
+            .unwrap()
+            .unwrap();
+        previous.extend(bind(prepared.as_ref()));
+        prepared.publish(&cancel).unwrap();
+        prepared.retain_committed();
+    }
+
+    store.workers.set_limit(NonZeroU16::new(2));
+    if store.workers.window_count() < 2 {
+        return;
+    }
+    let prepared = store
+        .prepare_direct_window(
+            &MappedIngestRequest {
+                case_id: &parallel,
+                ..request
+            },
+            &cancel,
+        )
+        .unwrap();
+    assert_eq!(prepared.len(), 2);
+    let mut actual = Vec::new();
+    for group in prepared {
+        let mut group = group.unwrap();
+        actual.extend(bind(group.as_ref()));
+        group.publish(&cancel).unwrap();
+        group.retain_committed();
+    }
+    assert_eq!(actual, previous);
+    assert!(matches!(
+        actual
+            .last()
+            .unwrap()
+            .precise_metadata()
+            .unwrap()
+            .partition
+            .scopes[0]
+            .value,
+        irmind_domain::ScopePartitionValue::Overflow(
+            irmind_domain::PartitionOverflowReason::Cardinality
+        )
+    ));
+    for manifest in actual {
+        let relative = manifest.path();
+        assert_eq!(
+            std::fs::read(store.case_dir(&serial).unwrap().join(relative)).unwrap(),
+            std::fs::read(store.case_dir(&parallel).unwrap().join(relative)).unwrap()
+        );
+    }
+}

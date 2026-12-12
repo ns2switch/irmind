@@ -47,8 +47,6 @@ impl ParquetStore {
             profile: self.profile.clone(),
             mapping_catalog: self.mapping_catalog.clone(),
             capture_origin: Some(origin),
-            #[cfg(test)]
-            volume_window: std::sync::Mutex::default(),
         }
     }
 

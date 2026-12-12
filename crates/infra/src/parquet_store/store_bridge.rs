@@ -107,6 +107,14 @@ impl LargeCaseStore for crate::LocalStore {
         self.parquet.prepare_mapped_ingest(request, cancel)
     }
 
+    fn prepare_mapped_window(
+        &self,
+        request: irmind_app::MappedIngestRequest<'_>,
+        cancel: &CancellationToken,
+    ) -> Result<irmind_app::mapped_ingest::PreparedMappedWindow, AppError> {
+        self.parquet.prepare_mapped_window(request, cancel)
+    }
+
     fn create_object_spool(
         &self,
         case_id: &CaseId,

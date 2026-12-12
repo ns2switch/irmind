@@ -12,6 +12,10 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
 pub const MAPPED_GROUP_SOURCES: usize = 128;
+pub const MAPPED_WINDOW_GROUPS: usize = 8;
+pub type PreparedMappedWindow =
+    std::collections::VecDeque<Result<Box<dyn PreparedMappedIngest>, AppError>>;
+
 pub const MAPPED_GROUP_EXCLUSIONS: usize = 16;
 
 #[derive(Clone, Copy)]

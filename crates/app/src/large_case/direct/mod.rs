@@ -6,7 +6,7 @@ use super::{
     AppError, AuditEventKind, AuditOrigin, BTreeMap, CancellationToken, CaseId, EvidenceHash,
     LargeCaseUseCases, ParquetArtifact, ParserSelection, Path, SourceManifestV1, invalid_manifest,
 };
-use crate::mapped_ingest::{MAPPED_GROUP_EXCLUSIONS, MAPPED_GROUP_SOURCES};
+use crate::mapped_ingest::{MAPPED_GROUP_EXCLUSIONS, MAPPED_GROUP_SOURCES, MAPPED_WINDOW_GROUPS};
 use crate::{MappedIngestRequest, RejectedSource};
 use std::collections::VecDeque;
 pub(super) struct Request<'a> {
@@ -23,6 +23,10 @@ pub(super) struct Request<'a> {
     pub progress: &'a mut dyn FnMut(&str, &EvidenceHash, u64),
 }
 impl LargeCaseUseCases<'_, '_> {
+    #[expect(
+        clippy::too_many_lines,
+        reason = "The loop preserves the canonical signed prefix across staged and serial attempts"
+    )]
     pub(super) fn try_direct(
         &self,
         request: &mut Request<'_>,
@@ -35,7 +39,11 @@ impl LargeCaseUseCases<'_, '_> {
         }
         let mut verified_existing = false;
         let mut used_direct = false;
+        let mut prepared_window = VecDeque::new();
         while !pending.is_empty() {
+            if prepared_window.is_empty() {
+                prepared_window = self.prepare_window(request, &pending)?;
+            }
             let mut rejected = Vec::new();
             loop {
                 if request.cancel.is_cancelled() {
@@ -51,7 +59,15 @@ impl LargeCaseUseCases<'_, '_> {
                     self.audit_rejections(request.id, &rejected)?;
                     break;
                 }
-                let attempt = self.prepare_direct_attempt(request, &paths);
+                let attempt = prepared_window.pop_front().map_or_else(
+                    || {
+                        self.store.prepare_mapped_ingest(
+                            self.mapped_request(request, &paths),
+                            request.cancel,
+                        )
+                    },
+                    |prepared| prepared.map(Some),
+                );
                 match attempt {
                     Ok(None) => {
                         if used_direct {
@@ -80,6 +96,7 @@ impl LargeCaseUseCases<'_, '_> {
                         break;
                     }
                     Err(AppError::SourceFailure(source)) if !request.cancel.is_cancelled() => {
+                        prepared_window.clear();
                         self.verify_existing_once(
                             request,
                             &mut verified_existing,
@@ -178,26 +195,40 @@ impl LargeCaseUseCases<'_, '_> {
         );
         Ok(accepted)
     }
-    fn prepare_direct_attempt(
+    fn prepare_window(
         &self,
         request: &Request<'_>,
-        paths: &[String],
-    ) -> Result<Option<Box<dyn crate::PreparedMappedIngest>>, AppError> {
-        self.store.prepare_mapped_ingest(
-            MappedIngestRequest {
-                case_id: request.id,
-                source_root: request.source_root,
-                relative_paths: paths,
-                copy_original: request.copy_original,
-                parser: self.parser,
-                committed_artifacts: crate::mapped_ingest::CommittedArtifacts::IndexedWithSources {
-                    artifacts: request.known_artifacts,
-                    sources: &request.known_indexed_hashes,
-                },
-                limits: crate::PartitionLimits::default(),
+        pending: &VecDeque<String>,
+    ) -> Result<crate::mapped_ingest::PreparedMappedWindow, AppError> {
+        if pending.len() <= MAPPED_GROUP_SOURCES || request.copy_original {
+            return Ok(VecDeque::new());
+        }
+        let paths = pending
+            .iter()
+            .take(MAPPED_GROUP_SOURCES * MAPPED_WINDOW_GROUPS)
+            .cloned()
+            .collect::<Vec<_>>();
+        self.store
+            .prepare_mapped_window(self.mapped_request(request, &paths), request.cancel)
+    }
+
+    fn mapped_request<'a>(
+        &'a self,
+        request: &'a Request<'_>,
+        paths: &'a [String],
+    ) -> MappedIngestRequest<'a> {
+        MappedIngestRequest {
+            case_id: request.id,
+            source_root: request.source_root,
+            relative_paths: paths,
+            copy_original: request.copy_original,
+            parser: self.parser,
+            committed_artifacts: crate::mapped_ingest::CommittedArtifacts::IndexedWithSources {
+                artifacts: request.known_artifacts,
+                sources: &request.known_indexed_hashes,
             },
-            request.cancel,
-        )
+            limits: crate::PartitionLimits::default(),
+        }
     }
     fn verify_direct_existing(
         &self,
