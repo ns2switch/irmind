@@ -1,18 +1,24 @@
-name: Verify the v0.8.3 Linux ARM installer
+name: Verify the published Linux ARM installer
 on:
   workflow_dispatch:
+    inputs:
+      version:
+        description: Published release to verify
+        type: choice
+        required: true
+        options: [v0.8.7, v0.8.8]
 permissions:
   contents: read
   attestations: read
 jobs:
   verify_install_linux_arm64:
-    if: github.repository == 'ns2switch/irmind' && github.ref == 'refs/heads/ci/v083-arm-installer-verification'
+    if: github.repository == 'ns2switch/irmind' && github.ref == 'refs/heads/ci/v087-v088-arm-installer-verification'
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
-          ref: 9f769f3385dde0d05b5510c41414958080051c27
+          ref: refs/tags/${{ inputs.version }}
           persist-credentials: false
       - uses: sigstore/cosign-installer@6f9f17788090df1f26f669e9d70d6ae9567deba6
         with: {cosign-release: 'v3.1.4'}
@@ -20,20 +26,26 @@ jobs:
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ inputs.version }}
         run: |
           set -euo pipefail
-          test "$(git rev-parse HEAD)" = '9f769f3385dde0d05b5510c41414958080051c27'
+          case "$RELEASE_TAG" in
+            v0.8.7) commit=cb5aff61d8a0165b6cebfeaef079bc4af88f7f58 ;;
+            v0.8.8) commit=6bbfe9530555c01ccf34f58d63a562e612ed13c7 ;;
+            *) exit 2 ;;
+          esac
+          test "$(git rev-parse HEAD)" = "$commit"
           test "$(uname -m)" = 'aarch64'
-          test "$(gh api repos/ns2switch/irmind/releases/latest --jq .tag_name)" = 'v0.8.3'
+          test "$(gh api repos/ns2switch/irmind/releases/latest --jq .tag_name)" = "$RELEASE_TAG"
           gh attestation verify --help >/dev/null
-          install_dir=$(mktemp -d "$HOME/irmind-v083-arm-install.XXXXXXXX")
+          install_dir=$(mktemp -d "$HOME/irmind-release-arm-install.XXXXXXXX")
           trap 'rm -rf -- "$install_dir"' EXIT
           sh install.sh latest "$install_dir"
           test -x "$install_dir/irmind-evtx"
-          test "$("$install_dir/irmind" --version)" = 'irmind 0.8.3'
+          test "$("$install_dir/irmind" --version)" = "irmind ${RELEASE_TAG#v}"
           for executable in irmind irmind-evtx; do
             gh attestation verify "$install_dir/$executable" -R ns2switch/irmind \
               --signer-workflow ns2switch/irmind/.github/workflows/ci.yml \
-              --source-ref refs/tags/v0.8.3 \
-              --source-digest 9f769f3385dde0d05b5510c41414958080051c27
+              --source-ref "refs/tags/$RELEASE_TAG" \
+              --source-digest "$commit"
           done
