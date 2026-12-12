@@ -94,10 +94,37 @@ Single runs on two and eight CPUs reached 5.71 and 18.04 MB/s, with
 the 1,363 physical manifests. Observed peak RSS was at most 352 MiB for
 the four-CPU run and 629 MiB for the eight-CPU run.
 
-The signed coordinator remains serial and still needs an integrated
-resource budget and a check of each prepared partition against the
-preceding signed inventory. These staging rates cannot establish the
-end-to-end target.
+## Signed publication probe
+
+The next probe used the normal signed publication path and a shared disk
+reservation. A test-only preparer stages four consecutive groups at once.
+Before publishing, it checks each group's partition allocation against the
+canonical sequence of preceding manifests. The signed coordinator still
+commits in source order. The timing includes acquisition, decode, mapping,
+Parquet, final artifact verification and signing. The subsequent full engine
+verification is outside that timing.
+
+| Mode on 4 CPUs | Runs | Seconds | Compressed MB/s | Occupied cores | Peak RSS |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Sequential groups | 1 | 353.82 | 5.47 | 2.00 | 262 MiB |
+| Four prepared groups, median | 3 | 202.34 | 9.56 | 3.42 | 354 MiB |
+| Four prepared groups, range | 3 | 201.30–214.33 | 9.03–9.61 | 3.41–3.43 | 351–357 MiB |
+
+Each full run decoded 10,000 private gzip captures once. All four runs
+verified 21,523 signed entries and the same 1,363 Parquet artifacts. The
+sorted canonical signed manifests have the same digest in all four runs
+(`8590570ec4e8a9f02cd268197549e05e25b5b557db79f73e0547dc5a624a21be`).
+The prototype exceeds the 8.5 MB/s goal on this corpus. Mean CPU occupation
+remains below 3.5 cores.
+
+The preparer waits for the entire four-group window before publishing.
+An ordered queue should publish the next group once it is ready while
+keeping other lanes occupied. The canonical allocator must assign scopes
+from verified records before encoding so that crossing a cardinality cap
+does not invalidate a valid source or cause an extra decode. The production
+path still needs shared memory and descriptor limits, and coverage for
+copied originals, duplicate inputs, interruption and requeue. A unit
+regression exercises an earlier group consuming the final allocation slot.
 
 ## Options
 
