@@ -5,13 +5,11 @@ use arrow_schema::DataType;
 use irmind_domain::GraphQueryFilter;
 use parquet::arrow::ProjectionMask;
 use parquet::arrow::arrow_reader::{ArrowPredicateFn, ParquetRecordBatchReaderBuilder, RowFilter};
-use parquet::file::properties::ReaderProperties;
-use parquet::file::reader::{FileReader, SerializedFileReader};
-use parquet::file::serialized_reader::ReadOptionsBuilder;
 use std::sync::mpsc::{SyncSender, sync_channel};
 use std::time::Instant;
 
 pub(super) const MAX_QUERY_FILES: usize = 8192;
+mod bloom;
 mod common;
 mod event_query;
 mod evtx;
@@ -141,16 +139,26 @@ impl ParquetStore {
             .map(|p| p.query_timer(super::profile::QueryPhase::Scan));
         let precise = artifact.precise_metadata().is_some();
         let rules = rules_for_artifact(spec, precise, artifact)?;
-        let bloom = bloom_reader(&file, artifact, &rules)?;
-        let builder = ParquetRecordBatchReaderBuilder::try_new(file).map_err(storage)?;
+        let builder = ParquetRecordBatchReaderBuilder::try_new(file.try_clone().map_err(storage)?)
+            .map_err(storage)?;
         super::format::validate_schema(artifact, builder.schema().as_ref())?;
         super::format::validate_row_count(artifact, builder.metadata().file_metadata().num_rows())?;
+        let bloom = bloom::EntityBloom::for_scan(artifact, builder.parquet_schema(), &rules);
+
         let columns = required_columns(spec, precise, common::supported(artifact));
         let required = projection(&builder, &columns)?;
         let mut groups = Vec::new();
         for (index, group) in builder.metadata().row_groups().iter().enumerate() {
+            if spec.cancel.is_cancelled() {
+                return Err(AppError::Cancelled);
+            }
+            if Instant::now() >= spec.deadline {
+                return Ok(ScanStatus::Deadline);
+            }
             if row_group_matches(&builder, group, &rules)
-                && bloom_matches(bloom.as_ref(), index, &builder, &rules)?
+                && bloom
+                    .as_ref()
+                    .is_none_or(|filter| filter.may_match(&file, group))
             {
                 groups.push(index);
             }
@@ -202,57 +210,6 @@ impl ParquetStore {
         let normalized = super::format::normalize_batch(batch, artifact, source_names, false)?;
         Ok(normalized)
     }
-}
-
-fn bloom_reader(
-    file: &std::fs::File,
-    artifact: &ParquetArtifact,
-    predicates: &[Predicate],
-) -> Result<Option<SerializedFileReader<std::fs::File>>, AppError> {
-    if !predicates
-        .iter()
-        .any(|predicate| matches!(predicate, Predicate::Equal("entity_value", _)))
-        || !matches!(
-            artifact.schema_version(),
-            "irmind-entities-v4" | "irmind-coobservations-v3"
-        )
-    {
-        return Ok(None);
-    }
-    SerializedFileReader::new_with_options(
-        file.try_clone().map_err(storage)?,
-        ReadOptionsBuilder::new()
-            .with_reader_properties(
-                ReaderProperties::builder()
-                    .set_read_bloom_filter(true)
-                    .build(),
-            )
-            .build(),
-    )
-    .map(Some)
-    .map_err(storage)
-}
-
-fn bloom_matches(
-    reader: Option<&SerializedFileReader<std::fs::File>>,
-    row_group: usize,
-    builder: &ParquetRecordBatchReaderBuilder<std::fs::File>,
-    predicates: &[Predicate],
-) -> Result<bool, AppError> {
-    let Some(reader) = reader else {
-        return Ok(true);
-    };
-    let Some(value) = predicates.iter().find_map(|predicate| match predicate {
-        Predicate::Equal("entity_value", value) => Some(value),
-        _ => None,
-    }) else {
-        return Ok(true);
-    };
-    let column = builder.schema().index_of("entity_value").map_err(storage)?;
-    let group = reader.get_row_group(row_group).map_err(storage)?;
-    Ok(group
-        .get_column_bloom_filter(column)
-        .is_none_or(|filter| filter.check(&value.as_str())))
 }
 
 fn projection(
