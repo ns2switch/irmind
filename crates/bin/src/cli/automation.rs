@@ -151,6 +151,11 @@ impl AutomationContext<'_, '_> {
                     let case = engine.create_case_with_severity(&title, severity, &scope)?;
                     println!("{}", case.id.as_str());
                 }
+                CaseCommand::RotateWitnessKey => {
+                    return Err(anyhow!(
+                        "case head witness rotation requires a separate maintenance session"
+                    ));
+                }
                 CaseCommand::List => {
                     for case in store.list_cases()? {
                         println!(

@@ -117,6 +117,11 @@ fn profiled_fixture(root: &Path) -> ProfiledFixture {
 fn profiled_fixture_with_catalog(root: &Path, catalog: Arc<MappingCatalog>) -> ProfiledFixture {
     let profile = Arc::new(crate::parquet_store::ParquetProfile::default());
     let mut local = LocalStore::open_mapped(root, catalog.clone()).unwrap();
+    if std::env::var_os("IRMIND_BENCH_CASE_HEAD").is_some() {
+        local
+            .bind_case_head_witness(Arc::new(irmind_testkit::MemorySecrets::default()))
+            .unwrap();
+    }
     local.parquet.attach_profile(profile.clone());
     let store = Arc::new(local);
     let signer = Arc::new(LocalSigner {

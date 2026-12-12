@@ -165,7 +165,7 @@ fn elapsed(counter: &AtomicU64, duration: Duration) {
     );
 }
 
-fn inputs(root: &Path, directory: &Path, output: &mut Vec<String>) {
+pub(super) fn inputs(root: &Path, directory: &Path, output: &mut Vec<String>) {
     for child in std::fs::read_dir(directory).unwrap() {
         let child = child.unwrap();
         let kind = child.file_type().unwrap();
@@ -294,12 +294,15 @@ fn benchmark_cloudtrail_volume_phases() -> Result<(), &'static str> {
     inputs(&source, &source, &mut paths);
     paths.sort_unstable();
     let discovery = discovery.elapsed();
-    assert_eq!(paths.len(), 10_000);
     let count = std::env::var("IRMIND_BENCH_CLOUDTRAIL_FILES").unwrap_or_else(|_| "1000".into());
-    let step = match count.as_str() {
-        "1000" => 10,
-        "10000" => 1,
-        _ => return Err("select 1000 or 10000 synthetic files"),
+    let step = match (count.as_str(), paths.len()) {
+        ("1000", 10_000) => 10,
+        ("10000", 10_000) | ("80000", 80_000) => 1,
+        _ => {
+            return Err(
+                "select 1000 or 10000 from the volume corpus, or the full 80000-source corpus",
+            );
+        }
     };
     let selected = paths.into_iter().step_by(step).collect::<Vec<_>>();
     // The independent run calibrates gzip and CRC without JSON parsing.
@@ -365,7 +368,33 @@ fn benchmark_cloudtrail_volume_phases() -> Result<(), &'static str> {
     profile.report_capture_concurrency();
     report_phases(&profile);
     custody.report();
+    if std::env::var_os("IRMIND_BENCH_CLOUDTRAIL_SIGNED_INVENTORY").is_some() {
+        verify_signed_inventory(store.as_ref(), &engine, &case.id);
+    }
     Ok(())
+}
+
+fn verify_signed_inventory(
+    store: &crate::LocalStore,
+    engine: &irmind_app::Engine<'_>,
+    case: &irmind_domain::CaseId,
+) {
+    use sha2::{Digest as _, Sha256};
+
+    let verified = engine.verify(case).unwrap();
+    let mut artifacts = store.signed_parquet_artifacts(case).unwrap().unwrap();
+    artifacts.sort_by(|left, right| left.path().cmp(right.path()));
+    let mut digest = Sha256::new();
+    for artifact in &artifacts {
+        let wire = artifact.encode().unwrap();
+        digest.update((wire.len() as u64).to_be_bytes());
+        digest.update(wire.as_bytes());
+    }
+    println!(
+        "CLOUDTRAIL_SIGNED_INVENTORY entries={verified} artifacts={} sha256={}",
+        artifacts.len(),
+        hex::encode(digest.finalize()),
+    );
 }
 
 fn report_decode(timings: &Timings, files: usize, discovery: Duration, wall: Duration) {

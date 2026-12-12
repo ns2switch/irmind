@@ -341,8 +341,13 @@ impl Engine<'_> {
     }
 
     fn commit_seal(&self, id: &CaseId, preview: &SealPreview) -> Result<(), AppError> {
-        self.audit_log
-            .transact(&preview.entry, CaseMutation::Seal(id.clone()))?;
+        self.audit_log.transact(
+            &preview.entry,
+            CaseMutation::Seal {
+                id: id.clone(),
+                seal: preview.seal.clone(),
+            },
+        )?;
         self.repo.write_seal_file(id, &preview.seal)
     }
 
@@ -532,8 +537,10 @@ impl Engine<'_> {
         let case = self.repo.get_case(id)?;
         let entries = self.checked_case_entries(id, cancel)?;
         verify_case_metadata(&case.title, case.severity, &case.scope, &entries)?;
+        let last = entries.last().ok_or(AppError::InvalidChain(0))?;
+        self.audit_log.check_existing_head(id, last.into())?;
         if case.sealed {
-            self.verify_seal_head(id, entries.last().ok_or(AppError::InvalidChain(0))?)?;
+            self.verify_seal_head(id, last)?;
         }
         let operations = self.verify_operations_unlocked(id, cancel)?;
         Ok((entries, operations))

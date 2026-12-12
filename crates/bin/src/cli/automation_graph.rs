@@ -71,6 +71,9 @@ impl AutomationContext<'_, '_> {
         };
         let id = parse_id(&case_id)?;
         let entries = engine.verify_cancelable(&id, cancel)?;
+        if let Some(notice) = engine.case_head_notice(&id) {
+            eprintln!("{notice}");
+        }
         let signed = store.entries(&id)?;
         let folder = irmind_app::ingest_outcome::FileOutcomeReview::read(&signed)?;
         if folder.skipped + folder.failed + folder.matched + folder.mismatched != 0 {

@@ -43,6 +43,9 @@ impl Engine<'_> {
         last: Option<&SignedEntry>,
     ) -> Result<(), AppError> {
         let last = last.ok_or(AppError::InvalidChain(0))?;
+        if let Some(observation) = self.audit_log.observe_verified_head(id, last.into())? {
+            self.record_case_head_notice(id, observation);
+        }
         self.verified_cases
             .lock()
             .map_err(|_| AppError::Storage("verification cache unavailable".into()))?
