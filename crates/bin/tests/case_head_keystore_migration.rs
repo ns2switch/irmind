@@ -70,6 +70,10 @@ fn authenticated_case_head_survives_file_to_os_to_file() -> Result<(), Box<dyn s
     engine.verify(&case.id)?;
     engine.change_scope(&case.id, "account 098765432109")?;
     drop(engine);
+    maintenance.rotate_case_head_witness(os.as_ref())?;
+    let stale = open_case_engine(home.path(), file, signer.clone())?;
+    assert!(stale.verify(&case.id).is_err());
+    drop(stale);
 
     let destination = Arc::new(FileKeystore::ephemeral(&new)?);
     maintenance.copy_case_head_witness_secrets(os.as_ref(), destination.as_ref())?;
