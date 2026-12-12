@@ -179,6 +179,35 @@ fn stage_pending(store: &LocalStore, signer: &LocalSigner, case: &CaseId) -> Str
 }
 
 #[test]
+fn approval_batch_survives_witness_interruption_without_dispatch() {
+    for wal in [false, true] {
+        let home = tempfile::tempdir().unwrap();
+        let (store, engine, signer) = benchmark_engine(home.path(), Some(wal));
+        let port = FakeExternalIntel {
+            calls: Mutex::new(0),
+        };
+        let engine = engine.with_threat_intel(&port);
+        let case = engine
+            .create_case("Synthetic witnessed approval interruption", "local")
+            .unwrap();
+        let request = stage_pending(&store, &signer, &case.id);
+        store.interrupt_case_head_after_commit().unwrap();
+        assert!(matches!(
+            engine.approve(&case.id, &request),
+            Err(AppError::CaseHeadCommitPending)
+        ));
+        assert_eq!(*port.calls.lock().unwrap(), 0);
+        assert_eq!(engine.verify(&case.id).unwrap(), 4);
+        let entries = store.entries(&case.id).unwrap();
+        assert_eq!(entries[2].kind, Kind::PolicyActivated);
+        assert_eq!(entries[3].kind, Kind::ApprovalGranted);
+        assert!(engine.pending_approvals(&case.id).unwrap().is_empty());
+        assert!(engine.approve(&case.id, &request).is_err());
+        assert_eq!(*port.calls.lock().unwrap(), 0);
+    }
+}
+
+#[test]
 #[ignore = "manual release-only synthetic approval throughput"]
 fn approval_throughput_with_case_head_witness() {
     const APPROVALS: usize = 100;

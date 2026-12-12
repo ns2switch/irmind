@@ -231,6 +231,15 @@ impl LocalStore {
         Ok(())
     }
 
+    #[cfg(test)]
+    pub(crate) fn interrupt_case_head_after_commit(&self) -> Result<(), AppError> {
+        self.require_available_case_head()?
+            .ok_or_else(unavailable)?
+            .stop_after_commit
+            .store(true, std::sync::atomic::Ordering::Relaxed);
+        Ok(())
+    }
+
     pub(crate) fn require_available_case_head(&self) -> Result<Option<&HeadWitness>, AppError> {
         match (&self.head_witness, self.head_witness_configured) {
             (Some(witness), _) => Ok(Some(witness)),
@@ -1156,7 +1165,6 @@ mod tests {
             source_mapping::MappingCatalog,
             v10_proofs::{CaseCheckpointV1, ReportCitationsV1},
         };
-        use std::sync::atomic::Ordering;
 
         let home = tempfile::tempdir().map_err(crate::storage)?;
         let source = tempfile::tempdir().map_err(crate::storage)?;
@@ -1183,15 +1191,7 @@ mod tests {
         };
         let (store, engine) = open()?;
         let case = engine.create_case("Synthetic interrupted publication", "local")?;
-        let stop_after_commit = |store: &LocalStore| -> Result<(), AppError> {
-            store
-                .require_available_case_head()?
-                .ok_or_else(unavailable)?
-                .stop_after_commit
-                .store(true, Ordering::Relaxed);
-            Ok(())
-        };
-        stop_after_commit(&store)?;
+        store.interrupt_case_head_after_commit()?;
         let cancel = CancellationToken::new();
         let ingest = LargeCaseUseCases {
             engine: &engine,
@@ -1209,7 +1209,7 @@ mod tests {
         let count = engine.verify(&case.id)?;
         assert!(count > 1);
         assert_recovered(&engine, &case.id);
-        stop_after_commit(&store)?;
+        store.interrupt_case_head_after_commit()?;
         let report = engine.plan_and_publish_cited_report(&case.id, &cancel, |entries, _| {
             let head = entries.last().ok_or_else(reconciliation)?;
             Ok(ReportPublicationPlan {

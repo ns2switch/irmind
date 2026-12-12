@@ -233,18 +233,49 @@ impl Engine<'_> {
         check: &dyn Fn() -> Result<(), AppError>,
     ) -> Result<Option<AuthorizedCall>, AppError> {
         check()?;
-        if denial.is_none() {
+        let activation = if denial.is_none() {
             self.policy_for_case_unlocked(id)?
                 .permits(&request.tool, self.completed_calls_unlocked(id)?)
                 .map_err(|reason| AppError::Policy(reason.into()))?;
-            self.audit(
+            Some(self.signed_entry(
                 id,
                 crate::AuditOrigin::System,
                 irmind_domain::AuditEventKind::PolicyActivated,
                 &self.policy_fingerprint,
                 None,
-            )?;
+            )?)
+        } else {
+            None
+        };
+        let resolution =
+            self.prepare_resolution(id, case, request, denial, check, activation.as_ref());
+        match resolution {
+            Ok((approval, authorized)) => {
+                if let Some(activation) = activation {
+                    self.audit_log.append_batch(&[activation, approval])?;
+                } else {
+                    self.audit_log.append(&approval)?;
+                }
+                Ok(authorized)
+            }
+            Err(error) => {
+                if let Some(activation) = activation {
+                    self.audit_log.append(&activation)?;
+                }
+                Err(error)
+            }
         }
+    }
+
+    fn prepare_resolution(
+        &self,
+        id: &CaseId,
+        case: &Case,
+        request: &ApprovalRequest,
+        denial: Option<&str>,
+        check: &dyn Fn() -> Result<(), AppError>,
+        activation: Option<&SignedEntry>,
+    ) -> Result<(SignedEntry, Option<AuthorizedCall>), AppError> {
         let recovery_case = if denial.is_some() {
             super::scope::case_at(case, &self.audit_log.entries(id)?, request.decision_seq)?
         } else {
@@ -280,14 +311,15 @@ impl Engine<'_> {
             reason,
             executed: false,
         };
-        self.audit(
-            id,
-            crate::AuditOrigin::Analyst,
-            kind,
-            &serde_json::to_string(&event).map_err(|e| AppError::Storage(e.to_string()))?,
-            None,
-        )?;
-        Ok(authorized)
+        let payload =
+            serde_json::to_string(&event).map_err(|e| AppError::Storage(e.to_string()))?;
+        let origin = crate::AuditOrigin::Analyst;
+        let entry = if let Some(activation) = activation {
+            self.signed_entry_after(id, Some(activation), origin, kind, &payload, None)?
+        } else {
+            self.signed_entry(id, origin, kind, &payload, None)?
+        };
+        Ok((entry, authorized))
     }
 
     fn sign_pending_resolution(
