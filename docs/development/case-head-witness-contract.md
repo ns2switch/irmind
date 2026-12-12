@@ -94,7 +94,9 @@ offline handoff before it can select the new secrets backend.
 The encrypted file-to-OS-to-file round trip passed against a private Linux
 Secret Service collection. The test rejected migration during an active
 session, verified a signed update after transfer and rejected a missing
-witness with enrollment still present.
+witness with enrollment still present. Rotation in the OS backend made the
+old file-backed credentials stale. The rotated credentials transferred back
+to a new encrypted file and verified the current case.
 
 If the database may have committed, preserve any Parquet, report and Sigma
 objects that the receipt could reference. The next verification authenticates

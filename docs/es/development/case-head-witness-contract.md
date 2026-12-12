@@ -105,7 +105,10 @@ antes de seleccionar el nuevo backend de secretos.
 La prueba de ida y vuelta entre archivo cifrado y SO pasó con una colección
 aislada de Secret Service en Linux. Rechazó la migración durante una sesión
 activa, verificó una escritura firmada después del cambio y detectó un
-registro de testigo ausente cuya alta seguía presente.
+registro de testigo ausente cuya alta seguía presente. La rotación en el
+backend del SO dejó obsoletas las credenciales del archivo de origen. Las
+credenciales rotadas se trasladaron a un archivo cifrado nuevo y verificaron
+el caso actual.
 
 Si la base de datos pudo haber confirmado la transacción, se conservan los
 Parquet y las pruebas de informes y Sigma a los que el recibo pueda apuntar.
