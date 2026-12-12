@@ -726,6 +726,12 @@ mod tests {
                 .case_head_notice(&case.id)
                 .is_some_and(|s| s.contains("First local observation"))
         );
+        let baseline = store
+            .require_available_case_head()?
+            .ok_or_else(unavailable)?
+            .storage
+            .read(&case.id)?
+            .ok_or_else(reconciliation)?;
         engine.change_scope(&case.id, "local evidence only")?;
         let head =
             crate::AuditLog::last_entry(store.as_ref(), &case.id)?.ok_or_else(reconciliation)?;
@@ -750,12 +756,27 @@ mod tests {
         drop(engine);
         drop(store);
         let mut reopened = LocalStore::open(home.path())?;
-        reopened.bind_case_head_witness(keystore)?;
-        let engine = test_engine(Arc::new(reopened), false)?;
+        reopened.bind_case_head_witness(keystore.clone())?;
+        let store = Arc::new(reopened);
+        let engine = test_engine(store.clone(), false)?;
         let result = engine.open_case_verified(&case.id, &irmind_app::CancellationToken::new());
         assert!(
             matches!(result, Err(error) if error.to_string().contains("requires reconciliation"))
         );
+
+        // Restoring both independently valid older copies is outside the
+        // witness's freshness guarantee.
+        store
+            .require_available_case_head()?
+            .ok_or_else(unavailable)?
+            .storage
+            .write(&case.id, baseline)?;
+        drop(engine);
+        drop(store);
+        let mut reopened = LocalStore::open(home.path())?;
+        reopened.bind_case_head_witness(keystore)?;
+        let engine = test_engine(Arc::new(reopened), false)?;
+        assert_eq!(engine.verify(&case.id)?, 1);
         Ok(())
     }
 
