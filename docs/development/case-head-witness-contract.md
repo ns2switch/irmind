@@ -99,6 +99,30 @@ Each completed all 625 ingest groups.
 | Disabled | 361.18 (360.60–366.05) | 13.01 |
 | Enabled | 382.19 (374.01–388.49) | 29.18 |
 
-This is a 5.50% throughput loss, above the 3% limit. The result covers the
-implementation before pre-staging the authenticated successor. Repeat the
-comparison on the revised write path before qualifying it for release.
+This is a 5.50% throughput loss, above the 3% limit. This first comparison
+predates pre-staging the authenticated successor.
+
+A second set of six interleaved runs on the same input measured the revised
+write path with pre-staging. The timing covers ingestion and signed
+publication in a fresh case.
+
+| Witness | Ingest seconds, median (range) | Audit append seconds, median |
+| --- | ---: | ---: |
+| Disabled | 362.90 (358.82–363.97) | 12.31 |
+| Enabled | 381.68 (376.56–389.71) | 29.31 |
+
+The revised path loses 4.92% of sustained throughput. The write-side cost
+still exceeds the 3% release limit.
+
+A separate synthetic trial ran 100 approvals with a simulated local
+provider. The median of three interleaved runs per mode was 6.78 s
+(6.48–7.58) without the witness and 22.72 s (20.66–23.73) with it. All
+100 approvals resolved and the case chain verified in each run.
+
+A Linux I/O probe isolated 625 case commits across three runs per mode.
+Median times were 3.72 s for the case database alone, 18.74 s with the
+two durable file replacements, and 12.27 s with two transactions in an
+independent SQLite WAL using `synchronous=FULL`. Subtracting the baseline,
+the added time falls from 15.02 s to 8.55 s. The WAL path is a prototype.
+Qualify its recovery boundaries and repeat the complete ingestion and
+approval benchmarks before drawing a production conclusion.

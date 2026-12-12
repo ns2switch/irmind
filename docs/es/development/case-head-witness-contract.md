@@ -110,7 +110,32 @@ binario y las mismas entradas. Todas completaron los 625 grupos de ingesta.
 | Desactivado | 361,18 (360,60–366,05) | 13,01 |
 | Activado | 382,19 (374,01–388,49) | 29,18 |
 
-El caudal disminuyó un 5,50 %, por encima del límite del 3 %. La medición
-corresponde a la implementación anterior a la preparación anticipada del
-estado autenticado siguiente. Hay que repetir la comparación con la ruta de
-escritura revisada antes de darla por cualificada para publicar.
+El caudal disminuyó un 5,50 %, por encima del límite del 3 %. Esta primera
+comparación es anterior a la preparación anticipada del estado autenticado
+siguiente.
+
+Un segundo conjunto de seis ejecuciones intercaladas, con las mismas
+entradas, midió la ruta revisada con preparación anticipada. Los tiempos
+incluyen ingesta y publicación firmada en un caso nuevo.
+
+| Testigo | Segundos de ingesta, mediana (rango) | Segundos de escritura en auditoría, mediana |
+| --- | ---: | ---: |
+| Desactivado | 362,90 (358,82–363,97) | 12,31 |
+| Activado | 381,68 (376,56–389,71) | 29,31 |
+
+El caudal disminuye un 4,92 % con la ruta revisada. El coste de escritura
+sigue por encima del límite del 3 % para publicar.
+
+En un ensayo sintético aparte se ejecutaron 100 aprobaciones con un proveedor
+local simulado. La mediana de tres ejecuciones intercaladas por modalidad fue
+de 6,78 s (6,48–7,58) sin testigo y de 22,72 s (20,66–23,73) con testigo. En
+todas se completaron las 100 aprobaciones y se verificó la cadena del caso.
+
+Un ensayo aislado de E/S en Linux midió 625 confirmaciones de caso en tres
+ejecuciones por modalidad. Las medianas fueron 3,72 s con la base del caso
+sola, 18,74 s con las dos sustituciones duraderas de fichero y 12,27 s con
+dos transacciones en un WAL de SQLite independiente con `synchronous=FULL`.
+Al descontar la base, el tiempo añadido baja de 15,02 a 8,55 s. La ruta WAL
+es un prototipo. Hay que cualificar sus puntos de recuperación y repetir
+las mediciones completas de ingesta y aprobaciones antes de evaluar su uso
+en producción.
