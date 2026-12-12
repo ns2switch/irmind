@@ -24,7 +24,7 @@ struct AdmittedSource {
     hash: [u8; 32],
     sample: Arc<[u8]>,
     snapshot: irmind_fs::SourceFileSnapshot,
-    capture: Option<super::super::mapped::ReservedOutput>,
+    capture: Option<super::super::mapped::SourceCapture>,
 }
 
 #[derive(Clone)]
@@ -38,7 +38,7 @@ impl SourceReservation {
     pub(super) fn snapshot(&self) -> Option<&irmind_fs::SourceFileSnapshot> {
         self.admitted.as_ref().map(|source| &source.snapshot)
     }
-    pub(super) fn captured(&self) -> Option<&super::super::mapped::ReservedOutput> {
+    pub(super) fn captured(&self) -> Option<&super::super::mapped::SourceCapture> {
         self.admitted.as_ref()?.capture.as_ref()
     }
 }
@@ -199,7 +199,7 @@ impl ParquetStore {
         path: &str,
         cancel: &CancellationToken,
     ) -> Result<(u64, SourceReservation), AppError> {
-        self.normalized_allowance_with_capture(file, parser, path, None, cancel)
+        self.normalized_allowance_with_capture(file, parser, path, None, false, cancel)
     }
 
     pub(super) fn normalized_allowance_with_capture(
@@ -208,6 +208,7 @@ impl ParquetStore {
         parser: &dyn StreamingEventParser,
         path: &str,
         quota: Option<&Arc<super::super::mapped::CaptureQuota>>,
+        copy_original: bool,
         cancel: &CancellationToken,
     ) -> Result<(u64, SourceReservation), AppError> {
         if cancel.is_cancelled() {
@@ -230,7 +231,7 @@ impl ParquetStore {
                     .profile
                     .as_ref()
                     .map(|p| p.measure(super::super::PartitionPhase::Capture));
-                compressed_capture(file, path, physical, quota, cancel)?
+                compressed_capture(file, path, physical, quota, copy_original, cancel)?
             }
         {
             return Ok((
@@ -551,6 +552,7 @@ fn compressed_capture(
     path: &str,
     physical: u64,
     quota: &Arc<super::super::mapped::CaptureQuota>,
+    copy_original: bool,
     cancel: &CancellationToken,
 ) -> Result<Option<AdmittedSource>, AppError> {
     use sha2::{Digest, Sha256};
@@ -600,7 +602,7 @@ fn compressed_capture(
         return Err(changed_source(path)?);
     }
     // Hide the unused backing extent from the gzip decoder and from promotion.
-    capture.read_handle()?;
+    let capture = capture.finish_capture(copy_original)?;
     let hash: [u8; 32] = sha.finalize().into();
     Ok(Some(AdmittedSource {
         hash,

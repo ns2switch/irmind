@@ -339,6 +339,7 @@ impl ParquetStore {
                 request.parser,
                 source,
                 Some(&capture_quota),
+                request.copy_original,
                 cancel,
             )
         };

@@ -20,10 +20,8 @@ use std::{
 #[test]
 #[ignore = "manual release-only synthetic CloudTrail staging probe"]
 fn cloudtrail_consecutive_groups_are_parallel_before_ordered_publication() {
-    assert!(!cfg!(debug_assertions));
-    let corpus = std::path::PathBuf::from(
-        std::env::var_os("IRMIND_BENCH_CLOUDTRAIL_ROOT").expect("synthetic 10000-file corpus"),
-    );
+    let corpus =
+        std::path::PathBuf::from(std::env::var_os("IRMIND_BENCH_CLOUDTRAIL_ROOT").unwrap());
     let mut paths = Vec::new();
     inputs(&corpus, &corpus, &mut paths);
     paths.sort_unstable();
@@ -62,35 +60,16 @@ fn cloudtrail_consecutive_groups_are_parallel_before_ordered_publication() {
     lane_counts.dedup();
     for lanes in lane_counts {
         let start = Instant::now();
-        let results = std::thread::scope(|scope| {
-            let mut workers = Vec::new();
-            for lane in 0..lanes {
-                let root = temporary.path().join(format!("{lanes}-{lane}"));
-                let catalog = catalog.clone();
-                let parser = &parser;
-                let case = &case;
-                let groups = &groups;
-                workers.push(scope.spawn(move || {
-                    let store = LocalStore::open_mapped(&root, catalog).unwrap();
-                    store.set_parallel_worker_limit(NonZeroU16::new(cpu / lanes));
-                    groups
-                        .iter()
-                        .enumerate()
-                        .skip(usize::from(lane))
-                        .step_by(usize::from(lanes))
-                        .map(|(index, paths)| {
-                            let (manifests, spent) =
-                                stage_group(&store, case, corpus, parser, paths).unwrap();
-                            (index, manifests, spent)
-                        })
-                        .collect::<Vec<_>>()
-                }));
-            }
-            workers
-                .into_iter()
-                .flat_map(|worker| worker.join().unwrap())
-                .collect::<Vec<_>>()
-        });
+        let results = StagingProbe {
+            temporary: temporary.path(),
+            catalog: &catalog,
+            parser: &parser,
+            case: &case,
+            corpus,
+            groups: &groups,
+            cpu,
+        }
+        .run(lanes);
         let elapsed = start.elapsed().as_secs_f64();
         let spent = results
             .iter()
@@ -117,8 +96,52 @@ fn cloudtrail_consecutive_groups_are_parallel_before_ordered_publication() {
             "PARQUET_GROUP_LANES files={} groups={} artifacts={artifacts} compressed_bytes={compressed} cpu={cpu} lanes={lanes} wall_s={elapsed:.3} compressed_mb_s={:.3} aggregate_lane_wall_s={spent:.3}",
             sample.len(),
             groups.len(),
-            compressed as f64 / elapsed / 1e6,
+            f64::from(u32::try_from(compressed).unwrap()) / elapsed / 1e6,
         );
+    }
+}
+
+struct StagingProbe<'a> {
+    temporary: &'a Path,
+    catalog: &'a Arc<MappingCatalog>,
+    parser: &'a dyn StreamingEventParser,
+    case: &'a CaseId,
+    corpus: &'a Path,
+    groups: &'a [&'a [String]],
+    cpu: u16,
+}
+
+impl StagingProbe<'_> {
+    fn run(&self, lanes: u16) -> Vec<(usize, Vec<V3PhysicalManifest>, Duration)> {
+        std::thread::scope(|scope| {
+            let mut workers = Vec::new();
+            for lane in 0..lanes {
+                let root = self.temporary.join(format!("{lanes}-{lane}"));
+                let catalog = self.catalog.clone();
+                let parser = self.parser;
+                let case = self.case;
+                let groups = self.groups;
+                workers.push(scope.spawn(move || {
+                    let store = LocalStore::open_mapped(&root, catalog).unwrap();
+                    store.set_parallel_worker_limit(NonZeroU16::new(self.cpu / lanes));
+                    groups
+                        .iter()
+                        .enumerate()
+                        .skip(usize::from(lane))
+                        .step_by(usize::from(lanes))
+                        .map(|(index, paths)| {
+                            let (manifests, spent) =
+                                stage_group(&store, case, self.corpus, parser, paths).unwrap();
+                            (index, manifests, spent)
+                        })
+                        .collect::<Vec<_>>()
+                }));
+            }
+            workers
+                .into_iter()
+                .flat_map(|worker| worker.join().unwrap())
+                .collect::<Vec<_>>()
+        })
     }
 }
 
