@@ -60,12 +60,14 @@ impl<'a> EntityBloom<'a> {
         }
         let raw = file.get_bytes(offset, bytes).ok()?;
         let filter = Sbbf::from_bytes(&raw).ok()?;
-        let blocks = filter.num_blocks();
-        let body_bytes = blocks.checked_mul(32)?;
-        // A complete writer bitset has whole, power-of-two blocks. The
-        // canonical header is at most 20 bytes for these bounded filters.
-        (blocks.is_power_of_two() && (1..=20).contains(&bytes.checked_sub(body_bytes)?))
-            .then_some(filter)
+        if !filter.num_blocks().is_power_of_two() {
+            return None;
+        }
+        // The decoder drops partial bitset blocks. Only a complete filter in
+        // the format emitted by the writer can exclude a row group.
+        let mut canonical = Vec::with_capacity(bytes);
+        filter.write(&mut canonical).ok()?;
+        (canonical.as_slice() == raw.as_ref()).then_some(filter)
     }
 }
 
