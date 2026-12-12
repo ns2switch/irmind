@@ -268,6 +268,58 @@ impl CaseHeadAuthenticator {
     }
 }
 
+/// Copy an installation's witness credentials after its authenticated inventory
+/// is checked under exclusive maintenance. Keep the donor intact for recovery.
+pub fn copy_installation_witness_secrets(
+    source: &dyn SecretBackend,
+    target: &dyn SecretBackend,
+    installation: [u8; 16],
+    enrolled_ids: &[CaseId],
+) -> Result<(), AppError> {
+    let name = root_name(installation);
+    let secret = source.get(&name)?;
+    let (active, pending) = parse_keyring(secret.expose_secret())?;
+    if pending.is_some() {
+        return Err(invalid());
+    }
+    let authenticator = CaseHeadAuthenticator::derive(installation, active.epoch, &active.root);
+    if !destination_matches_or_is_empty(target, &name, &secret)? {
+        return Err(invalid());
+    }
+    for id in enrolled_ids {
+        let (marker_name, marker) = authenticator.enrollment(id)?;
+        if !authenticator.enrolled(source, id)?
+            || !destination_matches_or_is_empty(target, &marker_name, &SecretString::from(marker))?
+        {
+            return Err(invalid());
+        }
+    }
+    for id in enrolled_ids {
+        authenticator.enroll(target, id)?;
+        if !authenticator.enrolled(target, id)? {
+            return Err(invalid());
+        }
+    }
+    // A virgin destination is unusable until all markers have been copied.
+    target.put(&name, &secret)?;
+    if target.get(&name)?.expose_secret() != secret.expose_secret() {
+        return Err(invalid());
+    }
+    Ok(())
+}
+
+fn destination_matches_or_is_empty(
+    backend: &dyn SecretBackend,
+    name: &str,
+    expected: &SecretString,
+) -> Result<bool, AppError> {
+    match backend.get(name) {
+        Ok(previous) => Ok(previous.expose_secret() == expected.expose_secret()),
+        Err(AppError::SecretMissing) => Ok(true),
+        Err(error) => Err(error),
+    }
+}
+
 /// Rewrap installation records under an exclusive epoch lease. The keystore
 /// retains both keys until the caller has durably processed every record.
 pub fn rotate_installation_key(

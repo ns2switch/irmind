@@ -347,6 +347,7 @@ fn benchmark_cloudtrail_volume_phases() -> Result<(), &'static str> {
         parser: &parser,
     };
     custody.reset();
+    crate::sqlite::witness_metrics::start();
     let wall = Instant::now();
     let result = ingest
         .ingest_local_batch(
@@ -364,6 +365,7 @@ fn benchmark_cloudtrail_volume_phases() -> Result<(), &'static str> {
     );
     assert_eq!(timings.admission_bytes.load(Ordering::Relaxed), 0);
     report_decode(&timings, selected.len(), discovery, wall.elapsed());
+    crate::sqlite::witness_metrics::finish().report("ingest");
     profile.report_cpu_profile();
     profile.report_capture_concurrency();
     report_phases(&profile);

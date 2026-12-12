@@ -47,9 +47,9 @@ have been restored after commit. Mark the case as requiring recovery and
 block writes until the Analyst compares trusted records or restores the
 expected suffix. A different head, a failed MAC or an absent expected
 witness also requires recovery. Deletion uses an authenticated tombstone
-and the existing deletion intent. Filing a new witness for an earlier
-case requires explicit enrollment after full verification and records the
-limits of that first observation.
+and the existing deletion intent. The first open of an earlier case
+registers its head after full verification. The notice identifies this as
+the first observation and states the limit of that protection.
 
 If the keystore is unavailable, chain or seal verification can still
 report what public trust material proves. Show the witness as unavailable
@@ -80,8 +80,21 @@ deletion uses a tombstone bound to its global deletion receipt.
 
 Cancellation receipts in the separate operational journal check the current
 case head before writing. The case-head record covers the case audit chain.
-It does not anchor the independent operational journal. Backend migration
-of witness keys and enrollment markers is outside the present qualification.
+It does not anchor the independent operational journal.
+
+The offline backend transfer holds the installation epoch lock exclusively.
+It authenticates the inventory and checks the keystore enrollment for each
+witness and deletion tombstone. It copies verified enrollment markers
+through the keystore interfaces and verifies the destination root. The
+caller can then select the replacement backend. A conflicting marker or root fails the
+transfer. The donor remains intact and the active backend stays selected
+throughout the transfer. The ordinary interactive migration still needs the
+offline handoff before it can select the new secrets backend.
+
+The encrypted file-to-OS-to-file round trip passed against a private Linux
+Secret Service collection. The test rejected migration during an active
+session, verified a signed update after transfer and rejected a missing
+witness with enrollment still present.
 
 If the database may have committed, preserve any Parquet, report and Sigma
 objects that the receipt could reference. The next verification authenticates

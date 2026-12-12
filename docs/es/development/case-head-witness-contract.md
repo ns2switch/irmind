@@ -53,9 +53,10 @@ pendiente de recuperación y bloquear las escrituras hasta que el
 analista coteje registros de confianza o restaure el sufijo esperado.
 Una cabeza distinta, un MAC inválido o la ausencia del registro
 esperado también requieren recuperación. La eliminación usa una marca
-autenticada junto con la intención de borrado existente. Dar de alta un
-caso anterior exige verificación completa, decisión explícita y dejar
-constancia del límite de esa primera observación.
+autenticada junto con la intención de borrado existente. Al abrir por
+primera vez un caso anterior, se registra su cabeza después de verificarlo
+por completo. El aviso identifica esa primera observación y explica el
+límite de su protección.
 
 Si el keystore no está disponible, la verificación de la cadena o del
 sello puede indicar lo que prueban las claves públicas de confianza.
@@ -89,9 +90,22 @@ borrado autenticada, vinculada a su recibo global.
 
 Los recibos de cancelación del diario operativo separado comprueban la cabeza
 del caso antes de escribirse. El testigo cubre la cadena de auditoría del caso.
-El diario operativo independiente queda fuera de su alcance. La migración de
-las claves y las altas del testigo entre backends queda fuera de esta
-cualificación.
+El diario operativo independiente queda fuera de su alcance.
+
+La transferencia entre backends se realiza sin sesiones activas, con el
+bloqueo exclusivo de la generación de claves de la instalación. Autentica
+el inventario y comprueba el alta en el keystore de cada testigo y marca de
+borrado. Copia las altas verificadas por las interfaces de los keystores y
+comprueba la clave raíz del destino antes de seleccionar el nuevo backend.
+Una discrepancia en un alta o en la raíz interrumpe la transferencia. El
+origen se conserva y sigue seleccionado durante toda la transferencia. La
+migración interactiva necesita incorporar esta transferencia sin sesiones
+antes de seleccionar el nuevo backend de secretos.
+
+La prueba de ida y vuelta entre archivo cifrado y SO pasó con una colección
+aislada de Secret Service en Linux. Rechazó la migración durante una sesión
+activa, verificó una escritura firmada después del cambio y detectó un
+registro de testigo ausente cuya alta seguía presente.
 
 Si la base de datos pudo haber confirmado la transacción, se conservan los
 Parquet y las pruebas de informes y Sigma a los que el recibo pueda apuntar.

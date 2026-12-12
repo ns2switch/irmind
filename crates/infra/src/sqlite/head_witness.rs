@@ -11,12 +11,17 @@ use irmind_domain::CaseId;
 use rand::RngCore as _;
 use rusqlite::Transaction;
 use std::{
-    collections::HashSet,
+    collections::{BTreeMap, HashSet},
     fs,
     io::{ErrorKind, Read, Write},
     path::{Path, PathBuf},
     sync::{Arc, Mutex},
 };
+
+#[cfg(test)]
+mod journal;
+#[cfg(test)]
+pub(crate) mod metrics;
 
 pub(crate) struct HeadWitness {
     storage: HeadWitnessDirectory,
@@ -66,6 +71,17 @@ impl LocalStore {
         Ok(())
     }
 
+    #[cfg(test)]
+    pub(crate) fn bind_case_head_witness_wal(
+        &mut self,
+        keystore: Arc<dyn SecretBackend>,
+    ) -> Result<(), AppError> {
+        self.bind_case_head_witness(keystore)?;
+        let witness = self.head_witness.as_mut().ok_or_else(unavailable)?;
+        witness.storage.journal = Some(journal::WitnessJournal::open(&witness.storage.root)?);
+        Ok(())
+    }
+
     /// Rotate using a store with no bound witness session. Existing reader and
     /// writer processes share the epoch lease and prevent rotation.
     pub fn rotate_case_head_witness(&self, keystore: &dyn SecretBackend) -> Result<(), AppError> {
@@ -86,29 +102,17 @@ impl LocalStore {
             let old = HeadWitnessDirectory {
                 root: root.clone(),
                 authenticator: old,
+                #[cfg(test)]
+                journal: None,
             };
             let next = HeadWitnessDirectory {
                 root: root.clone(),
                 authenticator: next,
+                #[cfg(test)]
+                journal: None,
             };
-            let mut cases = Vec::new();
-            for entry in fs::read_dir(&root).map_err(|_| unavailable())? {
-                let entry = entry.map_err(|_| unavailable())?;
-                let name = entry.file_name();
-                let Some(stem) = name.to_str().and_then(|name| name.strip_suffix(".head")) else {
-                    continue;
-                };
-                let id = CaseId::parse(stem).map_err(|_| reconciliation())?;
-                if name != witness_name(&id).as_str() {
-                    return Err(reconciliation());
-                }
-                if cases.len() == 1_000_000 {
-                    return Err(unavailable());
-                }
-                cases.push(id);
-            }
-            cases.sort_unstable_by(|a, b| a.as_str().cmp(b.as_str()));
-            for id in cases {
+            let cases = old.file_ids()?;
+            for id in cases.into_values() {
                 let record = match next.read(&id) {
                     Ok(Some(record)) => record,
                     _ => old.read(&id)?.ok_or_else(reconciliation)?,
@@ -118,6 +122,64 @@ impl LocalStore {
             }
             Ok(())
         })
+    }
+
+    /// Transfer witness credentials between unlocked keystores. The caller
+    /// keeps the old backend selected until this succeeds and then restarts
+    /// with the replacement. No active witness session may coexist.
+    pub fn copy_case_head_witness_secrets(
+        &self,
+        source: &dyn SecretBackend,
+        target: &dyn SecretBackend,
+    ) -> Result<(), AppError> {
+        let _epoch = self.lease_file("case-head-epoch.lock", false, false)?;
+        let _initialize = self.lease_file("case-head-init.lock", false, true)?;
+        let home = self.witness_home()?;
+        let root = home.join("case-head-witness");
+        let installation = installation_identity(&home)?;
+        let authenticator = CaseHeadAuthenticator::from_keystore(
+            source,
+            installation,
+            None::<fn(&mut [u8; 32]) -> Result<(), AppError>>,
+        )?;
+        let storage = HeadWitnessDirectory::open(root, authenticator)?;
+        let mut ids = storage.file_ids()?;
+        {
+            let database = self.conn()?;
+            let mut query = database
+                .prepare(
+                    "SELECT id FROM cases UNION SELECT case_id FROM case_deletion LIMIT 1000001",
+                )
+                .map_err(crate::storage)?;
+            let rows = query
+                .query_map([], |row| row.get::<_, String>(0))
+                .map_err(crate::storage)?;
+            for row in rows {
+                let id =
+                    CaseId::parse(&row.map_err(crate::storage)?).map_err(|_| reconciliation())?;
+                ids.insert(id.as_str().to_owned(), id);
+                if ids.len() > 1_000_000 {
+                    return Err(unavailable());
+                }
+            }
+        }
+        let mut enrolled = Vec::new();
+        for id in ids.into_values() {
+            let has_record = storage.read(&id)?.is_some();
+            let source_enrolled = storage.authenticator.enrolled(source, &id)?;
+            if source_enrolled != has_record {
+                return Err(reconciliation());
+            }
+            if source_enrolled {
+                enrolled.push(id);
+            }
+        }
+        irmind_app::case_head::copy_installation_witness_secrets(
+            source,
+            target,
+            installation,
+            &enrolled,
+        )
     }
 
     fn witness_home(&self) -> Result<PathBuf, AppError> {
@@ -324,6 +386,8 @@ fn random_key(bytes: &mut [u8; 32]) -> Result<(), AppError> {
 struct HeadWitnessDirectory {
     root: PathBuf,
     authenticator: CaseHeadAuthenticator,
+    #[cfg(test)]
+    journal: Option<journal::WitnessJournal>,
 }
 
 impl HeadWitnessDirectory {
@@ -347,7 +411,25 @@ impl HeadWitnessDirectory {
         Ok(Self {
             root,
             authenticator,
+            #[cfg(test)]
+            journal: None,
         })
+    }
+
+    fn file_ids(&self) -> Result<BTreeMap<String, CaseId>, AppError> {
+        let mut ids = BTreeMap::new();
+        for entry in fs::read_dir(&self.root).map_err(|_| unavailable())? {
+            let name = entry.map_err(|_| unavailable())?.file_name();
+            let Some(stem) = name.to_str().and_then(|name| name.strip_suffix(".head")) else {
+                continue;
+            };
+            let id = CaseId::parse(stem).map_err(|_| reconciliation())?;
+            if name != witness_name(&id).as_str() || ids.len() == 1_000_000 {
+                return Err(reconciliation());
+            }
+            ids.insert(stem.to_owned(), id);
+        }
+        Ok(ids)
     }
 
     /// The caller confirms enrollment independently of this directory.
@@ -421,37 +503,51 @@ impl HeadWitnessDirectory {
         id: &CaseId,
         previous: Option<CaseHead>,
         candidate: CaseHead,
-    ) -> Result<tempfile::NamedTempFile, AppError> {
+    ) -> Result<Option<tempfile::NamedTempFile>, AppError> {
+        #[cfg(test)]
+        let _time = metrics::measure(metrics::Phase::Intent);
         self.check_append_base(id, previous, candidate)?;
-        let pending = self.stage(
-            id,
-            CaseHeadRecord::Pending {
-                previous,
-                candidate,
-            },
-        )?;
+        let intent = CaseHeadRecord::Pending {
+            previous,
+            candidate,
+        };
+        #[cfg(test)]
+        if self.journal.is_some() {
+            self.write(id, intent)?;
+            return Ok(None);
+        }
+        let pending = self.stage(id, intent)?;
         let successor = self.stage(id, CaseHeadRecord::Committed(candidate))?;
         // Synchronize both private temporary files early. Only the pending
         // record becomes the active witness before the SQLite commit.
         for file in [&pending, &successor] {
+            #[cfg(test)]
+            let _sync = metrics::measure(metrics::Phase::FileSync);
             file.as_file().sync_all().map_err(|_| unavailable())?;
         }
         self.install(id, pending)?;
-        Ok(successor)
+        Ok(Some(successor))
     }
 
     fn promote_staged_successor(
         &self,
         id: &CaseId,
         candidate: CaseHead,
-        successor: tempfile::NamedTempFile,
+        successor: Option<tempfile::NamedTempFile>,
     ) -> Result<(), AppError> {
+        #[cfg(test)]
+        let _time = metrics::measure(metrics::Phase::Promote);
         if self
             .read(id)?
             .is_none_or(|record| record.reconcile(candidate) != HeadRecovery::Promote)
         {
             return Err(reconciliation());
         }
+        #[cfg(test)]
+        if self.journal.is_some() && successor.is_none() {
+            return self.write(id, CaseHeadRecord::Committed(candidate));
+        }
+        let successor = successor.ok_or_else(reconciliation)?;
         let name = successor.path().file_name().ok_or_else(unavailable)?;
         let file = irmind_fs::open_regular_no_follow(&self.root, Path::new(name))
             .map_err(|_| unavailable())?;
@@ -466,6 +562,13 @@ impl HeadWitnessDirectory {
     }
 
     fn read(&self, id: &CaseId) -> Result<Option<CaseHeadRecord>, AppError> {
+        #[cfg(test)]
+        if let Some(journal) = &self.journal {
+            return journal
+                .read(id)?
+                .map(|record| self.authenticator.verify(id, &record))
+                .transpose();
+        }
         let name = witness_name(id);
         match fs::symlink_metadata(self.root.join(&name)) {
             Ok(metadata) if metadata.is_file() && !irmind_fs::is_source_link(&metadata) => {}
@@ -492,8 +595,16 @@ impl HeadWitnessDirectory {
     }
 
     fn write(&self, id: &CaseId, record: CaseHeadRecord) -> Result<(), AppError> {
+        #[cfg(test)]
+        if let Some(journal) = &self.journal {
+            return journal.write(id, &self.authenticator.authenticate(id, record)?);
+        }
         let temporary = self.stage(id, record)?;
-        temporary.as_file().sync_all().map_err(|_| unavailable())?;
+        {
+            #[cfg(test)]
+            let _sync = metrics::measure(metrics::Phase::FileSync);
+            temporary.as_file().sync_all().map_err(|_| unavailable())?;
+        }
         self.install(id, temporary)
     }
 
@@ -516,6 +627,8 @@ impl HeadWitnessDirectory {
         let destination = self.root.join(witness_name(id));
         let path = temporary.into_temp_path();
         irmind_fs::durable_replace(&path, &destination).map_err(|_| unavailable())?;
+        #[cfg(test)]
+        let _sync = metrics::measure(metrics::Phase::DirectorySync);
         irmind_fs::sync_directory(&self.root).map_err(|_| unavailable())
     }
 }
@@ -734,11 +847,13 @@ mod tests {
                 let old = HeadWitnessDirectory {
                     root: root.clone(),
                     authenticator: old,
+                    journal: None,
                 };
                 let record = old.read(&first.id)?.ok_or_else(reconciliation)?;
                 let updated = HeadWitnessDirectory {
                     root,
                     authenticator: next,
+                    journal: None,
                 };
                 updated.write(&first.id, record)?;
                 Err(AppError::Cancelled)
@@ -813,6 +928,13 @@ mod tests {
 
     #[test]
     fn full_first_open_enrolls_and_cold_open_rejects_a_valid_prefix() -> Result<(), AppError> {
+        full_first_open_enrolls_and_cold_open_rejects_a_valid_prefix_with_transport(false)?;
+        full_first_open_enrolls_and_cold_open_rejects_a_valid_prefix_with_transport(true)
+    }
+
+    fn full_first_open_enrolls_and_cold_open_rejects_a_valid_prefix_with_transport(
+        wal: bool,
+    ) -> Result<(), AppError> {
         let home = tempfile::tempdir().map_err(crate::storage)?;
         let legacy = Arc::new(LocalStore::open(home.path())?);
         let engine = test_engine(legacy, false)?;
@@ -821,7 +943,7 @@ mod tests {
 
         let keystore = Arc::new(irmind_testkit::MemorySecrets::default());
         let mut store = LocalStore::open(home.path())?;
-        store.bind_case_head_witness(keystore.clone())?;
+        bind_transport(&mut store, keystore.clone(), wal)?;
         let store = Arc::new(store);
         let engine = test_engine(store.clone(), false)?;
         // The case list can verify the case first. Opening it in a later
@@ -830,7 +952,7 @@ mod tests {
         drop(engine);
         drop(store);
         let mut store = LocalStore::open(home.path())?;
-        store.bind_case_head_witness(keystore.clone())?;
+        bind_transport(&mut store, keystore.clone(), wal)?;
         let store = Arc::new(store);
         let engine = test_engine(store.clone(), false)?;
         engine.open_case_verified(&case.id, &irmind_app::CancellationToken::new())?;
@@ -869,7 +991,7 @@ mod tests {
         drop(engine);
         drop(store);
         let mut reopened = LocalStore::open(home.path())?;
-        reopened.bind_case_head_witness(keystore.clone())?;
+        bind_transport(&mut reopened, keystore.clone(), wal)?;
         let store = Arc::new(reopened);
         let engine = test_engine(store.clone(), false)?;
         let result = engine.open_case_verified(&case.id, &irmind_app::CancellationToken::new());
@@ -887,7 +1009,7 @@ mod tests {
         drop(engine);
         drop(store);
         let mut reopened = LocalStore::open(home.path())?;
-        reopened.bind_case_head_witness(keystore)?;
+        bind_transport(&mut reopened, keystore, wal)?;
         let engine = test_engine(Arc::new(reopened), false)?;
         assert_eq!(engine.verify(&case.id)?, 1);
         Ok(())
@@ -923,13 +1045,18 @@ mod tests {
 
     #[test]
     fn concurrent_sessions_preserve_one_chain() -> Result<(), AppError> {
+        concurrent_sessions_preserve_one_chain_with_transport(false)?;
+        concurrent_sessions_preserve_one_chain_with_transport(true)
+    }
+
+    fn concurrent_sessions_preserve_one_chain_with_transport(wal: bool) -> Result<(), AppError> {
         let home = tempfile::tempdir().map_err(crate::storage)?;
         let keystore = Arc::new(irmind_testkit::MemorySecrets::default());
         let mut first = LocalStore::open(home.path())?;
-        first.bind_case_head_witness(keystore.clone())?;
+        bind_transport(&mut first, keystore.clone(), wal)?;
         let first = Arc::new(first);
         let mut second = LocalStore::open(home.path())?;
-        second.bind_case_head_witness(keystore)?;
+        bind_transport(&mut second, keystore, wal)?;
         let first_engine = test_engine(first.clone(), true)?;
         let second_engine = test_engine(Arc::new(second), true)?;
         let case = first_engine.create_case("Synthetic witness concurrency", "local scope")?;
@@ -1016,6 +1143,13 @@ mod tests {
 
     #[test]
     fn interrupted_promotion_recovers_signed_ingestion_and_report_proofs() -> Result<(), AppError> {
+        interrupted_promotion_recovers_signed_ingestion_and_report_proofs_with_transport(false)?;
+        interrupted_promotion_recovers_signed_ingestion_and_report_proofs_with_transport(true)
+    }
+
+    fn interrupted_promotion_recovers_signed_ingestion_and_report_proofs_with_transport(
+        wal: bool,
+    ) -> Result<(), AppError> {
         use irmind_app::{
             CancellationToken, LargeCaseUseCases, ReportDocumentFormat, ReportDocumentLanguage,
             ReportPublicationPlan,
@@ -1041,7 +1175,7 @@ mod tests {
         let key = Arc::new(irmind_testkit::MemorySecrets::default());
         let open = || {
             let mut store = LocalStore::open_mapped(home.path(), catalog.clone())?;
-            store.bind_case_head_witness(key.clone())?;
+            bind_transport(&mut store, key.clone(), wal)?;
             let store = Arc::new(store);
             let engine = test_engine(store.clone(), false)?
                 .with_large_case_pipeline(store.clone(), parser.clone());
@@ -1108,6 +1242,183 @@ mod tests {
         );
     }
 
+    fn bind_transport(
+        store: &mut LocalStore,
+        keystore: Arc<dyn SecretBackend>,
+        wal: bool,
+    ) -> Result<(), AppError> {
+        if wal {
+            store.bind_case_head_witness_wal(keystore)
+        } else {
+            store.bind_case_head_witness(keystore)
+        }
+    }
+
+    #[test]
+    fn wal_key_rotation_resumes_after_rewrapping_before_enrollment() -> Result<(), AppError> {
+        let home = tempfile::tempdir().map_err(crate::storage)?;
+        let keystore = Arc::new(irmind_testkit::MemorySecrets::default());
+        let mut store = LocalStore::open(home.path())?;
+        store.bind_case_head_witness_wal(keystore.clone())?;
+        let root = store
+            .require_available_case_head()?
+            .ok_or_else(unavailable)?
+            .storage
+            .root
+            .clone();
+        let engine = test_engine(Arc::new(store), false)?;
+        let first = engine.create_case("Synthetic WAL rotation one", "local scope")?;
+        let second = engine.create_case("Synthetic WAL rotation two", "local scope")?;
+        let installation = installation_identity(home.path())?;
+        let rotate = || {
+            rotate_installation_key(keystore.as_ref(), installation, random_key, |old, next| {
+                let open = |authenticator| {
+                    Ok::<_, AppError>(HeadWitnessDirectory {
+                        root: root.clone(),
+                        authenticator,
+                        journal: Some(journal::WitnessJournal::open(&root)?),
+                    })
+                };
+                let old = open(old)?;
+                let next = open(next)?;
+                let ids = old.journal.as_ref().ok_or_else(unavailable)?.ids()?;
+                assert_eq!(ids.len(), 2);
+                for id in ids {
+                    if let Ok(Some(record)) = next.read(&id) {
+                        next.write(&id, record)?;
+                        next.authenticator.enroll(keystore.as_ref(), &id)?;
+                    } else {
+                        let record = old.read(&id)?.ok_or_else(reconciliation)?;
+                        next.write(&id, record)?;
+                        // Simulate exit after the WAL rewrap and before updating enrollment.
+                        return Err(AppError::Cancelled);
+                    }
+                }
+                Ok(())
+            })
+        };
+        let exclusive = LocalStore::open(home.path())?;
+        assert!(
+            exclusive
+                .lease_file("case-head-epoch.lock", false, false)
+                .is_err()
+        );
+        drop(engine);
+        let lease = exclusive.lease_file("case-head-epoch.lock", false, false)?;
+        assert!(matches!(rotate(), Err(AppError::Cancelled)));
+        assert!(matches!(rotate(), Err(AppError::Cancelled)));
+        rotate()?;
+        drop(lease);
+        let mut reopened = LocalStore::open(home.path())?;
+        reopened.bind_case_head_witness_wal(keystore)?;
+        let engine = test_engine(Arc::new(reopened), false)?;
+        assert_eq!(engine.verify(&first.id)?, 1);
+        assert_eq!(engine.verify(&second.id)?, 1);
+        Ok(())
+    }
+
+    #[test]
+    fn wal_survives_abrupt_exit_between_the_durable_barriers() -> Result<(), AppError> {
+        use rusqlite::Connection;
+        let id =
+            CaseId::parse("44444444-4444-4444-4444-444444444444").map_err(|_| reconciliation())?;
+        let old = CaseHead {
+            sequence: 14,
+            hash: [3; 32],
+        };
+        let next = CaseHead {
+            sequence: 38,
+            hash: [4; 32],
+        };
+        for cut in ["intent", "case", "promotion"] {
+            let home = tempfile::tempdir().map_err(crate::storage)?;
+            let database =
+                Connection::open(home.path().join("case.sqlite3")).map_err(crate::storage)?;
+            database
+                .execute_batch(
+                    "PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL;
+                 CREATE TABLE head AS SELECT 14 AS sequence;",
+                )
+                .map_err(crate::storage)?;
+            drop(database);
+            let mut witness = open(home.path())?;
+            witness.journal = Some(journal::WitnessJournal::open(home.path())?);
+            assert_eq!(
+                witness.observe(&id, old, false)?,
+                CaseHeadObservation::First
+            );
+            drop(witness);
+            let child =
+                std::process::Command::new(std::env::current_exe().map_err(crate::storage)?)
+                    .args(["--exact", "sqlite::head_witness::tests::wal_cut_child"])
+                    .env("IRMIND_TEST_WITNESS_CUT_HOME", home.path())
+                    .env("IRMIND_TEST_WITNESS_CUT_POINT", cut)
+                    .output()
+                    .map_err(crate::storage)?;
+            assert_eq!(child.status.code(), Some(77));
+            let database =
+                Connection::open(home.path().join("case.sqlite3")).map_err(crate::storage)?;
+            let sequence = database
+                .query_row("SELECT sequence FROM head", [], |row| row.get::<_, u64>(0))
+                .map_err(crate::storage)?;
+            let mut witness = open(home.path())?;
+            witness.journal = Some(journal::WitnessJournal::open(home.path())?);
+            if cut == "intent" {
+                assert_eq!(sequence, old.sequence);
+                assert!(witness.observe(&id, old, true).is_err());
+            } else {
+                assert_eq!(sequence, next.sequence);
+                let expected = if cut == "case" {
+                    CaseHeadObservation::Recovered
+                } else {
+                    CaseHeadObservation::Current
+                };
+                assert_eq!(witness.observe(&id, next, true)?, expected);
+                assert!(witness.observe(&id, old, true).is_err());
+            }
+        }
+        Ok(())
+    }
+
+    #[test]
+    #[allow(
+        clippy::exit,
+        reason = "This test subprocess exits without cleanup to exercise WAL recovery"
+    )]
+    fn wal_cut_child() -> Result<(), AppError> {
+        let Some(home) = std::env::var_os("IRMIND_TEST_WITNESS_CUT_HOME") else {
+            return Ok(());
+        };
+        let home = PathBuf::from(home);
+        let cut = std::env::var("IRMIND_TEST_WITNESS_CUT_POINT").map_err(crate::storage)?;
+        let id =
+            CaseId::parse("44444444-4444-4444-4444-444444444444").map_err(|_| reconciliation())?;
+        let old = CaseHead {
+            sequence: 14,
+            hash: [3; 32],
+        };
+        let next = CaseHead {
+            sequence: 38,
+            hash: [4; 32],
+        };
+        let mut witness = open(&home)?;
+        witness.journal = Some(journal::WitnessJournal::open(&home)?);
+        let token = witness.prepare_and_stage_successor(&id, Some(old), next)?;
+        if cut == "intent" {
+            std::process::exit(77);
+        }
+        let database =
+            rusqlite::Connection::open(home.join("case.sqlite3")).map_err(crate::storage)?;
+        database
+            .execute_batch("PRAGMA synchronous=FULL; UPDATE head SET sequence=38;")
+            .map_err(crate::storage)?;
+        if cut == "case" {
+            std::process::exit(77);
+        }
+        witness.promote_staged_successor(&id, next, token)?;
+        std::process::exit(77);
+    }
+
     #[test]
     fn altered_staged_successor_cannot_replace_the_durable_intent() -> Result<(), AppError> {
         let home = tempfile::tempdir().map_err(crate::storage)?;
@@ -1119,7 +1430,11 @@ mod tests {
             hash: [1; 32],
         };
         let successor = witness.prepare_and_stage_successor(&id, None, candidate)?;
-        fs::write(successor.path(), b"synthetic damaged successor").map_err(crate::storage)?;
+        fs::write(
+            successor.as_ref().ok_or_else(reconciliation)?.path(),
+            b"synthetic damaged successor",
+        )
+        .map_err(crate::storage)?;
         assert!(
             witness
                 .promote_staged_successor(&id, candidate, successor)
