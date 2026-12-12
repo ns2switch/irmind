@@ -4,7 +4,6 @@ use crate::{
     SignedEntry, large_case::ManifestIndexBuilder,
 };
 use irmind_domain::{EvidenceHash, MappingProfileRecordV1};
-use std::cell::Cell;
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 
 /// Validate independent ingestion groups with the same full catalog validator.
@@ -150,74 +149,6 @@ impl WorkspaceHistory {
     }
 }
 
-/// Retain a small prefix only while it can serve a report checkpoint.
-/// The report verifier receives the original entries of that prefix.
-#[derive(Default)]
-struct WorkspaceReports {
-    prefix: Vec<SignedEntry>,
-    prefix_bytes: usize,
-    receipts: Vec<SignedEntry>,
-    receipt_bytes: usize,
-    last_checkpoint: u64,
-    prefix_complete: bool,
-}
-
-impl WorkspaceReports {
-    fn accept(&mut self, entry: &SignedEntry) -> Result<bool, AppError> {
-        const MAX_PREFIX: usize = 32 * 1024 * 1024;
-        const MAX_RECEIPTS: usize = 4 * 1024 * 1024;
-        let size = super::owned_audit_bytes(entry);
-        if entry.kind == Kind::ReportPublishedV1 {
-            let receipt = crate::report_publication(entry)?;
-            if self
-                .prefix
-                .last()
-                .is_none_or(|tail| tail.seq < receipt.checkpoint.sequence)
-            {
-                return Ok(false);
-            }
-            self.last_checkpoint = self.last_checkpoint.max(receipt.checkpoint.sequence);
-            self.receipt_bytes = self.receipt_bytes.saturating_add(size);
-            if self.receipt_bytes > MAX_RECEIPTS {
-                return Ok(false);
-            }
-            self.receipts.push(entry.clone());
-        }
-        if !self.prefix_complete {
-            self.prefix_bytes = self.prefix_bytes.saturating_add(size);
-            if self.prefix_bytes <= MAX_PREFIX {
-                self.prefix.push(entry.clone());
-            } else {
-                self.prefix_complete = true;
-            }
-        }
-        Ok(true)
-    }
-
-    fn verify(
-        mut self,
-        engine: &Engine<'_>,
-        case: &Case,
-        cancel: &CancellationToken,
-    ) -> Result<(), AppError> {
-        if self.receipts.is_empty() {
-            return Ok(());
-        }
-        let length = self
-            .prefix
-            .partition_point(|entry| entry.seq <= self.last_checkpoint);
-        self.prefix.truncate(length);
-        self.prefix.extend(
-            self.receipts
-                .into_iter()
-                .filter(|entry| entry.seq > self.last_checkpoint),
-        );
-        let skills = engine.checked_skill_receipts(&self.prefix, cancel, true)?;
-        engine.verify_report_publications(case, &self.prefix, &skills, cancel)?;
-        Ok(())
-    }
-}
-
 struct WorkspaceReplay {
     batches: IngestionBatches,
     evidence: EvidenceLinks,
@@ -226,7 +157,8 @@ struct WorkspaceReplay {
     approvals: crate::approvals::ApprovalReplay,
     findings: crate::report::FindingReplay,
     outcomes: crate::ingest_outcome::FileOutcomeReplay,
-    reports: WorkspaceReports,
+    reports: Vec<crate::v10_proofs::ReportPublishedV1>,
+    audit_witness: crate::AuditReplayWitness,
     history: Option<WorkspaceHistory>,
 }
 
@@ -240,7 +172,8 @@ impl WorkspaceReplay {
             approvals: crate::approvals::ApprovalReplay::default(),
             findings: crate::report::FindingReplay::default(),
             outcomes: crate::ingest_outcome::FileOutcomeReplay::default(),
-            reports: WorkspaceReports::default(),
+            reports: Vec::new(),
+            audit_witness: crate::AuditReplayWitness::default(),
             history: with_history.then(WorkspaceHistory::default),
         }
     }
@@ -296,17 +229,18 @@ impl WorkspaceReplay {
         engine: &Engine<'_>,
         case: &Case,
         entry: &SignedEntry,
-        has_reports: bool,
     ) -> Result<bool, AppError> {
         // The metadata preflight selects a verifier. Only authenticated
         // entries can be used to construct the workspace.
         if !Self::accepts_kind(entry.kind)
             || crate::mcp::McpJournal::requires_verification(entry)
             || !self.batches.accept(entry)?
-            || ((has_reports || entry.kind == Kind::ReportPublishedV1)
-                && !self.reports.accept(entry)?)
         {
             return Ok(false);
+        }
+        self.audit_witness.accept_verified(entry);
+        if entry.kind == Kind::ReportPublishedV1 {
+            self.reports.push(crate::report_publication(entry)?);
         }
         self.evidence.accept(entry)?;
         self.budget.accept(entry)?;
@@ -353,7 +287,14 @@ impl WorkspaceReplay {
         let evidence =
             self.evidence
                 .finish(engine, &case.id, &head, cancel, self.batches.sources)?;
-        self.reports.verify(engine, &case, cancel)?;
+        engine.verify_workspace_reports(
+            &case,
+            &head,
+            &self.reports,
+            &self.audit_witness,
+            &evidence.copied,
+            cancel,
+        )?;
         let mut operations = Vec::new();
         engine.visit_verified_operations(&case.id, cancel, |operation| {
             if self.history.is_some() {
@@ -402,23 +343,20 @@ impl Engine<'_> {
         prepare_seal: bool,
         cancel: &CancellationToken,
     ) -> Result<Option<VerifiedWorkspace>, AppError> {
-        let has_reports = Cell::new(false);
-        let accepts_kind = |kind| {
-            if kind == Kind::ReportPublishedV1 {
-                has_reports.set(true);
-            }
-            WorkspaceReplay::accepts_kind(kind)
-        };
         let mut replay = Some(WorkspaceReplay::new(&case, with_history, prepare_seal));
-        let Some((head, count)) =
-            self.visit_verified_case_entries(&case, cancel, Some(&accepts_kind), |entry| {
+        let Some((head, count)) = self.visit_verified_case_entries(
+            &case,
+            cancel,
+            Some(&WorkspaceReplay::accepts_kind),
+            |entry| {
                 if let Some(inner) = &mut replay
-                    && !inner.accept(self, &case, entry, has_reports.get())?
+                    && !inner.accept(self, &case, entry)?
                 {
                     replay = None;
                 }
                 Ok(())
-            })?
+            },
+        )?
         else {
             return Ok(None);
         };

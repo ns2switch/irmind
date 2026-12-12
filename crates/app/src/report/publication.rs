@@ -312,55 +312,87 @@ fn verify_one_report(
     verify_row: &mut impl FnMut(&ParquetArtifact, V10RowReference) -> Result<(), AppError>,
     referenced: &mut BTreeSet<(u8, [u8; 32])>,
 ) -> Result<(), AppError> {
-    let invalid = || AppError::InvalidChain(receipt.checkpoint.sequence);
-    let mut proofs = Vec::new();
-    let mut object = |kind, hash| {
-        let body = read(kind, hash)?;
-        let descriptor =
-            V10ProofDescriptor::from_body(FAMILY, kind, &body).map_err(|_| invalid())?;
-        if descriptor.hash() != hash {
-            return Err(invalid());
-        }
-        proofs.push(descriptor);
-        referenced.insert((kind, hash));
-        Ok(body)
-    };
-    let citations =
-        ReportCitationsV1::decode(&object(0, receipt.citations)?).map_err(|_| invalid())?;
-    let analyst = receipt
-        .analyst_sections
-        .map(|hash| ReportAnalystSectionsV1::decode(&object(1, hash)?).map_err(|_| invalid()))
-        .transpose()?;
-    let coverage =
-        ReportCoverageV2::decode(&object(2, receipt.coverage)?).map_err(|_| invalid())?;
-    if coverage != material.coverage.proof {
-        return Err(invalid());
-    }
-    let body = object(3, receipt.rendered_sha256)?;
-    if body.len() as u64 != receipt.rendered_length
-        || v10_proof_commitment(FAMILY, &proofs).map_err(|_| invalid())? != receipt.proof_set
-    {
-        return Err(invalid());
-    }
-    let rendered = material.render(
-        &citations,
-        analyst.as_ref(),
-        match receipt.language {
-            ReportLanguageV1::English => ReportDocumentLanguage::English,
-            ReportLanguageV1::Spanish => ReportDocumentLanguage::Spanish,
-        },
-        match receipt.media {
-            ReportMediaV1::Markdown => ReportDocumentFormat::Markdown,
-            ReportMediaV1::Pdf => ReportDocumentFormat::Pdf,
-        },
-        verify_row,
-    )?;
-    if rendered != body {
-        return Err(invalid());
-    }
-    Ok(())
+    ReportObjects::read(receipt, read, referenced)?.verify(material, receipt, verify_row)
 }
 
-fn unavailable() -> AppError {
+pub(super) struct ReportObjects {
+    pub(super) citations: ReportCitationsV1,
+    analyst: Option<ReportAnalystSectionsV1>,
+    coverage: ReportCoverageV2,
+    body: Vec<u8>,
+}
+
+impl ReportObjects {
+    pub(super) fn read(
+        receipt: &ReportPublishedV1,
+        read: &mut impl FnMut(u8, [u8; 32]) -> Result<Vec<u8>, AppError>,
+        referenced: &mut BTreeSet<(u8, [u8; 32])>,
+    ) -> Result<Self, AppError> {
+        let invalid = || AppError::InvalidChain(receipt.checkpoint.sequence);
+        let mut proofs = Vec::new();
+        let mut object = |kind, hash| {
+            let body = read(kind, hash)?;
+            let descriptor =
+                V10ProofDescriptor::from_body(FAMILY, kind, &body).map_err(|_| invalid())?;
+            if descriptor.hash() != hash {
+                return Err(invalid());
+            }
+            proofs.push(descriptor);
+            referenced.insert((kind, hash));
+            Ok(body)
+        };
+        let citations =
+            ReportCitationsV1::decode(&object(0, receipt.citations)?).map_err(|_| invalid())?;
+        let analyst = receipt
+            .analyst_sections
+            .map(|hash| ReportAnalystSectionsV1::decode(&object(1, hash)?).map_err(|_| invalid()))
+            .transpose()?;
+        let coverage =
+            ReportCoverageV2::decode(&object(2, receipt.coverage)?).map_err(|_| invalid())?;
+        let body = object(3, receipt.rendered_sha256)?;
+        if body.len() as u64 != receipt.rendered_length
+            || v10_proof_commitment(FAMILY, &proofs).map_err(|_| invalid())? != receipt.proof_set
+        {
+            return Err(invalid());
+        }
+        Ok(Self {
+            citations,
+            analyst,
+            coverage,
+            body,
+        })
+    }
+
+    pub(super) fn verify(
+        &self,
+        material: &CitedReportMaterial<'_>,
+        receipt: &ReportPublishedV1,
+        verify_row: impl FnMut(&ParquetArtifact, V10RowReference) -> Result<(), AppError>,
+    ) -> Result<(), AppError> {
+        let invalid = || AppError::InvalidChain(receipt.checkpoint.sequence);
+        if self.coverage != material.coverage.proof {
+            return Err(invalid());
+        }
+        let rendered = material.render(
+            &self.citations,
+            self.analyst.as_ref(),
+            match receipt.language {
+                ReportLanguageV1::English => ReportDocumentLanguage::English,
+                ReportLanguageV1::Spanish => ReportDocumentLanguage::Spanish,
+            },
+            match receipt.media {
+                ReportMediaV1::Markdown => ReportDocumentFormat::Markdown,
+                ReportMediaV1::Pdf => ReportDocumentFormat::Pdf,
+            },
+            verify_row,
+        )?;
+        if rendered != self.body {
+            return Err(invalid());
+        }
+        Ok(())
+    }
+}
+
+pub(super) fn unavailable() -> AppError {
     AppError::Policy("Signed report proofs are unavailable or exceed their limits".into())
 }

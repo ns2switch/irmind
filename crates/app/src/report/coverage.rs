@@ -28,77 +28,11 @@ impl ResolvedReportCoverage {
         skills: Option<(&SkillReceiptVerifier, &dyn SkillCompiler)>,
         mut read_sigma: impl FnMut(u8, [u8; 32]) -> Result<SigmaProofRead, AppError>,
     ) -> Result<Self, AppError> {
-        let mut proof = ReportCoverageV2::default();
-        let mut captures = BTreeSet::new();
-        let mut query_limits = Vec::new();
-        let mut partial_sigma = Vec::new();
-        for entry in entries
-            .iter()
-            .filter(|entry| entry.kind == AuditEventKind::SigmaRunV2)
-        {
-            let run = crate::v10_proofs::sigma_execution(entry)?;
-            if run.status != crate::v10_proofs::SigmaRunStatusV1::Complete {
-                proof.partial_sigma_runs.push(audit_reference(entry));
-                partial_sigma.push(SigmaV3Notice::resolve(entry, &mut read_sigma)?);
-            }
+        let mut replay = CoverageReplay::default();
+        for entry in entries {
+            replay.accept(entry, &mut read_sigma)?;
         }
-        for entry in entries
-            .iter()
-            .filter(|entry| entry.kind == AuditEventKind::SourceQueryResultV1)
-        {
-            let result = SourceQueryResultV1::decode(entry.payload.as_bytes())?;
-            captures.insert(result.capture_identity().0.to_owned());
-            if result.limit_notice().is_some() {
-                proof.query_limits.push(audit_reference(entry));
-                query_limits.push(EvidenceHash::from_bytes(entry.hash));
-            }
-        }
-        let mut available_parsers = BTreeSet::new();
-        let mut unknown_sources = Vec::new();
-        for entry in entries
-            .iter()
-            .filter(|entry| entry.kind == AuditEventKind::SourceManifestV2)
-        {
-            let manifest = SourceManifestV2::decode(&entry.payload)
-                .map_err(|_| AppError::InvalidChain(entry.seq))?;
-            available_parsers.insert(manifest.parser_id);
-            let source = manifest.source;
-            if !source.copied && !captures.contains(source.sha256.as_str()) {
-                let mut hash = [0; 32];
-                hex::decode_to_slice(source.sha256.as_str(), &mut hash)
-                    .map_err(|_| AppError::InvalidChain(entry.seq))?;
-                proof.unavailable_sources.push((
-                    V10SourceReference {
-                        manifest: audit_reference(entry),
-                        evidence_sha256: hash,
-                    },
-                    V10SourceAvailability::Unknown,
-                ));
-                unknown_sources.push(source.source);
-            }
-        }
-
-        let skill_gaps = if let Some((replay, compiler)) = skills {
-            let through = entries.last().map_or(0, |entry| entry.seq);
-            replay.resolve_report_loads(compiler, through, &available_parsers)?
-        } else {
-            Vec::new()
-        };
-        for gap in &skill_gaps {
-            if let ReportSkillLoad::Main(load) = gap.load {
-                proof.skill_gaps.push((load, gap.index));
-            } else if let Some(reference) = gap.delegated_reference() {
-                proof.delegated_skill_gaps.push(reference);
-            }
-        }
-        Ok(Self {
-            proof,
-            unknown_sources,
-            skill_gaps,
-            query_limits,
-            partial_sigma,
-            folder: crate::ingest_outcome::FileOutcomeReview::read(entries)?,
-        })
+        replay.finish(entries.last().map_or(0, |entry| entry.seq), skills)
     }
 
     pub(super) fn limitations(&self) -> Vec<ReportLimitation<'_>> {
@@ -135,6 +69,105 @@ impl ResolvedReportCoverage {
                     .map(ReportLimitation::SigmaSourceClasses),
             )
             .collect()
+    }
+}
+
+#[derive(Default)]
+pub(super) struct CoverageReplay {
+    proof: ReportCoverageV2,
+    available_parsers: BTreeSet<String>,
+    captures: BTreeSet<String>,
+    uncopied: Vec<(V10SourceReference, String)>,
+    query_limits: Vec<EvidenceHash>,
+    partial_sigma: Vec<SigmaV3Notice>,
+    folder: crate::ingest_outcome::FileOutcomeReplay,
+}
+
+impl CoverageReplay {
+    pub(super) fn accept(
+        &mut self,
+        entry: &SignedEntry,
+        read_sigma: &mut impl FnMut(u8, [u8; 32]) -> Result<SigmaProofRead, AppError>,
+    ) -> Result<Option<EvidenceHash>, AppError> {
+        self.folder.accept(entry)?;
+        match entry.kind {
+            AuditEventKind::SigmaRunV2 => {
+                let run = crate::v10_proofs::sigma_execution(entry)?;
+                if run.status != crate::v10_proofs::SigmaRunStatusV1::Complete {
+                    self.proof.partial_sigma_runs.push(audit_reference(entry));
+                    self.partial_sigma
+                        .push(SigmaV3Notice::resolve(entry, read_sigma)?);
+                }
+            }
+            AuditEventKind::SourceQueryResultV1 => {
+                let result = SourceQueryResultV1::decode(entry.payload.as_bytes())?;
+                self.captures.insert(result.capture_identity().0.to_owned());
+                if result.limit_notice().is_some() {
+                    self.proof.query_limits.push(audit_reference(entry));
+                    self.query_limits.push(EvidenceHash::from_bytes(entry.hash));
+                }
+            }
+            AuditEventKind::SourceManifestV2 => {
+                let manifest = SourceManifestV2::decode(&entry.payload)
+                    .map_err(|_| AppError::InvalidChain(entry.seq))?;
+                self.available_parsers.insert(manifest.parser_id);
+                let source = manifest.source;
+                if !source.copied {
+                    let mut hash = [0; 32];
+                    hex::decode_to_slice(source.sha256.as_str(), &mut hash)
+                        .map_err(|_| AppError::InvalidChain(entry.seq))?;
+                    self.uncopied.push((
+                        V10SourceReference {
+                            manifest: audit_reference(entry),
+                            evidence_sha256: hash,
+                        },
+                        source.source,
+                    ));
+                }
+                return Ok(Some(source.sha256));
+            }
+            _ => {}
+        }
+        Ok(None)
+    }
+
+    pub(super) fn finish(
+        mut self,
+        through: u64,
+        skills: Option<(&SkillReceiptVerifier, &dyn SkillCompiler)>,
+    ) -> Result<ResolvedReportCoverage, AppError> {
+        let mut unknown_sources = Vec::new();
+        for (reference, name) in self.uncopied {
+            if !self
+                .captures
+                .contains(EvidenceHash::from_bytes(reference.evidence_sha256).as_str())
+            {
+                self.proof
+                    .unavailable_sources
+                    .push((reference, V10SourceAvailability::Unknown));
+                unknown_sources.push(name);
+            }
+        }
+        let skill_gaps = if let Some((replay, compiler)) = skills {
+            replay.resolve_report_loads(compiler, through, &self.available_parsers)?
+        } else {
+            Vec::new()
+        };
+        for gap in &skill_gaps {
+            if let ReportSkillLoad::Main(load) = gap.load {
+                self.proof.skill_gaps.push((load, gap.index));
+            } else if let Some(reference) = gap.delegated_reference() {
+                self.proof.delegated_skill_gaps.push(reference);
+            }
+        }
+        Ok(ResolvedReportCoverage {
+            proof: self.proof,
+            unknown_sources,
+            skill_gaps,
+            query_limits: self.query_limits,
+            partial_sigma: self.partial_sigma,
+            folder: self.folder.finish(),
+        })
     }
 }
 

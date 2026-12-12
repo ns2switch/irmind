@@ -102,6 +102,40 @@ impl<'a> V10CheckpointView<'a> {
         })
     }
 
+    /// The caller verified complete independent mapping groups and retained
+    /// only the entries and record sets referenced by the report. Without
+    /// layouts, each artifact in a complete group is active at that prefix.
+    pub(crate) fn independent_report(
+        entries: &'a [SignedEntry],
+        checkpoint: &CaseCheckpointV1,
+        source_sets: BTreeMap<String, SourceRecordSetV1>,
+    ) -> Result<Self, AppError> {
+        let invalid = || AppError::InvalidChain(checkpoint.sequence);
+        if entries.last().is_none_or(|edge| {
+            edge.seq != checkpoint.sequence
+                || edge.hash != checkpoint.entry_hash
+                || edge.case_id != checkpoint.case_id.as_str()
+        }) {
+            return Err(invalid());
+        }
+        let mut active_paths = BTreeSet::new();
+        for entry in entries
+            .iter()
+            .filter(|entry| entry.kind == AuditEventKind::ParquetArtifactV3)
+        {
+            let artifact = ParquetArtifact::decode(entry.kind, &entry.payload)
+                .map_err(|_| AppError::InvalidChain(entry.seq))?;
+            active_paths.insert(artifact.path().to_owned());
+        }
+        Ok(Self {
+            entries,
+            catalog: Arc::new(CheckpointCatalog {
+                active_paths,
+                source_sets,
+            }),
+        })
+    }
+
     pub fn entry(
         &self,
         reference: V10AuditReference,

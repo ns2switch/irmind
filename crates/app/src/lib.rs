@@ -51,7 +51,9 @@ pub use common_event::{
     CommonGraphRecord, decode_common_event, encode_common_event, validate_common_record,
 };
 mod custody;
-pub use custody::{IngestionBatches, StreamedCaseViews, check_case_prefix_entries};
+pub use custody::{
+    AuditReplayWitness, IngestionBatches, StreamedCaseViews, check_case_prefix_entries,
+};
 mod diagnostics;
 mod dispatch;
 pub use dispatch::{
@@ -100,8 +102,8 @@ pub use fixed_errors::{EvtxSourceFormatError, FixedAppError};
 mod report;
 pub use report::{
     ReportDocument, ReportDocumentFormat, ReportDocumentLanguage, ReportLimitation, ReportLocator,
-    ReportPublicationPlan, ReportStatement, ResolvedReportCoverage, report_object_keys,
-    report_publication, verify_report_history,
+    ReportPublicationPlan, ReportReplay, ReportStatement, ResolvedReportCoverage,
+    report_object_keys, report_publication, verify_report_history, verify_streamed_reports,
 };
 mod skills;
 pub use skills::{

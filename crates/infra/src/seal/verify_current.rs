@@ -87,21 +87,15 @@ fn verify_open_export_with_catalog(
     journal.verify_source_links(&chain.metadata_entries)?;
     let captures = journal.captures().collect::<Vec<_>>();
     irmind_app::source_queries::read_query_capture_section(&mut input, &captures, &cancel)?;
-    let proof_entries = chain.read_proof_history(&mut input, &id, audit_start, count, &cancel)?;
-    super::extensions::verify(
+    verify_proof_extensions(
         &mut input,
-        &super::extensions::ReportVerification {
-            title: &header.title,
-            entries: &proof_entries,
-            sigma_admissions: &operations.sigma_admissions,
-            evidence: &chain.copied_evidence,
-            skills: &chain.skills,
-            offsets: &offsets,
-            mcp: &chain.mcp,
-            hooks: &chain.hooks,
-            verifier: &chain.verifier,
-            analyst: &header.seal.public_key,
-        },
+        &chain,
+        &header,
+        &id,
+        audit_start,
+        count,
+        &operations.sigma_admissions,
+        &offsets,
         &cancel,
     )?;
     let mut result = export_result(
@@ -115,6 +109,58 @@ fn verify_open_export_with_catalog(
         .filter_map(|receipt| receipt.limit_notice())
         .collect();
     Ok(result)
+}
+
+#[expect(
+    clippy::too_many_arguments,
+    reason = "binds the signed journal and artifact offsets to the same export"
+)]
+fn verify_proof_extensions(
+    input: &mut File,
+    chain: &ChainState,
+    header: &ExportHeader,
+    id: &CaseId,
+    start: u64,
+    count: u64,
+    sigma_admissions: &BTreeMap<[u8; 32], SignedOperation>,
+    offsets: &BTreeMap<String, u64>,
+    cancel: &irmind_app::CancellationToken,
+) -> Result<(), AppError> {
+    let stream_reports = !chain.has_sigma
+        && chain
+            .catalog
+            .as_ref()
+            .is_some_and(irmind_app::IngestionBatches::complete);
+    let proof_entries = if stream_reports {
+        Vec::new()
+    } else {
+        chain.read_proof_history(input, id, start, count, cancel)?
+    };
+    let mut audit = input.try_clone().map_err(storage)?;
+    let mut replay = |visit: &mut dyn FnMut(&SignedEntry) -> Result<(), AppError>| {
+        chain.revisit_audit(&mut audit, id, start, count, cancel, |entry| visit(&entry))
+    };
+    let reports = (
+        &chain.reports[..],
+        &mut replay as &mut irmind_app::ReportReplay<'_>,
+    );
+    super::extensions::verify(
+        input,
+        &super::extensions::ReportVerification {
+            title: &header.title,
+            entries: &proof_entries,
+            sigma_admissions,
+            evidence: &chain.copied_evidence,
+            skills: &chain.skills,
+            offsets,
+            mcp: &chain.mcp,
+            hooks: &chain.hooks,
+            verifier: &chain.verifier,
+            analyst: &header.seal.public_key,
+        },
+        stream_reports.then_some(reports),
+        cancel,
+    )
 }
 
 fn read_audit(
@@ -375,6 +421,9 @@ struct ChainState {
     referenced_evidence: BTreeSet<String>,
     copied_evidence: BTreeSet<String>,
     proof_checkpoints: BTreeSet<u64>,
+    reports: Vec<irmind_app::v10_proofs::ReportPublishedV1>,
+    has_sigma: bool,
+    audit_witness: irmind_app::AuditReplayWitness,
     sources: BTreeMap<(String, u64), usize>,
     source_hashes: BTreeSet<String>,
     evtx_sources: BTreeMap<irmind_domain::EvidenceHash, String>,
@@ -408,6 +457,9 @@ impl ChainState {
             referenced_evidence: BTreeSet::new(),
             copied_evidence: BTreeSet::new(),
             proof_checkpoints: BTreeSet::new(),
+            reports: Vec::new(),
+            has_sigma: false,
+            audit_witness: irmind_app::AuditReplayWitness::default(),
             sources: BTreeMap::new(),
             source_hashes: BTreeSet::new(),
             evtx_sources: BTreeMap::new(),
@@ -467,6 +519,12 @@ impl ChainState {
         self.mcp
             .accept(&entry, |source| self.source_hashes.contains(source))?;
         self.accept_metadata(&entry)?;
+        if matches!(
+            entry.kind,
+            AuditEventKind::SigmaRunV2 | AuditEventKind::SigmaCaseRunAdmissionV1
+        ) {
+            self.has_sigma = true;
+        }
         if entry.kind == AuditEventKind::SigmaRunV2 {
             self.proof_checkpoints.insert(
                 irmind_app::v10_proofs::sigma_execution(&entry)?
@@ -475,12 +533,14 @@ impl ChainState {
             );
         }
         if entry.kind == AuditEventKind::ReportPublishedV1 {
-            self.proof_checkpoints
-                .insert(irmind_app::report_publication(&entry)?.checkpoint.sequence);
+            let report = irmind_app::report_publication(&entry)?;
+            self.proof_checkpoints.insert(report.checkpoint.sequence);
+            self.reports.push(report);
         }
         if let Some(hash) = &entry.evidence {
             self.referenced_evidence.insert(hash.clone());
         }
+        self.audit_witness.accept_verified(&entry);
         self.previous = entry.hash;
         self.last = Some(entry);
         Ok(())
@@ -539,7 +599,9 @@ impl ChainState {
         let resume = input.stream_position().map_err(storage)?;
         input.seek(SeekFrom::Start(start)).map_err(storage)?;
         let mut previous = [0; 32];
-        // Reauthenticate the streamed ledger against the already verified seal.
+        let mut witness = irmind_app::AuditReplayWitness::default();
+        // Compare with the canonical fields and signatures authenticated
+        // in read_audit, even if the package changes between reads.
         let mut stream = BufReader::with_capacity(128 * 1024, &mut *input);
         for index in 0..count {
             if cancel.is_cancelled() {
@@ -547,17 +609,10 @@ impl ChainState {
             }
             let entry: SignedEntry =
                 serde_json::from_slice(&read_frame(&mut stream)?).map_err(storage)?;
-            if entry.case_id != case.as_str()
-                || entry.seq != index + 1
-                || entry.prev != previous
-                || sha256(&entry.canonical()) != entry.hash
-                || self.verifier.trusted_public_key(&entry.actor)? != entry.public_key
-            {
+            if entry.case_id != case.as_str() || entry.seq != index + 1 || entry.prev != previous {
                 return Err(AppError::InvalidChain(entry.seq));
             }
-            self.verifier
-                .verify(&entry.public_key, &entry.hash, &entry.sig)
-                .map_err(|_| AppError::InvalidChain(entry.seq))?;
+            witness.accept_replayed(&entry)?;
             previous = entry.hash;
             visit(entry)?;
         }
@@ -565,6 +620,7 @@ impl ChainState {
             .last
             .as_ref()
             .is_none_or(|entry| entry.hash != previous)
+            || !witness.matches(self.audit_witness.clone())
         {
             return Err(AppError::InvalidChain(count));
         }

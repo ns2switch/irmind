@@ -116,6 +116,10 @@ pub(super) struct ReportVerification<'a> {
 pub(super) fn verify(
     input: &mut File,
     context: &ReportVerification<'_>,
+    streamed: Option<(
+        &[irmind_app::v10_proofs::ReportPublishedV1],
+        &mut irmind_app::ReportReplay<'_>,
+    )>,
     cancel: &CancellationToken,
 ) -> Result<(), AppError> {
     let sigma = V10ObjectSection::scan(input, V10ProofFamily::Sigma, cancel)?;
@@ -158,29 +162,44 @@ pub(super) fn verify(
         cancel,
     )?;
     let mut report_objects = input.try_clone().map_err(storage)?;
-    let referenced = verify_report_history(
-        context.title,
-        context.entries,
-        context.evidence,
-        Some((context.skills, &crate::TomlSkillCompiler)),
-        (
-            |kind, hash| section.body(&mut report_objects, (kind, hash), cancel),
-            |kind, hash| {
+    let read = |kind, hash| section.body(&mut report_objects, (kind, hash), cancel);
+    let verify_row = |artifact: &ParquetArtifact, row: irmind_app::v10_proofs::V10RowReference| {
+        let offset = *context
+            .offsets
+            .get(artifact.path())
+            .ok_or(AppError::InvalidChain(row.artifact.entry.sequence))?;
+        crate::verify_v10_artifact_rows(&mut artifacts, offset, artifact, &[row], cancel)
+    };
+    let skills = Some((
+        context.skills,
+        &crate::TomlSkillCompiler as &dyn irmind_app::SkillCompiler,
+    ));
+    let referenced = if let Some((reports, replay)) = streamed {
+        irmind_app::verify_streamed_reports(
+            context.title,
+            reports,
+            context.evidence,
+            skills,
+            (read, replay),
+            verify_row,
+            cancel,
+        )?
+    } else {
+        verify_report_history(
+            context.title,
+            context.entries,
+            context.evidence,
+            skills,
+            (read, |kind, hash| {
                 crate::sigma_pack::sigma_proof_read(
                     kind,
                     sigma.body(&mut objects, (kind, hash), cancel)?,
                 )
-            },
-        ),
-        |artifact, row| {
-            let offset = *context
-                .offsets
-                .get(artifact.path())
-                .ok_or(AppError::InvalidChain(row.artifact.entry.sequence))?;
-            crate::verify_v10_artifact_rows(&mut artifacts, offset, artifact, &[row], cancel)
-        },
-        cancel,
-    )?;
+            }),
+            verify_row,
+            cancel,
+        )?
+    };
     section.check_union(&referenced)
 }
 

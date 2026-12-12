@@ -141,6 +141,8 @@ impl SealPreview {
 
 pub(crate) mod incremental;
 mod migration;
+mod replay_witness;
+pub use replay_witness::AuditReplayWitness;
 mod seal_verify;
 mod streamed_evidence;
 mod workspace_open;

@@ -119,7 +119,7 @@ impl Engine<'_> {
         clippy::too_many_lines,
         reason = "verify the complete chain and its head in one cursor"
     )]
-    pub(super) fn visit_verified_case_entries(
+    pub(crate) fn visit_verified_case_entries(
         &self,
         case: &Case,
         cancel: &CancellationToken,
