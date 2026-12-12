@@ -51,6 +51,7 @@ pub(super) struct StagedArtifact {
     pub rows: Option<u64>,
     pub temporary: PathBuf,
     pub manifest: irmind_domain::V3PhysicalManifest,
+    pub(super) reservation: Option<super::mapped::ExtentLease>,
 }
 
 pub(super) struct ArtifactSink {
@@ -105,6 +106,7 @@ impl ArtifactSink {
         batch: &RecordBatch,
         kind: ArtifactKind,
         profile: Option<Arc<super::ParquetProfile>>,
+        reservation: Option<super::mapped::ExtentLease>,
     ) -> Result<Self, AppError> {
         let (part, name) = Self::location(&partition, hash, kind)?;
         let dir = case_dir.join(&part);
@@ -131,11 +133,11 @@ impl ArtifactSink {
             }
             let properties = properties.build();
             let writer = ArrowWriter::try_new(
-                ProfiledFile::new(file, profile.clone()),
+                ProfiledFile::new(file, profile.clone(), reservation),
                 batch.schema(),
                 Some(properties),
             )
-            .map_err(storage)?;
+            .map_err(parquet_write_error)?;
             Ok(Self {
                 temporary: Some(temporary.clone()),
                 relative_path: format!("{part}/{name}"),
@@ -185,9 +187,9 @@ impl ArtifactSink {
     fn append(&mut self, batch: &RecordBatch) -> Result<(), AppError> {
         let started = self.profile.as_ref().map(|_| std::time::Instant::now());
         let writer = self.writer.as_mut().ok_or_else(invalid_source)?;
-        writer.write(batch).map_err(storage)?;
+        writer.write(batch).map_err(parquet_write_error)?;
         if writer.memory_size() >= super::BATCH_BYTES {
-            writer.flush().map_err(storage)?;
+            writer.flush().map_err(parquet_write_error)?;
         }
         if let (Some(profile), Some(started)) = (&self.profile, started) {
             profile.record_concurrency(super::profile::ConcurrencyPhase::Encode, started.elapsed());
@@ -206,7 +208,7 @@ impl ArtifactSink {
         }
         let mut writer = self.writer.take().ok_or_else(invalid_source)?;
         let started = self.profile.as_ref().map(|_| std::time::Instant::now());
-        let metadata = writer.finish().map_err(storage)?;
+        let metadata = writer.finish().map_err(parquet_write_error)?;
         if let (Some(profile), Some(started)) = (&self.profile, started) {
             profile.record_concurrency(super::profile::ConcurrencyPhase::Encode, started.elapsed());
         }
@@ -214,7 +216,9 @@ impl ArtifactSink {
             return Err(AppError::Cancelled);
         }
         let started = self.profile.as_ref().map(|_| std::time::Instant::now());
-        let (digest, size) = writer.inner().sync_and_identify().map_err(storage)?;
+        let file = writer.inner_mut();
+        let (digest, size) = file.sync_and_identify().map_err(storage)?;
+        let reservation = file.take_reservation();
         drop(writer);
         if let (Some(profile), Some(started)) = (&self.profile, started) {
             profile.record_concurrency(super::profile::ConcurrencyPhase::Sync, started.elapsed());
@@ -224,6 +228,7 @@ impl ArtifactSink {
             rows: Some(u64::try_from(metadata.file_metadata().num_rows()).map_err(storage)?),
             temporary: self.temporary.take().ok_or_else(invalid_source)?,
             manifest,
+            reservation,
         })
     }
 }
@@ -231,16 +236,35 @@ impl ArtifactSink {
 impl Drop for StagedArtifact {
     fn drop(&mut self) {
         let _ = fs::remove_file(&self.temporary);
+        self.reservation.take();
     }
+}
+
+fn parquet_write_error(error: parquet::errors::ParquetError) -> AppError {
+    let mut cause = Some(&error as &(dyn std::error::Error + 'static));
+    while let Some(current) = cause {
+        let io_cause = current
+            .downcast_ref::<std::io::Error>()
+            .and_then(std::io::Error::get_ref);
+        let capacity = current
+            .downcast_ref::<AppError>()
+            .or_else(|| io_cause.and_then(|source| source.downcast_ref::<AppError>()));
+        if let Some(AppError::Fixed(
+            fixed @ irmind_app::FixedAppError::StorageCaseStagingCapacity { .. },
+        )) = capacity
+        {
+            return AppError::Fixed(*fixed);
+        }
+        cause = current.source();
+    }
+    storage(error)
 }
 
 fn table_batches(rows: &[RecordRow]) -> Result<(RecordBatch, RecordBatch, RecordBatch), AppError> {
     if rows.is_empty() || rows.iter().any(|row| row.common.is_none()) {
         return Err(invalid_source());
     }
-    Ok((
-        common::events(rows)?,
-        common::entities(rows, false)?,
-        common::entities(rows, true)?,
-    ))
+    let events = common::events(rows)?;
+    let (entities, coobservations) = common::entity_tables(rows)?;
+    Ok((events, entities, coobservations))
 }

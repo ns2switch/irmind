@@ -2,8 +2,9 @@ use super::{
     AppError, CancellationToken, ParquetStore, PreparedMappedGroup, PreparedMappedIngest,
     invalid_source,
 };
-use crate::parquet_store::{PathBuf, StagedArtifact, storage};
+use crate::parquet_store::{Path, PathBuf, StagedArtifact, storage};
 use irmind_app::source_mapping::{MappedArtifactProjection, MappingCatalog};
+use std::collections::{BTreeMap, BTreeSet};
 
 pub(super) fn projections(
     catalog: &MappingCatalog,
@@ -29,9 +30,12 @@ pub(super) fn projections(
         })
         .collect()
 }
+type SourceSnapshots = BTreeMap<String, super::SourceReservation>;
+
 pub(super) struct Prepared {
     root: PathBuf,
     source_root: PathBuf,
+    gzip_snapshots: SourceSnapshots,
     metadata: PreparedMappedGroup,
     staged: Vec<StagedArtifact>,
     published: Vec<PathBuf>,
@@ -43,7 +47,7 @@ pub(super) struct Prepared {
 impl Prepared {
     pub(super) fn new(
         root: PathBuf,
-        source_root: PathBuf,
+        (source_root, gzip_snapshots): (PathBuf, SourceSnapshots),
         metadata: PreparedMappedGroup,
         staged: Vec<StagedArtifact>,
         copies: bool,
@@ -52,6 +56,7 @@ impl Prepared {
         Self {
             root,
             source_root,
+            gzip_snapshots,
             metadata,
             staged,
             published: Vec::new(),
@@ -75,23 +80,73 @@ impl PreparedMappedIngest for Prepared {
             return Err(invalid_source());
         }
         self.publication_started = true;
+        let mut directories = BTreeSet::new();
         for output in &self.staged {
             if cancel.is_cancelled() {
                 return Err(AppError::Cancelled);
             }
             let target = self.root.join(&output.manifest.path);
-            // A process cut can leave the file without its signed batch.
-            // Reuse it only if the new staging pass reproduces its exact bytes.
-            if ParquetStore::existing_staged_artifact_matches(&self.root, &output.manifest, cancel)?
-            {
-                continue;
+            if !ParquetStore::existing_staged_artifact_matches(
+                &self.root,
+                &output.manifest,
+                cancel,
+            )? {
+                irmind_fs::durable_rename(&output.temporary, &target).map_err(storage)?;
+                self.published.push(target.clone());
+                irmind_fs::private_file(&target).map_err(storage)?;
             }
-            irmind_fs::durable_rename(&output.temporary, &target).map_err(storage)?;
-            self.published.push(target.clone());
-            irmind_fs::private_file(&target).map_err(storage)?;
+            let parent = target.parent().ok_or_else(invalid_source)?;
+            directories.extend(
+                parent
+                    .ancestors()
+                    .take_while(|dir| dir.starts_with(&self.root))
+                    .map(Path::to_path_buf),
+            );
         }
-        if self.copies {
+        if self.copies && !self.metadata.sources.is_empty() {
             self.publish_copies(cancel)?;
+            directories.insert(self.root.clone());
+            directories.insert(self.root.join("originals"));
+        }
+        if !directories.is_empty() {
+            let parquet_root = self.root.parent().ok_or_else(invalid_source)?;
+            directories.insert(parquet_root.to_path_buf());
+            directories.insert(
+                parquet_root
+                    .parent()
+                    .ok_or_else(invalid_source)?
+                    .to_path_buf(),
+            );
+        }
+        // Persist child entries and any new parent directories before the
+        // caller authenticates the files and commits the signed SQLite batch.
+        // Windows already requests write-through on each atomic rename.
+        for directory in directories.iter().rev() {
+            if cancel.is_cancelled() {
+                return Err(AppError::Cancelled);
+            }
+            let started = profile.as_ref().map(|_| std::time::Instant::now());
+            irmind_fs::sync_directory(directory).map_err(storage)?;
+            if let (Some(profile), Some(started)) = (&profile, started) {
+                profile.record_concurrency(
+                    crate::parquet_store::profile::ConcurrencyPhase::Sync,
+                    started.elapsed(),
+                );
+            }
+        }
+        // A byte-identical replacement after preparation must still leave a
+        // gzip source pending. Open beneath the same root after the durability
+        // barriers and before allowing the signed transaction to proceed.
+        for (path, reservation) in &self.gzip_snapshots {
+            let expected = reservation.snapshot().ok_or_else(invalid_source)?;
+            if cancel.is_cancelled() {
+                return Err(AppError::Cancelled);
+            }
+            let file = super::open_group_source(&self.source_root, path)?;
+            let current = irmind_fs::SourceFileSnapshot::capture(&file).map_err(storage)?;
+            if &current != expected {
+                return Err(super::super::staging::changed_source(path)?);
+            }
         }
         Ok(())
     }
@@ -115,15 +170,50 @@ impl Prepared {
                 .ok_or_else(invalid_source)?,
         )?;
         for input in &self.metadata.sources {
-            let mut source = ParquetStore::open_source(&self.source_root, &input.manifest.source)?;
+            if cancel.is_cancelled() {
+                return Err(AppError::Cancelled);
+            }
             let copy = self
                 .root
                 .join("originals")
                 .join(input.manifest.sha256.as_str());
             let existed = copy.try_exists().map_err(storage)?;
+            if let Some(capture) = self
+                .gzip_snapshots
+                .get(&input.manifest.source)
+                .and_then(super::SourceReservation::captured)
+            {
+                if !existed {
+                    let dir = copy.parent().ok_or_else(invalid_source)?;
+                    std::fs::create_dir_all(dir).map_err(storage)?;
+                    irmind_fs::private_dir(dir).map_err(storage)?;
+                    capture.sync()?;
+                    irmind_fs::durable_rename(capture.path()?, &copy).map_err(storage)?;
+                    self.published.push(copy.clone());
+                }
+                // Validate the final path against the same acquisition
+                // digest. This reads the retained snapshot, not the original.
+                let relative = copy.strip_prefix(&self.root).map_err(storage)?;
+                let verified = (|| {
+                    let mut file =
+                        irmind_fs::open_regular_no_follow(&self.root, relative).map_err(storage)?;
+                    let (hash, size) = ParquetStore::hash_reader(&mut file, cancel)?;
+                    Ok::<_, AppError>(
+                        irmind_domain::EvidenceHash::from_bytes(hash) == input.manifest.sha256
+                            && size == input.manifest.size,
+                    )
+                })()?;
+                if !verified {
+                    return Err(super::super::staging::changed_source(
+                        &input.manifest.source,
+                    )?);
+                }
+                continue;
+            }
             if !existed {
                 self.published.push(copy);
             }
+            let mut source = ParquetStore::open_source(&self.source_root, &input.manifest.source)?;
             store.copy_source(&case, &mut source, &input.manifest.sha256, cancel)?;
         }
         Ok(())

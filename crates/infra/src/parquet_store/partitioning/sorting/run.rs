@@ -2,6 +2,7 @@ use super::super::super::{
     AppError, CancellationToken, File, ParquetStore, RecordRow, invalid_source, storage,
 };
 use super::super::{staging::MAX_STAGED_ROW, temporary::DiskLease};
+use crate::parquet_store::mapped::ExtentLease;
 use irmind_domain::{CaseId, StableRecordKey};
 use sha2::{Digest, Sha256};
 use std::io::{BufRead, Read, Write};
@@ -14,6 +15,7 @@ pub(super) struct Run {
     pub(super) max_frame: u64,
     rows: usize,
     _disk: DiskLease,
+    pub(super) reservation: Option<ExtentLease>,
 }
 
 pub(super) struct RunReader {
@@ -130,9 +132,14 @@ pub(super) struct RunWriter {
     rows: usize,
     max_frame: u64,
     disk: DiskLease,
+    reservation: Option<ExtentLease>,
 }
 impl RunWriter {
-    pub(super) fn new(store: &ParquetStore, case: &CaseId) -> Result<Self, AppError> {
+    pub(super) fn new(
+        store: &ParquetStore,
+        case: &CaseId,
+        reservation: Option<ExtentLease>,
+    ) -> Result<Self, AppError> {
         let file = store.create_normalized_spool(case)?;
         let writer = std::io::BufWriter::new(file.as_file().try_clone().map_err(storage)?);
         Ok(Self {
@@ -143,6 +150,7 @@ impl RunWriter {
             rows: 0,
             max_frame: 0,
             disk: DiskLease::new(store.profile.clone()),
+            reservation,
         })
     }
     pub(super) fn push(&mut self, row: &RecordRow) -> Result<(), AppError> {
@@ -156,6 +164,9 @@ impl RunWriter {
         self.bytes = self.bytes.checked_add(count).ok_or_else(invalid_source)?;
         self.rows = self.rows.checked_add(1).ok_or_else(invalid_source)?;
         self.max_frame = self.max_frame.max(count);
+        if let Some(reservation) = &mut self.reservation {
+            reservation.before_write(self.file.as_file(), self.bytes)?;
+        }
         let writer = self.writer.as_mut().ok_or_else(invalid_source)?;
         writer.write_all(&encoded).map_err(storage)?;
         writer.write_all(b"\n").map_err(storage)?;
@@ -171,6 +182,9 @@ impl RunWriter {
         self.bytes = self.bytes.checked_add(count).ok_or_else(invalid_source)?;
         self.rows = self.rows.checked_add(1).ok_or_else(invalid_source)?;
         self.max_frame = self.max_frame.max(count);
+        if let Some(reservation) = &mut self.reservation {
+            reservation.before_write(self.file.as_file(), self.bytes)?;
+        }
         self.writer
             .as_mut()
             .ok_or_else(invalid_source)?
@@ -191,6 +205,11 @@ impl RunWriter {
             .flush()
             .map_err(storage)?;
         drop(self.writer.take());
+        if let Some(reservation) = &mut self.reservation {
+            reservation
+                .trim(self.file.as_file(), self.bytes)
+                .map_err(storage)?;
+        }
         Ok(Run {
             path: self.file.into_temp_path(),
             hash: self.hash.finalize().into(),
@@ -199,6 +218,7 @@ impl RunWriter {
             max_frame: self.max_frame,
             rows: self.rows,
             _disk: self.disk,
+            reservation: self.reservation,
         })
     }
 }
@@ -207,13 +227,19 @@ pub(super) fn copy_final(
     run: &Run,
     file: &mut File,
     disk: &mut DiskLease,
+    mut reservation: Option<&mut ExtentLease>,
     cancel: &CancellationToken,
 ) -> Result<[u8; 32], AppError> {
     use std::io::{Seek as _, SeekFrom};
-    file.set_len(0).map_err(storage)?;
+    if let Some(lease) = &mut reservation {
+        lease.trim(file, 0).map_err(storage)?;
+        lease.before_write(file, run.bytes)?;
+    } else {
+        file.set_len(0).map_err(storage)?;
+    }
     file.seek(SeekFrom::Start(0)).map_err(storage)?;
     disk.clear();
-    let mut writer = std::io::BufWriter::new(file);
+    let mut writer = std::io::BufWriter::new(&mut *file);
     let root = run.path.parent().ok_or_else(invalid_source)?;
     let mut input = irmind_fs::open_regular_no_follow(
         root,
@@ -240,6 +266,10 @@ pub(super) fn copy_final(
         disk.add(n as u64)?;
     }
     writer.flush().map_err(storage)?;
+    drop(writer);
+    if let Some(reservation) = reservation {
+        reservation.trim(file, bytes).map_err(storage)?;
+    }
     let actual: [u8; 32] = hash.finalize().into();
     if actual != run.hash || bytes != run.bytes {
         return Err(invalid_source());

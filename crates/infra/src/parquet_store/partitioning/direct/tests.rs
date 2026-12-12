@@ -3,7 +3,7 @@ use super::*;
 use irmind_app::mapped_ingest::CommittedArtifacts;
 
 #[test]
-fn cloudtrail_gzip_reserves_against_decoded_bytes_before_writing() {
+fn cloudtrail_capture_preserves_group_headroom_and_exact_physical_length() {
     let root = tempfile::tempdir().unwrap();
     let store = crate::parquet_store::fixtures::store(root.path());
     let name = "cloudtrail.gz";
@@ -19,8 +19,7 @@ fn cloudtrail_gzip_reserves_against_decoded_bytes_before_writing() {
         committed_artifacts: CommittedArtifacts::Slice(&[]),
         limits: irmind_app::PartitionLimits::default(),
     };
-    let decoded_bytes = 158;
-    let required = 2 * 16 * decoded_bytes + gz.len() as u64 + 5 * 64 * 1024 * 1024;
+    let required = 5 * 64 * 1024 * 1024;
     let cancel = CancellationToken::new();
     assert!(matches!(
         store.preflight_direct_group_with_space(&request, 1, &cancel, || Ok(required - 1)),
@@ -36,7 +35,66 @@ fn cloudtrail_gzip_reserves_against_decoded_bytes_before_writing() {
     let reservations = store
         .preflight_direct_group_with_space(&request, 1, &cancel, || Ok(required))
         .unwrap();
-    assert_eq!(reservations[name].decoded_byte_ceiling, Some(decoded_bytes));
+    let capture = reservations[name].captured().unwrap().reopen().unwrap();
+    assert_eq!(capture.metadata().unwrap().len(), gz.len() as u64);
+    assert_eq!(
+        reservations[name].decoded_byte_ceiling,
+        Some(irmind_app::source_mapping::NormalizedSourceBudget::MAX_DECODED_BYTES)
+    );
+}
+
+#[test]
+fn cloudtrail_gzip_admission_cannot_be_reused_after_file_replacement() {
+    let root = tempfile::tempdir().unwrap();
+    let store = crate::parquet_store::fixtures::store(root.path());
+    let name = "cloudtrail.gz";
+    let path = root.path().join(name);
+    let gz = include_bytes!("../../../../../testkit/fixtures/common/cloudtrail-delivery.json.gz");
+    std::fs::write(&path, gz).unwrap();
+    let case = irmind_domain::CaseId::parse("11111111-1111-1111-1111-111111111111").unwrap();
+    let request = MappedIngestRequest {
+        case_id: &case,
+        source_root: root.path(),
+        relative_paths: &[name.into()],
+        copy_original: false,
+        parser: &irmind_mod_parser_json::JsonParser,
+        committed_artifacts: CommittedArtifacts::Slice(&[]),
+        limits: irmind_app::PartitionLimits::default(),
+    };
+    let cancel = CancellationToken::new();
+    let reservations = store
+        .preflight_direct_group_with_space(&request, 1, &cancel, || Ok(u64::MAX))
+        .unwrap();
+    let prior = std::fs::metadata(&path).unwrap().modified().unwrap();
+    std::fs::rename(&path, root.path().join("before.gz")).unwrap();
+    std::fs::write(&path, gz).unwrap();
+    std::fs::File::options()
+        .write(true)
+        .open(&path)
+        .unwrap()
+        .set_times(std::fs::FileTimes::new().set_modified(prior))
+        .unwrap();
+    let mut inputs = store
+        .staging_inputs_reserved(
+            &case,
+            root.path(),
+            request.relative_paths,
+            Some(&reservations),
+            &cancel,
+        )
+        .unwrap();
+    assert!(matches!(
+        inputs[0].initial_hash(&cancel, None),
+        Err(AppError::SourceFailure(_))
+    ));
+    drop(inputs);
+    drop(reservations);
+    assert_eq!(
+        std::fs::read_dir(store.spool_dir(&case).unwrap())
+            .unwrap()
+            .count(),
+        0
+    );
 }
 
 #[test]
@@ -219,6 +277,15 @@ fn mixed_order_group_only_creates_row_spools_for_disordered_sources() {
 
 #[test]
 fn json_crc_admission_hash_is_rechecked_when_decoding() {
+    check_capture_replacement(|_| 4);
+}
+
+#[test]
+fn json_capture_digest_mismatch_takes_precedence_over_a_corrupt_crc() {
+    check_capture_replacement(|size| size - 8);
+}
+
+fn check_capture_replacement(mutation: impl FnOnce(usize) -> usize) {
     use irmind_app::{SourceFailureReason, source_mapping::MappingCatalog};
     use irmind_mod_parser_json::JsonSourceDecoder;
     use std::{fs, sync::Arc};
@@ -256,18 +323,21 @@ fn json_crc_admission_hash_is_rechecked_when_decoding() {
         limits: irmind_app::PartitionLimits::default(),
     };
     let reservations = store.preflight_direct_group(&request, 4, &cancel).unwrap();
-    assert_eq!(
-        reservations[name].admitted_hash,
-        Some(irmind_app::sha256(&gzip))
-    );
-
-    // A changed gzip timestamp leaves size, decoded bytes and CRC intact.
-    // Decoding must still reject the changed physical bytes.
-    gzip[4] ^= 1;
-    fs::write(&source, gzip).unwrap();
-    let inputs = store
+    let mut inputs = store
         .direct_inputs(&request, &paths, 4, &reservations, &cancel)
         .unwrap();
+    assert_eq!(
+        inputs[0].initial_hash(&cancel, None).unwrap().1,
+        irmind_app::sha256(&gzip)
+    );
+    assert_eq!(inputs[0].source_sample().unwrap().as_ref(), gzip.as_slice());
+
+    // A gzip timestamp can change with no CRC change. A trailer mutation
+    // additionally makes the decoder fail. Both change the acquired bytes.
+    let position = mutation(gzip.len());
+    gzip[position] ^= 1;
+    let snapshot = reservations[name].captured().unwrap().path().unwrap();
+    fs::write(snapshot, gzip).unwrap();
     let identity = request.parser.identity_for_source(name).unwrap();
     let routes = crate::parquet_store::mapped::projection_routes_for_direct(&catalog)
         .unwrap()
@@ -284,6 +354,7 @@ fn json_crc_admission_hash_is_rechecked_when_decoding() {
         matches!(failure, AppError::SourceFailure(rejected) if rejected.source() == name && rejected.reason() == SourceFailureReason::Hash)
     );
     drop(writer);
+    drop(reservations);
     assert_eq!(
         fs::read_dir(store.spool_dir(&case).unwrap())
             .unwrap()
@@ -355,4 +426,211 @@ fn fdr_direct_group_aborts_when_the_gzip_grows_after_admission() {
             .count(),
         0
     );
+}
+
+#[test]
+fn cloudtrail_gzip_replacement_after_preparation_does_not_publish() {
+    let root = tempfile::tempdir().unwrap();
+    let store = crate::parquet_store::fixtures::store(root.path());
+    let name = "cloudtrail.gz";
+    let path = root.path().join(name);
+    let stamp =
+        include_bytes!("../../../../../testkit/fixtures/common/cloudtrail-delivery.json.gz");
+    std::fs::write(&path, stamp).unwrap();
+    let case = irmind_domain::CaseId::parse("11111111-1111-1111-1111-111111111111").unwrap();
+    let request = MappedIngestRequest {
+        case_id: &case,
+        source_root: root.path(),
+        relative_paths: &[name.into()],
+        copy_original: false,
+        parser: &irmind_mod_parser_json::JsonParser,
+        committed_artifacts: CommittedArtifacts::Slice(&[]),
+        limits: irmind_app::PartitionLimits::default(),
+    };
+    let cancel = CancellationToken::new();
+    let mut prepared = store.prepare_direct(&request, &cancel).unwrap().unwrap();
+    let artifacts = prepared
+        .metadata()
+        .projections
+        .iter()
+        .map(|projection| {
+            store
+                .case_dir(&case)
+                .unwrap()
+                .join(&projection.physical().path)
+        })
+        .collect::<Vec<_>>();
+    assert!(!artifacts.is_empty());
+    let prior = std::fs::metadata(&path).unwrap().modified().unwrap();
+    std::fs::rename(&path, root.path().join("before.gz")).unwrap();
+    std::fs::write(&path, stamp).unwrap();
+    std::fs::File::options()
+        .write(true)
+        .open(&path)
+        .unwrap()
+        .set_times(std::fs::FileTimes::new().set_modified(prior))
+        .unwrap();
+    assert!(matches!(
+        prepared.publish(&cancel),
+        Err(AppError::SourceFailure(source))
+            if source.reason() == irmind_app::SourceFailureReason::Hash
+    ));
+    drop(prepared);
+    assert!(artifacts.iter().all(|artifact| !artifact.exists()));
+}
+
+#[test]
+fn cloudtrail_gzip_late_crc_failure_leaves_the_group_unpublished() {
+    let root = tempfile::tempdir().unwrap();
+    let store = crate::parquet_store::fixtures::store(root.path());
+    let name = "cloudtrail.gz";
+    let mut compressed =
+        include_bytes!("../../../../../testkit/fixtures/common/cloudtrail-delivery.json.gz")
+            .to_vec();
+    let trailer_crc = compressed.len() - 8;
+    compressed[trailer_crc] ^= 1;
+    std::fs::write(root.path().join(name), compressed).unwrap();
+    let case = irmind_domain::CaseId::parse("11111111-1111-1111-1111-111111111111").unwrap();
+    let request = MappedIngestRequest {
+        case_id: &case,
+        source_root: root.path(),
+        relative_paths: &[name.into()],
+        copy_original: true,
+        parser: &irmind_mod_parser_json::JsonParser,
+        committed_artifacts: CommittedArtifacts::Slice(&[]),
+        limits: irmind_app::PartitionLimits::default(),
+    };
+    assert!(matches!(
+        store.prepare_direct(&request, &CancellationToken::new()),
+        Err(AppError::SourceFailure(source))
+            if source.reason() == irmind_app::SourceFailureReason::Format
+    ));
+    assert_eq!(
+        std::fs::read_dir(store.spool_dir(&case).unwrap())
+            .unwrap()
+            .count(),
+        0
+    );
+    let case_dir = store.case_dir(&case).unwrap();
+    assert!(!case_dir.join("originals").exists());
+    let spool = store.spool_dir(&case).unwrap();
+    assert!(
+        std::fs::read_dir(case_dir)
+            .unwrap()
+            .all(|entry| entry.unwrap().path() == spool)
+    );
+}
+
+#[test]
+fn cloudtrail_gzip_uses_the_captured_digest_for_uncopied_sources() {
+    use irmind_app::source_mapping::MappingCatalog;
+    use irmind_mod_mapping_cloudtrail::CloudTrailMapping;
+    use irmind_mod_parser_json::JsonSourceDecoder;
+    use std::{sync::Arc, time::Duration};
+
+    let root = tempfile::tempdir().unwrap();
+    let name = "delivery.json.gz";
+    let paths = [name.into()];
+    // Gzip of a synthetic CloudTrail ConsoleLogin with an eventVersion.
+    let original = [
+        31, 139, 8, 0, 0, 0, 0, 0, 2, 3, 85, 142, 77, 11, 194, 48, 16, 68, 255, 203, 158, 109, 72,
+        226, 199, 33, 87, 241, 38, 61, 216, 226, 65, 241, 16, 226, 82, 2, 205, 174, 100, 173, 130,
+        165, 255, 221, 168, 244, 224, 117, 222, 155, 97, 70, 56, 96, 224, 124, 21, 112, 231, 17,
+        240, 129, 116, 63, 98, 150, 200, 4, 14, 140, 50, 6, 22, 191, 180, 141, 9, 75, 100, 181,
+        221, 84, 218, 84, 218, 182, 122, 233, 244, 202, 233, 245, 105, 86, 106, 255, 85, 182, 76,
+        194, 61, 238, 185, 139, 52, 163, 134, 135, 28, 62, 80, 98, 71, 145, 148, 79, 254, 197, 228,
+        159, 162, 2, 167, 34, 101, 148, 91, 169, 225, 174, 199, 84, 244, 242, 102, 252, 223, 113,
+        208, 12, 33, 160, 8, 76, 211, 101, 122, 3, 213, 236, 94, 45, 182, 0, 0, 0,
+    ];
+    std::fs::write(root.path().join(name), original).unwrap();
+    let catalog = Arc::new(
+        MappingCatalog::freeze(
+            vec![Arc::new(JsonSourceDecoder)],
+            vec![Arc::new(CloudTrailMapping::new().unwrap())],
+        )
+        .unwrap(),
+    );
+    let parser = catalog
+        .decoder_selection("parser-json", "json-source-v1")
+        .unwrap();
+    let mut store = ParquetStore::open_mapped(&root.path().join("case-data"), catalog).unwrap();
+    let profile = Arc::new(crate::parquet_store::ParquetProfile::default());
+    store.attach_profile(Arc::clone(&profile));
+    let case = irmind_domain::CaseId::parse("11111111-1111-1111-1111-111111111111").unwrap();
+    let request = MappedIngestRequest {
+        case_id: &case,
+        source_root: root.path(),
+        relative_paths: &paths,
+        copy_original: false,
+        parser: &parser,
+        committed_artifacts: CommittedArtifacts::Slice(&[]),
+        limits: irmind_app::PartitionLimits::default(),
+    };
+    let cancel = CancellationToken::new();
+    let mut group = store.prepare_direct(&request, &cancel).unwrap().unwrap();
+    let acquired = &group.metadata().sources[0];
+    assert_eq!(
+        acquired.manifest.sha256,
+        irmind_domain::EvidenceHash::from_bytes(irmind_app::sha256(&original))
+    );
+    assert_eq!(
+        profile.partition_snapshot()[crate::parquet_store::PartitionPhase::SourceVerify as usize],
+        Duration::ZERO
+    );
+    group.publish(&cancel).unwrap();
+    drop(group);
+
+    let copying = MappedIngestRequest {
+        copy_original: true,
+        ..request
+    };
+    let mut group = store.prepare_direct(&copying, &cancel).unwrap().unwrap();
+    assert_eq!(
+        profile.partition_snapshot()[crate::parquet_store::PartitionPhase::SourceVerify as usize],
+        Duration::ZERO
+    );
+    let output = assert_preserved_capture(&store, &case, &mut *group, &cancel, &original);
+    drop(group);
+    assert!(output.exists());
+}
+
+fn assert_preserved_capture(
+    store: &ParquetStore,
+    case: &irmind_domain::CaseId,
+    group: &mut dyn PreparedMappedIngest,
+    cancel: &CancellationToken,
+    original: &[u8],
+) -> std::path::PathBuf {
+    let copied = &group.metadata().sources[0].manifest;
+    assert!(copied.copied);
+    let output = store
+        .case_dir(case)
+        .unwrap()
+        .join("originals")
+        .join(copied.sha256.as_str());
+    let capture = std::fs::read_dir(store.spool_dir(case).unwrap())
+        .unwrap()
+        .map(|entry| entry.unwrap().path())
+        .find(|path| {
+            path.file_name()
+                .unwrap()
+                .to_string_lossy()
+                .starts_with("irmind-object-cloudtrail-")
+        })
+        .unwrap();
+    let identity = std::fs::File::open(&capture).unwrap();
+    group.publish(cancel).unwrap();
+    assert_eq!(std::fs::read(&output).unwrap(), original);
+    assert!(!capture.exists());
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt as _;
+        assert_eq!(
+            identity.metadata().unwrap().ino(),
+            std::fs::metadata(&output).unwrap().ino()
+        );
+    }
+    drop(identity);
+    group.retain_committed();
+    output
 }

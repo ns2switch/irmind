@@ -107,6 +107,21 @@ pub trait SourceDecoder: Send + Sync {
     ) -> Result<Option<super::NormalizedSourceBudget>, AppError> {
         Ok(None)
     }
+    /// Optional streaming admission of a private capture. The decoder
+    /// verifies the entire encoded stream and returns its exact expansion.
+    fn supports_capture_decode(&self) -> bool {
+        false
+    }
+
+    fn decode_capture(
+        &self,
+        _input: SourceInput<'_>,
+        _budget: DecodeBudget,
+        _emit: &mut dyn FnMut(Tainted<SourceRecordV1>) -> Result<(), AppError>,
+    ) -> Result<(ParseReport, super::NormalizedSourceBudget), AppError> {
+        Err(AppError::Fixed(crate::FixedAppError::SourceFormat))
+    }
+
     fn compact_ordering(&self) -> Option<&dyn super::CompactSourceOrdering> {
         None
     }

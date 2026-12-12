@@ -1,5 +1,6 @@
 //! Frozen source decoding and pure mapping, before any signed output exists.
 mod decode;
+pub(super) use decode::capture_spool::{CaptureQuota, ExtentLease, ReservedOutput};
 mod ordered_pool;
 mod prepare;
 mod projection;

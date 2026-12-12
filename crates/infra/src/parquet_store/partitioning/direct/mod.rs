@@ -48,51 +48,83 @@ impl ParquetStore {
             .into_iter()
             .map(|(mapping, route)| (route, mapping))
             .collect::<std::collections::BTreeMap<_, _>>();
+        let quota = budgets
+            .values()
+            .find_map(SourceReservation::captured)
+            .map(|capture| capture.pool().clone());
         let mut writing =
-            DirectWriting::new(hash.clone(), identity, routes.clone(), self.profile.clone());
-        let Speculation {
-            mut sources,
-            disorder,
-        } = self.speculate_group(
-            request,
-            workers,
-            &mut writing,
-            &mut allocator,
-            &budgets,
-            cancel,
-        )?;
-        if let Some((path, source_hash)) = disorder {
-            drop(writing);
-            writing = DirectWriting::new(hash, identity, routes, self.profile.clone());
-            allocator = super::Allocator::from_signed_iter(
-                request.committed_artifacts.iter(),
-                request.limits,
-            )?;
-            sources = fallback::Replay {
+            DirectWriting::new(hash.clone(), identity, routes.clone(), self.profile.clone())
+                .with_capture_quota(quota.clone());
+        let sources = if quota.is_some() {
+            fallback::Replay {
                 store: self,
                 request,
                 cancel,
                 budgets: &budgets,
             }
-            .group(
-                sources,
-                (&path, &source_hash),
+            .staged_group(workers, &mut writing, &mut allocator)?
+        } else {
+            let Speculation {
+                mut sources,
+                disorder,
+            } = self.speculate_group(
+                request,
                 workers,
                 &mut writing,
                 &mut allocator,
+                &budgets,
+                cancel,
             )?;
-        }
-        self.validate_direct_sources(request, &sources, cancel)?;
+            if let Some((path, source_hash)) = disorder {
+                drop(writing);
+                writing = DirectWriting::new(hash, identity, routes, self.profile.clone())
+                    .with_capture_quota(quota);
+                allocator = super::Allocator::from_signed_iter(
+                    request.committed_artifacts.iter(),
+                    request.limits,
+                )?;
+                sources = fallback::Replay {
+                    store: self,
+                    request,
+                    cancel,
+                    budgets: &budgets,
+                }
+                .group(
+                    sources,
+                    (&path, &source_hash),
+                    workers,
+                    &mut writing,
+                    &mut allocator,
+                )?;
+            }
+            sources
+        };
+        self.validate_direct_sources(request, &sources, &budgets, cancel)?;
         let staged = writing.finish(&self.case_dir(request.case_id)?, workers, cancel)?;
-        let projections = prepared::projections(&catalog, &staged)?;
+        self.prepare_direct_output(request, &catalog, budgets, sources, staged)
+    }
+
+    fn prepare_direct_output(
+        &self,
+        request: &MappedIngestRequest<'_>,
+        catalog: &irmind_app::source_mapping::MappingCatalog,
+        budgets: BTreeMap<String, SourceReservation>,
+        sources: Vec<irmind_app::MappedSourceAcquisition>,
+        staged: Vec<super::super::StagedArtifact>,
+    ) -> Result<Option<Box<dyn PreparedMappedIngest>>, AppError> {
+        let projections = prepared::projections(catalog, &staged)?;
         let metadata = PreparedMappedGroup {
             sources,
             snapshots: catalog.snapshots().map_err(AppError::from)?,
             projections,
         };
+        let gzip_snapshots = budgets
+            .into_iter()
+            .filter(|(_, reservation)| reservation.snapshot().is_some())
+            .collect();
         Ok(Some(Box::new(prepared::Prepared::new(
             self.case_dir(request.case_id)?,
-            request.source_root.to_owned(),
+            (request.source_root.to_owned(), gzip_snapshots),
             metadata,
             staged,
             request.copy_original,
@@ -162,6 +194,7 @@ impl ParquetStore {
         &self,
         request: &MappedIngestRequest<'_>,
         sources: &[irmind_app::MappedSourceAcquisition],
+        budgets: &BTreeMap<String, SourceReservation>,
         cancel: &CancellationToken,
     ) -> Result<(), AppError> {
         let mut unique = BTreeSet::new();
@@ -177,7 +210,23 @@ impl ParquetStore {
                     irmind_app::FixedAppError::PolicyMappedSourceAlreadyIndexed,
                 ));
             }
-            self.verify_direct_source(request, &source.manifest, cancel)?;
+            let cloudtrail_gzip = budgets
+                .get(&source.manifest.source)
+                .and_then(SourceReservation::captured)
+                .is_some()
+                && !source.decoded.routes().is_empty()
+                && source.decoded.routes().iter().all(|route| {
+                    route
+                        .mapping()
+                        .is_some_and(|mapping| mapping.id() == "mapping-cloudtrail")
+                });
+            // The decoder compared the SHA-256 of exactly the compressed
+            // bytes it consumed with admission. Gzip checked its trailers.
+            // Prepared::publish still securely resolves and compares the
+            // acquisition snapshot after the durability barriers.
+            if !cloudtrail_gzip {
+                self.verify_direct_source(request, &source.manifest, cancel)?;
+            }
         }
         Ok(())
     }
@@ -229,15 +278,24 @@ impl ParquetStore {
         let mut total = 0u64;
         let allowances = self.direct_source_allowances(request, workers, cancel)?;
         for (source, (physical, reservation)) in request.relative_paths.iter().zip(allowances) {
+            if reservation.captured().is_some() {
+                budgets.insert(source.clone(), reservation);
+                continue;
+            }
             // Preserve the historical group formula for default decoders, while
             // including the full expanded reservation for compact-source profiles.
             let expanded = reservation
                 .normalized_bytes
                 .checked_sub(super::staging::MAX_STAGED_ROW)
                 .ok_or_else(invalid_source)?;
+            let copy_bytes = if request.copy_original && reservation.captured().is_none() {
+                physical
+            } else {
+                0
+            };
             total = total
                 .checked_add(expanded)
-                .and_then(|n| n.checked_add(if request.copy_original { physical } else { 0 }))
+                .and_then(|n| n.checked_add(copy_bytes))
                 .ok_or_else(invalid_source)?;
             if request.parser.identity_for_source(source)?.name == "parser-azure-flow" {
                 spool_sizes.push(reservation.normalized_bytes);
@@ -268,9 +326,21 @@ impl ParquetStore {
         workers: usize,
         cancel: &CancellationToken,
     ) -> Result<Vec<(u64, SourceReservation)>, AppError> {
+        let capture_quota = super::super::mapped::CaptureQuota::profiled(
+            self.spool_dir(request.case_id)?,
+            50 * 1024 * 1024 * 1024,
+            64 * 1024 * 1024,
+            self.profile.clone(),
+        );
         let allowance = |source: &str| {
             let mut file = open_group_source(request.source_root, source)?;
-            self.normalized_allowance(&mut file, request.parser, source, cancel)
+            self.normalized_allowance_with_capture(
+                &mut file,
+                request.parser,
+                source,
+                Some(&capture_quota),
+                cancel,
+            )
         };
         let concurrent = |source: &str| {
             request

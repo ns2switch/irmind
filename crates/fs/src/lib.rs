@@ -1,10 +1,12 @@
 #![forbid(unsafe_code)]
 
 mod private_fs;
+mod source_snapshot;
 #[cfg(windows)]
 use irmind_process_containment::filesystem as windows_security;
 
 pub use private_fs::{private_dir, private_file};
+pub use source_snapshot::SourceFileSnapshot;
 
 use std::{
     fs, io,
@@ -99,7 +101,7 @@ pub fn open_regular_no_follow(root: &Path, relative: &Path) -> io::Result<fs::Fi
                 "source is not a file",
             ));
         }
-        return Ok(opened);
+        Ok(opened)
     }
     #[cfg(not(windows))]
     {

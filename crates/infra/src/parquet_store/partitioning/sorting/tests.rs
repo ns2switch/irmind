@@ -41,7 +41,7 @@ fn wide_merge_levels_keep_global_order_and_clean_every_run() {
             &store,
             &case(),
             &mut levels,
-            sorted_run(&store, &case(), vec![row(n)], &cancel).unwrap(),
+            sorted_run(&store, &case(), vec![row(n)], None, &cancel).unwrap(),
             &cancel,
         )
         .unwrap();
@@ -78,7 +78,7 @@ fn wide_merge_carry_preserves_ties_across_multiple_levels() {
             &store,
             &case(),
             &mut levels,
-            sorted_run(&store, &case(), vec![input], &cancel).unwrap(),
+            sorted_run(&store, &case(), vec![input], None, &cancel).unwrap(),
             &cancel,
         )
         .unwrap();
@@ -105,7 +105,7 @@ fn merge_retains_original_frames_in_stable_key_order() {
         bytes
     });
     let [left, right] = [&frames[..2], &frames[2..]].map(|frames| {
-        let mut writer = RunWriter::new(&store, &case()).unwrap();
+        let mut writer = RunWriter::new(&store, &case(), None).unwrap();
         for frame in frames {
             writer.push_encoded(frame).unwrap();
         }
@@ -146,8 +146,8 @@ fn cancellation_during_merge_drops_private_runs() {
     let dir = tempfile::tempdir().unwrap();
     let store = crate::parquet_store::fixtures::store(dir.path());
     let cancel = CancellationToken::new();
-    let a = sorted_run(&store, &case(), vec![row(1)], &cancel).unwrap();
-    let b = sorted_run(&store, &case(), vec![row(0)], &cancel).unwrap();
+    let a = sorted_run(&store, &case(), vec![row(1)], None, &cancel).unwrap();
+    let b = sorted_run(&store, &case(), vec![row(0)], None, &cancel).unwrap();
     cancel.cancel();
     assert!(matches!(
         heap_merge::merge(&store, &case(), &[a, b], &cancel),
@@ -191,6 +191,7 @@ fn natural_runs_and_external_sort_produce_identical_normalized_bytes() {
             &actual,
             source.spool.as_file_mut(),
             &mut source.disk,
+            None,
             &cancel,
         )
         .unwrap();
@@ -198,6 +199,7 @@ fn natural_runs_and_external_sort_produce_identical_normalized_bytes() {
             &external,
             expected.spool.as_file_mut(),
             &mut expected.disk,
+            None,
             &cancel,
         )
         .unwrap();

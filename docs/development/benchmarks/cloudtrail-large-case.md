@@ -304,3 +304,222 @@ the case and seal head, and uses that prefix to resolve the committed artifact
 and exact row. The displayed source hash and ordinal stay outside the
 nonce-delimited untrusted body. A regression test changes signed source
 metadata in a synthetic case and verifies rejection.
+
+## v0.8.4 worker baseline
+
+The release-mode phase harness processed the same representative 1,000
+files at every worker cap, with 194,733,307 compressed bytes and
+2,370,837,087 decoded bytes. Trials alternated the CPU caps. The benchmark
+sets `IRMIND_BENCH_CLOUDTRAIL_WORKERS` to the corresponding cap and pins the
+process to that many CPUs. The 8-CPU run is still limited to seven workers by
+the existing 4 GiB operation budget, which reserves 512 MiB for the coordinator.
+Only the 8-CPU set spans two sockets in the test environment.
+
+| CPUs and configured cap | Wall seconds | Median | Files/s | Compressed MB/s | Decoded MB/s | Cumulative file sync median |
+| ---: | --- | ---: | ---: | ---: | ---: | ---: |
+| 2 | 44.84 / 53.05 / 49.57 | 49.57 | 20.17 | 3.93 | 47.82 | 11.42 s |
+| 4 | 35.23 / 38.25 / 41.23 | 38.25 | 26.15 | 5.09 | 61.99 | 17.92 s |
+| 8 | 36.49 / 35.96 / 33.13 | 35.96 | 27.81 | 5.41 | 65.92 | 24.95 s |
+
+These are baselines for subsequent one-change comparisons. The harness
+uses the measured decoder, mapping, Parquet writer and custody path. It
+does not include folder format selection. File sync times overlap across
+workers and are not additive with the elapsed ingest time. The targets of
+8.5 and 15 compressed MB/s remain higher than the measured throughput.
+
+The current signed mapping profile and artifact binding codecs each cap a
+group at 128 sources. A change to that bound needs a format review. A
+separate durability trial should measure synchronization of the affected
+directories once per batch, including parent directories created in that
+batch, and verify recovery on both sides of the signed commit.
+
+### Directory synchronization trial
+
+The trial keeps one synchronization per output file and flushes each
+affected directory once per group, child before parent, before signing.
+It also batches the directory flush for retained original copies. On the
+same 1,000-file sample with four CPUs and no original copies, the three
+times were 45.58, 44.36 and 43.62 s. The median was 44.36 s, or 4.39 MB/s
+compressed and 53.45 MB/s decoded. The median time rose 16% from the
+38.25 s baseline. The comparison isolates directory durability at the
+same Parquet file count. The trial's cumulative synchronization timer
+counts file and directory flushes. The baseline counts file flushes.
+
+Cancellation, rollback before signing, and error publication tests passed.
+A child process also exited without running cleanup immediately after
+publication, and in a separate run immediately after the signed commit.
+Reopening preserved the signed prefix byte for byte and verified every
+committed artifact. These tests exercise process interruption. The
+throughput target is at least 8.5 MB/s.
+
+### Reuse the gzip admission prefix
+
+The gzip admission pass now retains the existing 64 KiB format sample while
+it hashes the compressed bytes and verifies the CRC. The sample is used only
+after a successful admission. A group can retain up to 8 MiB of prefixes
+within its coordinator allowance. The decoder and publication stages
+still verify the complete original. A regression test changes the gzip
+timestamp after admission without changing the size, CRC or decoded bytes.
+The ingest fails with a source hash mismatch.
+
+The same 1,000-file release-mode phase harness ran three times per variant
+in alternating order, on four CPUs, with read and pread64 instrumentation.
+It exercises custody and the Parquet writer. Folder detection is outside
+the harness and may read a separate sample.
+
+| Metric | Before | With admission prefix |
+| --- | ---: | ---: |
+| Wall time, three runs | 40.73 / 36.45 / 45.82 s | 36.55 / 40.35 / 38.42 s |
+| Median time | 40.73 s | 38.42 s |
+| Compressed throughput at the median | 4.78 MB/s | 5.07 MB/s |
+| Decoded throughput at the median | 58.21 MB/s | 61.71 MB/s |
+| Originals read | 641,331,052 B | 584,199,921 B |
+| Parquet read | 711,724,238 B | 711,724,238 B |
+| Total bytes read per compressed input byte | 7.25 | 6.96 |
+
+Every trial saved exactly 57,131,131 bytes of original probes, the sum of
+the bounded prefixes. The time ranges overlap. The original bytes account
+for exactly three full passes in this harness. Reaching the total-read and
+throughput targets also requires work on Parquet and the ingestion pipeline.
+
+### Parquet dictionary trial for event text
+
+The trial disabled dictionary encoding for the `text` column of the
+event artifacts. Snappy, row-group sizes, the entity and co-observation
+writers, synchronization and custody checks used their baseline settings.
+The four-CPU release harness processed 1,000 sources with 194,733,307
+compressed bytes and 2,370,837,087 decoded bytes. Three runs per configuration
+alternated order within each pair.
+
+| Metric | Baseline | Event text without dictionary |
+| --- | ---: | ---: |
+| Wall time, three runs | 38.66 / 36.28 / 44.40 s | 41.86 / 42.92 / 41.62 s |
+| Median time | 38.66 s | 41.86 s |
+| Compressed throughput at the median | 5.04 MB/s | 4.65 MB/s |
+| Decoded throughput at the median | 61.33 MB/s | 56.63 MB/s |
+| Median cumulative Parquet encoding and I/O | 10.96 s | 11.24 s |
+| Median cumulative file synchronization | 12.52 s | 23.80 s |
+
+All six ingests completed. The median wall time rose 8.3%, with overlapping
+ranges and variable file synchronization. Keep dictionary encoding for event
+text. This trial leaves the writer and mapping identities unchanged.
+
+### Maximum Parquet row-group size
+
+The paired release trial used the same 1,000-file sample and four CPUs,
+with a limit of 4,096 rows per group instead of 8,192. Dictionary settings,
+compression, custody and directory synchronization used the same settings
+throughout. Read accounting used the same file instrumentation as the
+admission-prefix trial.
+
+| Metric | 8,192 rows | 4,096 rows |
+| --- | ---: | ---: |
+| Wall time, three runs | 43.15 / 35.98 / 40.21 s | 36.14 / 36.02 / 39.66 s |
+| Median time | 40.21 s | 36.14 s |
+| Compressed throughput at the median | 4.84 MB/s | 5.39 MB/s |
+| Decoded throughput at the median | 58.96 MB/s | 65.60 MB/s |
+| Median cumulative Parquet encoding and I/O | 11.00 s | 11.02 s |
+| Median cumulative file synchronization | 8.32 s | 4.06 s |
+| Parquet bytes read | 711,724,238 B | 715,906,403 B |
+| Original bytes read | 584,199,921 B | 584,199,921 B |
+
+The runs overlapped and the Parquet encoding time was steady. The smaller
+groups increased Parquet reads by 0.6%. Keep the existing limit while
+qualifying storage changes with lower synchronization variance.
+
+### Scan JSON frames in bounded chunks
+
+Frame discovery scans buffered bytes in chunks capped by the existing
+4 KiB cancellation interval. Quote, escape and nesting state carry across
+chunks. The frame prefix is still capped at 4 MiB plus one byte. Its exact
+bytes, source offset and oversize flag are passed to the existing decoder.
+
+The paired release-mode comparison used the 1,000-file sample with four
+CPUs. The final implementation ran on ext4. An earlier build with an
+equivalent bounded integer conversion also ran on tmpfs to isolate the
+effect of file synchronization.
+
+| Metric | Baseline | Scan buffered frame chunks |
+| --- | ---: | ---: |
+| ext4 wall time, three runs | 39.94 / 44.06 / 40.50 s | 33.83 / 40.64 / 39.42 s |
+| ext4 median time | 40.50 s | 39.42 s |
+| ext4 median compressed throughput | 4.81 MB/s | 4.94 MB/s |
+| ext4 median decoded throughput | 58.55 MB/s | 60.15 MB/s |
+| ext4 cumulative decode time excluding callbacks | 19.05 s | 13.88 s |
+| ext4 cumulative file synchronization | 20.30 s | 17.66 s |
+| tmpfs median time | 34.19 s | 32.47 s |
+| tmpfs cumulative decode time excluding callbacks | 19.31 s | 13.93 s |
+
+Each configuration read 584,199,921 original bytes and 711,724,238 Parquet
+bytes per run. The decode phase fell 27% on both filesystems. The full
+ext4 times overlapped, with substantial variation in synchronization.
+The four-CPU target remains at least 8.5 compressed MB/s.
+
+A local differential check compared 20,708 synthetic inputs against the
+previous framer, including truncated inputs, short reads and escapes at
+buffer boundaries. The frame bytes, offsets, oversize flags and errors
+were identical. The mapped pipeline suite preserved its signed output
+across worker counts. The existing parser fuzz target completed 71,709
+executions in 181 seconds with AddressSanitizer and no findings. No schema
+or dependency changed.
+
+### Signed report completion on 80,000 sources
+
+Publishing from the TUI completes after both the durable receipt and the
+case view refresh. In the v0.8.3 candidate, Markdown took 65.49–71.37 s
+and PDF took 89.95–91.64 s across three runs. All six receipts verified.
+The separate CLI report command took 11.07 s at the median.
+
+One instrumented run measured 10.55 s for the authenticated planning
+input and 15.83 s for publication and commit for Markdown. For PDF,
+after the Markdown report was in the ledger, those phases took 16.70 s
+and 22.29 s. Rendering itself accounted for 0.53 s and 0.22 s. The
+completion path also authenticated the case separately for approvals and
+for findings before refreshing the audit view.
+
+In the trial, one authenticated case snapshot supplies the refreshed
+approvals, findings and audit history. Median publication times fell
+from 70.31 to 51.75 s for Markdown and from 90.44 to 71.93 s for PDF
+with the same existing case and four logical CPUs. All six reports
+verified. The timings still include complete authentication during both
+planning and publication.
+
+### Proposed volume-ingestion release
+
+The first volume-ingestion release targets v0.8.8, after the engine
+memory changes in v0.8.7. The derived text index is deferred. Keep the case marker 8 and export V12 for changes that preserve
+published artifacts and their verification. The measured four-CPU rate is
+4.94 compressed MB/s, below the 8.5 MB/s patch target.
+
+Prioritize the extra Parquet reads and the synchronization lifecycle before
+changing row-group settings again. Qualify interrupted publication and
+recovery before measuring the 10,000-file realistic corpus in full. Report
+compressed and decoded throughput, read amplification by phase, and the
+median of three release runs at 2, 4 and 8 workers. The case 9 and V13 work
+covers acquisition receipts and batching that require a custody-format change.
+
+### Why the ordered gzip trial reads the original three times
+
+The 6.96× result comes from the ordered 1,000-file phase harness after the
+admission prefix was reused. It excludes the separate folder detector. The
+194,733,307-byte compressed corpus is the denominator of every ratio here.
+
+| Read | Bytes | Ingest phase and security purpose |
+| --- | ---: | --- |
+| Original 1 | 194,733,307 | `normalized_allowance` streams all gzip members and counts decoded bytes, verifies trailer CRCs, computes the acquisition SHA-256, and retains the format prefix. The decoded ceiling and disk reservation are derived before writing. |
+| Original 2 | 194,733,307 | The ordered producer rewinds the verified handle, streams the gzip JSON parse and mapping, and hashes the compressed bytes it actually consumed. It compares count and digest with admission, and checks file metadata. This binds every projected record to the admitted original and detects intervening mutation. |
+| Original 3 | 194,733,307 | `validate_direct_sources` calls `verify_local_source` before finishing the group. It reopens the recorded source under the authorised root without following links and verifies current SHA-256, size and recorded modification time. This also detects substitution at the original location while a producer still holds the old descriptor. |
+| Parquet | 711,724,238 | Artifact and layout reads counted by descriptor, 3.655× compressed input. This instrumented run did not attribute those bytes to individual artifact verification or layout steps. |
+| Subtotal | 1,295,924,159 | 6.655× for the two reported file classes. The rounded 6.96× total also includes about 59 MB of other reads, including temporary and database traffic. This trial did not measure that remainder by subtype. |
+
+Custody requires the acquisition hash and proof that the parsed bytes match it.
+The current gzip admission contract also requires CRC/decoded-byte preflight,
+reservation before writes and a hash recheck. The current pipeline supplies an
+independent final proof that the recorded path still resolves to those bytes.
+These are separate obligations even when several share physical reads. Changing
+the final path recheck, or moving expansion/CRC validation past the reservation,
+needs a contract change. Replacing the final hash with mtime alone would lose
+byte identity and miss a same-size modification. Folder detection is a bounded
+sample outside the three passes. An out-of-order group may also discard a
+speculative projection and replay it; copied originals have their own IO. The
+6.96× figure describes this ordered case without copies.

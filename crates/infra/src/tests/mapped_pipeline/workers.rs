@@ -12,6 +12,38 @@ fn worker_caps_preserve_parquet_and_the_complete_signed_chain() {
 }
 
 #[test]
+fn cloudtrail_capture_workers_preserve_signed_bytes_with_mixed_row_order() {
+    let root = tempfile::tempdir().unwrap();
+    let inputs = root.path().join("sources");
+    fs::create_dir(&inputs).unwrap();
+    let ordered = include_bytes!(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../testkit/fixtures/common/cloudtrail-delivery.json.gz"
+    ));
+    let disordered = include_bytes!(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../testkit/fixtures/common/cloudtrail-out-of-order.json.gz"
+    ));
+    let paths = (0..12u8)
+        .map(|index| {
+            let gz = format!("source-{index:02}.json.gz");
+            let mut bytes = if index % 4 == 2 {
+                disordered.to_vec()
+            } else {
+                ordered.to_vec()
+            };
+            // Vary the gzip mtime so each file has a distinct source identity.
+            // These fixtures have no optional header CRC.
+            assert_eq!(bytes[3] & 2, 0);
+            bytes[4] = index;
+            fs::write(inputs.join(&gz), bytes).unwrap();
+            gz
+        })
+        .collect::<Vec<_>>();
+    compare_worker_counts(root.path(), &inputs, &paths, paths.len());
+}
+
+#[test]
 fn one_ndjson_source_preserves_signed_bytes_with_parallel_record_decoding() {
     use std::io::Write as _;
     let root = tempfile::tempdir().unwrap();

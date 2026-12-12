@@ -19,6 +19,13 @@ const FILE_SOURCES: usize = 128;
 const BUFFER_BYTES: usize = 1024 * 1024;
 const ROW_GROUP: usize = 8192;
 type Key = (Partition, ArtifactKind);
+struct ScopeCache {
+    date: String,
+    profile: irmind_app::PartitionProfile,
+    values: [String; 4],
+    scope: irmind_domain::ArtifactPartitionV2,
+}
+
 struct Live {
     sink: ArtifactSink,
     sources: BTreeSet<EvidenceHash>,
@@ -32,11 +39,13 @@ pub(in crate::parquet_store) struct DirectWriting {
     open: BTreeMap<Key, Live>,
     segments: BTreeMap<Key, u32>,
     clock: u64,
+    last_scope: Option<ScopeCache>,
     staged: Vec<StagedArtifact>,
     hash: EvidenceHash,
     parser: (String, String),
     routes: BTreeMap<String, Option<irmind_domain::MappingIdentityV1>>,
     sources: BTreeMap<String, String>,
+    quota: Option<Arc<crate::parquet_store::mapped::CaptureQuota>>,
 }
 impl DirectWriting {
     pub(in crate::parquet_store) fn new(
@@ -53,13 +62,23 @@ impl DirectWriting {
             open: BTreeMap::new(),
             segments: BTreeMap::new(),
             clock: 0,
+            last_scope: None,
             staged: Vec::new(),
             hash,
             parser: (parser.name.into(), parser.version.into()),
             routes,
             sources: BTreeMap::new(),
+            quota: None,
         }
     }
+    pub(in crate::parquet_store) fn with_capture_quota(
+        mut self,
+        quota: Option<Arc<crate::parquet_store::mapped::CaptureQuota>>,
+    ) -> Self {
+        self.quota = quota;
+        self
+    }
+
     pub(in crate::parquet_store) fn register_source(
         &mut self,
         hash: &EvidenceHash,
@@ -96,12 +115,36 @@ impl DirectWriting {
             3 => irmind_app::PartitionProfile::KubernetesCluster,
             _ => return Err(invalid_source()),
         };
-        let scope = allocator.assign_with_cluster(
-            row.partition.utc_date(),
-            profile,
-            [&row.scope_account, &row.scope_region, &row.scope_host],
-            &row.scope_cluster,
-        )?;
+        let date = row.partition.utc_date();
+        let values = [
+            row.scope_account.as_str(),
+            row.scope_region.as_str(),
+            row.scope_host.as_str(),
+            row.scope_cluster.as_str(),
+        ];
+        // Repeating the immediately previous tuple cannot add a new key or
+        // consume a slot. The allocator still sees every distinct transition.
+        let scope = if let Some(previous) = &self.last_scope
+            && previous.date == date
+            && previous.profile == profile
+            && previous.values == values
+        {
+            previous.scope.clone()
+        } else {
+            let scope = allocator.assign_with_cluster(
+                date,
+                profile,
+                [values[0], values[1], values[2]],
+                values[3],
+            )?;
+            self.last_scope = Some(ScopeCache {
+                date: date.to_owned(),
+                profile,
+                values: values.map(str::to_owned),
+                scope: scope.clone(),
+            });
+            scope
+        };
         row.partition = row.partition.with_scope(scope, 0);
         self.buffered = self.buffered.saturating_add(row.estimated_bytes());
         self.grouped
@@ -257,6 +300,9 @@ impl DirectWriting {
         let mut partition = key.0.clone();
         partition.segment = *segment;
         *segment = segment.checked_add(1).ok_or_else(invalid_source)?;
+        // Recheck the private parent at file creation even when callers reuse
+        // the case path across many buffered rows.
+        irmind_fs::private_dir(dir).map_err(super::storage)?;
         let sink = ArtifactSink::new(
             dir,
             &self.hash,
@@ -264,6 +310,9 @@ impl DirectWriting {
             batch,
             key.1,
             self.profile.clone(),
+            self.quota
+                .as_ref()
+                .map(crate::parquet_store::mapped::CaptureQuota::lease),
         )?;
         self.open.insert(
             key.clone(),

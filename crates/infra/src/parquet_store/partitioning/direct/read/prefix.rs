@@ -1,10 +1,10 @@
 //! Keep a small prefix in memory so a short order break can spill in one pass.
 use super::{
     AppError, CancellationToken, EvidenceHash, Initial, Input, MappedIngestRequest, ParquetStore,
-    Plan, RecordRow, StagedSource, VerifiedInput, invalid_source, source_sample,
+    Plan, RecordRow, StagedSource, VerifiedInput, invalid_source,
 };
 use crate::parquet_store::{
-    BATCH_BYTES, BATCH_ROWS, local::verify_source_unchanged, partitioning::staging::RowSpool,
+    BATCH_BYTES, BATCH_ROWS, mapped::ExtentLease, partitioning::staging::RowSpool,
 };
 
 pub(super) fn plan_source(
@@ -19,17 +19,22 @@ pub(super) fn plan_source(
         .profile
         .as_ref()
         .map(|p| p.measure(crate::parquet_store::PartitionPhase::Stage));
-    let sample = source_sample(&mut input.file)?;
+    let sample = input.source_sample()?;
     let mut prefix = Prefix {
         rows: Some(Vec::new()),
         bytes: 0,
         previous: None,
         spool: None,
         must_replay: false,
+        reservation: input.reserve_staging(),
     };
+    let tuple_reservation = input.reserve_staging();
     let (report, mapping) = match store.decode_mapped(
         request.case_id,
         &mut VerifiedInput {
+            private_capture: input.has_private_capture(),
+            capture_expansion: None,
+            tuple_reservation,
             source: &mut input.file,
             sample: &sample,
             relative_path: &input.path,
@@ -60,7 +65,7 @@ pub(super) fn plan_source(
         return Ok(Plan::Stream(input, hash));
     };
     let completed = spool.finish(report.accepted)?;
-    verify_source_unchanged(&input.file, &initial.0, &hash)?;
+    input.verify_after_decode(&initial.0, &hash)?;
     let manifest = ParquetStore::source_manifest(
         &input.path,
         &initial.0,
@@ -77,6 +82,7 @@ pub(super) fn plan_source(
         normalized_hash: completed.hash,
         needs_sort: true,
         disk: completed.disk,
+        reservation: completed.reservation,
     })))
 }
 
@@ -86,6 +92,7 @@ struct Prefix {
     previous: Option<irmind_domain::StableRecordKey<'static>>,
     spool: Option<RowSpool>,
     must_replay: bool,
+    reservation: Option<ExtentLease>,
 }
 
 impl Prefix {
@@ -113,7 +120,7 @@ impl Prefix {
                 self.must_replay = true;
                 return Err(AppError::Cancelled);
             };
-            let mut spool = RowSpool::new(store, case, budget)?;
+            let mut spool = RowSpool::new(store, case, budget, self.reservation.take())?;
             for buffered in &rows {
                 if cancel.is_cancelled() {
                     return Err(AppError::Cancelled);
