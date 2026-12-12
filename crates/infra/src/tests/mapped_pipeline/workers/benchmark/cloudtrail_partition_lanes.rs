@@ -56,9 +56,7 @@ fn cloudtrail_consecutive_groups_are_parallel_before_ordered_publication() {
         .sum::<u64>();
     let temporary = tempfile::tempdir().unwrap();
     let mut baseline = None;
-    let mut lane_counts = vec![1, cpu / 2, cpu];
-    lane_counts.dedup();
-    for lanes in lane_counts {
+    for lanes in lane_counts(cpu) {
         let start = Instant::now();
         let results = StagingProbe {
             temporary: temporary.path(),
@@ -84,6 +82,7 @@ fn cloudtrail_consecutive_groups_are_parallel_before_ordered_publication() {
             .iter()
             .map(|(_, items)| items.len())
             .sum::<usize>();
+        let digest = physical_manifest_digest(&manifests);
         if let Some(baseline) = &baseline {
             assert!(
                 baseline == &manifests,
@@ -93,11 +92,39 @@ fn cloudtrail_consecutive_groups_are_parallel_before_ordered_publication() {
             baseline = Some(manifests);
         }
         println!(
-            "PARQUET_GROUP_LANES files={} groups={} artifacts={artifacts} compressed_bytes={compressed} cpu={cpu} lanes={lanes} wall_s={elapsed:.3} compressed_mb_s={:.3} aggregate_lane_wall_s={spent:.3}",
+            "PARQUET_GROUP_LANES files={} groups={} artifacts={artifacts} compressed_bytes={compressed} cpu={cpu} lanes={lanes} wall_s={elapsed:.3} compressed_mb_s={:.3} aggregate_lane_wall_s={spent:.3} artifact_manifest_sha256={digest}",
             sample.len(),
             groups.len(),
             f64::from(u32::try_from(compressed).unwrap()) / elapsed / 1e6,
         );
+    }
+}
+
+fn physical_manifest_digest(groups: &[(usize, Vec<V3PhysicalManifest>)]) -> String {
+    use sha2::{Digest as _, Sha256};
+
+    let mut digest = Sha256::new();
+    for (index, manifests) in groups {
+        digest.update((*index as u64).to_be_bytes());
+        digest.update((manifests.len() as u64).to_be_bytes());
+        for manifest in manifests {
+            let payload = manifest.encode().unwrap();
+            digest.update((payload.len() as u64).to_be_bytes());
+            digest.update(payload.as_bytes());
+        }
+    }
+    hex::encode(digest.finalize())
+}
+
+fn lane_counts(cpu: u16) -> Vec<u16> {
+    match std::env::var("IRMIND_BENCH_PARTITIONS_LANES") {
+        Ok(value) => {
+            let count: u16 = value.parse().unwrap();
+            assert!(matches!(count, 1 | 2 | 4 | 8) && count <= cpu);
+            vec![count]
+        }
+        Err(_) if cpu == 2 => vec![1, 2],
+        Err(_) => vec![1, cpu / 2, cpu],
     }
 }
 

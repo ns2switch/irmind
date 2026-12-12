@@ -79,6 +79,13 @@ its writable handle for durable publication. Windows retained that handle
 because the last-write timestamp can change when the writing handle closes.
 [Microsoft File Times](https://learn.microsoft.com/en-us/windows/win32/sysinfo/file-times)
 
+The full 10,000-file synthetic corpus produced 1,363 identical physical
+manifests across one, two and four concurrent groups on four CPUs.
+Staging took 376.71 s, 249.53 s and 208.54 s, or 5.14, 7.76 and
+9.28 compressed MB/s respectively. At 8.5 MB/s, the end-to-end time
+allowance is 227.65 s. The last staging run leaves about 19 s for work
+outside the probe.
+
 These figures are single-run staging measurements. The signed
 coordinator remains serial and still needs an integrated resource budget
 and a check of each prepared partition against the preceding signed
