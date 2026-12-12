@@ -87,3 +87,18 @@ If the database may have committed, preserve any Parquet, report and Sigma
 objects that the receipt could reference. The next verification authenticates
 the new head before completing promotion. A definite failure before the
 database commit allows the ordinary rollback of newly staged objects.
+
+## Ingest qualification
+
+The first release-build comparison used 80,000 synthetic CloudTrail files
+and four logical CPUs. Six interleaved runs used the same binary and input.
+Each completed all 625 ingest groups.
+
+| Witness | Ingest seconds, median (range) | Audit append seconds, median |
+| --- | ---: | ---: |
+| Disabled | 361.18 (360.60–366.05) | 13.01 |
+| Enabled | 382.19 (374.01–388.49) | 29.18 |
+
+This is a 5.50% throughput loss, above the 3% limit. The result covers the
+implementation before pre-staging the authenticated successor. Repeat the
+comparison on the revised write path before qualifying it for release.

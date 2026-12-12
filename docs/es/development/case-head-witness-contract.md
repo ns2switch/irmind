@@ -98,3 +98,19 @@ Parquet y las pruebas de informes y Sigma a los que el recibo pueda apuntar.
 La verificación siguiente autentica la cabeza nueva antes de completar la
 promoción. Si el fallo se produjo con certeza antes de confirmar la
 transacción, se retiran los ficheros recién preparados como de costumbre.
+
+## Cualificación de la ingesta
+
+La primera comparación en build de release usó 80.000 ficheros CloudTrail
+sintéticos y cuatro CPU lógicas. Se intercalaron seis ejecuciones con el mismo
+binario y las mismas entradas. Todas completaron los 625 grupos de ingesta.
+
+| Testigo | Segundos de ingesta, mediana (rango) | Segundos de escritura en auditoría, mediana |
+| --- | ---: | ---: |
+| Desactivado | 361,18 (360,60–366,05) | 13,01 |
+| Activado | 382,19 (374,01–388,49) | 29,18 |
+
+El caudal disminuyó un 5,50 %, por encima del límite del 3 %. La medición
+corresponde a la implementación anterior a la preparación anticipada del
+estado autenticado siguiente. Hay que repetir la comparación con la ruta de
+escritura revisada antes de darla por cualificada para publicar.
