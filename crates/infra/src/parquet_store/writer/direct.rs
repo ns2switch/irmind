@@ -26,6 +26,48 @@ struct ScopeCache {
     scope: irmind_domain::ArtifactPartitionV2,
 }
 
+#[cfg(test)]
+#[derive(Default)]
+pub(in crate::parquet_store) struct AllocationProof {
+    transitions: Vec<ScopeCache>,
+    retained_bytes: usize,
+}
+
+#[cfg(test)]
+impl AllocationProof {
+    fn record(&mut self, step: &ScopeCache) -> Result<(), AppError> {
+        let bytes = step.date.len() + step.values.iter().map(String::len).sum::<usize>();
+        self.retained_bytes = self.retained_bytes.saturating_add(bytes);
+        if self.transitions.len() == 8192 || self.retained_bytes > 1024 * 1024 {
+            return Err(invalid_source());
+        }
+        self.transitions.push(ScopeCache {
+            date: step.date.clone(),
+            profile: step.profile,
+            values: step.values.clone(),
+            scope: step.scope.clone(),
+        });
+        Ok(())
+    }
+
+    pub(in crate::parquet_store) fn confirm(&self, inventory: &Allocator) -> Result<(), AppError> {
+        let mut allocator = inventory.clone();
+        for step in &self.transitions {
+            let [account, region, host, cluster] = step.values.each_ref().map(String::as_str);
+            if allocator.assign_with_cluster(
+                &step.date,
+                step.profile,
+                [account, region, host],
+                cluster,
+            )? != step.scope
+            {
+                return Err(invalid_source());
+            }
+        }
+        Ok(())
+    }
+}
+
 struct Live {
     sink: ArtifactSink,
     sources: BTreeSet<EvidenceHash>,
@@ -40,6 +82,8 @@ pub(in crate::parquet_store) struct DirectWriting {
     segments: BTreeMap<Key, u32>,
     clock: u64,
     last_scope: Option<ScopeCache>,
+    #[cfg(test)]
+    allocation_proof: Option<AllocationProof>,
     staged: Vec<StagedArtifact>,
     hash: EvidenceHash,
     parser: (String, String),
@@ -63,6 +107,8 @@ impl DirectWriting {
             segments: BTreeMap::new(),
             clock: 0,
             last_scope: None,
+            #[cfg(test)]
+            allocation_proof: None,
             staged: Vec::new(),
             hash,
             parser: (parser.name.into(), parser.version.into()),
@@ -77,6 +123,16 @@ impl DirectWriting {
     ) -> Self {
         self.quota = quota;
         self
+    }
+
+    #[cfg(test)]
+    pub(in crate::parquet_store) fn record_allocations(&mut self) {
+        self.allocation_proof = Some(AllocationProof::default());
+    }
+
+    #[cfg(test)]
+    pub(in crate::parquet_store) fn take_allocation_proof(&mut self) -> Option<AllocationProof> {
+        self.allocation_proof.take()
     }
 
     pub(in crate::parquet_store) fn register_source(
@@ -137,12 +193,17 @@ impl DirectWriting {
                 [values[0], values[1], values[2]],
                 values[3],
             )?;
-            self.last_scope = Some(ScopeCache {
+            let step = ScopeCache {
                 date: date.to_owned(),
                 profile,
                 values: values.map(str::to_owned),
                 scope: scope.clone(),
-            });
+            };
+            #[cfg(test)]
+            if let Some(proof) = &mut self.allocation_proof {
+                proof.record(&step)?;
+            }
+            self.last_scope = Some(step);
             scope
         };
         row.partition = row.partition.with_scope(scope, 0);
@@ -414,5 +475,49 @@ impl DirectWriting {
             profile.record_partition_finalize(elapsed);
         }
         Ok(self.staged)
+    }
+}
+
+#[cfg(test)]
+mod allocation_tests {
+    use super::*;
+    use irmind_app::{PartitionLimits, PartitionProfile};
+
+    #[test]
+    fn rejects_a_tentative_partition_after_an_earlier_group_consumes_its_slot()
+    -> Result<(), AppError> {
+        let limits = PartitionLimits {
+            account: 1,
+            ..PartitionLimits::default()
+        };
+        let empty = Allocator::from_signed(&[], limits)?;
+        let mut tentative = empty.clone();
+        let date = "2026-01-01";
+        let profile = PartitionProfile::CloudAccountRegion;
+        let values = ["111122223333", "eu-west-1", "", ""];
+        let scope = tentative.assign_with_cluster(
+            date,
+            profile,
+            [values[0], values[1], values[2]],
+            values[3],
+        )?;
+        let mut proof = AllocationProof::default();
+        proof.record(&ScopeCache {
+            date: date.into(),
+            profile,
+            values: values.map(str::to_owned),
+            scope,
+        })?;
+        proof.confirm(&empty)?;
+
+        let mut preceding_inventory = empty;
+        preceding_inventory.assign_with_cluster(
+            date,
+            profile,
+            ["333322221111", "eu-west-1", ""],
+            "",
+        )?;
+        assert!(proof.confirm(&preceding_inventory).is_err());
+        Ok(())
     }
 }
