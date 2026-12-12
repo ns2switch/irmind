@@ -26,8 +26,8 @@ pub(crate) fn finish() -> WitnessMetrics {
 }
 
 impl WitnessMetrics {
-    pub(crate) fn merge(&mut self, measured: Self) {
-        for (total, sample) in self.0.iter_mut().zip(measured.0) {
+    pub(crate) fn merge(&mut self, measured: &Self) {
+        for (total, sample) in self.0.iter_mut().zip(&measured.0) {
             total.0 += sample.0;
             total.1 += sample.1;
         }

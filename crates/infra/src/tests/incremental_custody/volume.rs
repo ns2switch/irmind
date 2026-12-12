@@ -212,12 +212,12 @@ fn approval_throughput_with_case_head_witness() {
         for _ in 0..APPROVALS {
             witness_metrics::start();
             let request = stage_pending(&store, &signer, &case.id);
-            request_metrics.merge(witness_metrics::finish());
+            request_metrics.merge(&witness_metrics::finish());
             witness_metrics::start();
             let approval = Instant::now();
             engine.approve(&case.id, &request).unwrap();
             approvals.push(approval.elapsed());
-            approval_metrics.merge(witness_metrics::finish());
+            approval_metrics.merge(&witness_metrics::finish());
         }
         let elapsed = start.elapsed().as_secs_f64();
         request_metrics.report(&format!("transport={label} operation=request"));

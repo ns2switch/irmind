@@ -1,4 +1,4 @@
-//! Test transport for comparing SQLite FULL barriers with durable replacements.
+//! Test transport for comparing `SQLite` FULL barriers with durable replacements.
 use super::{AppError, CaseId, Mutex, Path, reconciliation, unavailable};
 use rusqlite::{Connection, OpenFlags, OptionalExtension as _, params};
 
