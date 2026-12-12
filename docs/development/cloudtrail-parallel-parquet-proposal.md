@@ -1,6 +1,6 @@
 # Parallel CloudTrail Parquet writing
 
-**Approved for v0.8.9. End-to-end qualification is pending.**
+**Approved for v0.8.9.**
 
 ## Measured baseline
 
@@ -168,3 +168,39 @@ Parquet bytes, the corresponding artifact hashes, manifests and seal
 inventory change. Measure the exact diff and obtain approval before
 choosing such an output plan. Earlier artifacts remain verified against
 their own signed bytes.
+
+
+## Production writer qualification
+
+For local gzip JSON ingestion without copied originals, the writer can stage
+up to eight consecutive groups within the configured worker limit and shared
+capture reservation. It derives tentative routes from authenticated records
+and checks them against the inventory in source order. If an earlier group
+consumes a partition slot, the coordinator encodes the affected group again
+from its verified private captures. Publication uses the existing signed
+transaction for each group. The regression test compares every Parquet byte
+when a preceding group consumes the last account partition slot.
+
+Three release runs per worker limit used the same 10,000 synthetic files on
+Linux with ext4 and the specified CPU affinity. The corpus contained 1.94 GB
+compressed and 23.56 GB decoded. The timer covered acquisition, decode,
+mapping, Parquet writing and signed publication.
+
+| Workers | Seconds, median (range) | Compressed MB/s, median |
+| ---: | ---: | ---: |
+| 2 | 426.30 (375.70–443.28) | 4.54 |
+| 4 | 230.39 (200.40–248.19) | 8.40 |
+| 8 | 139.01 (115.68–152.80) | 13.92 |
+
+The first four-worker series overlapped other local work. The exact
+candidate was then run three more times with four CPUs and with the other
+disk benchmarks suspended. That series took 203.06 s median
+(202.72–220.15), or
+9.53 compressed MB/s. The release notes use
+this measurement.
+
+The 1,363 manifests matched in all twelve ext4 runs. SHA-256 of their ordered,
+length-prefixed canonical encodings was `8590570ec4e8a9f02cd268197549e05e25b5b557db79f73e0547dc5a624a21be`.
+The full-profile parity runs additionally verified each on-disk artifact
+against its signed manifest after ingest at each worker limit. The released
+case and export formats stay at case 8 and V12.
