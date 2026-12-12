@@ -518,7 +518,7 @@ dependencies = [
 
 [[package]]
 name = "irmind-evtx"
-version = "0.8.7"
+version = "0.8.8"
 dependencies = [
  "evtx",
  "irmind-process-containment",

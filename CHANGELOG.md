@@ -4,6 +4,12 @@ This file records user-visible changes. IRMind remains a pre-release for evaluat
 
 ## Unreleased
 
+## 0.8.8
+
+- Acquire CloudTrail gzip files once into a private capture and verify its
+  SHA-256 and gzip CRC while processing it. Source workers process captures
+  concurrently and retain deterministic source order during publication.
+
 ## 0.8.7
 
 - Verify large case workspaces in streaming and keep bounded projections for

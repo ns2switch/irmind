@@ -1,6 +1,6 @@
 # Parallel CloudTrail Parquet writing
 
-**Proposal. Production scheduling requires review.**
+**Proposed for v0.8.9, subject to approval and measurement.**
 
 ## Measured baseline
 
