@@ -1,0 +1,266 @@
+//! Child-process qualification using a disposable synthetic case and public fixtures.
+use super::*;
+use irmind_app::{CaseExporter, Clock, ExportVerifier, Repository, v10_proofs::CaseCheckpointV1};
+use irmind_domain::AuditEventKind as Kind;
+use std::path::Path;
+use std::time::Instant;
+
+fn benchmark_engine(root: &Path) -> (Arc<LocalStore>, Engine<'static>, Arc<LocalSigner>) {
+    let store = Arc::new(open_source_store(root).unwrap());
+    let signer = Arc::new(LocalSigner {
+        key: SigningKey::from_bytes(&[65; 32]),
+        actor: Actor::Analyst,
+    });
+    let engine = Engine::new(
+        EnginePorts::new(
+            store.clone(),
+            store.clone(),
+            store.clone(),
+            store.clone(),
+            CryptoPorts::new(
+                signer.clone(),
+                Arc::new(LocalVerifier::from_signer(signer.as_ref())),
+            ),
+            Arc::new(MandatoryGuard::new().unwrap()),
+        ),
+        ExecutionMode::Attended,
+        Arc::new(SystemClock),
+    )
+    .unwrap()
+    .with_large_case_pipeline(store.clone(), Arc::new(json_source_parser()));
+    (store, engine, signer)
+}
+
+fn publish_report(engine: &Engine<'_>, id: &CaseId) {
+    use irmind_app::{ReportDocumentFormat, ReportDocumentLanguage, ReportPublicationPlan};
+    let cancel = CancellationToken::new();
+    engine
+        .plan_and_publish_cited_report(id, &cancel, |entries, _| {
+            let last = entries.last().ok_or(AppError::InvalidChain(0))?;
+            Ok(ReportPublicationPlan {
+                checkpoint: CaseCheckpointV1 {
+                    case_id: id.clone(),
+                    sequence: last.seq,
+                    entry_hash: last.hash,
+                },
+                citations: irmind_app::v10_proofs::ReportCitationsV1(vec![]),
+                analyst: None,
+                language: ReportDocumentLanguage::English,
+                format: ReportDocumentFormat::Markdown,
+            })
+        })
+        .unwrap();
+}
+
+fn clone_artifacts(from: &Path, to: &Path) {
+    fs::create_dir_all(to).unwrap();
+    for child in fs::read_dir(from).unwrap() {
+        let child = child.unwrap();
+        let kind = child.file_type().unwrap();
+        let output = to.join(child.file_name());
+        if kind.is_dir() {
+            clone_artifacts(&child.path(), &output);
+        } else {
+            assert!(kind.is_file());
+            fs::hard_link(child.path(), output).unwrap();
+        }
+    }
+}
+
+fn seed_fixture(
+    store: &LocalStore,
+    engine: &Engine<'_>,
+    signer: &LocalSigner,
+    report: bool,
+) -> CaseId {
+    let fixture =
+        std::path::PathBuf::from(std::env::var_os("IRMIND_BENCH_CUSTODY_FIXTURE").unwrap());
+    let meta: serde_json::Value =
+        serde_json::from_slice(&fs::read(fixture.join("case.json")).unwrap()).unwrap();
+    let source_case = CaseId::parse(meta["case"].as_str().unwrap()).unwrap();
+    let source = LocalStore::open(&fixture.join("home")).unwrap();
+    let case = engine
+        .create_case(
+            "Synthetic workspace qualification",
+            "local synthetic evidence",
+        )
+        .unwrap()
+        .id;
+    if report {
+        publish_report(engine, &case);
+    }
+    let mut previous = store.last_entry(&case).unwrap().unwrap();
+    let mut batch = Vec::new();
+    let mut sources = 0;
+    source
+        .for_each_audit_entry(&source_case, |mut entry| {
+            match entry.kind {
+                Kind::CaseCreated | Kind::CaseSealed => return Ok(()),
+                Kind::SourceManifestV2 => sources += 1,
+                Kind::SourceRecordSetV1
+                | Kind::ParquetArtifactV3
+                | Kind::MappingProfileV1
+                | Kind::MappingRunV1 => {}
+                _ => return Err(AppError::InvalidChain(entry.seq)),
+            }
+            entry.case_id = case.as_str().into();
+            entry.prev = previous.hash;
+            entry.seq = previous.seq + 1;
+            entry.public_key = signer.public_key();
+            entry.hash = sha256(&entry.canonical());
+            entry.sig = signer.sign(&entry.hash)?;
+            previous = entry.clone();
+            batch.push(entry);
+            if batch.len() == 1024 {
+                store.append_batch(&batch)?;
+                batch.clear();
+            }
+            Ok(())
+        })
+        .unwrap();
+    store.append_batch(&batch).unwrap();
+    assert_eq!(sources, 80_000);
+    clone_artifacts(
+        &fixture.join("home/parquet").join(source_case.as_str()),
+        &store.parquet.case_dir(&case).unwrap(),
+    );
+    case
+}
+
+fn stage_pending(store: &LocalStore, signer: &LocalSigner, case: &CaseId) -> String {
+    let mut entry = store.last_entry(case).unwrap().unwrap();
+    entry.seq += 1;
+    entry.prev = entry.hash;
+    entry.at = SystemClock.now().unwrap();
+    let call = ProposedCall {
+        tool: Tool::ThreatIntelExternal,
+        args: BTreeMap::from([("ioc".into(), "example.invalid".into())]),
+    };
+    let Decision::NeedsApproval(pending) = evaluate(
+        &store.get_case(case).unwrap(),
+        call,
+        entry.seq,
+        ExecutionMode::Attended,
+        entry.at,
+    ) else {
+        panic!("expected synthetic approval");
+    };
+    let challenge = pending.challenge();
+    let id = irmind_app::hex(&sha256(&challenge));
+    entry.payload = serde_json::json!({
+        "version": 1,
+        "id": id,
+        "mode": "attended",
+        "decision_seq": entry.seq,
+        "tool": pending.proposal().tool.as_str(),
+        "args": pending.proposal().args,
+        "challenge": irmind_app::hex(&challenge),
+    })
+    .to_string();
+    entry.kind = Kind::NeedsApproval;
+    entry.origin = "policy".into();
+    entry.evidence = None;
+    entry.hash = sha256(&entry.canonical());
+    entry.sig = signer.sign(&entry.hash).unwrap();
+    store.append(&entry).unwrap();
+    id
+}
+
+#[test]
+#[ignore = "manual release-only synthetic workspace benchmark"]
+#[expect(
+    clippy::too_many_lines,
+    reason = "exercise the complete operations with one exact synthetic fixture"
+)]
+fn workspace_volume() {
+    let mode = std::env::var("IRMIND_BENCH_CUSTODY_MODE").unwrap();
+    let root = std::path::PathBuf::from(std::env::var_os("IRMIND_BENCH_CUSTODY_HOME").unwrap());
+    let package = root.join("synthetic.v12");
+    let (store, engine, signer) = benchmark_engine(&root);
+    store.set_parallel_worker_limit(std::num::NonZeroU16::new(4));
+    let fingerprint = irmind_app::hex(&sha256(&signer.public_key()));
+    let cancel = CancellationToken::new();
+    if mode.starts_with("seed") {
+        let case = seed_fixture(&store, &engine, signer.as_ref(), mode == "seed-report");
+        assert_eq!(store.list_cases().unwrap().len(), 1);
+        fs::write(root.join("case-id"), case.as_str()).unwrap();
+        return;
+    }
+    let case = CaseId::parse(&fs::read_to_string(root.join("case-id")).unwrap()).unwrap();
+    let started = Instant::now();
+    match mode.as_str() {
+        "open" => {
+            engine.open_case_workspace(&case, &cancel).unwrap();
+        }
+        "refresh" => {
+            engine.refresh_case_workspace(&case, &cancel).unwrap();
+        }
+        "verify" => {
+            assert!(
+                engine
+                    .verify_with_mapping_and_query_notices(&case, &cancel)
+                    .unwrap()
+                    .count
+                    > 160_000
+            );
+        }
+        "pending-refresh" => {
+            stage_pending(&store, signer.as_ref(), &case);
+            let snapshot = engine.refresh_case_workspace(&case, &cancel).unwrap();
+            assert_eq!(snapshot.approvals.len(), 1);
+            let sources = engine.approval_sources(&case, &snapshot.approvals).unwrap();
+            assert_eq!(sources.len(), 1);
+            assert!(!snapshot.audit.is_empty());
+        }
+        "add-finding" => {
+            let mut first = None;
+            store
+                .for_each_audit_entry(&case, |entry| {
+                    if first.is_none() && entry.kind == Kind::SourceManifestV2 {
+                        first = irmind_domain::SourceManifestV2::decode(&entry.payload).ok();
+                    }
+                    Ok(())
+                })
+                .unwrap();
+            let source = first.unwrap();
+            let finding = engine
+                .add_finding(
+                    &case,
+                    FindingKind::Impact,
+                    "Synthetic observed impact",
+                    source.source.sha256.as_str(),
+                )
+                .unwrap();
+            engine.confirm_finding(&case, &finding).unwrap();
+        }
+        "publish" => publish_report(&engine, &case),
+        "deny" => {
+            let id = stage_pending(&store, signer.as_ref(), &case);
+            assert!(
+                engine
+                    .deny(&case, &id, "Synthetic analyst decision")
+                    .is_ok()
+            );
+        }
+        "seal" => {
+            engine.seal(&case).unwrap();
+        }
+        "export" => {
+            CaseExporter::export_case(store.as_ref(), &case, &package, &cancel).unwrap();
+        }
+        "verify-export" => {
+            assert!(
+                crate::LocalExportVerifier
+                    .verify_export_details(&package, Some(&fingerprint))
+                    .unwrap()
+                    .entries
+                    > 160_000
+            );
+        }
+        _ => panic!("unknown synthetic benchmark mode"),
+    }
+    println!(
+        "WORKSPACE_VOLUME mode={mode} operation_seconds={:.6}",
+        started.elapsed().as_secs_f64()
+    );
+}

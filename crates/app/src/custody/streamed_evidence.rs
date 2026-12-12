@@ -13,7 +13,7 @@ impl EvidenceReplay {
     pub(super) fn new(sealed: bool) -> Self {
         Self {
             manifests: ManifestIndexBuilder::default(),
-            links: EvidenceLinks::new(sealed),
+            links: EvidenceLinks::new(sealed, false),
         }
     }
 
@@ -37,20 +37,22 @@ impl EvidenceReplay {
             .collect();
         self.links
             .finish(engine, id, head, cancel, sources)
-            .map(|(_, evidence)| evidence)
+            .map(|view| view.known)
     }
 }
 
 pub(super) struct EvidenceLinks {
     references: BTreeSet<String>,
-    sealed_inventory: Option<SealInventoryBuilder>,
+    inventory: Option<SealInventoryBuilder>,
+    sealed: bool,
 }
 
 impl EvidenceLinks {
-    pub(super) fn new(sealed: bool) -> Self {
+    pub(super) fn new(sealed: bool, prepare_seal: bool) -> Self {
         Self {
             references: BTreeSet::new(),
-            sealed_inventory: sealed.then(SealInventoryBuilder::default),
+            inventory: (sealed || prepare_seal).then(SealInventoryBuilder::default),
+            sealed,
         }
     }
 
@@ -58,7 +60,7 @@ impl EvidenceLinks {
         if let Some(reference) = &entry.evidence {
             self.references.insert(reference.clone());
         }
-        if let Some(inventory) = &mut self.sealed_inventory {
+        if let Some(inventory) = &mut self.inventory {
             inventory.accept(entry)?;
         }
         Ok(())
@@ -71,7 +73,7 @@ impl EvidenceLinks {
         head: &SignedEntry,
         cancel: &CancellationToken,
         mut evidence: BTreeSet<String>,
-    ) -> Result<(Vec<String>, BTreeSet<String>), AppError> {
+    ) -> Result<EvidenceView, AppError> {
         let copied = engine.evidence_store.evidence_hashes(id)?;
         for hash in &copied {
             if cancel.is_cancelled() {
@@ -86,18 +88,34 @@ impl EvidenceLinks {
         if let Some(hash) = self.references.difference(&evidence).next() {
             return Err(AppError::EvidenceMismatch(hash.clone()));
         }
-        if let Some(mut inventory) = self.sealed_inventory {
-            if inventory.has_mapped_artifacts() {
+        let manifest = self
+            .inventory
+            .map(|mut inventory| {
+                if !inventory.has_mapped_artifacts() {
+                    return Ok(copied.join(","));
+                }
                 for hash in &copied {
                     inventory.add_evidence(hash)?;
                 }
                 inventory
-                    .verify(&head.payload)
-                    .map_err(|_| AppError::InvalidChain(head.seq))?;
-            } else if head.payload != copied.join(",") {
-                return Err(AppError::InvalidChain(head.seq));
-            }
+                    .commitment()?
+                    .encode()
+                    .map_err(|_| AppError::InvalidChain(head.seq))
+            })
+            .transpose()?;
+        if self.sealed && manifest.as_deref() != Some(&head.payload) {
+            return Err(AppError::InvalidChain(head.seq));
         }
-        Ok((copied, evidence))
+        Ok(EvidenceView {
+            copied,
+            known: evidence,
+            manifest,
+        })
     }
+}
+
+pub(super) struct EvidenceView {
+    pub(super) copied: Vec<String>,
+    pub(super) known: BTreeSet<String>,
+    pub(super) manifest: Option<String>,
 }

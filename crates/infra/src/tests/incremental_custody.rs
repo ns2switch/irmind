@@ -251,6 +251,51 @@ fn streamed_views_reject_a_modified_operation_inside_the_chain() {
 }
 
 #[test]
+fn the_case_projection_must_match_the_authenticated_head() {
+    let (_root, store, engine, id) = fixture();
+    let cancel = CancellationToken::new();
+    let before = engine.open_case_workspace(&id, &cancel).unwrap();
+    let conn = store.db.lock().unwrap();
+    conn.execute(
+        "UPDATE cases SET scope=?1 WHERE id=?2",
+        rusqlite::params!["Different synthetic scope", id.as_str()],
+    )
+    .unwrap();
+    drop(conn);
+    assert!(matches!(
+        engine.open_case_workspace(&id, &cancel),
+        Err(AppError::InvalidChain(_))
+    ));
+    assert!(matches!(
+        engine.refresh_case_workspace(&id, &cancel),
+        Err(AppError::InvalidChain(_))
+    ));
+    assert!(matches!(engine.verify(&id), Err(AppError::InvalidChain(_))));
+    assert_eq!(before.case.scope, "local evidence only");
+}
+
+#[test]
+fn the_seal_detects_a_missing_suffix_before_a_session_head_is_recorded() {
+    let (_root, store, engine, id) = fixture();
+    engine.seal(&id).unwrap();
+    let seal = store.last_entry(&id).unwrap().unwrap();
+    let conn = store.db.lock().unwrap();
+    conn.execute_batch("DROP TRIGGER audit_no_delete").unwrap();
+    conn.execute(
+        "DELETE FROM audit WHERE case_id=?1 AND seq=?2",
+        rusqlite::params![id.as_str(), seal.seq],
+    )
+    .unwrap();
+    drop(conn);
+    let cancel = CancellationToken::new();
+    assert!(matches!(
+        engine.open_case_workspace(&id, &cancel),
+        Err(AppError::InvalidChain(_))
+    ));
+    assert!(matches!(engine.verify(&id), Err(AppError::InvalidChain(_))));
+}
+
+#[test]
 fn workspace_kind_preflight_selects_fallback_before_reading_payloads() {
     let (_root, store, engine, id) = fixture();
     let count = store.entries(&id).unwrap().len();
@@ -345,4 +390,61 @@ fn streamed_signature_inspection_rechecks_the_prefix_and_stops_on_cancellation()
         engine.inspect_streamed_audit_signatures(&id, &CancellationToken::new()),
         Err(AppError::InvalidChain(2))
     ));
+}
+
+#[cfg(not(debug_assertions))]
+mod volume;
+
+#[test]
+fn invalid_signature_is_rejected_by_open_and_explicit_verification() {
+    let (_root, store, engine, id) = fixture();
+    let connection = store.db.lock().unwrap();
+    connection
+        .execute_batch("DROP TRIGGER audit_no_update")
+        .unwrap();
+    connection
+        .execute(
+            "UPDATE audit SET sig=zeroblob(64) WHERE case_id=?1 AND seq=2",
+            [id.as_str()],
+        )
+        .unwrap();
+    drop(connection);
+    let cancel = CancellationToken::new();
+    assert!(matches!(
+        engine.open_case_workspace(&id, &cancel),
+        Err(AppError::InvalidChain(2))
+    ));
+    assert!(matches!(
+        engine.verify_cancelable(&id, &cancel),
+        Err(AppError::InvalidChain(2))
+    ));
+}
+
+#[test]
+fn removal_of_a_valid_suffix_cannot_roll_back_the_session_head() {
+    let (_root, store, engine, id) = fixture();
+    let cancel = CancellationToken::new();
+    let budget = engine.case_budget(&id).unwrap().allocated.unwrap();
+    let mut reduced = budget;
+    reduced.tool_calls -= 1;
+    assert!(engine.change_case_budget(&id, reduced, false).unwrap());
+    let current = engine.refresh_case_workspace(&id, &cancel).unwrap();
+    let head = current.audit.last().unwrap().seq;
+    let connection = store.db.lock().unwrap();
+    connection
+        .execute_batch("DROP TRIGGER audit_no_delete")
+        .unwrap();
+    connection
+        .execute(
+            "DELETE FROM audit WHERE case_id=?1 AND seq=?2",
+            rusqlite::params![id.as_str(), head],
+        )
+        .unwrap();
+    drop(connection);
+    assert!(
+        matches!(engine.open_case_workspace(&id,&cancel), Err(AppError::InvalidChain(seq)) if seq==head)
+    );
+    assert!(
+        matches!(engine.verify_cancelable(&id,&cancel), Err(AppError::InvalidChain(seq)) if seq==head)
+    );
 }

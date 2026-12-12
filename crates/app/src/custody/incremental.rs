@@ -8,15 +8,33 @@ use std::collections::HashSet;
 pub(crate) struct VerifiedCheckpoint {
     pub seq: u64,
     pub hash: [u8; 32],
+    reusable: bool,
 }
 
 impl Engine<'_> {
     pub(crate) fn clear_verified_checkpoint(&self, id: &CaseId) -> Result<(), AppError> {
-        self.verified_cases
+        let mut checkpoints = self
+            .verified_cases
+            .lock()
+            .map_err(|_| AppError::Storage("verification cache unavailable".into()))?;
+        if let Some(checkpoint) = checkpoints.get_mut(id) {
+            // Avoid reusing this witness for incremental reads after an error.
+            // Keep the last authenticated head as an in-session rollback anchor.
+            checkpoint.reusable = false;
+        }
+        Ok(())
+    }
+
+    pub(super) fn previous_verified_head(
+        &self,
+        id: &CaseId,
+    ) -> Result<Option<VerifiedCheckpoint>, AppError> {
+        Ok(self
+            .verified_cases
             .lock()
             .map_err(|_| AppError::Storage("verification cache unavailable".into()))?
-            .remove(id);
-        Ok(())
+            .get(id)
+            .copied())
     }
 
     pub(crate) fn remember_verified_checkpoint(
@@ -33,6 +51,7 @@ impl Engine<'_> {
                 VerifiedCheckpoint {
                     seq: last.seq,
                     hash: last.hash,
+                    reusable: true,
                 },
             );
         Ok(())
@@ -44,11 +63,8 @@ impl Engine<'_> {
         cancel: &CancellationToken,
     ) -> Result<(), AppError> {
         let checkpoint = self
-            .verified_cases
-            .lock()
-            .map_err(|_| AppError::Storage("verification cache unavailable".into()))?
-            .get(id)
-            .copied();
+            .previous_verified_head(id)?
+            .filter(|checkpoint| checkpoint.reusable);
         let Some(checkpoint) = checkpoint else {
             self.verify_unlocked_cancelable(id, cancel)?;
             return Ok(());

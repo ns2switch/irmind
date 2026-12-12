@@ -143,9 +143,7 @@ impl LocalStore {
             || seal.hash != entry.hash
             || seal.public_key != entry.public_key
             || seal.analyst_key_fingerprint != hex(&sha256(&entry.public_key))
-            || entry.payload
-                != irmind_app::seal_inventory(&self.entries(id)?, &self.evidence_hashes(id)?)?
-                    .join(",")
+            || entry.payload != self.committed_seal_inventory(id)?
         {
             return Err(AppError::InvalidChain(entry.seq));
         }
@@ -155,6 +153,35 @@ impl LocalStore {
             &seal.sig,
         )
         .map_err(|_| AppError::InvalidChain(entry.seq))
+    }
+
+    fn committed_seal_inventory(&self, id: &CaseId) -> Result<String, AppError> {
+        let copied = self.evidence_hashes(id)?;
+        let mut inventory = irmind_app::SealInventoryBuilder::default();
+        let mut batches = Some(irmind_app::IngestionBatches::default());
+        self.for_each_audit_entry(id, |entry| {
+            if let Some(batch) = &mut batches {
+                if batch.accept(&entry)? {
+                    inventory.accept(&entry)?;
+                } else {
+                    batches = None;
+                }
+            }
+            Ok(())
+        })?;
+        if !batches.is_some_and(|batch| batch.complete()) {
+            return Ok(irmind_app::seal_inventory(&self.entries(id)?, &copied)?.join(","));
+        }
+        if !inventory.has_mapped_artifacts() {
+            return Ok(copied.join(","));
+        }
+        for hash in copied {
+            inventory.add_evidence(&hash)?;
+        }
+        inventory
+            .commitment()?
+            .encode()
+            .map_err(|_| AppError::InvalidChain(0))
     }
 
     pub(crate) fn write_seal_bytes_atomic(

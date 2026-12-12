@@ -144,8 +144,21 @@ mod migration;
 mod seal_verify;
 mod streamed_evidence;
 mod workspace_open;
+
+fn owned_audit_bytes(entry: &crate::SignedEntry) -> usize {
+    entry.payload.len()
+        + entry.origin.len()
+        + entry.case_id.len()
+        + entry.public_key.len()
+        + entry.sig.len()
+        + entry.evidence.as_ref().map_or(0, String::len)
+        + std::mem::size_of::<crate::SignedEntry>()
+}
+
 pub(crate) use seal_verify::VerifiedCase;
 pub use seal_verify::VerifiedCaseNotices;
+pub use workspace_open::IngestionBatches;
+pub(crate) use workspace_open::VerifiedWorkspace;
 
 /// Diagnostic projection tied to an authenticated audit head.
 #[doc(hidden)]

@@ -107,6 +107,11 @@ impl Engine<'_> {
 
     pub fn pending_approvals(&self, id: &CaseId) -> Result<Vec<ApprovalRequest>, AppError> {
         let _case_lock = self.repo.lock_case(id)?;
+        if let Some(verified) =
+            self.verify_bounded_case_unlocked(id, false, false, &crate::CancellationToken::new())?
+        {
+            return Ok(verified.snapshot.approvals);
+        }
         Ok(self
             .verified_case_unlocked(id, &crate::CancellationToken::new())?
             .approvals)

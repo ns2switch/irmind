@@ -74,6 +74,19 @@ impl<'a> Engine<'a> {
         Ok(snapshot.into())
     }
 
+    /// Refresh the authenticated view without repeating session-open side effects.
+    pub fn refresh_case_workspace(
+        &self,
+        id: &CaseId,
+        cancel: &crate::CancellationToken,
+    ) -> Result<CaseWorkspaceSnapshot, AppError> {
+        let _lock = self.repo.lock_case(id)?;
+        if let Some(verified) = self.verify_bounded_case_unlocked(id, true, false, cancel)? {
+            return Ok(verified.snapshot);
+        }
+        Ok(self.verified_case_unlocked(id, cancel)?.into())
+    }
+
     fn try_open_case_batched(
         &self,
         id: &CaseId,
@@ -85,19 +98,19 @@ impl<'a> Engine<'a> {
         if !case.sealed && !self.source_scopes.is_empty() {
             return Ok(None);
         }
-        let Some((snapshot, head)) = self.verify_workspace_batched(case, with_history, cancel)?
+        let Some(verified) = self.verify_workspace_batched(case, with_history, false, cancel)?
         else {
             return Ok(None);
         };
-        self.finish_case_open(&snapshot.case, cancel)?;
-        if self.audit_log.last_entry(id)?.map(|entry| entry.hash) != Some(head.hash) {
+        self.finish_case_open(&verified.snapshot.case, cancel)?;
+        if self.audit_log.last_entry(id)?.map(|entry| entry.hash) != Some(verified.head.hash) {
             return Ok(None);
         }
         if cancel.is_cancelled() {
             return Err(AppError::Cancelled);
         }
-        self.remember_verified_checkpoint(id, Some(&head))?;
-        Ok(Some(snapshot))
+        self.remember_verified_checkpoint(id, Some(&verified.head))?;
+        Ok(Some(verified.snapshot))
     }
 
     fn open_case_unlocked(

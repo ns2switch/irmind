@@ -252,7 +252,18 @@ impl Engine<'_> {
                 crate::FixedAppError::PolicyInvalidFindingValue,
             ));
         }
-        let known_evidence = self.known_evidence(id, &self.audit_log.entries(id)?)?;
+        let mut known_evidence = self.copied_evidence(id)?;
+        if self
+            .audit_log
+            .visit_workspace_entries(id, &|_| true, &mut |entry| {
+                Self::add_known_evidence(&mut known_evidence, &entry)
+            })?
+            .is_none()
+        {
+            for entry in self.audit_log.entries(id)? {
+                Self::add_known_evidence(&mut known_evidence, &entry)?;
+            }
+        }
         if !known_evidence.contains(evidence_hash) {
             return Err(AppError::Fixed(
                 crate::FixedAppError::PolicyFindingEvidenceIsAbsentFromCase,
@@ -296,8 +307,7 @@ impl Engine<'_> {
         if self.repo.get_case(id)?.sealed {
             return Err(AppError::Sealed);
         }
-        self.verify_unlocked(id)?;
-        let findings = self.findings_unlocked(id, &self.audit_log.entries(id)?)?;
+        let findings = self.verified_findings_unlocked(id)?;
         if !findings
             .iter()
             .any(|finding| finding.id == finding_id && !finding.confirmed && !finding.dismissed)
@@ -331,8 +341,7 @@ impl Engine<'_> {
         if self.repo.get_case(id)?.sealed {
             return Err(AppError::Sealed);
         }
-        self.verify_unlocked(id)?;
-        let findings = self.findings_unlocked(id, &self.audit_log.entries(id)?)?;
+        let findings = self.verified_findings_unlocked(id)?;
         if !findings
             .iter()
             .any(|finding| finding.id == finding_id && !finding.confirmed && !finding.dismissed)
@@ -356,6 +365,15 @@ impl Engine<'_> {
 
     pub fn findings(&self, id: &CaseId) -> Result<Vec<Finding>, AppError> {
         let _case_lock = self.repo.lock_case(id)?;
+        self.verified_findings_unlocked(id)
+    }
+
+    fn verified_findings_unlocked(&self, id: &CaseId) -> Result<Vec<Finding>, AppError> {
+        if let Some(verified) =
+            self.verify_bounded_case_unlocked(id, false, false, &crate::CancellationToken::new())?
+        {
+            return Ok(verified.snapshot.findings);
+        }
         Ok(self
             .verified_case_unlocked(id, &crate::CancellationToken::new())?
             .findings)
@@ -375,18 +393,30 @@ impl Engine<'_> {
         id: &CaseId,
         entries: &[SignedEntry],
     ) -> Result<std::collections::BTreeSet<String>, AppError> {
-        let mut hashes = self
+        let mut hashes = self.copied_evidence(id)?;
+        for entry in entries {
+            Self::add_known_evidence(&mut hashes, entry)?;
+        }
+        Ok(hashes)
+    }
+
+    fn copied_evidence(&self, id: &CaseId) -> Result<std::collections::BTreeSet<String>, AppError> {
+        Ok(self
             .evidence_store
             .evidence_hashes(id)?
             .into_iter()
-            .collect::<std::collections::BTreeSet<_>>();
-        for entry in entries {
-            if let Some(source) = SourceManifestV1::decode_signed(entry.kind, &entry.payload)
-                .map_err(|_| AppError::InvalidChain(entry.seq))?
-            {
-                hashes.insert(source.sha256.as_str().to_owned());
-            }
+            .collect())
+    }
+
+    fn add_known_evidence(
+        hashes: &mut std::collections::BTreeSet<String>,
+        entry: &SignedEntry,
+    ) -> Result<(), AppError> {
+        if let Some(source) = SourceManifestV1::decode_signed(entry.kind, &entry.payload)
+            .map_err(|_| AppError::InvalidChain(entry.seq))?
+        {
+            hashes.insert(source.sha256.as_str().to_owned());
         }
-        Ok(hashes)
+        Ok(())
     }
 }

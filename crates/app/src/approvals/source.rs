@@ -9,21 +9,66 @@ impl Engine<'_> {
         id: &CaseId,
         request: &ApprovalRequest,
     ) -> Result<ApprovalSource, AppError> {
-        let _case_lock = self.repo.lock_case(id)?;
-        self.verify_unlocked(id)?;
-        let case = self.repo.get_case(id)?;
-        let entries = self.audit_log.entries(id)?;
-        if !self
-            .pending_requests_unlocked(&case, &entries)?
-            .iter()
-            .any(|pending| pending.id == request.id)
-        {
-            return Err(AppError::Fixed(
-                crate::FixedAppError::PolicyPendingApprovalNotFound,
-            ));
+        let mut sources = self.approval_sources(id, std::slice::from_ref(request))?;
+        sources.remove(&request.id).ok_or(AppError::Fixed(
+            crate::FixedAppError::PolicyPendingApprovalNotFound,
+        ))
+    }
+
+    /// Resolve all displayed sources against one authenticated workspace.
+    pub fn approval_sources(
+        &self,
+        id: &CaseId,
+        requests: &[ApprovalRequest],
+    ) -> Result<crate::BTreeMap<String, ApprovalSource>, AppError> {
+        if requests.is_empty() {
+            return Ok(crate::BTreeMap::new());
         }
-        if let Some(source) = self.task_approval_source_unlocked(id, request, &entries)? {
-            return Ok(source);
+        let _case_lock = self.repo.lock_case(id)?;
+        let cancel = crate::CancellationToken::new();
+        let (approvals, entries, task_history) =
+            if let Some(verified) = self.verify_bounded_case_unlocked(id, true, false, &cancel)? {
+                (verified.snapshot.approvals, verified.snapshot.audit, false)
+            } else {
+                let verified = self.verified_case_unlocked(id, &cancel)?;
+                (verified.approvals, verified.entries, true)
+            };
+        requests
+            .iter()
+            .map(|requested| {
+                let request = approvals
+                    .iter()
+                    .find(|request| request.id == requested.id)
+                    .ok_or(AppError::Fixed(
+                        crate::FixedAppError::PolicyPendingApprovalNotFound,
+                    ))?;
+                let source = self.approval_source_unlocked(id, request, &entries, task_history)?;
+                Ok((request.id.clone(), source))
+            })
+            .collect()
+    }
+
+    fn approval_source_unlocked(
+        &self,
+        id: &CaseId,
+        request: &ApprovalRequest,
+        entries: &[crate::SignedEntry],
+        task_history: bool,
+    ) -> Result<ApprovalSource, AppError> {
+        // A task event makes the bounded workspace ineligible.
+        if task_history {
+            if let Some(source) = self.task_approval_source_unlocked(id, request, entries)? {
+                return Ok(source);
+            }
+        } else {
+            let pending = entries
+                .binary_search_by_key(&request.decision_seq, |entry| entry.seq)
+                .ok()
+                .and_then(|index| entries.get(index))
+                .ok_or(AppError::InvalidChain(request.decision_seq))?;
+            if pending.origin == crate::AuditOrigin::Agent.as_str() {
+                return Err(AppError::InvalidChain(request.decision_seq));
+            }
         }
         for entry in entries
             .iter()

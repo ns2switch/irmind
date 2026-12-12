@@ -35,9 +35,15 @@ pub fn required_mapping_installations<'a>(
 pub(crate) fn native_mapping_build_counts(
     entries: &[crate::SignedEntry],
 ) -> Result<(usize, usize), AppError> {
+    native_mapping_build_counts_from_snapshots(entries)
+}
+
+pub(crate) fn native_mapping_build_counts_from_snapshots<'a>(
+    entries: impl IntoIterator<Item = &'a crate::SignedEntry>,
+) -> Result<(usize, usize), AppError> {
     let (mut provisional, mut release) = (BTreeSet::new(), BTreeSet::new());
     for entry in entries
-        .iter()
+        .into_iter()
         .filter(|entry| entry.kind == AuditEventKind::MappingProfileV1)
     {
         let MappingProfileRecordV1::Snapshot(snapshot) =

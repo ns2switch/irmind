@@ -530,10 +530,7 @@ fn load_approval_sources(
     id: &CaseId,
     approvals: &[irmind_app::ApprovalRequest],
 ) -> Result<BTreeMap<String, irmind_app::ApprovalSource>> {
-    approvals
-        .iter()
-        .map(|request| Ok((request.id.clone(), engine.approval_source(id, request)?)))
-        .collect()
+    Ok(engine.approval_sources(id, approvals)?)
 }
 
 #[cfg(test)]

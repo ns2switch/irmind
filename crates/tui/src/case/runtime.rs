@@ -399,13 +399,8 @@ impl<'scope> CaseRuntime<'scope, '_, '_> {
     }
 
     fn refresh_after_task(&mut self) -> Result<()> {
-        self.state.case = self.engine.repo.get_case(self.id)?;
-        self.state.approvals = self.engine.pending_approvals(self.id)?;
-        self.state.approval_sources =
-            super::load_approval_sources(self.engine, self.id, &self.state.approvals)?;
-        self.state.findings = self.engine.findings(self.id)?;
-        self.state.needs_refresh = true;
-        Ok(())
+        let snapshot = self.engine.refresh_case_workspace(self.id, self.shutdown)?;
+        self.install_case_snapshot(snapshot)
     }
 
     fn install_case_snapshot(&mut self, snapshot: irmind_app::CaseWorkspaceSnapshot) -> Result<()> {
@@ -533,12 +528,7 @@ impl<'scope> CaseRuntime<'scope, '_, '_> {
                 .saturating_sub(1),
         );
         if self.active.is_none() && self.state.needs_refresh {
-            let _case_lock = self.engine.repo.lock_case(self.id)?;
-            self.install_case_history(
-                self.engine.evidence_store.evidence_hashes(self.id)?,
-                self.engine.audit_log.entries(self.id)?,
-                self.engine.audit_log.operations(self.id)?,
-            )?;
+            self.refresh_after_task()?;
         }
         Ok(())
     }
