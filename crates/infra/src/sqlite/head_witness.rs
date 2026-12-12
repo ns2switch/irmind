@@ -366,7 +366,12 @@ impl HeadWitnessDirectory {
             return Ok(CaseHeadObservation::First);
         };
         match record.reconcile(verified) {
-            HeadRecovery::Current if !enrolled => Ok(CaseHeadObservation::First),
+            // A background verification may have created the first baseline
+            // before the analyst opens the case. Keep its notice available
+            // for that head until the next signed write advances it.
+            HeadRecovery::Current if !enrolled || matches!(record, CaseHeadRecord::Observed(_)) => {
+                Ok(CaseHeadObservation::First)
+            }
             HeadRecovery::Current => Ok(CaseHeadObservation::Current),
             HeadRecovery::Promote => {
                 self.write(id, CaseHeadRecord::Committed(verified))?;
@@ -698,7 +703,7 @@ mod tests {
         assert!(old.read(&case).is_err());
         assert_eq!(
             rotated.observe(&case, verified, true)?,
-            CaseHeadObservation::Current
+            CaseHeadObservation::First
         );
         Ok(())
     }
@@ -815,6 +820,15 @@ mod tests {
         drop(engine);
 
         let keystore = Arc::new(irmind_testkit::MemorySecrets::default());
+        let mut store = LocalStore::open(home.path())?;
+        store.bind_case_head_witness(keystore.clone())?;
+        let store = Arc::new(store);
+        let engine = test_engine(store.clone(), false)?;
+        // The case list can verify the case first. Opening it in a later
+        // session must still surface the observation and its age limit.
+        assert_eq!(engine.verify(&case.id)?, 1);
+        drop(engine);
+        drop(store);
         let mut store = LocalStore::open(home.path())?;
         store.bind_case_head_witness(keystore.clone())?;
         let store = Arc::new(store);
