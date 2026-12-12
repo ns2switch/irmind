@@ -165,7 +165,7 @@ fn elapsed(counter: &AtomicU64, duration: Duration) {
     );
 }
 
-fn inputs(root: &Path, directory: &Path, output: &mut Vec<String>) {
+pub(super) fn inputs(root: &Path, directory: &Path, output: &mut Vec<String>) {
     for child in std::fs::read_dir(directory).unwrap() {
         let child = child.unwrap();
         let kind = child.file_type().unwrap();

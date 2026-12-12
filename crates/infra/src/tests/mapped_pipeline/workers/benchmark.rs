@@ -3,6 +3,7 @@ use std::time::Instant;
 
 mod azure_flow;
 mod cloudtrail;
+mod cloudtrail_partition_lanes;
 
 #[test]
 #[ignore = "manual release-only single NDJSON source worker sweep"]
