@@ -21,6 +21,13 @@ or I/O. At 1,935 MB, 8.5 MB/s allows 227.65 s. Using 3.5 cores with the
 same CPU work would require 219.67 s. The present single writer's CPU
 alone is close to the entire wall-time budget.
 
+An idealized split of the same CPU work leaves room for at most 36.6 CPU
+seconds of serial work to average more than 3.5 occupied cores on four.
+A speedup of 1.7× from four cores to eight allows at most 39.1 seconds
+under the same simple model, ignoring storage waits. Profile the ordered
+coordinator separately. If it rebuilds every row group, it misses both
+budgets on the current workload.
+
 The source pathname tuple (UTC day, account and region) yields 40 input
 partitions in this corpus, each with 200–300 sources. The largest tuple
 holds 64.92 MB compressed, or 3.35% of the total. The largest four hold
@@ -44,6 +51,16 @@ source and artifact of the group. Cancellation discards uncommitted parts.
 Resume recovers complete signed groups. The first experiment also times
 Arrow table construction and row-group encoding separately so the
 remaining serial work is visible.
+
+A release run on the deterministic 1,000-file sample measured 194.73 MB
+compressed, 629.62 MB across 171 Parquet files at peak, and 802.85 MB
+of total logical bytes in the case directory at peak. These are sampled
+high-water marks from a 200 ms poll, not storage reservations. If temporary
+runs approach the measured Parquet footprint, the merge would move about
+1.26 GB of extra I/O for that sample. Scaling by compressed volume gives
+roughly 6.26 GB of runs and 12.51 GB of additional I/O at 10,000 files.
+Measure those figures directly if the merge design advances. Different
+ordering and encoding may change the compression ratio.
 
 Qualification uses the full 10,000-file release profile and a
 single-partition stress profile. Run three trials each at 2, 4 and 8 CPUs,
