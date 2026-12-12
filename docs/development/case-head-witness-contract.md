@@ -175,6 +175,15 @@ witness transitions to 157. The median time spent in the witness WAL commits
 fell from 8.00 s to 2.13 s. The wall-time ranges include the observed
 variation in ordinary Parquet synchronizations.
 
+A separate six-run series qualified the file transport on the combined
+candidate. The no-witness median was 191.73 s (158.93–192.78 s) and the
+file witness median was 185.48 s (178.42–190.40 s). The measured median
+shows no loss, within the variation of this series. The 157 transitions
+performed 314 file synchronizations and 314 directory synchronizations.
+Every run verified the same 10,966 Parquet artifacts against their signed
+manifests, with ordered inventory digest
+`5d0d08957d3a8e7a21b4c73fe17c547ada9126c3f5ee72165c20ef3b9900ccbb`.
+
 ### Approvals
 
 Each point below is the median of three interleaved rounds per transport,

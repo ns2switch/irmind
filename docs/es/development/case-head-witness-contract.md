@@ -191,6 +191,15 @@ de 625 a 157 transiciones del testigo. La mediana de tiempo de los commits
 del WAL del testigo bajó de 8,00 a 2,13 s. Los rangos del tiempo total
 incluyen la variación observada en las sincronizaciones ordinarias de Parquet.
 
+Una serie aparte de seis ejecuciones cualificó el almacenamiento en archivo
+en la candidata combinada. La mediana sin testigo fue de 191,73 s
+(158,93–192,78 s) y con testigo de archivo, 185,48 s (178,42–190,40 s).
+La mediana medida no muestra pérdida dentro de la variación de esta serie.
+Las 157 transiciones efectuaron 314 sincronizaciones de fichero y 314 de
+directorio. Cada ejecución verificó los mismos 10.966 artefactos Parquet
+contra sus manifiestos firmados, con digest del inventario ordenado
+`5d0d08957d3a8e7a21b4c73fe17c547ada9126c3f5ee72165c20ef3b9900ccbb`.
+
 ### Aprobaciones
 
 Cada cifra es la mediana de tres rondas intercaladas por almacenamiento, con
