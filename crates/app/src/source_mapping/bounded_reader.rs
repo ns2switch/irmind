@@ -65,16 +65,16 @@ mod tests {
     use std::io::Cursor;
 
     #[test]
-    fn decoded_count_excludes_a_byte_that_exceeds_the_limit() {
+    fn decoded_count_excludes_a_byte_that_exceeds_the_limit() -> io::Result<()> {
         let cancel = CancellationToken::new();
         for input in [b"abc".as_slice(), b"abcd"] {
             let mut reader = BoundedSourceReader::new(Cursor::new(input), &cancel, 3);
             let mut first = [0; 3];
-            reader.read_exact(&mut first).unwrap();
+            reader.read_exact(&mut first)?;
             assert_eq!(reader.bytes_read(), 3);
             let mut next = [0; 1];
             if input.len() == 3 {
-                assert_eq!(reader.read(&mut next).unwrap(), 0);
+                assert_eq!(reader.read(&mut next)?, 0);
                 assert!(!reader.exceeded());
             } else {
                 assert!(reader.read(&mut next).is_err());
@@ -82,5 +82,6 @@ mod tests {
             }
             assert_eq!(reader.bytes_read(), 3);
         }
+        Ok(())
     }
 }
