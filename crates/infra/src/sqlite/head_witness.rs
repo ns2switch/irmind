@@ -133,7 +133,8 @@ impl LocalStore {
             return tx.commit().map_err(super::storage);
         };
         let id = CaseId::parse(&first.case_id).map_err(|_| reconciliation())?;
-        if first.seq > 1 && !witness.enrolled(&id)? {
+        let enrolled = witness.enrolled(&id)?;
+        if first.seq > 1 && !enrolled {
             return Err(reconciliation());
         }
         let previous = (first.seq > 1).then(|| CaseHead {
@@ -141,11 +142,19 @@ impl LocalStore {
             hash: first.prev,
         });
         let candidate = CaseHead::from(last);
-        witness.storage.prepare(&id, previous, candidate)?;
+        let successor = witness
+            .storage
+            .prepare_and_stage_successor(&id, previous, candidate)?;
         tx.commit().map_err(|_| AppError::CaseHeadCommitPending)?;
         witness
-            .observe(&id, candidate)
+            .storage
+            .promote_staged_successor(&id, candidate, successor)
             .map_err(|_| AppError::CaseHeadCommitPending)?;
+        if !enrolled {
+            witness
+                .register(&id)
+                .map_err(|_| AppError::CaseHeadCommitPending)?;
+        }
         Ok(())
     }
 
@@ -356,19 +365,14 @@ impl HeadWitnessDirectory {
         }
     }
 
+    #[cfg(test)]
     fn prepare(
         &self,
         id: &CaseId,
         previous: Option<CaseHead>,
         candidate: CaseHead,
     ) -> Result<(), AppError> {
-        match (self.read(id)?, previous) {
-            (None, None) if candidate.sequence == 1 => {}
-            (Some(current), Some(old))
-                if candidate.sequence > old.sequence
-                    && current.reconcile(old) == HeadRecovery::Current => {}
-            _ => return Err(reconciliation()),
-        }
+        self.check_append_base(id, previous, candidate)?;
         self.write(
             id,
             CaseHeadRecord::Pending {
@@ -376,6 +380,73 @@ impl HeadWitnessDirectory {
                 candidate,
             },
         )
+    }
+
+    fn check_append_base(
+        &self,
+        id: &CaseId,
+        previous: Option<CaseHead>,
+        candidate: CaseHead,
+    ) -> Result<(), AppError> {
+        match (self.read(id)?, previous) {
+            (None, None) if candidate.sequence == 1 => Ok(()),
+            (Some(current), Some(old))
+                if candidate.sequence > old.sequence
+                    && current.reconcile(old) == HeadRecovery::Current =>
+            {
+                Ok(())
+            }
+            _ => Err(reconciliation()),
+        }
+    }
+
+    fn prepare_and_stage_successor(
+        &self,
+        id: &CaseId,
+        previous: Option<CaseHead>,
+        candidate: CaseHead,
+    ) -> Result<tempfile::NamedTempFile, AppError> {
+        self.check_append_base(id, previous, candidate)?;
+        let pending = self.stage(
+            id,
+            CaseHeadRecord::Pending {
+                previous,
+                candidate,
+            },
+        )?;
+        let successor = self.stage(id, CaseHeadRecord::Committed(candidate))?;
+        // Synchronize both private temporary files early. Only the pending
+        // record becomes the active witness before the SQLite commit.
+        for file in [&pending, &successor] {
+            file.as_file().sync_all().map_err(|_| unavailable())?;
+        }
+        self.install(id, pending)?;
+        Ok(successor)
+    }
+
+    fn promote_staged_successor(
+        &self,
+        id: &CaseId,
+        candidate: CaseHead,
+        successor: tempfile::NamedTempFile,
+    ) -> Result<(), AppError> {
+        if self
+            .read(id)?
+            .is_none_or(|record| record.reconcile(candidate) != HeadRecovery::Promote)
+        {
+            return Err(reconciliation());
+        }
+        let name = successor.path().file_name().ok_or_else(unavailable)?;
+        let file = irmind_fs::open_regular_no_follow(&self.root, Path::new(name))
+            .map_err(|_| unavailable())?;
+        if irmind_fs::SourceFileSnapshot::capture(&file).map_err(|_| unavailable())?
+            != irmind_fs::SourceFileSnapshot::capture(successor.as_file())
+                .map_err(|_| unavailable())?
+            || self.authenticate_file(id, file)? != CaseHeadRecord::Committed(candidate)
+        {
+            return Err(reconciliation());
+        }
+        self.install(id, successor)
     }
 
     fn read(&self, id: &CaseId) -> Result<Option<CaseHeadRecord>, AppError> {
@@ -387,6 +458,10 @@ impl HeadWitnessDirectory {
         }
         let file = irmind_fs::open_regular_no_follow(&self.root, Path::new(&name))
             .map_err(|_| unavailable())?;
+        self.authenticate_file(id, file).map(Some)
+    }
+
+    fn authenticate_file(&self, id: &CaseId, file: fs::File) -> Result<CaseHeadRecord, AppError> {
         if !irmind_fs::regular_file_has_single_link(&file).map_err(|_| unavailable())? {
             return Err(unavailable());
         }
@@ -397,11 +472,20 @@ impl HeadWitnessDirectory {
         if bytes.len() > 256 {
             return Err(reconciliation());
         }
-        self.authenticator.verify(id, &bytes).map(Some)
+        self.authenticator.verify(id, &bytes)
     }
 
     fn write(&self, id: &CaseId, record: CaseHeadRecord) -> Result<(), AppError> {
-        let destination = self.root.join(witness_name(id));
+        let temporary = self.stage(id, record)?;
+        temporary.as_file().sync_all().map_err(|_| unavailable())?;
+        self.install(id, temporary)
+    }
+
+    fn stage(
+        &self,
+        id: &CaseId,
+        record: CaseHeadRecord,
+    ) -> Result<tempfile::NamedTempFile, AppError> {
         let bytes = self.authenticator.authenticate(id, record)?;
         let mut temporary = tempfile::Builder::new()
             .prefix(".witness-")
@@ -409,7 +493,11 @@ impl HeadWitnessDirectory {
             .map_err(|_| unavailable())?;
         irmind_fs::private_file(temporary.path()).map_err(|_| unavailable())?;
         temporary.write_all(&bytes).map_err(|_| unavailable())?;
-        temporary.as_file().sync_all().map_err(|_| unavailable())?;
+        Ok(temporary)
+    }
+
+    fn install(&self, id: &CaseId, temporary: tempfile::NamedTempFile) -> Result<(), AppError> {
+        let destination = self.root.join(witness_name(id));
         let path = temporary.into_temp_path();
         irmind_fs::durable_replace(&path, &destination).map_err(|_| unavailable())?;
         irmind_fs::sync_directory(&self.root).map_err(|_| unavailable())
@@ -899,6 +987,30 @@ mod tests {
         } else {
             engine
         })
+    }
+
+    #[test]
+    fn altered_staged_successor_cannot_replace_the_durable_intent() -> Result<(), AppError> {
+        let home = tempfile::tempdir().map_err(crate::storage)?;
+        let id =
+            CaseId::parse("44444444-4444-4444-4444-444444444444").map_err(|_| reconciliation())?;
+        let witness = open(home.path())?;
+        let candidate = CaseHead {
+            sequence: 1,
+            hash: [1; 32],
+        };
+        let successor = witness.prepare_and_stage_successor(&id, None, candidate)?;
+        fs::write(successor.path(), b"synthetic damaged successor").map_err(crate::storage)?;
+        assert!(
+            witness
+                .promote_staged_successor(&id, candidate, successor)
+                .is_err()
+        );
+        assert_eq!(
+            witness.observe(&id, candidate, true)?,
+            CaseHeadObservation::Recovered
+        );
+        Ok(())
     }
 
     #[test]
