@@ -209,7 +209,10 @@ intención y 30,04 ms a promoverla, con 59,20 ms de sincronización de
 directorio y 61,76 ms de fichero dentro de esas dos fases. El prototipo WAL
 dedicó 34,01 ms a preparar la intención y 31,66 ms a promoverla, incluidos
 65,36 ms en sus diez commits duraderos por decisión. Los tiempos de cada
-fase incluyen las sincronizaciones que realiza.
+fase incluyen las sincronizaciones que realiza. Registrar la solicitud
+sumó otra transición del testigo de archivo, con 18,23 ms de preparación de
+la intención y 6,17 ms de promoción. Los aproximadamente 160 ms de la
+primera medición incluían la solicitud y el flujo completo de aprobación.
 
 La agrupación redujo el recuento a 400 transiciones por 100 decisiones y
 ocho commits de WAL por decisión. Las dos entradas firmadas se confirman

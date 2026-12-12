@@ -192,7 +192,10 @@ transport spent a median of 92.59 ms per decision in intent preparation and
 61.76 ms of file synchronization across both phases. The WAL prototype
 spent 34.01 ms in intent preparation and 31.66 ms in promotion, including
 65.36 ms across its ten durable commits per decision. The phase totals
-include their nested barriers.
+include their nested barriers. Recording the request added one more file
+witness transition, with 18.23 ms in intent preparation and 6.17 ms in
+promotion. The earlier approximately 160 ms figure included request
+creation and the complete approval workflow.
 
 Grouping reduced the count to 400 transitions per 100 decisions and eight
 WAL commits per decision. The two signed entries commit before any dispatch.
