@@ -293,7 +293,8 @@ impl PreparedStartup {
             &self.definitions,
         );
         let catalog = storage::experimental_parsers(catalog, &self.saved, registry)?;
-        if let Some(store) = storage::experimental(&self.home, &self.saved, registry)? {
+        if let Some(mut store) = storage::experimental(&self.home, &self.saved, registry)? {
+            store.bind_case_head_witness(&self.home, self.active.secret_backend.clone())?;
             self.store = Arc::new(store);
         }
         self.store.set_parallel_worker_limit(

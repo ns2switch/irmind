@@ -1,5 +1,5 @@
 use super::{
-    AppError, Case, CaseId, CaseLock, CaseSeal, LocalStore, Repository, Severity, params, storage,
+    AppError, Case, CaseId, CaseLock, CaseSeal, LocalStore, Repository, Severity, storage,
     storage_reason,
 };
 
@@ -74,15 +74,18 @@ impl Repository for LocalStore {
     fn write_seal_file(&self, id: &CaseId, seal: &CaseSeal) -> Result<(), AppError> {
         self.validate_seal(id, seal)?;
         let data = serde_json::to_string(seal).map_err(storage)?;
-        let inserted = self
+        let stored: String = self
             .conn()?
-            .execute(
-                "INSERT OR IGNORE INTO seal_intent(case_id,data) VALUES (?1,?2)",
-                params![id.as_str(), data],
+            .query_row(
+                "SELECT data FROM seal_intent WHERE case_id=?1",
+                [id.as_str()],
+                |row| row.get(0),
             )
             .map_err(storage)?;
-        if inserted != 1 {
-            return Err(storage_reason("seal intent already exists"));
+        if data != stored {
+            return Err(storage_reason(
+                "seal intent does not match the authorized seal",
+            ));
         }
         self.write_seal_bytes_atomic(id, seal)
     }

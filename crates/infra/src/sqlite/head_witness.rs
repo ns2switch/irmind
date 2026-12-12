@@ -1,0 +1,788 @@
+//! Durable witness transitions. Callers hold the case operation lease.
+use super::LocalStore;
+use irmind_app::{
+    AppError, SecretBackend, SignedEntry,
+    case_head::{
+        CaseHead, CaseHeadAuthenticator, CaseHeadObservation, CaseHeadRecord, HeadRecovery,
+    },
+};
+use irmind_domain::CaseId;
+use rand::RngCore as _;
+use rusqlite::Transaction;
+use std::{
+    collections::HashSet,
+    fs,
+    io::{ErrorKind, Read, Write},
+    path::{Path, PathBuf},
+    sync::{Arc, Mutex},
+};
+
+pub(crate) struct HeadWitness {
+    storage: HeadWitnessDirectory,
+    keystore: Arc<dyn SecretBackend>,
+    enrolled_cases: Mutex<HashSet<CaseId>>,
+    _epoch_lease: fs::File,
+}
+
+impl LocalStore {
+    pub fn bind_case_head_witness(
+        &mut self,
+        home: &Path,
+        keystore: Arc<dyn SecretBackend>,
+    ) -> Result<(), AppError> {
+        let home = fs::canonicalize(home).map_err(|_| unavailable())?;
+        let root = home.join("case-head-witness");
+        let installation: [u8; 16] = irmind_app::sha256(home.as_os_str().as_encoded_bytes())[..16]
+            .try_into()
+            .map_err(|_| unavailable())?;
+        let epoch_lease = self.lease_file("case-head-epoch.lock", true, true)?;
+        let _init_lease = self.lease_file("case-head-init.lock", false, true)?;
+        let empty = match fs::symlink_metadata(&root) {
+            Ok(metadata) if metadata.is_dir() && !irmind_fs::is_source_link(&metadata) => {
+                fs::read_dir(&root)
+                    .map_err(|_| unavailable())?
+                    .next()
+                    .is_none()
+            }
+            Ok(_) => return Err(unavailable()),
+            Err(error) if error.kind() == ErrorKind::NotFound => true,
+            Err(_) => return Err(unavailable()),
+        };
+        self.head_witness = match CaseHeadAuthenticator::from_keystore(
+            keystore.as_ref(),
+            installation,
+            empty.then_some(random_key),
+        ) {
+            Ok(authenticator) => Some(HeadWitness {
+                storage: HeadWitnessDirectory::open(root, authenticator)?,
+                keystore,
+                enrolled_cases: Mutex::default(),
+                _epoch_lease: epoch_lease,
+            }),
+            Err(_) => None,
+        };
+        self.head_witness_configured = true;
+        Ok(())
+    }
+
+    pub(super) fn commit_case_entries(
+        &self,
+        tx: Transaction<'_>,
+        first: &SignedEntry,
+        last: &SignedEntry,
+    ) -> Result<(), AppError> {
+        let Some(witness) = &self.head_witness else {
+            if self.head_witness_configured {
+                return Err(unavailable());
+            }
+            return tx.commit().map_err(super::storage);
+        };
+        let id = CaseId::parse(&first.case_id).map_err(|_| reconciliation())?;
+        if first.seq > 1 && !witness.enrolled(&id)? {
+            return Err(reconciliation());
+        }
+        let previous = (first.seq > 1).then(|| CaseHead {
+            sequence: first.seq - 1,
+            hash: first.prev,
+        });
+        let candidate = CaseHead::from(last);
+        witness.storage.prepare(&id, previous, candidate)?;
+        tx.commit().map_err(|_| AppError::CaseHeadCommitPending)?;
+        witness
+            .observe(&id, candidate)
+            .map_err(|_| AppError::CaseHeadCommitPending)?;
+        Ok(())
+    }
+
+    pub(crate) fn require_available_case_head(&self) -> Result<Option<&HeadWitness>, AppError> {
+        match (&self.head_witness, self.head_witness_configured) {
+            (Some(witness), _) => Ok(Some(witness)),
+            (None, false) => Ok(None),
+            (None, true) => Err(unavailable()),
+        }
+    }
+
+    pub(crate) fn prepare_case_head_deletion(
+        &self,
+        id: &CaseId,
+        head: CaseHead,
+        receipt_hash: [u8; 32],
+    ) -> Result<(), AppError> {
+        let Some(witness) = self.require_available_case_head()? else {
+            return Ok(());
+        };
+        if !witness.enrolled(id)?
+            || witness
+                .storage
+                .read(id)?
+                .is_none_or(|record| record.reconcile(head) != HeadRecovery::Current)
+        {
+            return Err(reconciliation());
+        }
+        witness
+            .storage
+            .write(id, CaseHeadRecord::DeletionPending { head, receipt_hash })
+    }
+
+    pub(crate) fn complete_case_head_deletion(
+        &self,
+        id: &CaseId,
+        head: CaseHead,
+        receipt_hash: [u8; 32],
+        resume: bool,
+    ) -> Result<(), AppError> {
+        let Some(witness) = self.require_available_case_head()? else {
+            return Ok(());
+        };
+        match witness.storage.read(id)? {
+            Some(CaseHeadRecord::Deleted(previous)) if previous == head => Ok(()),
+            Some(CaseHeadRecord::DeletionPending {
+                head: pending,
+                receipt_hash: expected,
+            }) if pending == head && expected == receipt_hash => {
+                witness.storage.write(id, CaseHeadRecord::Deleted(head))
+            }
+            None if resume && !witness.enrolled(id)? => {
+                // Older deletions predate this state. The signed deletion
+                // receipt is verified by the caller before this transition.
+                witness.storage.write(id, CaseHeadRecord::Deleted(head))?;
+                witness.register(id)
+            }
+            _ => Err(reconciliation()),
+        }
+    }
+
+    pub(super) fn require_verified_write_base(
+        &self,
+        id: &CaseId,
+        head: CaseHead,
+    ) -> Result<(), AppError> {
+        if let Some(witness) = self.require_available_case_head()? {
+            if !witness.enrolled(id)?
+                || witness
+                    .storage
+                    .read(id)?
+                    .is_none_or(|record| record.reconcile(head) != HeadRecovery::Current)
+            {
+                return Err(reconciliation());
+            }
+        }
+        Ok(())
+    }
+
+    pub(super) fn check_case_head_prefix(
+        &self,
+        id: &CaseId,
+        head: CaseHead,
+    ) -> Result<(), AppError> {
+        let Some(witness) = &self.head_witness else {
+            return Ok(());
+        };
+        match witness.storage.read(id)? {
+            None if !witness.enrolled(id)? => Ok(()),
+            Some(record) if record.reconcile(head) != HeadRecovery::Reconcile => Ok(()),
+            _ => Err(reconciliation()),
+        }
+    }
+
+    pub(super) fn observe_case_head(
+        &self,
+        id: &CaseId,
+        head: CaseHead,
+    ) -> Result<Option<CaseHeadObservation>, AppError> {
+        match (&self.head_witness, self.head_witness_configured) {
+            (Some(witness), _) => witness.observe(id, head).map(Some),
+            (None, true) => Ok(Some(CaseHeadObservation::Unavailable)),
+            (None, false) => Ok(None),
+        }
+    }
+}
+
+impl HeadWitness {
+    fn enrolled(&self, id: &CaseId) -> Result<bool, AppError> {
+        let mut enrolled = self.enrolled_cases.lock().map_err(|_| unavailable())?;
+        if enrolled.contains(id) {
+            return Ok(true);
+        }
+        let present = self
+            .storage
+            .authenticator
+            .enrolled(self.keystore.as_ref(), id)?;
+        if present {
+            enrolled.insert(id.clone());
+        }
+        Ok(present)
+    }
+
+    fn register(&self, id: &CaseId) -> Result<(), AppError> {
+        self.storage
+            .authenticator
+            .enroll(self.keystore.as_ref(), id)?;
+        self.enrolled_cases
+            .lock()
+            .map_err(|_| unavailable())?
+            .insert(id.clone());
+        Ok(())
+    }
+
+    fn observe(&self, id: &CaseId, head: CaseHead) -> Result<CaseHeadObservation, AppError> {
+        let enrolled = self.enrolled(id)?;
+        let observed = self.storage.observe(id, head, enrolled)?;
+        if !enrolled {
+            self.register(id)?;
+        }
+        Ok(observed)
+    }
+}
+
+fn random_key(bytes: &mut [u8; 32]) -> Result<(), AppError> {
+    rand::rngs::OsRng
+        .try_fill_bytes(bytes)
+        .map_err(|_| unavailable())
+}
+
+struct HeadWitnessDirectory {
+    root: PathBuf,
+    authenticator: CaseHeadAuthenticator,
+}
+
+impl HeadWitnessDirectory {
+    fn open(root: PathBuf, authenticator: CaseHeadAuthenticator) -> Result<Self, AppError> {
+        let created = match fs::create_dir(&root) {
+            Ok(()) => true,
+            Err(error) if error.kind() == ErrorKind::AlreadyExists => false,
+            Err(_) => return Err(unavailable()),
+        };
+        if !fs::symlink_metadata(&root)
+            .map_err(|_| unavailable())?
+            .is_dir()
+        {
+            return Err(unavailable());
+        }
+        irmind_fs::private_dir(&root).map_err(|_| unavailable())?;
+        if created {
+            irmind_fs::sync_directory(root.parent().ok_or_else(unavailable)?)
+                .map_err(|_| unavailable())?;
+        }
+        Ok(Self {
+            root,
+            authenticator,
+        })
+    }
+
+    /// The caller confirms enrollment independently of this directory.
+    /// A valid existing record survives a crash before enrollment completes.
+    fn observe(
+        &self,
+        id: &CaseId,
+        verified: CaseHead,
+        enrolled: bool,
+    ) -> Result<CaseHeadObservation, AppError> {
+        let Some(record) = self.read(id)? else {
+            if enrolled {
+                return Err(reconciliation());
+            }
+            self.write(id, CaseHeadRecord::Observed(verified))?;
+            return Ok(CaseHeadObservation::First);
+        };
+        match record.reconcile(verified) {
+            HeadRecovery::Current if !enrolled => Ok(CaseHeadObservation::First),
+            HeadRecovery::Current => Ok(CaseHeadObservation::Current),
+            HeadRecovery::Promote => {
+                self.write(id, CaseHeadRecord::Committed(verified))?;
+                Ok(CaseHeadObservation::Recovered)
+            }
+            HeadRecovery::Reconcile => Err(reconciliation()),
+        }
+    }
+
+    fn prepare(
+        &self,
+        id: &CaseId,
+        previous: Option<CaseHead>,
+        candidate: CaseHead,
+    ) -> Result<(), AppError> {
+        match (self.read(id)?, previous) {
+            (None, None) if candidate.sequence == 1 => {}
+            (Some(current), Some(old))
+                if candidate.sequence > old.sequence
+                    && current.reconcile(old) == HeadRecovery::Current => {}
+            _ => return Err(reconciliation()),
+        }
+        self.write(
+            id,
+            CaseHeadRecord::Pending {
+                previous,
+                candidate,
+            },
+        )
+    }
+
+    fn read(&self, id: &CaseId) -> Result<Option<CaseHeadRecord>, AppError> {
+        let name = witness_name(id);
+        match fs::symlink_metadata(self.root.join(&name)) {
+            Ok(metadata) if metadata.is_file() && !irmind_fs::is_source_link(&metadata) => {}
+            Err(error) if error.kind() == ErrorKind::NotFound => return Ok(None),
+            Ok(_) | Err(_) => return Err(unavailable()),
+        }
+        let file = irmind_fs::open_regular_no_follow(&self.root, Path::new(&name))
+            .map_err(|_| unavailable())?;
+        if !irmind_fs::regular_file_has_single_link(&file).map_err(|_| unavailable())? {
+            return Err(unavailable());
+        }
+        let mut bytes = Vec::new();
+        file.take(257)
+            .read_to_end(&mut bytes)
+            .map_err(|_| unavailable())?;
+        if bytes.len() > 256 {
+            return Err(reconciliation());
+        }
+        self.authenticator.verify(id, &bytes).map(Some)
+    }
+
+    fn write(&self, id: &CaseId, record: CaseHeadRecord) -> Result<(), AppError> {
+        let destination = self.root.join(witness_name(id));
+        let bytes = self.authenticator.authenticate(id, record)?;
+        let mut temporary = tempfile::Builder::new()
+            .prefix(".witness-")
+            .tempfile_in(&self.root)
+            .map_err(|_| unavailable())?;
+        irmind_fs::private_file(temporary.path()).map_err(|_| unavailable())?;
+        temporary.write_all(&bytes).map_err(|_| unavailable())?;
+        temporary.as_file().sync_all().map_err(|_| unavailable())?;
+        let path = temporary.into_temp_path();
+        irmind_fs::durable_replace(&path, &destination).map_err(|_| unavailable())?;
+        irmind_fs::sync_directory(&self.root).map_err(|_| unavailable())
+    }
+}
+
+fn witness_name(id: &CaseId) -> String {
+    format!("{}.head", id.as_str())
+}
+
+fn reconciliation() -> AppError {
+    AppError::Policy("case head witness requires reconciliation".into())
+}
+
+fn unavailable() -> AppError {
+    AppError::Policy("case head witness storage unavailable".into())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn open(root: &Path) -> Result<HeadWitnessDirectory, AppError> {
+        HeadWitnessDirectory::open(
+            root.to_owned(),
+            CaseHeadAuthenticator::derive([1; 16], 1, &[2; 32]),
+        )
+    }
+
+    #[test]
+    fn recovery_between_durable_writes_requires_the_verified_candidate() -> Result<(), AppError> {
+        let root = tempfile::tempdir().map_err(crate::storage)?;
+        let case =
+            CaseId::parse("44444444-4444-4444-4444-444444444444").map_err(|_| reconciliation())?;
+        let previous = CaseHead {
+            sequence: 14,
+            hash: [3; 32],
+        };
+        let candidate = CaseHead {
+            sequence: 38,
+            hash: [4; 32],
+        };
+        let witnesses = open(root.path())?;
+        assert!(witnesses.observe(&case, previous, true).is_err());
+        assert_eq!(
+            witnesses.observe(&case, previous, false)?,
+            CaseHeadObservation::First
+        );
+        witnesses.prepare(&case, Some(previous), candidate)?;
+
+        // Simulate process loss before the database commit or after it.
+        drop(witnesses);
+        let reopened = open(root.path())?;
+        assert!(reopened.observe(&case, previous, true).is_err());
+        assert!(reopened.prepare(&case, Some(previous), candidate).is_err());
+        assert_eq!(
+            reopened.observe(&case, candidate, true)?,
+            CaseHeadObservation::Recovered
+        );
+
+        // A later restore of just the case leaves the new witness intact.
+        drop(reopened);
+        let reopened = open(root.path())?;
+        assert!(reopened.observe(&case, previous, true).is_err());
+        assert_eq!(
+            reopened.observe(&case, candidate, true)?,
+            CaseHeadObservation::Current
+        );
+        fs::remove_file(root.path().join(witness_name(&case))).map_err(crate::storage)?;
+        assert!(reopened.observe(&case, candidate, true).is_err());
+        Ok(())
+    }
+
+    #[test]
+    fn sqlite_rollback_or_commit_is_observed_on_a_fresh_connection() -> Result<(), AppError> {
+        use rusqlite::{Connection, params};
+
+        for commit in [false, true] {
+            let root = tempfile::tempdir().map_err(crate::storage)?;
+            let id = CaseId::parse("44444444-4444-4444-4444-444444444444")
+                .map_err(|_| reconciliation())?;
+            let witness_root = root.path().join("witness");
+            let database = root.path().join("test-audit.db");
+            let mut journal = Connection::open(&database).map_err(crate::storage)?;
+            journal
+                .execute_batch(
+                    "PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL;
+                 CREATE TABLE heads(seq INTEGER PRIMARY KEY, hash BLOB NOT NULL);",
+                )
+                .map_err(crate::storage)?;
+            let old = CaseHead {
+                sequence: 14,
+                hash: [3; 32],
+            };
+            let candidate = CaseHead {
+                sequence: 38,
+                hash: [4; 32],
+            };
+            journal
+                .execute(
+                    "INSERT INTO heads VALUES (?1, ?2)",
+                    params![old.sequence, old.hash.as_slice()],
+                )
+                .map_err(crate::storage)?;
+
+            let witness = open(&witness_root)?;
+            assert_eq!(
+                witness.observe(&id, old, false)?,
+                CaseHeadObservation::First
+            );
+            let transaction = journal.transaction().map_err(crate::storage)?;
+            transaction
+                .execute(
+                    "INSERT INTO heads VALUES (?1, ?2)",
+                    params![candidate.sequence, candidate.hash.as_slice()],
+                )
+                .map_err(crate::storage)?;
+            witness.prepare(&id, Some(old), candidate)?;
+            if commit {
+                transaction.commit().map_err(crate::storage)?;
+            } else {
+                drop(transaction);
+            }
+            drop(witness);
+            drop(journal);
+
+            let journal = Connection::open(&database).map_err(crate::storage)?;
+            let current = journal
+                .query_row(
+                    "SELECT seq, hash FROM heads ORDER BY seq DESC LIMIT 1",
+                    [],
+                    |row| {
+                        Ok(CaseHead {
+                            sequence: row.get(0)?,
+                            hash: row.get(1)?,
+                        })
+                    },
+                )
+                .map_err(crate::storage)?;
+            let witness = open(&witness_root)?;
+            if commit {
+                assert_eq!(current, candidate);
+                assert_eq!(
+                    witness.observe(&id, current, true)?,
+                    CaseHeadObservation::Recovered
+                );
+                assert_eq!(
+                    witness.observe(&id, current, true)?,
+                    CaseHeadObservation::Current
+                );
+            } else {
+                assert_eq!(current, old);
+                assert!(witness.observe(&id, current, true).is_err());
+                assert!(witness.prepare(&id, Some(old), candidate).is_err());
+            }
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn different_installations_and_rotated_keys_cannot_claim_old_witnesses() -> Result<(), AppError>
+    {
+        let root = tempfile::tempdir().map_err(crate::storage)?;
+        let case =
+            CaseId::parse("44444444-4444-4444-4444-444444444444").map_err(|_| reconciliation())?;
+        let verified = CaseHead {
+            sequence: 38,
+            hash: [4; 32],
+        };
+        let old = open(root.path())?;
+        old.observe(&case, verified, false)?;
+        let other_installation = HeadWitnessDirectory::open(
+            root.path().to_owned(),
+            CaseHeadAuthenticator::derive([3; 16], 1, &[2; 32]),
+        )?;
+        let rotated = HeadWitnessDirectory::open(
+            root.path().to_owned(),
+            CaseHeadAuthenticator::derive([1; 16], 2, &[5; 32]),
+        )?;
+        assert!(other_installation.observe(&case, verified, false).is_err());
+        assert!(rotated.observe(&case, verified, true).is_err());
+
+        // Test a verified reauthentication, under an exclusive lease in production.
+        let record = old.read(&case)?.ok_or_else(reconciliation)?;
+        assert_eq!(record.reconcile(verified), HeadRecovery::Current);
+        rotated.write(&case, record)?;
+        assert!(old.read(&case).is_err());
+        assert_eq!(
+            rotated.observe(&case, verified, true)?,
+            CaseHeadObservation::Current
+        );
+        Ok(())
+    }
+
+    #[test]
+    #[ignore = "local durable write cost measurement"]
+    fn measure_witness_syncs_for_group_ingest_and_approval_writes() -> Result<(), AppError> {
+        use std::{io::Write, time::Instant};
+
+        let root = tempfile::tempdir().map_err(crate::storage)?;
+        let id =
+            CaseId::parse("44444444-4444-4444-4444-444444444444").map_err(|_| reconciliation())?;
+        for (scenario, writes, stride) in [("80k grouped", 625, 128), ("approvals", 1_000, 1)] {
+            let mut measurements = Vec::new();
+            for attempt in 0..3 {
+                let witnesses = open(&root.path().join(format!("{stride}-{attempt}")))?;
+                let mut old = CaseHead {
+                    sequence: 1,
+                    hash: [0; 32],
+                };
+                witnesses.observe(&id, old, false)?;
+                let start = Instant::now();
+                for index in 1..=writes {
+                    let mut hash = [0; 32];
+                    write!(hash.as_mut_slice(), "{index}").map_err(crate::storage)?;
+                    let candidate = CaseHead {
+                        sequence: old.sequence + stride,
+                        hash,
+                    };
+                    witnesses.prepare(&id, Some(old), candidate)?;
+                    assert_eq!(
+                        witnesses.observe(&id, candidate, true)?,
+                        CaseHeadObservation::Recovered
+                    );
+                    old = candidate;
+                }
+                measurements.push(start.elapsed());
+            }
+            measurements.sort_unstable();
+            eprintln!(
+                "{scenario}: {writes} intent/promotion pairs, median {:?}, range {:?}–{:?}",
+                measurements[1], measurements[0], measurements[2]
+            );
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn full_first_open_enrolls_and_cold_open_rejects_a_valid_prefix() -> Result<(), AppError> {
+        let home = tempfile::tempdir().map_err(crate::storage)?;
+        let legacy = Arc::new(LocalStore::open(home.path())?);
+        let engine = test_engine(legacy, false)?;
+        let case = engine.create_case("Synthetic witness adoption", "local scope")?;
+        drop(engine);
+
+        let keystore = Arc::new(irmind_testkit::MemorySecrets::default());
+        let mut store = LocalStore::open(home.path())?;
+        store.bind_case_head_witness(home.path(), keystore.clone())?;
+        let store = Arc::new(store);
+        let engine = test_engine(store.clone(), false)?;
+        engine.open_case_verified(&case.id, &irmind_app::CancellationToken::new())?;
+        assert!(
+            engine
+                .case_head_notice(&case.id)
+                .is_some_and(|s| s.contains("First local observation"))
+        );
+        engine.change_scope(&case.id, "local evidence only")?;
+        let head =
+            crate::AuditLog::last_entry(store.as_ref(), &case.id)?.ok_or_else(reconciliation)?;
+        let witnesses = store
+            .require_available_case_head()?
+            .ok_or_else(unavailable)?;
+        assert_eq!(
+            witnesses.storage.read(&case.id)?,
+            Some(CaseHeadRecord::Committed(CaseHead::from(&head))),
+        );
+
+        // Restore a complete, internally valid older case state, without
+        // restoring the installation witness or its keystore markers.
+        store
+            .conn()?
+            .execute_batch(
+                "DROP TRIGGER audit_no_delete;
+             DELETE FROM audit WHERE seq > 1;
+             UPDATE cases SET scope = 'local scope';",
+            )
+            .map_err(crate::storage)?;
+        drop(engine);
+        drop(store);
+        let mut reopened = LocalStore::open(home.path())?;
+        reopened.bind_case_head_witness(home.path(), keystore)?;
+        let engine = test_engine(Arc::new(reopened), false)?;
+        let error = engine
+            .open_case_verified(&case.id, &irmind_app::CancellationToken::new())
+            .expect_err("a valid prefix contradicts its authenticated witness");
+        assert!(error.to_string().contains("requires reconciliation"));
+        Ok(())
+    }
+
+    #[test]
+    fn missing_keystore_keeps_verification_readable_and_refuses_a_write() -> Result<(), AppError> {
+        let home = tempfile::tempdir().map_err(crate::storage)?;
+        let secrets = Arc::new(irmind_testkit::MemorySecrets::default());
+        let mut store = LocalStore::open(home.path())?;
+        store.bind_case_head_witness(home.path(), secrets)?;
+        let engine = test_engine(Arc::new(store), false)?;
+        let case = engine.create_case("Synthetic witness unavailable", "local scope")?;
+        drop(engine);
+
+        let mut missing = LocalStore::open(home.path())?;
+        missing.bind_case_head_witness(
+            home.path(),
+            Arc::new(irmind_testkit::MemorySecrets::default()),
+        )?;
+        let engine = test_engine(Arc::new(missing), false)?;
+        assert_eq!(engine.verify(&case.id)?, 1);
+        assert!(
+            engine
+                .case_head_notice(&case.id)
+                .is_some_and(|s| s.contains("unavailable"))
+        );
+        assert!(
+            engine
+                .change_scope(&case.id, "local evidence only")
+                .is_err()
+        );
+        assert_eq!(engine.verify(&case.id)?, 1);
+        Ok(())
+    }
+
+    #[test]
+    fn concurrent_sessions_preserve_one_chain() -> Result<(), AppError> {
+        let home = tempfile::tempdir().map_err(crate::storage)?;
+        let keystore = Arc::new(irmind_testkit::MemorySecrets::default());
+        let mut first = LocalStore::open(home.path())?;
+        first.bind_case_head_witness(home.path(), keystore.clone())?;
+        let first = Arc::new(first);
+        let mut second = LocalStore::open(home.path())?;
+        second.bind_case_head_witness(home.path(), keystore)?;
+        let first_engine = test_engine(first.clone(), true)?;
+        let second_engine = test_engine(Arc::new(second), true)?;
+        let case = first_engine.create_case("Synthetic witness concurrency", "local scope")?;
+        std::thread::scope(|scope| {
+            let id = &case.id;
+            let a = scope.spawn(|| first_engine.change_scope(id, "synthetic alpha"));
+            let b = scope.spawn(|| second_engine.change_scope(id, "synthetic beta"));
+            a.join().map_err(|_| reconciliation())??;
+            b.join().map_err(|_| reconciliation())??;
+            Ok::<_, AppError>(())
+        })?;
+        assert_eq!(first_engine.verify(&case.id)?, 3);
+        assert_eq!(second_engine.verify(&case.id)?, 3);
+        Ok(())
+    }
+
+    #[test]
+    fn signed_deletion_leaves_an_authenticated_tombstone() -> Result<(), AppError> {
+        let home = tempfile::tempdir().map_err(crate::storage)?;
+        let keystore = Arc::new(irmind_testkit::MemorySecrets::default());
+        let mut store = LocalStore::open(home.path())?;
+        store.bind_case_head_witness(home.path(), keystore)?;
+        let store = Arc::new(store);
+        let engine = test_engine(store.clone(), true)?;
+        let case = engine.create_case("Synthetic witness deletion", "local scope")?;
+        let session = engine.open_case_session(&case.id)?;
+        assert!(matches!(
+            engine.prepare_case_deletion(&case.id, &irmind_app::CancellationToken::new()),
+            Err(AppError::CaseLifecycle(
+                irmind_app::CaseLifecycleError::Busy
+            ))
+        ));
+        drop(session);
+        let last =
+            crate::AuditLog::last_entry(store.as_ref(), &case.id)?.ok_or_else(reconciliation)?;
+        let prepared =
+            engine.prepare_case_deletion(&case.id, &irmind_app::CancellationToken::new())?;
+        let result = engine.delete_prepared_case(
+            prepared,
+            case.id.as_str(),
+            Some("synthetic custody test".into()),
+        )?;
+        assert!(result.complete);
+        let witnesses = store
+            .require_available_case_head()?
+            .ok_or_else(unavailable)?;
+        assert_eq!(
+            witnesses.storage.read(&case.id)?,
+            Some(CaseHeadRecord::Deleted(CaseHead::from(&last)))
+        );
+        assert!(engine.verify(&case.id).is_err());
+        Ok(())
+    }
+
+    fn test_engine(
+        store: Arc<LocalStore>,
+        lifecycle: bool,
+    ) -> Result<irmind_app::Engine<'static>, AppError> {
+        let signer = Arc::new(crate::LocalSigner {
+            key: ed25519_dalek::SigningKey::from_bytes(&[62; 32]),
+            actor: irmind_domain::Actor::Analyst,
+        });
+        let engine = irmind_app::Engine::new(
+            irmind_app::EnginePorts::new(
+                store.clone(),
+                store.clone(),
+                store.clone(),
+                store.clone(),
+                irmind_app::CryptoPorts::new(
+                    signer.clone(),
+                    Arc::new(crate::LocalVerifier::from_signer(signer.as_ref())),
+                ),
+                Arc::new(irmind_security::MandatoryGuard::new()?),
+            ),
+            irmind_domain::ExecutionMode::Attended,
+            Arc::new(crate::SystemClock),
+        )?;
+        Ok(if lifecycle {
+            engine.with_case_lifecycle(store)
+        } else {
+            engine
+        })
+    }
+
+    #[test]
+    fn new_case_and_tombstone_have_distinct_recovery_states() -> Result<(), AppError> {
+        let root = tempfile::tempdir().map_err(crate::storage)?;
+        let case =
+            CaseId::parse("44444444-4444-4444-4444-444444444444").map_err(|_| reconciliation())?;
+        let first = CaseHead {
+            sequence: 1,
+            hash: [5; 32],
+        };
+        let witnesses = open(root.path())?;
+        assert!(witnesses.prepare(&case, Some(first), first).is_err());
+        witnesses.prepare(&case, None, first)?;
+        drop(witnesses);
+        let reopened = open(root.path())?;
+        assert_eq!(
+            reopened.observe(&case, first, false)?,
+            CaseHeadObservation::Recovered
+        );
+        reopened.write(&case, CaseHeadRecord::Deleted(first))?;
+        assert!(reopened.observe(&case, first, true).is_err());
+        Ok(())
+    }
+}

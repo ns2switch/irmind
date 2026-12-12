@@ -129,7 +129,8 @@ impl LocalStore {
         for entry in dispatch.entries {
             super::codec::append_entry_tx(&tx, entry)?;
         }
-        tx.commit().map_err(storage)
+        let last = tail.last().unwrap_or(intent);
+        self.commit_case_entries(tx, reservation, last)
     }
 }
 

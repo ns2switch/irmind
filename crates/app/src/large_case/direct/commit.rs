@@ -33,8 +33,11 @@ impl LargeCaseUseCases<'_, '_> {
         if request.cancel.is_cancelled() {
             return Err(AppError::Cancelled);
         }
-        self.engine.audit_batch(request.id, &events)?;
-        prepared.retain_committed();
+        let commit = self.engine.audit_batch(request.id, &events);
+        if matches!(commit, Ok(()) | Err(AppError::CaseHeadCommitPending)) {
+            prepared.retain_committed();
+        }
+        commit?;
         let pairs = outputs
             .into_iter()
             .map(|a| (a.path().to_owned(), a))

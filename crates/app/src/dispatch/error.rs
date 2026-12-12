@@ -38,7 +38,8 @@ pub(crate) fn public_tool_error(error: AppError) -> AppError {
             FixedAppError::AdapterPolicy(AdapterPolicyError::ToolSourceNeedsAnalystConfirmation)
                 .into()
         }
-        AppError::CaseLifecycle(_)
+        AppError::CaseHeadCommitPending
+        | AppError::CaseLifecycle(_)
         | AppError::SkillPackage(_)
         | AppError::SkillService(_)
         | AppError::SourceGroupExclusionLimit(_)

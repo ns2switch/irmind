@@ -44,12 +44,25 @@ admiten de 1 a 30 segundos. La verificación de custodia y la reproducción de u
 original tienen controles propios. Se mantienen los límites de filas, ficheros
 y memoria.
 
-La verificación comprueba todas las entradas presentes. En la primera
-apertura de un caso sin sellar, si desaparecieron las últimas entradas,
-un prefijo firmado que siga siendo válido puede superar la verificación.
-La cabeza ya autenticada en la sesión actual o el sello firmado
-permiten identificar el sufijo que falta. Conserva una copia de
-confianza del caso completo antes de restaurarlo o trasladarlo.
+## Testigo local de la cabeza del caso
+
+En la primera verificación completa en esta instalación, IRMind registra la
+cabeza firmada en un testigo local autenticado con una clave dedicada del
+keystore. Un caso existente se abre como de costumbre y el aviso de primera
+observación explica cuándo empieza esta protección. El testigo se conserva
+fuera del caso y de su exportación.
+
+Si solo el caso pierde entradas firmadas válidas después de esa observación,
+al reabrirlo se indica que hay que reconciliar la cabeza. Conserva el caso y
+su testigo mientras recuperas el sufijo esperado. Si el keystore no está
+disponible, la verificación de la cadena y del sello sigue indicando lo que
+demuestran sus claves de confianza. Recupera el acceso al keystore antes de
+escribir. Un caso que se traslada sin su testigo establece una nueva primera
+observación en la instalación de destino.
+
+Una copia antigua coherente del caso y su testigo puede superar la
+verificación. Sella el caso terminado y conserva una exportación verificada
+de forma independiente en otro almacenamiento para mayor protección.
 
 ## Consultar la evidencia de un caso
 

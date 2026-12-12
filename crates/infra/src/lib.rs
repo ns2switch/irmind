@@ -53,6 +53,8 @@ fn storage_reason(message: &'static str) -> AppError {
 
 pub struct LocalStore {
     db: Mutex<Connection>,
+    head_witness: Option<sqlite::HeadWitness>,
+    head_witness_configured: bool,
     query_dispatch_ready: bool,
     parquet: ParquetStore,
     graph_catalog: Mutex<std::collections::HashMap<CaseId, graph_port::CachedCatalog>>,
