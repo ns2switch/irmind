@@ -36,6 +36,20 @@ holds 64.92 MB compressed, or 3.35% of the total. The largest four hold
 That is an input-weight proxy. The runtime allocator, row expansion,
 mapping routes and skew in other cases still need measurement.
 
+A full census parsed the 23.56 GB decoded from all 10,000 synthetic files.
+The 12,144,213 rows formed 40 account/region/UTC-day partitions with no
+cross-partition files and no differences from the path-based preview in
+this corpus. With a fixed 128-path window, 41 of the 79 windows contain a
+single partition and 38 contain two. Greedy assignment by observed rows
+had maximum lane loads of 1.00013×, 1.00060× and 1.02243× the ideal at 2,
+4 and 8 lanes, respectively. These are counts of the input rows, before
+artifact projection. A writer that parallelizes only the partitions of
+one current window therefore gives at most two partition jobs to the
+encoders on this profile. Qualify multiple consecutive groups in flight
+with ordered publication, or deterministic subdivisions of a hot
+partition, before forecasting an end-to-end speedup. Production routing
+must use authenticated record data because files can cross partitions.
+
 ## Options
 
 | Option | Ordering and throughput | Disk and memory |
