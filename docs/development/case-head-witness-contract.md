@@ -1,6 +1,6 @@
 # Authenticated local case head
 
-**Proposal. Implementation requires approval.**
+**Approved for v0.8.9. Release qualification is pending.**
 
 ## Existing behavior
 

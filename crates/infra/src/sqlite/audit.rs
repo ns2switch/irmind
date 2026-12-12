@@ -100,41 +100,7 @@ impl AuditLog for LocalStore {
                     return Err(AppError::Sealed);
                 }
             }
-            CaseMutation::Seal { id, seal } => {
-                if entry.case_id != id.as_str()
-                    || entry.kind != irmind_domain::AuditEventKind::CaseSealed
-                    || entry.actor != Actor::Analyst
-                    || seal.seq != entry.seq
-                    || seal.hash != entry.hash
-                    || seal.public_key != entry.public_key
-                    || seal.analyst_key_fingerprint != hex(&sha256(&entry.public_key))
-                {
-                    return Err(AppError::Fixed(irmind_app::FixedAppError::AdapterPolicy(
-                        irmind_app::AdapterPolicyError::InvalidCaseSealTransaction,
-                    )));
-                }
-                verify_signature(
-                    &seal.public_key,
-                    &irmind_app::seal_challenge(&id, seal.seq, &seal.hash, &entry.payload),
-                    &seal.sig,
-                )
-                .map_err(|_| AppError::InvalidChain(entry.seq))?;
-                let data = serde_json::to_string(&seal).map_err(storage)?;
-                tx.execute(
-                    "INSERT INTO seal_intent(case_id,data) VALUES (?1,?2)",
-                    params![id.as_str(), data],
-                )
-                .map_err(storage)?;
-                let changed = tx
-                    .execute(
-                        "UPDATE cases SET sealed=1, seal_pending=1 WHERE id=?1 AND sealed=0",
-                        [id.as_str()],
-                    )
-                    .map_err(storage)?;
-                if changed != 1 {
-                    return Err(AppError::Sealed);
-                }
-            }
+            CaseMutation::Seal { id, seal } => stage_seal(&tx, entry, &id, &seal)?,
         }
         self.commit_case_entries(tx, entry, entry)
     }
@@ -169,7 +135,12 @@ impl AuditLog for LocalStore {
         &self,
         dispatch: &irmind_app::source_queries::SourceQueryDispatch<'_>,
     ) -> Result<(), AppError> {
-        self.append_coordinated_query(dispatch)
+        self.append_coordinated_query(
+            dispatch.entries,
+            dispatch.source,
+            dispatch.limits,
+            dispatch.reservation,
+        )
     }
 
     fn entries(&self, id: &CaseId) -> Result<Vec<SignedEntry>, AppError> {
@@ -388,4 +359,46 @@ fn check_root(entry: &SignedEntry) -> Result<(), AppError> {
     verify_signature(&entry.public_key, &entry.hash, &entry.sig)
         .map_err(|_| AppError::InvalidChain(entry.seq))?;
     irmind_app::case_format::admit_case_root(entry)
+}
+
+fn stage_seal(
+    tx: &Transaction<'_>,
+    entry: &SignedEntry,
+    id: &CaseId,
+    seal: &CaseSeal,
+) -> Result<(), AppError> {
+    if entry.case_id != id.as_str()
+        || entry.kind != irmind_domain::AuditEventKind::CaseSealed
+        || entry.actor != Actor::Analyst
+        || seal.seq != entry.seq
+        || seal.hash != entry.hash
+        || seal.public_key != entry.public_key
+        || seal.analyst_key_fingerprint != hex(&sha256(&entry.public_key))
+    {
+        return Err(AppError::Fixed(irmind_app::FixedAppError::AdapterPolicy(
+            irmind_app::AdapterPolicyError::InvalidCaseSealTransaction,
+        )));
+    }
+    verify_signature(
+        &seal.public_key,
+        &irmind_app::seal_challenge(id, seal.seq, &seal.hash, &entry.payload),
+        &seal.sig,
+    )
+    .map_err(|_| AppError::InvalidChain(entry.seq))?;
+    let data = serde_json::to_string(seal).map_err(storage)?;
+    tx.execute(
+        "INSERT INTO seal_intent(case_id,data) VALUES (?1,?2)",
+        params![id.as_str(), data],
+    )
+    .map_err(storage)?;
+    let changed = tx
+        .execute(
+            "UPDATE cases SET sealed=1, seal_pending=1 WHERE id=?1 AND sealed=0",
+            [id.as_str()],
+        )
+        .map_err(storage)?;
+    if changed != 1 {
+        return Err(AppError::Sealed);
+    }
+    Ok(())
 }

@@ -120,7 +120,7 @@ fn profiled_fixture_with_catalog(root: &Path, catalog: Arc<MappingCatalog>) -> P
     let mut local = LocalStore::open_mapped(root, catalog.clone()).unwrap();
     if std::env::var_os("IRMIND_BENCH_CASE_HEAD").is_some() {
         local
-            .bind_case_head_witness(root, Arc::new(irmind_testkit::MemorySecrets::default()))
+            .bind_case_head_witness(Arc::new(irmind_testkit::MemorySecrets::default()))
             .unwrap();
     }
     local.parquet.attach_profile(profile.clone());

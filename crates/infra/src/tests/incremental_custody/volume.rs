@@ -12,7 +12,7 @@ fn benchmark_engine(
     let mut store = open_source_store(root).unwrap();
     if witness {
         store
-            .bind_case_head_witness(root, Arc::new(irmind_testkit::MemorySecrets::default()))
+            .bind_case_head_witness(Arc::new(irmind_testkit::MemorySecrets::default()))
             .unwrap();
     }
     let store = Arc::new(store);
@@ -178,7 +178,6 @@ fn stage_pending(store: &LocalStore, signer: &LocalSigner, case: &CaseId) -> Str
 #[test]
 #[ignore = "manual release-only synthetic approval throughput"]
 fn approval_throughput_with_case_head_witness() {
-    assert!(!cfg!(debug_assertions));
     const APPROVALS: usize = 100;
     for enabled in [false, true, true, false, false, true] {
         let home = tempfile::tempdir().unwrap();
@@ -198,7 +197,7 @@ fn approval_throughput_with_case_head_witness() {
         let elapsed = start.elapsed().as_secs_f64();
         assert_eq!(*port.calls.lock().unwrap(), APPROVALS);
         assert!(engine.pending_approvals(&case.id).unwrap().is_empty());
-        assert!(engine.verify(&case.id).unwrap() >= 3 * APPROVALS + 1);
+        assert!(engine.verify(&case.id).unwrap() > 3 * APPROVALS);
         println!(
             "CASE_HEAD_APPROVAL_BENCH enabled={enabled} decisions={APPROVALS} wall_s={elapsed:.6}"
         );

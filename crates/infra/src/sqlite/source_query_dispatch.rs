@@ -4,8 +4,8 @@ use super::{
     storage, storage_reason, verify_signature,
 };
 use irmind_app::source_queries::{
-    ResolvedQuerySourceV1, SourceQueryDispatch, SourceQueryError, SourceQueryLimits,
-    SourceQueryRecoveryV1, SourceQueryReservationV1, SourceQuerySettlementV1,
+    ResolvedQuerySourceV1, SourceQueryError, SourceQueryLimits, SourceQueryRecoveryV1,
+    SourceQueryReservationV1, SourceQuerySettlementV1,
 };
 use irmind_domain::{Actor, AuditEventKind, Tool};
 
@@ -83,14 +83,17 @@ pub(super) fn consistent(db: &Connection) -> Result<bool, AppError> {
 impl LocalStore {
     pub(super) fn append_coordinated_query(
         &self,
-        dispatch: &SourceQueryDispatch<'_>,
+        entries: &[SignedEntry],
+        source: &ResolvedQuerySourceV1,
+        limits: &SourceQueryLimits,
+        reservation_id: &str,
     ) -> Result<(), AppError> {
         if !self.query_dispatch_ready {
             return Err(storage_reason(
                 "source-query quota and audit inventory disagree",
             ));
         }
-        let [reservation, intent, tail @ ..] = dispatch.entries else {
+        let [reservation, intent, tail @ ..] = entries else {
             return Err(SourceQueryError::Invalid.into());
         };
         if reservation.kind != AuditEventKind::SourceQueryReservationV1
@@ -119,14 +122,8 @@ impl LocalStore {
         let tx = db
             .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
             .map_err(storage)?;
-        claim(
-            &tx,
-            dispatch.source,
-            dispatch.limits,
-            dispatch.reservation,
-            intent,
-        )?;
-        for entry in dispatch.entries {
+        claim(&tx, source, limits, reservation_id, intent)?;
+        for entry in entries {
             super::codec::append_entry_tx(&tx, entry)?;
         }
         let last = tail.last().unwrap_or(intent);

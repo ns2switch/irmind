@@ -279,17 +279,16 @@ pub fn rotate_installation_key(
     let name = root_name(installation);
     let secret = backend.get(&name)?;
     let (active, pending) = parse_keyring(secret.expose_secret())?;
-    let next = match pending {
-        Some(next) => next,
-        None => {
-            let epoch = active.epoch.checked_add(1).ok_or_else(invalid)?;
-            let next = RootKey::generate(epoch, generate)?;
-            let active = Zeroizing::new(active.encode());
-            let next_encoded = Zeroizing::new(next.encode());
-            let both = SecretString::from(format!("{};{}", active.as_str(), next_encoded.as_str()));
-            backend.put(&name, &both)?;
-            next
-        }
+    let next = if let Some(next) = pending {
+        next
+    } else {
+        let epoch = active.epoch.checked_add(1).ok_or_else(invalid)?;
+        let next = RootKey::generate(epoch, generate)?;
+        let active = Zeroizing::new(active.encode());
+        let next_encoded = Zeroizing::new(next.encode());
+        let both = SecretString::from(format!("{};{}", active.as_str(), next_encoded.as_str()));
+        backend.put(&name, &both)?;
+        next
     };
     rewrap(
         CaseHeadAuthenticator::derive(installation, active.epoch, &active.root),

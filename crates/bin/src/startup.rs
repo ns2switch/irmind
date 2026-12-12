@@ -195,7 +195,7 @@ impl PreparedStartup {
                     "rotating a case head witness key requires the analyst"
                 ));
             }
-            store.rotate_case_head_witness(&home, active.secret_backend.as_ref())?;
+            store.rotate_case_head_witness(active.secret_backend.as_ref())?;
             println!("The local case head witness key was rotated.");
             return Ok(None);
         }
@@ -310,7 +310,7 @@ impl PreparedStartup {
         );
         let catalog = storage::experimental_parsers(catalog, &self.saved, registry)?;
         if let Some(mut store) = storage::experimental(&self.home, &self.saved, registry)? {
-            store.bind_case_head_witness(&self.home, self.active.secret_backend.clone())?;
+            store.bind_case_head_witness(self.active.secret_backend.clone())?;
             self.store = Arc::new(store);
         }
         self.store.set_parallel_worker_limit(

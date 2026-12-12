@@ -1,6 +1,6 @@
 # Cabeza local autenticada del caso
 
-**Propuesta. La implementación requiere aprobación.**
+**Aprobado para v0.8.9. Pendiente de cualificación para publicación.**
 
 ## Comportamiento actual
 

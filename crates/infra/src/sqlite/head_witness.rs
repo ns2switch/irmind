@@ -28,10 +28,9 @@ pub(crate) struct HeadWitness {
 impl LocalStore {
     pub fn bind_case_head_witness(
         &mut self,
-        home: &Path,
         keystore: Arc<dyn SecretBackend>,
     ) -> Result<(), AppError> {
-        let home = fs::canonicalize(home).map_err(|_| unavailable())?;
+        let home = self.witness_home()?;
         let root = home.join("case-head-witness");
         let installation = installation_identity(&home)?;
         let epoch_lease = self.lease_file("case-head-epoch.lock", true, true)?;
@@ -43,9 +42,8 @@ impl LocalStore {
                     .next()
                     .is_none()
             }
-            Ok(_) => return Err(unavailable()),
             Err(error) if error.kind() == ErrorKind::NotFound => true,
-            Err(_) => return Err(unavailable()),
+            Ok(_) | Err(_) => return Err(unavailable()),
         };
         self.head_witness = match CaseHeadAuthenticator::from_keystore(
             keystore.as_ref(),
@@ -66,14 +64,10 @@ impl LocalStore {
 
     /// Rotate using a store with no bound witness session. Existing reader and
     /// writer processes share the epoch lease and prevent rotation.
-    pub fn rotate_case_head_witness(
-        &self,
-        home: &Path,
-        keystore: &dyn SecretBackend,
-    ) -> Result<(), AppError> {
+    pub fn rotate_case_head_witness(&self, keystore: &dyn SecretBackend) -> Result<(), AppError> {
         let _epoch = self.lease_file("case-head-epoch.lock", false, false)?;
         let _initialize = self.lease_file("case-head-init.lock", false, true)?;
-        let home = fs::canonicalize(home).map_err(|_| unavailable())?;
+        let home = self.witness_home()?;
         let root = home.join("case-head-witness");
         let installation = installation_identity(&home)?;
         if fs::symlink_metadata(&root)
@@ -122,6 +116,10 @@ impl LocalStore {
         })
     }
 
+    fn witness_home(&self) -> Result<PathBuf, AppError> {
+        fs::canonicalize(self.lock_dir.parent().ok_or_else(unavailable)?).map_err(|_| unavailable())
+    }
+
     pub(super) fn commit_case_entries(
         &self,
         tx: Transaction<'_>,
@@ -168,14 +166,7 @@ impl LocalStore {
         let Some(witness) = self.require_available_case_head()? else {
             return Ok(());
         };
-        if !witness.enrolled(id)?
-            || witness
-                .storage
-                .read(id)?
-                .is_none_or(|record| record.reconcile(head) != HeadRecovery::Current)
-        {
-            return Err(reconciliation());
-        }
+        witness.require_current(id, head)?;
         witness
             .storage
             .write(id, CaseHeadRecord::DeletionPending { head, receipt_hash })
@@ -215,14 +206,7 @@ impl LocalStore {
         head: CaseHead,
     ) -> Result<(), AppError> {
         if let Some(witness) = self.require_available_case_head()? {
-            if !witness.enrolled(id)?
-                || witness
-                    .storage
-                    .read(id)?
-                    .is_none_or(|record| record.reconcile(head) != HeadRecovery::Current)
-            {
-                return Err(reconciliation());
-            }
+            witness.require_current(id, head)?;
         }
         Ok(())
     }
@@ -269,6 +253,19 @@ impl HeadWitness {
             enrolled.insert(id.clone());
         }
         Ok(present)
+    }
+
+    fn require_current(&self, id: &CaseId, head: CaseHead) -> Result<(), AppError> {
+        if self.enrolled(id)?
+            && self
+                .storage
+                .read(id)?
+                .is_some_and(|record| record.reconcile(head) == HeadRecovery::Current)
+        {
+            Ok(())
+        } else {
+            Err(reconciliation())
+        }
     }
 
     fn register(&self, id: &CaseId) -> Result<(), AppError> {
@@ -612,13 +609,13 @@ mod tests {
         let home = tempfile::tempdir().map_err(crate::storage)?;
         let keystore = Arc::new(irmind_testkit::MemorySecrets::default());
         let mut store = LocalStore::open(home.path())?;
-        store.bind_case_head_witness(home.path(), keystore.clone())?;
+        store.bind_case_head_witness(keystore.clone())?;
         let engine = test_engine(Arc::new(store), false)?;
         let first = engine.create_case("Synthetic witness rotation alpha", "local scope")?;
         let second = engine.create_case("Synthetic witness rotation beta", "local scope")?;
         let maintenance = LocalStore::open(home.path())?;
         assert!(matches!(
-            maintenance.rotate_case_head_witness(home.path(), keystore.as_ref()),
+            maintenance.rotate_case_head_witness(keystore.as_ref()),
             Err(AppError::CaseLifecycle(
                 irmind_app::CaseLifecycleError::Busy
             ))
@@ -645,7 +642,7 @@ mod tests {
         assert!(matches!(interrupted, Err(AppError::Cancelled)));
 
         let mut blocked = LocalStore::open(home.path())?;
-        blocked.bind_case_head_witness(home.path(), keystore.clone())?;
+        blocked.bind_case_head_witness(keystore.clone())?;
         let engine = test_engine(Arc::new(blocked), false)?;
         assert_eq!(engine.verify(&first.id)?, 1);
         assert!(
@@ -654,10 +651,10 @@ mod tests {
                 .is_err()
         );
         drop(engine);
-        maintenance.rotate_case_head_witness(home.path(), keystore.as_ref())?;
+        maintenance.rotate_case_head_witness(keystore.as_ref())?;
 
         let mut rotated = LocalStore::open(home.path())?;
-        rotated.bind_case_head_witness(home.path(), keystore)?;
+        rotated.bind_case_head_witness(keystore)?;
         let engine = test_engine(Arc::new(rotated), false)?;
         for id in [&first.id, &second.id] {
             assert_eq!(engine.verify(id)?, 1);
@@ -720,7 +717,7 @@ mod tests {
 
         let keystore = Arc::new(irmind_testkit::MemorySecrets::default());
         let mut store = LocalStore::open(home.path())?;
-        store.bind_case_head_witness(home.path(), keystore.clone())?;
+        store.bind_case_head_witness(keystore.clone())?;
         let store = Arc::new(store);
         let engine = test_engine(store.clone(), false)?;
         engine.open_case_verified(&case.id, &irmind_app::CancellationToken::new())?;
@@ -753,12 +750,12 @@ mod tests {
         drop(engine);
         drop(store);
         let mut reopened = LocalStore::open(home.path())?;
-        reopened.bind_case_head_witness(home.path(), keystore)?;
+        reopened.bind_case_head_witness(keystore)?;
         let engine = test_engine(Arc::new(reopened), false)?;
-        let error = engine
-            .open_case_verified(&case.id, &irmind_app::CancellationToken::new())
-            .expect_err("a valid prefix contradicts its authenticated witness");
-        assert!(error.to_string().contains("requires reconciliation"));
+        let result = engine.open_case_verified(&case.id, &irmind_app::CancellationToken::new());
+        assert!(
+            matches!(result, Err(error) if error.to_string().contains("requires reconciliation"))
+        );
         Ok(())
     }
 
@@ -767,16 +764,13 @@ mod tests {
         let home = tempfile::tempdir().map_err(crate::storage)?;
         let secrets = Arc::new(irmind_testkit::MemorySecrets::default());
         let mut store = LocalStore::open(home.path())?;
-        store.bind_case_head_witness(home.path(), secrets)?;
+        store.bind_case_head_witness(secrets)?;
         let engine = test_engine(Arc::new(store), false)?;
         let case = engine.create_case("Synthetic witness unavailable", "local scope")?;
         drop(engine);
 
         let mut missing = LocalStore::open(home.path())?;
-        missing.bind_case_head_witness(
-            home.path(),
-            Arc::new(irmind_testkit::MemorySecrets::default()),
-        )?;
+        missing.bind_case_head_witness(Arc::new(irmind_testkit::MemorySecrets::default()))?;
         let engine = test_engine(Arc::new(missing), false)?;
         assert_eq!(engine.verify(&case.id)?, 1);
         assert!(
@@ -798,10 +792,10 @@ mod tests {
         let home = tempfile::tempdir().map_err(crate::storage)?;
         let keystore = Arc::new(irmind_testkit::MemorySecrets::default());
         let mut first = LocalStore::open(home.path())?;
-        first.bind_case_head_witness(home.path(), keystore.clone())?;
+        first.bind_case_head_witness(keystore.clone())?;
         let first = Arc::new(first);
         let mut second = LocalStore::open(home.path())?;
-        second.bind_case_head_witness(home.path(), keystore)?;
+        second.bind_case_head_witness(keystore)?;
         let first_engine = test_engine(first.clone(), true)?;
         let second_engine = test_engine(Arc::new(second), true)?;
         let case = first_engine.create_case("Synthetic witness concurrency", "local scope")?;
@@ -823,7 +817,7 @@ mod tests {
         let home = tempfile::tempdir().map_err(crate::storage)?;
         let keystore = Arc::new(irmind_testkit::MemorySecrets::default());
         let mut store = LocalStore::open(home.path())?;
-        store.bind_case_head_witness(home.path(), keystore)?;
+        store.bind_case_head_witness(keystore)?;
         let store = Arc::new(store);
         let engine = test_engine(store.clone(), true)?;
         let case = engine.create_case("Synthetic witness deletion", "local scope")?;
