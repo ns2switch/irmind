@@ -76,3 +76,25 @@ actuales, los fallos entre las dos escrituras duraderas, las sesiones
 concurrentes, la instalación y el caso incorrectos, las restauraciones
 antiguas, el keystore ausente y la rotación. Mide también las
 sincronizaciones añadidas.
+
+## Cobertura de los escritores
+
+La creación de casos, los cambios de alcance, los hallazgos, las aprobaciones,
+los informes y el sellado avanzan la cabeza mediante la transacción de la
+entrada firmada. La ingesta con mapeo, Sigma y las demás escrituras por grupo
+usan la misma transición para la última entrada de la transacción. Las
+consultas coordinadas a fuentes avanzan la cabeza en la transacción SQLite
+que guarda también su estado de envío. El borrado firmado usa una marca de
+borrado autenticada, vinculada a su recibo global.
+
+Los recibos de cancelación del diario operativo separado comprueban la cabeza
+del caso antes de escribirse. El testigo cubre la cadena de auditoría del caso.
+El diario operativo independiente queda fuera de su alcance. La migración de
+las claves y las altas del testigo entre backends queda fuera de esta
+cualificación.
+
+Si la base de datos pudo haber confirmado la transacción, se conservan los
+Parquet y las pruebas de informes y Sigma a los que el recibo pueda apuntar.
+La verificación siguiente autentica la cabeza nueva antes de completar la
+promoción. Si el fallo se produjo con certeza antes de confirmar la
+transacción, se retiran los ficheros recién preparados como de costumbre.

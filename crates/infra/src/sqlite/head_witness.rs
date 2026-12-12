@@ -23,6 +23,8 @@ pub(crate) struct HeadWitness {
     keystore: Arc<dyn SecretBackend>,
     enrolled_cases: Mutex<HashSet<CaseId>>,
     _epoch_lease: fs::File,
+    #[cfg(test)]
+    stop_after_commit: std::sync::atomic::AtomicBool,
 }
 
 impl LocalStore {
@@ -55,6 +57,8 @@ impl LocalStore {
                 keystore,
                 enrolled_cases: Mutex::default(),
                 _epoch_lease: epoch_lease,
+                #[cfg(test)]
+                stop_after_commit: std::sync::atomic::AtomicBool::new(false),
             }),
             Err(_) => None,
         };
@@ -146,6 +150,13 @@ impl LocalStore {
             .storage
             .prepare_and_stage_successor(&id, previous, candidate)?;
         tx.commit().map_err(|_| AppError::CaseHeadCommitPending)?;
+        #[cfg(test)]
+        if witness
+            .stop_after_commit
+            .swap(false, std::sync::atomic::Ordering::Relaxed)
+        {
+            return Err(AppError::CaseHeadCommitPending);
+        }
         witness
             .storage
             .promote_staged_successor(&id, candidate, successor)
@@ -987,6 +998,100 @@ mod tests {
         } else {
             engine
         })
+    }
+
+    #[test]
+    fn interrupted_promotion_recovers_signed_ingestion_and_report_proofs() -> Result<(), AppError> {
+        use irmind_app::{
+            CancellationToken, LargeCaseUseCases, ReportDocumentFormat, ReportDocumentLanguage,
+            ReportPublicationPlan,
+            source_mapping::MappingCatalog,
+            v10_proofs::{CaseCheckpointV1, ReportCitationsV1},
+        };
+        use std::sync::atomic::Ordering;
+
+        let home = tempfile::tempdir().map_err(crate::storage)?;
+        let source = tempfile::tempdir().map_err(crate::storage)?;
+        fs::write(
+            source.path().join("event.json"),
+            br#"{"eventTime":"2026-01-01T12:00:00Z","eventName":"SyntheticEvent"}"#,
+        )
+        .map_err(crate::storage)?;
+        let catalog = Arc::new(MappingCatalog::freeze(
+            vec![Arc::new(irmind_mod_parser_json::JsonSourceDecoder)],
+            vec![Arc::new(
+                irmind_mod_mapping_json_compat::JsonCompatibilityMapping::new()?,
+            )],
+        )?);
+        let parser = Arc::new(catalog.decoder_selection("parser-json", "json-source-v1")?);
+        let key = Arc::new(irmind_testkit::MemorySecrets::default());
+        let open = || {
+            let mut store = LocalStore::open_mapped(home.path(), catalog.clone())?;
+            store.bind_case_head_witness(key.clone())?;
+            let store = Arc::new(store);
+            let engine = test_engine(store.clone(), false)?
+                .with_large_case_pipeline(store.clone(), parser.clone());
+            Ok::<_, AppError>((store, engine))
+        };
+        let (store, engine) = open()?;
+        let case = engine.create_case("Synthetic interrupted publication", "local")?;
+        let stop_after_commit = |store: &LocalStore| -> Result<(), AppError> {
+            store
+                .require_available_case_head()?
+                .ok_or_else(unavailable)?
+                .stop_after_commit
+                .store(true, Ordering::Relaxed);
+            Ok(())
+        };
+        stop_after_commit(&store)?;
+        let cancel = CancellationToken::new();
+        let ingest = LargeCaseUseCases {
+            engine: &engine,
+            store: store.as_ref(),
+            parser: parser.as_ref(),
+        };
+        assert!(matches!(
+            ingest.ingest_local(&case.id, source.path(), "event.json", true, &cancel),
+            Err(AppError::CaseHeadCommitPending)
+        ));
+        drop(engine);
+        drop(store);
+
+        let (store, engine) = open()?;
+        let count = engine.verify(&case.id)?;
+        assert!(count > 1);
+        assert_recovered(&engine, &case.id);
+        stop_after_commit(&store)?;
+        let report = engine.plan_and_publish_cited_report(&case.id, &cancel, |entries, _| {
+            let head = entries.last().ok_or_else(reconciliation)?;
+            Ok(ReportPublicationPlan {
+                checkpoint: CaseCheckpointV1 {
+                    case_id: case.id.clone(),
+                    sequence: head.seq,
+                    entry_hash: head.hash,
+                },
+                citations: ReportCitationsV1(vec![]),
+                analyst: None,
+                language: ReportDocumentLanguage::English,
+                format: ReportDocumentFormat::Markdown,
+            })
+        });
+        assert!(matches!(report, Err(AppError::CaseHeadCommitPending)));
+        drop(engine);
+        drop(store);
+
+        let (_, engine) = open()?;
+        assert_eq!(engine.verify(&case.id)?, count + 1);
+        assert_recovered(&engine, &case.id);
+        Ok(())
+    }
+
+    fn assert_recovered(engine: &irmind_app::Engine<'_>, id: &CaseId) {
+        assert!(
+            engine
+                .case_head_notice(id)
+                .is_some_and(|notice| notice.contains("matches the interrupted write"))
+        );
     }
 
     #[test]

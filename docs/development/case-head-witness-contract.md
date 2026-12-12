@@ -68,3 +68,22 @@ encoding stay the same. The qualification must cover every current
 writer, failures between the two durable writes, concurrent sessions,
 wrong installation and case, stale restore, missing keystore and key
 rotation. Performance must measure the added synchronizations.
+
+## Writer coverage
+
+Case creation, scope changes, findings, approvals, reports and seal creation
+advance the witnessed head through the signed-entry transaction. Mapped
+ingest, Sigma and other grouped appends use the same transition for the
+last entry in the transaction. Coordinated source queries advance the head
+in the SQLite transaction that also commits their dispatch state. A signed
+deletion uses a tombstone bound to its global deletion receipt.
+
+Cancellation receipts in the separate operational journal check the current
+case head before writing. The case-head record covers the case audit chain.
+It does not anchor the independent operational journal. Backend migration
+of witness keys and enrollment markers is outside the present qualification.
+
+If the database may have committed, preserve any Parquet, report and Sigma
+objects that the receipt could reference. The next verification authenticates
+the new head before completing promotion. A definite failure before the
+database commit allows the ordinary rollback of newly staged objects.

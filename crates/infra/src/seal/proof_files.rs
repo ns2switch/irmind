@@ -186,7 +186,7 @@ impl V10PreparedObjects {
     }
 
     /// Append the signed receipt after publishing and syncing the immutable
-    /// objects. Keep the objects if SQLite may have committed the receipt.
+    /// objects. Keep the objects if `SQLite` may have committed the receipt.
     pub fn append_with<T>(
         mut self,
         cancel: &CancellationToken,
