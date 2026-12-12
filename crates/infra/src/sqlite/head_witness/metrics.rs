@@ -1,5 +1,8 @@
-//! Per-thread release-test measurements. The shipping write path has no timers.
-use std::{cell::RefCell, time::Instant};
+//! Release-test measurements for the coordinator and its approval workers.
+use std::{
+    sync::{Mutex, MutexGuard, PoisonError},
+    time::Instant,
+};
 
 #[derive(Clone, Copy, Debug)]
 pub(crate) enum Phase {
@@ -13,16 +16,18 @@ pub(crate) enum Phase {
 #[derive(Default)]
 pub(crate) struct WitnessMetrics([(u64, u128); 5]);
 
-thread_local! {
-    static CURRENT: RefCell<Option<WitnessMetrics>> = const { RefCell::new(None) };
+static CURRENT: Mutex<Option<WitnessMetrics>> = Mutex::new(None);
+
+fn current() -> MutexGuard<'static, Option<WitnessMetrics>> {
+    CURRENT.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
 pub(crate) fn start() {
-    CURRENT.with_borrow_mut(|current| *current = Some(WitnessMetrics::default()));
+    *current() = Some(WitnessMetrics::default());
 }
 
 pub(crate) fn finish() -> WitnessMetrics {
-    CURRENT.with_borrow_mut(Option::take).unwrap_or_default()
+    current().take().unwrap_or_default()
 }
 
 impl WitnessMetrics {
@@ -54,22 +59,17 @@ impl WitnessMetrics {
 pub(super) struct Guard(Phase, Option<Instant>);
 
 pub(super) fn measure(phase: Phase) -> Guard {
-    Guard(
-        phase,
-        CURRENT.with_borrow(|current| current.as_ref().map(|_| Instant::now())),
-    )
+    Guard(phase, current().as_ref().map(|_| Instant::now()))
 }
 
 impl Drop for Guard {
     fn drop(&mut self) {
-        if let Some(started) = self.1 {
-            CURRENT.with_borrow_mut(|current| {
-                if let Some(metrics) = current {
-                    let step = &mut metrics.0[self.0 as usize];
-                    step.0 += 1;
-                    step.1 += started.elapsed().as_nanos();
-                }
-            });
+        if let Some(started) = self.1
+            && let Some(metrics) = current().as_mut()
+        {
+            let step = &mut metrics.0[self.0 as usize];
+            step.0 += 1;
+            step.1 += started.elapsed().as_nanos();
         }
     }
 }
