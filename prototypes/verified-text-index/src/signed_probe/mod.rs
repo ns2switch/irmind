@@ -1,3 +1,4 @@
+mod bloom;
 mod custody;
 #[cfg(feature = "index-search")]
 mod indexed;
@@ -206,7 +207,13 @@ pub fn run(args: &[std::ffi::OsString]) -> Result<()> {
     if args.get(3).and_then(|mode| mode.to_str()) == Some("session-cache") {
         return indexed::measure_session(home, id, fingerprint, Path::new(&args[4]));
     }
+    if args.get(3).and_then(|mode| mode.to_str()) == Some("existing-entity-bloom") {
+        return bloom::measure_published_entities(home, &id, fingerprint);
+    }
     let artifacts = authenticate(home, &id, fingerprint)?;
+    if args.get(3).and_then(|mode| mode.to_str()) == Some("column-bloom") {
+        return bloom::measure(&artifacts, Path::new(&args[4]));
+    }
     #[cfg(feature = "index-search")]
     if let Some(mode) = args.get(3) {
         let cache = Path::new(&args[4]);

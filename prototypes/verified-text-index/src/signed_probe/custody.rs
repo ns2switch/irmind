@@ -54,6 +54,19 @@ pub(super) fn verified_catalog_at(
     expected_head: Option<[u8; 32]>,
     cancel: &CancellationToken,
 ) -> Result<ArtifactCatalog<irmind_app::SearchArtifact>> {
+    Ok(
+        verified_builder(home, id, fingerprint, expected_head, cancel)?
+            .finish_search_projection()?,
+    )
+}
+
+pub(super) fn verified_builder(
+    home: &Path,
+    id: &CaseId,
+    fingerprint: &str,
+    expected_head: Option<[u8; 32]>,
+    cancel: &CancellationToken,
+) -> Result<ArtifactCatalogBuilder> {
     let connection =
         Connection::open_with_flags(home.join("irmind.db"), OpenFlags::SQLITE_OPEN_READ_ONLY)?;
     let sealed: (bool, bool) = connection.query_row(
@@ -133,7 +146,7 @@ pub(super) fn verified_catalog_at(
     )?;
     inventory.verify(&last.payload)?;
     drop(inventory);
-    Ok(catalog.finish_search_projection()?)
+    Ok(catalog)
 }
 
 pub fn verified_file(
