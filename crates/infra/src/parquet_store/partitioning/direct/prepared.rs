@@ -188,7 +188,7 @@ impl Prepared {
                     std::fs::create_dir_all(dir).map_err(storage)?;
                     irmind_fs::private_dir(dir).map_err(storage)?;
                     capture.sync()?;
-                    irmind_fs::durable_rename(capture.path()?, &copy).map_err(storage)?;
+                    irmind_fs::durable_rename(capture.path(), &copy).map_err(storage)?;
                     self.published.push(copy.clone());
                 }
                 // Validate the final path against the same acquisition

@@ -1,6 +1,6 @@
 # Parallel CloudTrail Parquet writing
 
-**Proposed for v0.8.9, subject to approval and measurement.**
+**Approved for v0.8.9. End-to-end qualification is pending.**
 
 ## Measured baseline
 
@@ -49,6 +49,40 @@ encoders on this profile. Qualify multiple consecutive groups in flight
 with ordered publication, or deterministic subdivisions of a hot
 partition, before forecasting an end-to-end speedup. Production routing
 must use authenticated record data because files can cross partitions.
+
+## Independent staging probe
+
+A release-only probe used the 1,000-file sample (194.73 MB compressed),
+eight consecutive groups and separate staging slots. It compared all
+192 physical manifests exactly after ordering by group. It included
+acquisition, decoding, mapping and Parquet writing. It did not publish
+the groups or advance signed custody.
+
+| CPUs | Concurrent groups | Compressed MB/s |
+| ---: | ---: | ---: |
+| 2 | 1 | 4.11 |
+| 2 | 2 | 5.02 |
+| 4 | 1 | 6.20 |
+| 4 | 2 | 8.49 |
+| 4 | 4 | 8.64 |
+| 8 | 1 | 6.08 |
+| 8 | 4 | 13.26 |
+| 8 | 8 | 14.25 |
+
+The first eight-group run failed with a 1,024-descriptor process limit,
+with 1,009 descriptors observed at a 100 ms sample interval. The same
+probe with a temporary 4,096 limit used up to 1,159 and completed.
+After closing gzip captures without copy mode and reopening by recorded
+identity, the eight-group run used 163 at the normal 1,024 limit. The
+decoder still checks the capture SHA-256 and gzip CRC. Copy mode retained
+its writable handle for durable publication. Windows retained that handle
+because the last-write timestamp can change when the writing handle closes.
+[Microsoft File Times](https://learn.microsoft.com/en-us/windows/win32/sysinfo/file-times)
+
+These figures are single-run staging measurements. The signed
+coordinator remains serial and still needs an integrated resource budget
+and a check of each prepared partition against the preceding signed
+inventory. The staging rate cannot establish the end-to-end target.
 
 ## Options
 

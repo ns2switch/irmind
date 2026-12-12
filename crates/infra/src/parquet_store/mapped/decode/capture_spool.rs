@@ -304,26 +304,50 @@ impl ReservedOutput {
         self.file.rewind().map_err(storage)
     }
 
+    #[cfg(test)]
     pub(in crate::parquet_store) fn read_handle(&mut self) -> Result<&mut File, AppError> {
         self.trim_and_rewind()?;
         Ok(&mut self.file)
     }
 
+    pub(in crate::parquet_store) fn finish_capture(
+        mut self,
+        copy_original: bool,
+    ) -> Result<SourceCapture, AppError> {
+        self.trim_and_rewind()?;
+        let expected = irmind_fs::SourceFileSnapshot::capture(&self.file).map_err(storage)?;
+        Ok(SourceCapture {
+            retained_handle: (copy_original || cfg!(windows)).then_some(self.file),
+            path: self.path.ok_or_else(invalid_source)?,
+            expected,
+            quota: self.quota,
+        })
+    }
+}
+
+/// A completed private gzip capture. The reservation and identity outlive
+/// its file descriptor. Copy mode retains the writing handle for promotion.
+/// Windows retains it because the last-write timestamp can change on close.
+pub(in crate::parquet_store) struct SourceCapture {
+    retained_handle: Option<File>,
+    path: tempfile::TempPath,
+    expected: irmind_fs::SourceFileSnapshot,
+    quota: ExtentLease,
+}
+
+impl SourceCapture {
     pub(in crate::parquet_store) fn reopen(&self) -> Result<File, AppError> {
-        let path = self.path()?;
-        let root = path.parent().ok_or_else(invalid_source)?;
-        let name = path.file_name().ok_or_else(invalid_source)?;
+        let root = self.path.parent().ok_or_else(invalid_source)?;
+        let name = self.path.file_name().ok_or_else(invalid_source)?;
         let opened = irmind_fs::open_regular_no_follow(root, name.as_ref()).map_err(storage)?;
-        if irmind_fs::SourceFileSnapshot::capture(&opened).map_err(storage)?
-            != irmind_fs::SourceFileSnapshot::capture(&self.file).map_err(storage)?
-        {
+        if irmind_fs::SourceFileSnapshot::capture(&opened).map_err(storage)? != self.expected {
             return Err(invalid_source());
         }
         Ok(opened)
     }
 
-    pub(in crate::parquet_store) fn path(&self) -> Result<&std::path::Path, AppError> {
-        self.path.as_deref().ok_or_else(invalid_source)
+    pub(in crate::parquet_store) fn path(&self) -> &std::path::Path {
+        &self.path
     }
 
     pub(in crate::parquet_store) fn pool(&self) -> &Arc<CaptureQuota> {
@@ -331,7 +355,11 @@ impl ReservedOutput {
     }
 
     pub(in crate::parquet_store) fn sync(&self) -> Result<(), AppError> {
-        self.file.sync_all().map_err(storage)
+        self.retained_handle
+            .as_ref()
+            .ok_or_else(invalid_source)?
+            .sync_all()
+            .map_err(storage)
     }
 }
 
@@ -357,6 +385,28 @@ fn capacity(required: u64, available: u64) -> AppError {
 #[allow(clippy::unwrap_used)]
 mod tests {
     use super::*;
+
+    #[cfg(unix)]
+    #[test]
+    fn completed_capture_rejects_replaced_identity_without_retaining_a_descriptor() {
+        let root = tempfile::tempdir().unwrap();
+        let quota = CaptureQuota::new(root.path().to_owned(), EXTENT, 0);
+        let mut output = quota.stage_capture().unwrap();
+        output.append(&[b"same synthetic capture bytes"]).unwrap();
+        let capture = output.finish_capture(false).unwrap();
+        assert!(capture.retained_handle.is_none());
+        let original = capture.reopen().unwrap();
+        let modified = original.metadata().unwrap().modified().unwrap();
+        std::fs::rename(capture.path(), root.path().join("previous")).unwrap();
+        std::fs::write(capture.path(), b"same synthetic capture bytes").unwrap();
+        std::fs::File::options()
+            .write(true)
+            .open(capture.path())
+            .unwrap()
+            .set_times(std::fs::FileTimes::new().set_modified(modified))
+            .unwrap();
+        assert!(capture.reopen().is_err());
+    }
 
     #[test]
     fn concurrent_capture_spools_share_the_reserved_capacity() {

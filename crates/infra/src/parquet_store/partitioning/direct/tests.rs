@@ -336,7 +336,7 @@ fn check_capture_replacement(mutation: impl FnOnce(usize) -> usize) {
     // additionally makes the decoder fail. Both change the acquired bytes.
     let position = mutation(gzip.len());
     gzip[position] ^= 1;
-    let snapshot = reservations[name].captured().unwrap().path().unwrap();
+    let snapshot = reservations[name].captured().unwrap().path();
     fs::write(snapshot, gzip).unwrap();
     let identity = request.parser.identity_for_source(name).unwrap();
     let routes = crate::parquet_store::mapped::projection_routes_for_direct(&catalog)
