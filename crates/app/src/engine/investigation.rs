@@ -425,16 +425,11 @@ impl Engine<'_> {
                 reason: crate::AdapterModelError::UnknownProviderTool,
                 ..
             }) => {
-                // The adapter rejected the complete batch and recorded its usage.
-                // Never include the unrecognized name, arguments, or call ID.
-                if !turn.messages.last().is_some_and(|message| {
-                    message.role == MessageRole::System && message.content == UNKNOWN_TOOL_FEEDBACK
-                }) {
-                    turn.messages.push(CompletionMessage::text(
-                        MessageRole::System,
-                        UNKNOWN_TOOL_FEEDBACK.into(),
-                    ));
-                }
+                // The rejected batch's usage is settled before giving fixed feedback.
+                turn.messages.push(CompletionMessage::text(
+                    MessageRole::System,
+                    UNKNOWN_TOOL_FEEDBACK.into(),
+                ));
                 return Ok(None);
             }
             Err(AppError::Fixed(
