@@ -14,6 +14,7 @@ pub struct SigmaProofRead {
     pub class_labels: Vec<String>,
 }
 
+#[derive(Clone)]
 pub struct SigmaV3Notice {
     pub receipt: EvidenceHash,
     pub coverage: SigmaClassCoverage,

@@ -417,7 +417,7 @@ impl OmittedFormatHint {
     }
 }
 
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub struct FileOutcomeReview {
     pub skipped: usize,
     pub failed: usize,
@@ -426,6 +426,7 @@ pub struct FileOutcomeReview {
     pub limitations: Vec<FileOutcomeNotice>,
 }
 
+#[derive(Clone)]
 pub struct FileOutcomeNotice {
     pub sequence: u64,
     pub hash: irmind_domain::EvidenceHash,
@@ -528,23 +529,37 @@ impl FileOutcomeReplay {
         Ok(())
     }
 
+    pub(crate) fn snapshot(&self) -> FileOutcomeReview {
+        let mut review = self.review.clone();
+        let originals = &self.originals;
+        review
+            .limitations
+            .retain(|notice| unresolved_outcome(originals, notice));
+        review
+    }
+
     pub(crate) fn finish(mut self) -> FileOutcomeReview {
+        let originals = &self.originals;
         self.review
             .limitations
-            .retain(|notice| match &notice.outcome {
-                IngestFileOutcome::Disposition {
-                    path,
-                    identity: FileIdentity::Complete(fingerprint),
-                    ..
-                } => !self
-                    .originals
-                    .get(path)
-                    .is_some_and(|(sequence, original)| {
-                        *sequence > notice.sequence && fingerprint == original
-                    }),
-                _ => true,
-            });
+            .retain(|notice| unresolved_outcome(originals, notice));
         self.review
+    }
+}
+
+fn unresolved_outcome(
+    originals: &BTreeMap<String, (u64, FileFingerprint)>,
+    notice: &FileOutcomeNotice,
+) -> bool {
+    match &notice.outcome {
+        IngestFileOutcome::Disposition {
+            path,
+            identity: FileIdentity::Complete(fingerprint),
+            ..
+        } => !originals.get(path).is_some_and(|(sequence, original)| {
+            *sequence > notice.sequence && fingerprint == original
+        }),
+        _ => true,
     }
 }
 

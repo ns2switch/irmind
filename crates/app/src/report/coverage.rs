@@ -132,20 +132,21 @@ impl CoverageReplay {
     }
 
     pub(super) fn finish(
-        mut self,
+        &self,
         through: u64,
         skills: Option<(&SkillReceiptVerifier, &dyn SkillCompiler)>,
     ) -> Result<ResolvedReportCoverage, AppError> {
         let mut unknown_sources = Vec::new();
-        for (reference, name) in self.uncopied {
+        let mut proof = self.proof.clone();
+        for (reference, name) in &self.uncopied {
             if !self
                 .captures
                 .contains(EvidenceHash::from_bytes(reference.evidence_sha256).as_str())
             {
-                self.proof
+                proof
                     .unavailable_sources
-                    .push((reference, V10SourceAvailability::Unknown));
-                unknown_sources.push(name);
+                    .push((*reference, V10SourceAvailability::Unknown));
+                unknown_sources.push(name.clone());
             }
         }
         let skill_gaps = if let Some((replay, compiler)) = skills {
@@ -155,18 +156,18 @@ impl CoverageReplay {
         };
         for gap in &skill_gaps {
             if let ReportSkillLoad::Main(load) = gap.load {
-                self.proof.skill_gaps.push((load, gap.index));
+                proof.skill_gaps.push((load, gap.index));
             } else if let Some(reference) = gap.delegated_reference() {
-                self.proof.delegated_skill_gaps.push(reference);
+                proof.delegated_skill_gaps.push(reference);
             }
         }
         Ok(ResolvedReportCoverage {
-            proof: self.proof,
+            proof,
             unknown_sources,
             skill_gaps,
-            query_limits: self.query_limits,
-            partial_sigma: self.partial_sigma,
-            folder: self.folder.finish(),
+            query_limits: self.query_limits.clone(),
+            partial_sigma: self.partial_sigma.clone(),
+            folder: self.folder.snapshot(),
         })
     }
 }

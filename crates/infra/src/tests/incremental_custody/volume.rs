@@ -64,6 +64,59 @@ fn publish_report(engine: &Engine<'_>, id: &CaseId) {
         .unwrap();
 }
 
+#[test]
+fn shared_report_replay_verifies_each_checkpoint_and_older_proof() {
+    use irmind_app::ingest_outcome::{FileIdentity, FileReason, IngestFileOutcome};
+
+    let root = tempfile::tempdir().unwrap();
+    let (store, engine, _) = benchmark_engine(root.path(), None);
+    let case = engine
+        .create_case("Synthetic report history", "local")
+        .unwrap()
+        .id;
+    let cancel = CancellationToken::new();
+
+    publish_report(&engine, &case);
+    let first = store.last_entry(&case).unwrap().unwrap();
+    let receipt = irmind_app::report_publication(&first).unwrap();
+    // Place the next checkpoint beyond the export audit reader's buffer.
+    let outcomes: Vec<_> = (0..400)
+        .map(|index| IngestFileOutcome::Disposition {
+            path: format!("unavailable-{}-{index}.json", "a".repeat(220)),
+            identity: FileIdentity::Unavailable,
+            reason: FileReason::Unavailable,
+        })
+        .collect();
+    engine
+        .record_ingest_outcomes(&case, &outcomes, &cancel)
+        .unwrap();
+    publish_report(&engine, &case);
+    publish_report(&engine, &case);
+    assert!(engine.refresh_case_workspace(&case, &cancel).is_ok());
+
+    engine.seal(&case).unwrap();
+    let package = root.path().join("report-history.v12");
+    CaseExporter::export_case(store.as_ref(), &case, &package, &cancel).unwrap();
+    assert!(
+        crate::LocalExportVerifier
+            .verify_export_details(&package, None)
+            .is_ok()
+    );
+
+    let altered = store
+        .parquet
+        .owned_case_path(&case)
+        .join("report-proofs")
+        .join(format!(
+            "3-{}.proof",
+            irmind_app::hex(&receipt.rendered_sha256)
+        ));
+    let mut body = fs::read(&altered).unwrap();
+    body[0] ^= 1;
+    fs::write(altered, body).unwrap();
+    assert!(engine.refresh_case_workspace(&case, &cancel).is_err());
+}
+
 fn clone_artifacts(from: &Path, to: &Path) {
     fs::create_dir_all(to).unwrap();
     for child in fs::read_dir(from).unwrap() {

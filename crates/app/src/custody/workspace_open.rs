@@ -284,9 +284,18 @@ impl WorkspaceReplay {
                 .values()
                 .map(|entry| (entry.kind, entry.payload.as_str())),
         )?;
-        let evidence =
-            self.evidence
-                .finish(engine, &case.id, &head, cancel, self.batches.sources)?;
+        let mut batches = self.batches;
+        let mapping_builds = crate::source_mapping::native_mapping_build_counts_from_snapshots(
+            batches.snapshots.values(),
+        )?;
+        let sources = std::mem::take(&mut batches.sources);
+        drop(batches);
+        let evidence = self
+            .evidence
+            .finish(engine, &case.id, &head, cancel, sources)?;
+        let findings = self.findings.finish(&evidence.known, &BTreeSet::new())?;
+        drop(evidence.known);
+        let folder_outcomes = self.outcomes.finish();
         engine.verify_workspace_reports(
             &case,
             &head,
@@ -302,13 +311,10 @@ impl WorkspaceReplay {
             }
         })?;
         engine.check_streamed_head(&case.id, &head, cancel)?;
-        let mapping_builds = crate::source_mapping::native_mapping_build_counts_from_snapshots(
-            self.batches.snapshots.values(),
-        )?;
         let snapshot = CaseWorkspaceSnapshot {
             case,
             approvals: self.approvals.finish(),
-            findings: self.findings.finish(&evidence.known, &BTreeSet::new())?,
+            findings,
             hashes: evidence.copied,
             audit: self
                 .history
@@ -322,7 +328,7 @@ impl WorkspaceReplay {
             count,
             seal_manifest: evidence.manifest,
             mapping_builds,
-            folder_outcomes: self.outcomes.finish(),
+            folder_outcomes,
         }))
     }
 }

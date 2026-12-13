@@ -117,7 +117,7 @@ impl ReportPrefix {
     }
 
     fn verify(
-        self,
+        &mut self,
         title: &str,
         receipt: &ReportPublishedV1,
         objects: &ReportObjects,
@@ -128,11 +128,14 @@ impl ReportPrefix {
         if self.unfinished {
             return Err(AppError::InvalidChain(checkpoint.sequence));
         }
-        let view =
-            V10CheckpointView::independent_report(&self.selected, checkpoint, self.source_sets)?;
+        let view = V10CheckpointView::independent_report(
+            &self.selected,
+            checkpoint,
+            std::mem::take(&mut self.source_sets),
+        )?;
         let coverage = self.coverage.finish(checkpoint.sequence, skills)?;
         let limited = self.limited.iter().map(String::as_str).collect();
-        let findings = self.found.finish(&self.known, &limited)?;
+        let findings = self.found.clone().finish(&self.known, &limited)?;
         objects.verify(
             &CitedReportMaterial {
                 title,
@@ -149,8 +152,10 @@ impl ReportPrefix {
 
 /// Verify report objects against an already authenticated ledger with
 /// independent, validated mapping groups and no Sigma executions or layouts.
-/// Each replay must authenticate the same head and must return before any
-/// objects or Parquet rows are opened. Controllers can share the input handle.
+/// Each replay must authenticate the same head before the verification can
+/// succeed. Reports without citations can share a replay, since their proof
+/// objects are already addressed by the authenticated receipts and verifying
+/// them reads no Parquet rows.
 pub fn verify_streamed_reports(
     title: &str,
     reports: &[ReportPublishedV1],
@@ -164,7 +169,45 @@ pub fn verify_streamed_reports(
     cancel: &CancellationToken,
 ) -> Result<BTreeSet<(u8, [u8; 32])>, AppError> {
     let mut referenced = BTreeSet::new();
-    for receipt in reports {
+    let empty = ReportCitationsV1(Vec::new());
+    let empty_digest = crate::sha256(&empty.encode().map_err(|_| AppError::InvalidChain(0))?);
+    let mut uncited: Vec<_> = reports
+        .iter()
+        .filter(|receipt| receipt.citations == empty_digest)
+        .collect();
+    uncited.sort_by_key(|receipt| receipt.checkpoint.sequence);
+    if !uncited.is_empty() {
+        let mut pending = uncited.into_iter().peekable();
+        let mut prefix = ReportPrefix::new(&empty, copied_evidence);
+        visit_ledger(&mut |entry| {
+            if cancel.is_cancelled() {
+                return Err(AppError::Cancelled);
+            }
+            if let Some(receipt) = pending.peek() {
+                prefix.accept(entry, &receipt.checkpoint)?;
+            }
+            while let Some(receipt) =
+                pending.next_if(|receipt| receipt.checkpoint.sequence == entry.seq)
+            {
+                let objects = ReportObjects::read(receipt, &mut read, &mut referenced)?;
+                if !objects.citations.0.is_empty() {
+                    return Err(AppError::InvalidChain(entry.seq));
+                }
+                prefix.verify(title, receipt, &objects, skills, |_, _| {
+                    Err(AppError::InvalidChain(entry.seq))
+                })?;
+            }
+            prefix.selected.clear();
+            Ok(())
+        })?;
+        if let Some(receipt) = pending.next() {
+            return Err(AppError::InvalidChain(receipt.checkpoint.sequence));
+        }
+    }
+    for receipt in reports
+        .iter()
+        .filter(|receipt| receipt.citations != empty_digest)
+    {
         if cancel.is_cancelled() {
             return Err(AppError::Cancelled);
         }

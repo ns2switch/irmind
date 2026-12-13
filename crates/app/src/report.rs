@@ -108,7 +108,7 @@ fn replay_findings(
 }
 
 /// State for validating finding transitions independently of the audit payloads.
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub(crate) struct FindingReplay(BTreeMap<String, (u64, Finding)>);
 
 impl FindingReplay {

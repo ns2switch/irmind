@@ -3,7 +3,7 @@ use super::{AppError, CancellationToken, storage, storage_reason};
 use irmind_app::v10_proofs::{V10ProofFamily, write_v10_object_section};
 #[cfg(test)]
 use std::io::Write;
-use std::io::{Read, Seek};
+use std::io::{Read, Seek, SeekFrom};
 #[cfg(test)]
 const EMPTY_RUNTIME_PROOFS: [u8; 8] = 0u64.to_be_bytes();
 
@@ -162,7 +162,7 @@ pub(super) fn verify(
         cancel,
     )?;
     let mut report_objects = input.try_clone().map_err(storage)?;
-    let read = |kind, hash| section.body(&mut report_objects, (kind, hash), cancel);
+    let read = |kind, hash| read_report_object(&section, &mut report_objects, (kind, hash), cancel);
     let verify_row = |artifact: &ParquetArtifact, row: irmind_app::v10_proofs::V10RowReference| {
         let offset = *context
             .offsets
@@ -201,6 +201,20 @@ pub(super) fn verify(
         )?
     };
     section.check_union(&referenced)
+}
+
+fn read_report_object(
+    section: &V10ObjectSection,
+    file: &mut File,
+    key: (u8, [u8; 32]),
+    cancel: &CancellationToken,
+) -> Result<Vec<u8>, AppError> {
+    // The cloned handles share a cursor. A proof read can occur while the
+    // audit replay is buffered, so restore its underlying file position.
+    let position = file.stream_position().map_err(storage)?;
+    let result = section.body(file, key, cancel);
+    file.seek(SeekFrom::Start(position)).map_err(storage)?;
+    result
 }
 
 #[cfg(test)]
