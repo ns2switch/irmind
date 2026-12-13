@@ -470,8 +470,8 @@ fn inactive_slots_are_signed_without_carving_and_verify_in_a_v12_export() {
         include_bytes!("../../../crates/testkit/fixtures/parser-evtx/source/Security.evtx");
     let mut bytes = fixture.to_vec();
     bytes.extend_from_slice(&fixture[4096..]);
-    bytes.extend_from_slice(&[0; 65_536]);
-    bytes.extend_from_slice(&[0x5a; 65_536]);
+    bytes.resize(bytes.len() + 65_536, 0);
+    bytes.resize(bytes.len() + 65_536, 0x5a);
     std::fs::write(inputs.join("partial.evtx"), &bytes).unwrap();
 
     let (engine, store, parser) = setup(root.path());
@@ -501,7 +501,10 @@ fn inactive_slots_are_signed_without_carving_and_verify_in_a_v12_export() {
     assert_eq!(signed.ranges[0].sha256, sha256(&fixture[4096..]));
     assert_eq!(signed.ranges[1].start, 3);
     assert_eq!(signed.ranges[1].end, 4);
-    assert_eq!(signed.ranges[1].sha256, sha256(&[0x5a; 65_536]));
+    assert_eq!(
+        signed.ranges[1].sha256,
+        sha256(&bytes[bytes.len() - 65_536..])
+    );
     assert!(
         engine
             .case_evidence_status(&case.id, &cancel)
