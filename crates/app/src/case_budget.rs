@@ -60,6 +60,9 @@ pub struct CaseBudgetUsage {
     /// Reserved transfer bytes, including unsuccessful reads, as in enforcement.
     pub cloud_bytes: u64,
     pub cost_microusd: Option<u64>,
+    pub unconfirmed_cost_upper_microusd: Option<u64>,
+    pub unconfirmed_model_requests: u64,
+    pub unconfirmed_model_tokens: u64,
     pub provider_usage_available: bool,
     pub input_tokens: u64,
     pub output_tokens: u64,
@@ -140,17 +143,66 @@ pub(crate) fn reported_cost_subtotal(entries: &[SignedEntry]) -> Result<u64, App
         })
 }
 
+pub(crate) const BOUNDED_REQUEST_LABEL: &str = "bounded case request: ";
+const RESERVATION_LABEL: &str = "v1 ";
+
+#[derive(Clone, Copy, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct ModelReservation {
+    pub input_tokens: u64,
+    pub output_tokens: std::num::NonZeroU32,
+    pub cost_upper_microusd: Option<u64>,
+}
+
+impl ModelReservation {
+    pub(crate) fn decode(payload: &str) -> Result<Option<Self>, AppError> {
+        let Some(body) = payload
+            .strip_prefix(BOUNDED_REQUEST_LABEL)
+            .and_then(|label| label.strip_prefix(RESERVATION_LABEL))
+        else {
+            return Ok(None);
+        };
+        let (json, _) = body.split_once(' ').ok_or(AppError::InvalidChain(0))?;
+        let reservation: Self =
+            serde_json::from_str(json).map_err(|_| AppError::InvalidChain(0))?;
+        reservation
+            .input_tokens
+            .checked_add(u64::from(reservation.output_tokens.get()))
+            .ok_or(AppError::InvalidChain(0))?;
+        Ok(Some(reservation))
+    }
+
+    pub(crate) fn encode(self, label: &str) -> Result<String, AppError> {
+        let json = serde_json::to_string(&self).map_err(|_| AppError::InvalidChain(0))?;
+        Ok(format!(
+            "{BOUNDED_REQUEST_LABEL}{RESERVATION_LABEL}{json} {label}"
+        ))
+    }
+
+    pub(crate) fn charge(self, seq: u64) -> UsageEvent {
+        UsageEvent {
+            unconfirmed_request: Some(seq),
+            cache: None,
+            input_tokens: self.input_tokens,
+            output_tokens: u64::from(self.output_tokens.get()),
+            estimated_cost_microusd: self.cost_upper_microusd,
+        }
+    }
+}
+
 pub(crate) struct UsageAccumulator {
     usage: CaseBudgetUsage,
     models: std::collections::BTreeMap<String, ActorModelUsage>,
     cost_complete: bool,
     cache_complete: bool,
+    unconfirmed_cost_complete: bool,
 }
 #[derive(Default)]
 struct ActorModelUsage {
     requests: u64,
     replies: u64,
     reports: u64,
+    pending: Option<(u64, ModelReservation)>,
 }
 impl Default for UsageAccumulator {
     fn default() -> Self {
@@ -159,6 +211,7 @@ impl Default for UsageAccumulator {
             models: std::collections::BTreeMap::new(),
             cost_complete: true,
             cache_complete: true,
+            unconfirmed_cost_complete: true,
         }
     }
 }
@@ -186,6 +239,12 @@ impl UsageAccumulator {
             }
             crate::AuditEventKind::ModelRequest => {
                 let model = self.models.entry(entry.actor.as_storage()).or_default();
+                if let Some(reservation) =
+                    ModelReservation::decode(&entry.payload).map_err(|_| invalid())?
+                    && model.pending.replace((entry.seq, reservation)).is_some()
+                {
+                    return Err(invalid());
+                }
                 model.requests = model.requests.checked_add(1).ok_or_else(invalid)?;
             }
             crate::AuditEventKind::ModelReply => {
@@ -217,6 +276,10 @@ impl UsageAccumulator {
         let event: UsageEvent = serde_json::from_str(&entry.payload).map_err(|_| invalid())?;
         let model = self.models.entry(entry.actor.as_storage()).or_default();
         model.reports = model.reports.checked_add(1).ok_or_else(invalid)?;
+        let pending = model.pending.take();
+        if let Some(request) = event.unconfirmed_request {
+            self.add_unconfirmed_charge(event, request, pending, entry.seq)?;
+        }
         self.usage.model_tokens = self
             .usage
             .model_tokens
@@ -246,6 +309,9 @@ impl UsageAccumulator {
         } else {
             self.cache_complete = false;
         }
+        if event.unconfirmed_request.is_some() {
+            return Ok(());
+        }
         if let Some(cost) = event.estimated_cost_microusd {
             self.usage.cost_microusd = Some(
                 self.usage
@@ -259,6 +325,49 @@ impl UsageAccumulator {
         }
         Ok(())
     }
+    fn add_unconfirmed_charge(
+        &mut self,
+        event: UsageEvent,
+        request: u64,
+        pending: Option<(u64, ModelReservation)>,
+        sequence: u64,
+    ) -> Result<(), AppError> {
+        let invalid = || AppError::InvalidChain(sequence);
+        let (seq, reservation) = pending.ok_or_else(invalid)?;
+        let expected = reservation.charge(seq);
+        if request != seq
+            || event.input_tokens != expected.input_tokens
+            || event.output_tokens != expected.output_tokens
+            || event.estimated_cost_microusd != expected.estimated_cost_microusd
+            || event.cache.is_some()
+        {
+            return Err(invalid());
+        }
+        self.usage.unconfirmed_model_requests = self
+            .usage
+            .unconfirmed_model_requests
+            .checked_add(1)
+            .ok_or_else(invalid)?;
+        self.usage.unconfirmed_model_tokens = self
+            .usage
+            .unconfirmed_model_tokens
+            .checked_add(event.input_tokens)
+            .and_then(|n| n.checked_add(event.output_tokens))
+            .ok_or_else(invalid)?;
+        if let Some(cost) = event.estimated_cost_microusd {
+            self.usage.unconfirmed_cost_upper_microusd = Some(
+                self.usage
+                    .unconfirmed_cost_upper_microusd
+                    .unwrap_or(0)
+                    .checked_add(cost)
+                    .ok_or_else(invalid)?,
+            );
+        } else {
+            self.unconfirmed_cost_complete = false;
+        }
+        Ok(())
+    }
+
     pub(crate) fn finish(&self) -> CaseBudgetUsage {
         let mut usage = self.usage;
         usage.provider_usage_available = self
@@ -270,6 +379,10 @@ impl UsageAccumulator {
         if !self.cost_complete || !usage.provider_usage_available {
             usage.cost_microusd = None;
         }
+        if !self.unconfirmed_cost_complete {
+            usage.unconfirmed_cost_upper_microusd = None;
+        }
+        usage.provider_usage_available &= usage.unconfirmed_model_requests == 0;
         usage
     }
 }

@@ -62,6 +62,7 @@ pub enum ReportLimitation<'a> {
         receipt: &'a EvidenceHash,
     },
     SigmaSourceClasses(&'a crate::v10_proofs::SigmaV3Notice),
+    UnconfirmedModelCost(crate::CaseBudgetUsage),
 }
 
 impl ReportDocument<'_> {
@@ -273,6 +274,24 @@ impl Document {
                 ),
                 receipt.as_str(),
             ),
+            ReportLimitation::UnconfirmedModelCost(usage) => format!(
+                "{} {} · {} {} · {} {}.",
+                language.text(
+                    "Confirmed usage cost estimate",
+                    "Coste estimado de uso confirmado"
+                ),
+                render_cost(usage.cost_microusd, language),
+                language.text(
+                    "Unconfirmed cost upper bound",
+                    "Cota superior del coste no confirmado"
+                ),
+                render_cost(usage.unconfirmed_cost_upper_microusd, language),
+                language.text(
+                    "Unconfirmed tokens charged",
+                    "Tokens no confirmados imputados"
+                ),
+                usage.unconfirmed_model_tokens,
+            ),
             ReportLimitation::SigmaSourceClasses(notice) => {
                 return self.sigma_coverage(language, notice);
             }
@@ -366,6 +385,13 @@ impl Document {
             ReportDocumentFormat::Pdf => render_text_pdf(self.lines.iter().map(String::as_str)),
         }
     }
+}
+
+fn render_cost(amount: Option<u64>, language: ReportDocumentLanguage) -> String {
+    amount.map_or_else(
+        || language.text("unavailable", "no disponible").to_owned(),
+        |cost| format!("${}.{:06} USD", cost / 1_000_000, cost % 1_000_000),
+    )
 }
 
 #[cfg(test)]

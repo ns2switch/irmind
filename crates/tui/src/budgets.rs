@@ -204,7 +204,9 @@ impl BudgetEditor {
 }
 
 fn append_usage(lines: &mut Vec<String>, used: CaseBudgetUsage) {
-    let tokens = if used.provider_usage_available {
+    let tokens = if used.unconfirmed_model_requests != 0 {
+        format!("{} (includes unconfirmed reservations)", used.model_tokens)
+    } else if used.provider_usage_available {
         used.model_tokens.to_string()
     } else {
         format!("unavailable; reported at least {}", used.model_tokens)
@@ -226,7 +228,7 @@ fn append_usage(lines: &mut Vec<String>, used: CaseBudgetUsage) {
         lines.push("Input breakdown: unavailable".into());
     }
     lines.push(format!(
-        "Reported output {} · inclusive input {}{}",
+        "Charged output {} · inclusive input {}{}",
         used.output_tokens,
         used.input_tokens,
         if used.provider_usage_available {
@@ -239,13 +241,21 @@ fn append_usage(lines: &mut Vec<String>, used: CaseBudgetUsage) {
         "Calls {} · reserved cloud bytes {}",
         used.tool_calls, used.cloud_bytes
     ));
-    if used.provider_usage_available
-        && let Some(cost) = used.cost_microusd
-    {
+    if let Some(cost) = used.cost_microusd {
         lines.push(format!(
-            "Estimated cost: ${}.{:06} USD",
+            "Confirmed usage cost estimate: ${}.{:06} USD",
             cost / 1_000_000,
             cost % 1_000_000
+        ));
+    }
+    if used.unconfirmed_model_requests != 0 {
+        let amount = used.unconfirmed_cost_upper_microusd.map_or_else(
+            || "unavailable".into(),
+            |cost| format!("${}.{:06} USD", cost / 1_000_000, cost % 1_000_000),
+        );
+        lines.push(format!(
+            "Unconfirmed: {} requests · {} tokens · cost upper bound {amount}",
+            used.unconfirmed_model_requests, used.unconfirmed_model_tokens
         ));
     }
 }

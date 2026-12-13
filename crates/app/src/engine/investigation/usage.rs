@@ -37,6 +37,7 @@ impl Engine<'_> {
                     crate::FixedAppError::PolicyModelTokenCountOverflow,
                 ))?;
             let event = UsageEvent {
+                unconfirmed_request: None,
                 cache: usage.cache,
                 input_tokens: usage.input_tokens,
                 output_tokens: usage.output_tokens,
@@ -81,6 +82,47 @@ impl Engine<'_> {
             }
         }
         Ok(())
+    }
+
+    pub(in crate::engine) async fn record_unconfirmed_usage(
+        &self,
+        id: &CaseId,
+        seq: u64,
+        reservation: crate::case_budget::ModelReservation,
+    ) -> Result<(), AppError> {
+        let payload = serde_json::to_string(&reservation.charge(seq))
+            .map_err(|error| AppError::Storage(error.to_string()))?;
+        self.audit_local(
+            id,
+            crate::AuditOrigin::System,
+            irmind_domain::AuditEventKind::ModelUsage,
+            &payload,
+            None,
+        )
+        .await
+    }
+
+    pub(in crate::engine) fn reservation_cost_upper(
+        &self,
+        bounds: crate::ModelRequestBounds,
+    ) -> Result<Option<u64>, AppError> {
+        let Some(pricing) = self.pricing else {
+            return Ok(None);
+        };
+        let input_rate = pricing
+            .input_microusd_per_million
+            .max(pricing.cache_read_microusd_per_million.unwrap_or_default())
+            .max(pricing.cache_write_microusd_per_million.unwrap_or_default());
+        let input = u128::from(bounds.input_tokens) * u128::from(input_rate);
+        let output = u128::from(bounds.output_tokens.get())
+            * u128::from(pricing.output_microusd_per_million);
+        let rounded = input
+            .checked_add(output)
+            .ok_or(crate::FixedAppError::PolicyModelCostOverflow)?
+            .div_ceil(1_000_000);
+        Ok(Some(u64::try_from(rounded).map_err(|_| {
+            crate::FixedAppError::PolicyModelCostOverflow
+        })?))
     }
 
     pub(crate) fn usage_cost(&self, usage: ModelUsage) -> Result<Option<u64>, AppError> {

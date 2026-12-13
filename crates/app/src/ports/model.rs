@@ -140,11 +140,15 @@ pub struct UsageEvent {
     pub estimated_cost_microusd: Option<u64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cache: Option<CacheUsage>,
+    /// Sequence of the authenticated reservation charged without provider usage.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub unconfirmed_request: Option<u64>,
 }
 
 pub fn summarize_usage(entries: &[SignedEntry]) -> Result<UsageEvent, AppError> {
     let usage = crate::case_budget_usage(entries)?;
     Ok(UsageEvent {
+        unconfirmed_request: None,
         input_tokens: usage.input_tokens,
         output_tokens: usage.output_tokens,
         estimated_cost_microusd: usage.cost_microusd,

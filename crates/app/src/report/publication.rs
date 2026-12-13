@@ -96,9 +96,11 @@ impl Engine<'_> {
         let reuse_audit = audit_base.is_some()
             && self.audit_log.last_entry(id)?.map(|entry| entry.hash) == audit_base;
         let mut coverage = super::coverage::CoverageReplay::default();
+        let mut usage = crate::case_budget::UsageAccumulator::default();
         if let Some(mut verified) =
             self.verify_workspace_while(case, !reuse_audit, false, cancel, |entry| {
                 coverage.accept(entry, &mut |_, _| Err(AppError::InvalidChain(entry.seq)))?;
+                usage.push(entry)?;
                 Ok(())
             })?
             && !verified
@@ -132,7 +134,7 @@ impl Engine<'_> {
                     plan,
                     view,
                     &verified.snapshot.findings,
-                    &coverage,
+                    (&coverage, usage.finish()),
                     cancel,
                 )?;
                 verified.snapshot.audit.push(entry);
@@ -165,12 +167,13 @@ impl Engine<'_> {
             &mut verified.report_catalog,
         )?;
         let coverage = self.resolve_cited_report_coverage(id, view.entries(), cancel)?;
+        let usage = crate::case_budget_usage(view.entries())?;
         let (receipt, entry) = self.render_and_commit_report(
             &verified.case,
             plan,
             view,
             &verified.findings,
-            &coverage,
+            (&coverage, usage),
             cancel,
         )?;
         verified.entries.push(entry);
@@ -183,7 +186,10 @@ impl Engine<'_> {
         plan: ReportPublicationPlan,
         view: V10CheckpointView<'_>,
         findings: &[crate::Finding],
-        coverage: &super::coverage::ResolvedReportCoverage,
+        (coverage, usage): (
+            &super::coverage::ResolvedReportCoverage,
+            crate::CaseBudgetUsage,
+        ),
         cancel: &CancellationToken,
     ) -> Result<(ReportPublishedV1, SignedEntry), AppError> {
         let id = &case.id;
@@ -194,6 +200,7 @@ impl Engine<'_> {
             view,
             findings,
             coverage,
+            usage,
         };
         let rendered = material.render(
             &plan.citations,
@@ -368,12 +375,14 @@ fn verify_report_history_with_catalog(
             }
         }
         let findings = super::replay_findings(view.entries(), &known)?;
+        let usage = crate::case_budget_usage(view.entries())?;
         let material = CitedReportMaterial {
             title,
             checkpoint: &receipt.checkpoint,
             view,
             findings: &findings,
             coverage: &coverage,
+            usage,
         };
         verify_one_report(
             &material,

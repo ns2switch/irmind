@@ -22,6 +22,7 @@ struct ReportPrefix {
     known: BTreeSet<String>,
     found: super::FindingReplay,
     coverage: CoverageReplay,
+    usage: crate::case_budget::UsageAccumulator,
     limited: BTreeSet<String>,
     unfinished: bool,
 }
@@ -50,6 +51,7 @@ impl ReportPrefix {
             known: known.clone(),
             found: super::FindingReplay::default(),
             coverage: CoverageReplay::default(),
+            usage: crate::case_budget::UsageAccumulator::default(),
             limited: BTreeSet::new(),
             unfinished: false,
         }
@@ -110,6 +112,7 @@ impl ReportPrefix {
             self.known.insert(hash.as_str().to_owned());
         }
         self.found.accept(entry)?;
+        self.usage.push(entry)?;
         if self.references.contains(&entry.seq) || entry.seq == checkpoint.sequence {
             self.selected.push(entry.clone());
         }
@@ -143,6 +146,7 @@ impl ReportPrefix {
                 view,
                 findings: &findings,
                 coverage: &coverage,
+                usage: self.usage.finish(),
             },
             receipt,
             verify_row,
