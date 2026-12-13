@@ -14,7 +14,7 @@ use crate::{
 };
 
 const UNKNOWN_TOOL_FEEDBACK: &str = "The previous response requested an unavailable tool. No proposed tool was executed. Use an offered tool or answer with the evidence already available.";
-const UNKNOWN_TOOL_UNSETTLED: &str = "The provider requested an unavailable tool and did not report final usage. No proposed tool was executed. The request remains pending budget settlement.";
+const UNKNOWN_TOOL_WITHOUT_USAGE: &str = "The provider requested an unavailable tool and did not report final usage. No proposed tool was executed. Review /budget for the recorded charge.";
 
 struct PreparedInvestigation {
     case: Case,
@@ -440,7 +440,7 @@ impl Engine<'_> {
                 return self
                     .finish_answer(
                         id,
-                        &format!("{summary}\n\n{UNKNOWN_TOOL_UNSETTLED}"),
+                        &format!("{summary}\n\n{UNKNOWN_TOOL_WITHOUT_USAGE}"),
                         cancel,
                     )
                     .await

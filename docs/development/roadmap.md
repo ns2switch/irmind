@@ -192,6 +192,9 @@ Phase 0 consolidates [case format 7 and export V11](case-7-export-v11-contract.m
 An independent block may be proposed earlier once it has passed qualification
 and review.
 
+- **v0.8.11 / v0.8.12 · CloudTrail** — [Folder ingestion and artifact limit #485](https://github.com/ns2switch/irmind/issues/485) · [Startup timeline and query admission #486](https://github.com/ns2switch/irmind/issues/486) · [Structured queries at scale #487](https://github.com/ns2switch/irmind/issues/487).
+- **EVTX** — Recover records from authenticated inactive slot ranges as derived evidence. Retain the acquisition hash and distinguish carved records from the active log.
+
 ## v0.9: Native Windows evidence, detection and interchange
 
 - Add isolated native decoders for Windows registry hives, `$MFT`, Prefetch,
