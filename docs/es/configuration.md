@@ -7,9 +7,14 @@ Esta página es para quienes preparan una evaluación controlada. Explica el alc
 ## Salida del modelo
 
 Las peticiones del caso reservan entrada y salida antes de enviar una llamada
-del agente principal, un subagente, un resumen o una compactación. El adaptador
-envía el menor valor entre el máximo nativo documentado y 16.384 tokens de
-salida en el parámetro del proveedor. Si la API exige un máximo nativo
+del agente principal, un subagente, un resumen o una compactación. Por defecto,
+una llamada con herramientas reserva hasta 1.280 tokens de salida y una
+sin herramientas, hasta 7.424. Ambos valores duplican el percentil 99 observado
+y redondean hacia arriba en múltiplos de 256, con un mínimo de 1.024.
+El adaptador aplica la misma cota a la llamada y respeta un máximo nativo
+inferior. Un máximo de salida explícito en el perfil sustituye estos valores
+hasta 16.384 tokens. Los límites de tokens del caso y de rondas son independientes.
+Si la API exige un máximo nativo
 configurado y falta, muestra `/settings model`. La prueba de conexión se
 ejecuta fuera de un caso y usa el perfil nativo.
 
@@ -17,7 +22,7 @@ En la revisión de `/settings model`, **Model output profile** permite escribir 
 máximo nativo y elegir si la API compatible/local exige el parámetro. Vacío
 significa desconocido. Son valores no secretos firmados del módulo:
 `IRMIND_MODEL_MAX_OUTPUT_TOKENS` y `IRMIND_MODEL_OUTPUT_REQUIRED` para APIs
-compatibles. No sirven para introducir un presupuesto de respuesta más bajo.
+compatibles. Un máximo explícito también fija la reserva de salida por petición, sujeto al tope de las peticiones del caso.
 Los perfiles incluidos solo se aplican al proveedor y modelo exactos, nunca a un
 modelo local que reutilice el nombre. La ventana de contexto no es el máximo de
 salida.
