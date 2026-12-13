@@ -120,6 +120,7 @@ struct RootWorkspaceIo {
     allow_environment: bool,
     signer_id: String,
     secrets_id: String,
+    pending_secret_migration: std::sync::Mutex<Option<keystore::PendingSecretMigration>>,
     #[cfg(feature = "keystore-file")]
     file_backend: Option<Arc<irmind_mod_keystore_file::FileKeystore>>,
 }
@@ -541,6 +542,11 @@ impl WorkspaceIo for RootWorkspaceIo {
                 }
                 _ => return Err(anyhow!("target keystore backend was not compiled")),
             };
+        let fingerprint = irmind_app::hex(&irmind_app::sha256(
+            &self
+                .signer_backend
+                .public_key_for_actor(&irmind_domain::Actor::Analyst)?,
+        ));
         match capability {
             "signer" => engine
                 .migrate_signer_backend(self.signer_backend.as_ref(), target_signer.as_ref())?,
@@ -556,14 +562,20 @@ impl WorkspaceIo for RootWorkspaceIo {
                     target_secrets.as_ref(),
                     &names,
                 )?;
+                let mut pending = self
+                    .pending_secret_migration
+                    .lock()
+                    .map_err(|_| anyhow!("keystore migration state is unavailable"))?;
+                *pending = Some(keystore::PendingSecretMigration::new(
+                    self.secret_backend.clone(),
+                    target_secrets,
+                    &self.signer_id,
+                    fingerprint,
+                ));
+                return Ok(());
             }
             _ => return Err(anyhow!("invalid keystore capability")),
         }
-        let fingerprint = irmind_app::hex(&irmind_app::sha256(
-            &self
-                .signer_backend
-                .public_key_for_actor(&irmind_domain::Actor::Analyst)?,
-        ));
         keystore::select_migrated_backend(&self.home, capability, target, &fingerprint)?;
         Ok(())
     }

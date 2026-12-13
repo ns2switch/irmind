@@ -1,6 +1,6 @@
 # Authenticated local case head
 
-**Approved for v0.8.9. Release qualification is pending.**
+**Approved for v0.8.10.**
 
 ## Existing behavior
 
@@ -82,14 +82,16 @@ Cancellation receipts in the separate operational journal check the current
 case head before writing. The case-head record covers the case audit chain.
 It does not anchor the independent operational journal.
 
-The offline backend transfer holds the installation epoch lock exclusively.
-It authenticates the inventory and checks the keystore enrollment for each
-witness and deletion tombstone. It copies verified enrollment markers
-through the keystore interfaces and verifies the destination root. The
-caller can then select the replacement backend. A conflicting marker or root fails the
-transfer. The donor remains intact and the active backend stays selected
-throughout the transfer. The ordinary interactive migration still needs the
-offline handoff before it can select the new secrets backend.
+Use **Migrate secrets backend** in `/settings keystore` and restart. The
+restart closes the current engine before it takes exclusive leases for
+installation configuration and the witness epoch. The transfer authenticates
+the inventory and checks keystore enrollment for each witness and deletion
+tombstone. It verifies the destination markers and root before durably
+selecting the destination. The source remains intact. If transfer stops
+halfway, the original backend stays selected and a retry can reuse the
+verified markers. Close other IRMind sessions before retrying. A conflicting
+marker or root requires reconciliation. Switching the signing backend alone
+leaves the witness in the selected secrets backend.
 
 The encrypted file-to-OS-to-file round trip passed against a private Linux
 Secret Service collection. The test rejected migration during an active

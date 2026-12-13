@@ -635,9 +635,11 @@ impl HomeRuntime<'_, '_, '_> {
             let engine = self.engine;
             self.migration_task = Some(self.scope.spawn(move || {
                 io_ops.migrate_keystore(engine, capability, target, phrase.as_ref())?;
-                Ok(format!(
-                    "{capability} copied to {target}; restart IRMind to activate it"
-                ))
+                Ok(if capability == "secrets" {
+                    format!("Secrets copied to {target}; restart IRMind to verify the witnesses and switch backends")
+                } else {
+                    format!("{capability} copied to {target}; restart IRMind to activate it")
+                })
             }));
             self.migration_started = Some(Instant::now());
         }

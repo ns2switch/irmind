@@ -43,6 +43,7 @@ struct PreparedStartup {
     interactive: bool,
     home: PathBuf,
     store: Arc<LocalStore>,
+    keystore_lease: std::fs::File,
     active: keystore::ActiveKeystore,
     config_store: Arc<TomlConfigurationStore>,
     manifests: Vec<&'static irmind_app::modules::ModuleManifest>,
@@ -53,6 +54,32 @@ struct PreparedStartup {
     verifier: Arc<LocalVerifier>,
     guard: Arc<MandatoryGuard>,
     organization: Option<LoadedPolicy>,
+}
+
+struct WorkspaceRestart {
+    home: PathBuf,
+    migration: Option<keystore::PendingSecretMigration>,
+}
+
+impl WorkspaceRestart {
+    fn new(workspace: RootWorkspaceIo) -> Result<Self> {
+        Ok(Self {
+            home: workspace.home,
+            migration: workspace
+                .pending_secret_migration
+                .into_inner()
+                .map_err(|_| anyhow!("keystore migration state is unavailable"))?,
+        })
+    }
+
+    fn run(self) -> Result<bool> {
+        if let Some(migration) = self.migration
+            && let Err(error) = migration.apply(&self.home)
+        {
+            return irmind_tui::show_startup_error(&format!("Keystore migration failed. {error}"));
+        }
+        Ok(true)
+    }
 }
 
 pub(super) fn run_once(
@@ -103,7 +130,11 @@ fn run_configured(
     let Some(prepared) = prepared else {
         return Ok(false);
     };
-    prepared.run(cancel)
+    // Drop the engine and its shared leases before taking the exclusive
+    // leases required for the backend switch.
+    prepared
+        .run(cancel)?
+        .map_or(Ok(false), WorkspaceRestart::run)
 }
 
 fn admit_stdio_case(case_id: &str, passphrase_fd: Option<u32>) -> Result<()> {
@@ -183,7 +214,8 @@ impl PreparedStartup {
         interactive: bool,
         descriptor_secret: &mut Option<secrecy::SecretString>,
     ) -> Result<Option<Self>> {
-        let (home, store, active) = open_local(&cli, interactive, descriptor_secret)?;
+        let (home, store, active, keystore_lease) =
+            open_local(&cli, interactive, descriptor_secret)?;
         if matches!(
             cli.command,
             Some(Command::Case {
@@ -271,6 +303,7 @@ impl PreparedStartup {
             interactive,
             home,
             store,
+            keystore_lease,
             active,
             config_store,
             manifests,
@@ -327,7 +360,7 @@ impl PreparedStartup {
         Ok(catalog)
     }
 
-    fn run(mut self, cancel: &CancellationToken) -> Result<bool> {
+    fn prepare_registry(&self) -> Result<(ModuleRegistry, BTreeMap<&'static str, String>)> {
         let (registry, config_issues) = configured_registry(
             &self.cli,
             &self.saved,
@@ -339,9 +372,14 @@ impl PreparedStartup {
         #[cfg(feature = "parser-declarative")]
         let registry =
             super::parser_definitions::register(registry, &self.definitions, &self.home)?;
+        Ok((registry, config_issues))
+    }
+
+    fn run(mut self, cancel: &CancellationToken) -> Result<Option<WorkspaceRestart>> {
+        let (registry, config_issues) = self.prepare_registry()?;
         let catalog = self.prepare_catalog(&registry)?;
         let Some(engine) = self.compose_with_retry(&registry, &catalog)? else {
-            return Ok(false);
+            return Ok(None);
         };
         resume_signed_deletions(&engine, cancel)?;
         let Self {
@@ -350,6 +388,7 @@ impl PreparedStartup {
             interactive,
             home,
             store,
+            keystore_lease: _keystore_lease,
             active,
             config_store,
             manifests,
@@ -382,6 +421,7 @@ impl PreparedStartup {
 
             signer_id: active.signer_id,
             secrets_id: active.secrets_id,
+            pending_secret_migration: std::sync::Mutex::default(),
             #[cfg(feature = "keystore-file")]
             file_backend: active.file_backend,
         };
@@ -409,6 +449,11 @@ impl PreparedStartup {
                 mouse_capture: saved.mouse_capture.unwrap_or(true),
             },
         )
+        .and_then(|restart| {
+            restart
+                .then(|| WorkspaceRestart::new(workspace_io))
+                .transpose()
+        })
     }
 
     fn compose_with_retry<'a>(
@@ -684,7 +729,12 @@ fn open_local(
     cli: &Cli,
     interactive: bool,
     descriptor_secret: &mut Option<secrecy::SecretString>,
-) -> Result<(PathBuf, Arc<LocalStore>, keystore::ActiveKeystore)> {
+) -> Result<(
+    PathBuf,
+    Arc<LocalStore>,
+    keystore::ActiveKeystore,
+    std::fs::File,
+)> {
     let home = match &cli.home {
         Some(path) => path.clone(),
         None => ProjectDirs::from("", "IRMind", "IRMind")
@@ -707,6 +757,11 @@ fn open_local(
             Err(error) => return Err(error.into()),
         }
     };
+    let keystore_lease = store.keystore_selection_lease(false).map_err(|_| {
+        anyhow!(
+            "IRMind is changing the selected keystore. Wait for the migration to finish and retry."
+        )
+    })?;
     super::diagnostics::init(&home)?;
     let active = loop {
         match keystore::load_or_configure(
@@ -733,7 +788,7 @@ fn open_local(
             Err(error) => return Err(error),
         }
     };
-    Ok((home, store, active))
+    Ok((home, store, active, keystore_lease))
 }
 
 fn trusted_verifier(

@@ -60,6 +60,12 @@ demuestran sus claves de confianza. Recupera el acceso al keystore antes de
 escribir. Un caso que se traslada sin su testigo establece una nueva primera
 observación en la instalación de destino.
 
+Para cambiar el backend de secretos, selecciona **Migrate secrets backend**
+en `/settings keystore` y reinicia. Cierra antes las demás sesiones de
+IRMind. IRMind conserva el keystore original y verifica los testigos
+locales en el destino antes de seleccionarlo. Si se interrumpe la
+transferencia, vuelve a abrir con el backend original y reintenta.
+
 Cierra las demás sesiones de IRMind antes de ejecutar
 `irmind case rotate-witness-key`. Si la rotación se interrumpe, repite el
 comando para completarla. La verificación sigue disponible mientras

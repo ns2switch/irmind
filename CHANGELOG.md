@@ -4,6 +4,12 @@ This file records user-visible changes. IRMind remains a pre-release for evaluat
 
 ## Unreleased
 
+## 0.8.10
+
+- Authenticate the last verified case head in local storage and detect
+  rollback of enrolled cases whose current witness survives.
+- Verify witness transfer before selecting a new secrets backend.
+
 ## 0.8.9
 
 - Write CloudTrail Parquet partitions from multiple source groups in parallel

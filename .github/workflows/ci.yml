@@ -434,6 +434,10 @@ jobs:
       - name: Parse the PowerShell installer without running it
         run: |
           pwsh -NoProfile -Command '$tokens=$null; $errors=$null; [System.Management.Automation.Language.Parser]::ParseFile("install.ps1",[ref]$tokens,[ref]$errors) | Out-Null; if ($errors.Count) { throw ($errors -join "`n") }'
+      - name: Verify the case head handoff with Windows Credential Manager
+        env:
+          IRMIND_WITNESS_ISOLATED_KEYSTORE: "1"
+        run: cargo nextest run --locked -p irmind --bin irmind --all-features --cargo-profile ci --run-ignored only --no-tests fail -E 'test(=keystore::witness_migration_tests::selector_preserves_case_heads_after_interrupted_native_migration)'
       - name: Stage CLI test executable for cross-platform verification
         if: needs.dco.outputs.cross_verify == 'true'
         run: mkdir -p verify-bin && cp target/x86_64-pc-windows-msvc/ci/irmind.exe verify-bin/irmind.exe
@@ -521,6 +525,10 @@ jobs:
       - run: cargo nextest run --workspace --all-features --cargo-profile ci --locked --test-threads 4
         env:
           IRMIND_EVTX_HELPER_TEST: ${{ github.workspace }}/target/${{ matrix.target }}/ci/irmind-evtx
+      - name: Verify the case head handoff with macOS Keychain
+        env:
+          IRMIND_WITNESS_ISOLATED_KEYSTORE: "1"
+        run: cargo nextest run --locked -p irmind --bin irmind --all-features --cargo-profile ci --run-ignored only --no-tests fail -E 'test(=keystore::witness_migration_tests::selector_preserves_case_heads_after_interrupted_native_migration)'
       - name: Stage CLI test executable for cross-platform verification
         if: needs.dco.outputs.cross_verify == 'true' && matrix.arch == 'arm64'
         run: mkdir -p verify-bin && cp target/${{ matrix.target }}/ci/irmind verify-bin/irmind

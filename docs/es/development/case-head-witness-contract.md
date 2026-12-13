@@ -1,6 +1,6 @@
 # Cabeza local autenticada del caso
 
-**Aprobado para v0.8.9. Pendiente de cualificación para publicación.**
+**Aprobado para v0.8.10.**
 
 ## Comportamiento actual
 
@@ -92,15 +92,17 @@ Los recibos de cancelación del diario operativo separado comprueban la cabeza
 del caso antes de escribirse. El testigo cubre la cadena de auditoría del caso.
 El diario operativo independiente queda fuera de su alcance.
 
-La transferencia entre backends se realiza sin sesiones activas, con el
-bloqueo exclusivo de la generación de claves de la instalación. Autentica
-el inventario y comprueba el alta en el keystore de cada testigo y marca de
-borrado. Copia las altas verificadas por las interfaces de los keystores y
-comprueba la clave raíz del destino antes de seleccionar el nuevo backend.
-Una discrepancia en un alta o en la raíz interrumpe la transferencia. El
-origen se conserva y sigue seleccionado durante toda la transferencia. La
-migración interactiva necesita incorporar esta transferencia sin sesiones
-antes de seleccionar el nuevo backend de secretos.
+Usa **Migrate secrets backend** en `/settings keystore` y reinicia. El
+reinicio cierra el motor antes de adquirir los bloqueos exclusivos de
+la configuración y la generación de claves de la instalación. La
+transferencia autentica el inventario y comprueba el alta en el keystore
+de cada testigo y marca de borrado. Verifica las altas y la raíz del
+destino antes de guardar su selección. El origen se conserva. Si la
+transferencia se interrumpe, el backend original sigue seleccionado y
+se pueden reutilizar las altas verificadas al reintentar. Cierra las
+demás sesiones de IRMind antes de reintentar. Una discrepancia en un
+alta o en la raíz requiere reconciliación. Cambiar solo el backend de
+firma conserva el testigo en el backend de secretos seleccionado.
 
 La prueba de ida y vuelta entre archivo cifrado y SO pasó con una colección
 aislada de Secret Service en Linux. Rechazó la migración durante una sesión

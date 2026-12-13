@@ -52,6 +52,12 @@ chain and seal verification can still report what their trusted keys prove.
 Restore keystore access before writing. A case transferred without its witness
 establishes a new first observation on the receiving installation.
 
+To change the secrets backend, choose **Migrate secrets backend** in
+`/settings keystore` and restart. Close other IRMind sessions first. IRMind
+keeps the original keystore and verifies the local witnesses in the
+destination before selecting it. If the transfer is interrupted, reopen
+with the original backend and retry the migration.
+
 Close other IRMind sessions before running `irmind case rotate-witness-key`.
 If rotation is interrupted, run the same command to finish it. Verification
 is still available while rotation is pending. Writes wait for completion.

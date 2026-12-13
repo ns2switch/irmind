@@ -3,6 +3,7 @@ use irmind_app::{
     AdapterStorageError, AppError, FixedAppError, SecretBackend, Signer, SignerBackend, hex, sha256,
 };
 use irmind_domain::Actor;
+use irmind_infra::LocalStore;
 use secrecy::SecretString;
 #[cfg(feature = "keystore-file")]
 use secrecy::{ExposeSecret as _, zeroize::Zeroizing};
@@ -338,6 +339,12 @@ fn interactive_setup(
         home.join("keystore.enc").exists(),
     );
     let active = irmind_tui::run_keystore_wizard(wizard, |choice, passphrase| {
+        if configured.is_some_and(|active| active.secrets != choice.secrets) {
+            return Err(
+                "Unlock the configured keystore first, then use Migrate secrets backend in /settings keystore. This keeps local case head witnesses accessible."
+                    .into(),
+            );
+        }
         let mut selection = Selection {
             signer: choice.signer.into(),
             secrets: choice.secrets.into(),
@@ -426,6 +433,65 @@ pub(super) fn select_migrated_backend(
     }
     write_config(home, &selection)
 }
+
+pub(super) struct PendingSecretMigration {
+    source: Arc<dyn SecretBackend>,
+    target: Arc<dyn SecretBackend>,
+    selected: Selection,
+    destination: String,
+}
+
+impl PendingSecretMigration {
+    pub(super) fn new(
+        source: Arc<dyn SecretBackend>,
+        target: Arc<dyn SecretBackend>,
+        signer: &str,
+        fingerprint: String,
+    ) -> Self {
+        let secrets = source.manifest().id.into();
+        let destination = target.manifest().id.into();
+        Self {
+            source,
+            target,
+            selected: Selection {
+                signer: signer.into(),
+                secrets,
+                analyst_key_fingerprint: Some(fingerprint),
+            },
+            destination,
+        }
+    }
+
+    pub(super) fn apply(self, home: &Path) -> Result<()> {
+        let store = LocalStore::open(home)?;
+        let _selection_lease = store.keystore_selection_lease(true).map_err(|_| {
+            anyhow!("Close other IRMind sessions before retrying the keystore migration.")
+        })?;
+        if read_config(home)?.as_ref() != Some(&self.selected) {
+            return Err(anyhow!(
+                "The selected keystore changed. Review /settings keystore before retrying."
+            ));
+        }
+        store
+            .copy_case_head_witness_secrets(self.source.as_ref(), self.target.as_ref())
+            .map_err(|error| {
+                tracing::warn!(target: "irmind::operations", %error, "case head witness handoff failed");
+                anyhow!(
+                    "Could not verify the transferred case head witnesses. The original secrets backend is still selected. Restore keystore access and retry."
+                )
+            })?;
+        let mut selection = self.selected;
+        selection.secrets = self.destination;
+        write_config(home, &selection).map_err(|_| {
+            anyhow!(
+                "Could not confirm the backend selection. Both keystores retain the transferred witnesses. Check /settings keystore after restarting."
+            )
+        })
+    }
+}
+
+#[cfg(all(test, feature = "keystore-file", feature = "keystore-os"))]
+mod witness_migration_tests;
 
 #[cfg(all(test, feature = "keystore-file"))]
 #[allow(clippy::unwrap_used)]

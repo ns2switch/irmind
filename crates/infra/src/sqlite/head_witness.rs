@@ -33,6 +33,13 @@ pub(crate) struct HeadWitness {
 }
 
 impl LocalStore {
+    /// Pin the selected keystore for the lifetime of a configured session.
+    /// Backend handoff takes this lease exclusively before entering the
+    /// witness epoch, so no startup can bind a stale selection.
+    pub fn keystore_selection_lease(&self, exclusive: bool) -> Result<fs::File, AppError> {
+        self.lease_file("keystore-selection.lock", !exclusive, false)
+    }
+
     pub fn bind_case_head_witness(
         &mut self,
         keystore: Arc<dyn SecretBackend>,
