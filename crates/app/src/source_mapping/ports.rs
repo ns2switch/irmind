@@ -88,6 +88,15 @@ impl DecodeBudget {
 /// committing. Implementations retain their own stricter resource limits.
 pub trait SourceDecoder: Send + Sync {
     fn identity(&self) -> ParserIdentity<'_>;
+
+    /// Bind an EVTX decoder replay to authenticated inactive-slot receipts.
+    /// Decoders other than EVTX keep their normal replay behavior.
+    fn for_signed_evtx_replay(
+        &self,
+        _partial_sources: std::sync::Arc<std::collections::BTreeSet<[u8; 32]>>,
+    ) -> Option<std::sync::Arc<dyn SourceDecoder>> {
+        None
+    }
     /// Optional bounded resource preflight. The coordinator rewinds the same
     /// read-only file and authenticates actual ingestion independently.
     fn normalized_source_budget(

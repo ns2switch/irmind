@@ -139,6 +139,41 @@ impl InactiveSlotReceipts {
     }
 }
 
+/// Activate the new scan during replay only for sources whose authenticated
+/// acquisition signed inactive slot ranges. An older receipt uses the legacy
+/// physical scan, preserving the original row set and its ordinal sequence.
+pub fn signed_partial_sources(
+    entries: &[crate::SignedEntry],
+) -> Result<std::sync::Arc<std::collections::BTreeSet<[u8; 32]>>, AppError> {
+    if !entries.iter().any(|entry| {
+        entry.kind == crate::AuditEventKind::EvtxIngestSummaryV1
+            && EvtxInactiveBatch::is_extension(&entry.payload)
+    }) {
+        return Ok(std::sync::Arc::default());
+    }
+    let mut by_manifest = std::collections::BTreeMap::new();
+    let mut hashes = std::collections::BTreeSet::new();
+    for entry in entries {
+        let invalid = || AppError::InvalidChain(entry.seq);
+        if entry.kind == crate::AuditEventKind::SourceManifestV2 {
+            let source =
+                irmind_domain::SourceManifestV2::decode(&entry.payload).map_err(|_| invalid())?;
+            if source.parser_id == "parser-evtx" {
+                let identity = source.identity().map_err(|_| invalid())?;
+                by_manifest.insert(identity.as_str().to_owned(), source.source.sha256);
+            }
+        } else if entry.kind == crate::AuditEventKind::EvtxIngestSummaryV1
+            && EvtxInactiveBatch::is_extension(&entry.payload)
+        {
+            let receipt = EvtxInactiveBatch::decode(&entry.payload, entry.seq)?;
+            let digest = by_manifest.get(&receipt.manifest).ok_or_else(invalid)?;
+            let bytes = hex::decode(digest.as_str()).map_err(|_| invalid())?;
+            hashes.insert(bytes.try_into().map_err(|_| invalid())?);
+        }
+    }
+    Ok(std::sync::Arc::new(hashes))
+}
+
 /// Read the ignored slot bytes from the same authorized descriptor used for
 /// EVTX decoding, without interpreting them as records.
 pub fn hash_inactive_slots(

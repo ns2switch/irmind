@@ -34,7 +34,8 @@ impl ReadJob {
             usize::try_from(self.index).map_err(crate::storage)?,
         )?;
         let artifacts = self.store.query_catalog(&self.case)?;
-        let source = signed::select(&self.store.entries(&self.case)?, &artifacts, &self.hash)?;
+        let entries = self.store.entries(&self.case)?;
+        let source = signed::select(&entries, &artifacts, &self.hash)?;
         if self.cancel.is_cancelled() {
             return Err(AppError::Cancelled);
         }
@@ -49,6 +50,13 @@ impl ReadJob {
             catalog.as_ref().clone()
         } else {
             catalog.frozen_for_profile(&source.profile).map_err(|_| unavailable("The signed source decoder is unavailable; use the IRMind version that created this case"))?
+        };
+        let catalog = if source.manifest.parser_id == "parser-evtx" {
+            catalog.for_signed_evtx_replay(irmind_app::evtx_inactive::signed_partial_sources(
+                &entries,
+            )?)
+        } else {
+            catalog
         };
         let decoder = catalog.decoder(source.set.decoder().id(), source.set.decoder().version())
             .map_err(|_| unavailable("The signed source decoder is unavailable; use the IRMind version that created this case"))?;

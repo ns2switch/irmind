@@ -18,6 +18,7 @@ pub enum Mode {
     Probe,
     Decode,
     DecodeParallel(std::num::NonZeroU8),
+    DecodeHistorical(std::num::NonZeroU8),
 }
 impl Mode {
     pub(crate) fn arg(self) -> String {
@@ -26,6 +27,9 @@ impl Mode {
             Self::Decode => "--protocol-v1".into(),
             Self::DecodeParallel(workers) => {
                 format!("--protocol-v1-workers={}", workers.get().min(64))
+            }
+            Self::DecodeHistorical(workers) => {
+                format!("--protocol-v1-historical-workers={}", workers.get().min(64))
             }
         }
     }

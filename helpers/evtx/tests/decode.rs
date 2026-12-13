@@ -120,6 +120,32 @@ fn clean_active_chunks_survive_nonzero_inactive_capacity_without_carving() {
 }
 
 #[test]
+fn historical_replay_keeps_the_rows_of_a_preexisting_physical_scan() {
+    let source =
+        include_bytes!("../../../crates/testkit/fixtures/parser-evtx/source/Security.evtx");
+    let mut bytes = source.to_vec();
+    bytes.extend_from_slice(&source[4096..]);
+    let mut current = Vec::new();
+    irmind_evtx::decode(Cursor::new(&bytes), &mut current).unwrap();
+    let mut historical = Vec::new();
+    irmind_evtx::decode_historical_protocol(Cursor::new(&bytes), &mut historical, 4).unwrap();
+
+    let current = frames(&current);
+    let history = frames(&historical);
+    assert_eq!(current.last().unwrap()["accepted"], 14);
+    assert_eq!(history.last().unwrap()["accepted"], 28);
+    assert!(
+        history[history.len() - 2]
+            .get("inactive_nonzero_slots")
+            .is_none()
+    );
+    assert_eq!(
+        &current[1..current.len() - 2],
+        &history[1..current.len() - 2]
+    );
+}
+
+#[test]
 fn empty_files_complete_and_source_errors_use_fixed_codes() {
     for bytes in [
         include_bytes!("../fuzz/seeds/recovery/empty-allocated.evtx"),
