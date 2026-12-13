@@ -29,6 +29,10 @@ pub struct ArtifactCatalogBuilder {
         std::collections::BTreeMap<irmind_domain::EvidenceHash, irmind_domain::SourceManifestV2>,
     evtx_receipts:
         std::collections::BTreeMap<irmind_domain::EvidenceHash, irmind_domain::EvtxIngestSummaryV1>,
+    evtx_inactive: std::collections::BTreeMap<
+        irmind_domain::EvidenceHash,
+        crate::evtx_inactive::InactiveSlotReceipts,
+    >,
     evtx_sets:
         std::collections::BTreeMap<irmind_domain::EvidenceHash, irmind_domain::SourceRecordSetV1>,
 }
@@ -52,6 +56,20 @@ impl ArtifactCatalogBuilder {
         if entry.kind == AuditEventKind::EvtxIngestSummaryV1 {
             if entry.evidence.is_some() {
                 return Err(invalid());
+            }
+            if crate::evtx_inactive::EvtxInactiveBatch::is_extension(&entry.payload) {
+                let batch =
+                    crate::evtx_inactive::EvtxInactiveBatch::decode(&entry.payload, entry.seq)?;
+                let manifest =
+                    irmind_domain::EvidenceHash::parse(&batch.manifest).map_err(|_| invalid())?;
+                if !self.evtx_receipts.contains_key(&manifest) || entry.origin != "system" {
+                    return Err(invalid());
+                }
+                return self
+                    .evtx_inactive
+                    .entry(manifest)
+                    .or_default()
+                    .accept(batch, entry.seq);
             }
             let receipt = EvtxIngestSummaryV1::decode(&entry.payload).map_err(|_| invalid())?;
             if self
@@ -192,6 +210,9 @@ impl ArtifactCatalogBuilder {
             receipt
                 .validate_manifest(manifest, set)
                 .map_err(|_| bad())?;
+            if let Some(inactive) = self.evtx_inactive.get(id) {
+                inactive.verify(manifest, receipt)?;
+            }
             if receipt.retained_records == 0 {
                 empty_sources.insert(manifest.source.sha256.clone());
             } else if let Some(set) = set {

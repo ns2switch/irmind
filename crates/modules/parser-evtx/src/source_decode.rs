@@ -19,6 +19,15 @@ impl SourceDecoder for EvtxParser {
             version: SOURCE_VERSION,
         }
     }
+    fn for_signed_evtx_replay(
+        &self,
+        partial_sources: std::sync::Arc<std::collections::BTreeSet<[u8; 32]>>,
+    ) -> Option<std::sync::Arc<dyn SourceDecoder>> {
+        let mut replay = self.clone();
+        replay.replay_partial_sources = Some(partial_sources);
+        Some(std::sync::Arc::new(replay))
+    }
+
     fn source_parallelism(&self) -> SourceParallelism {
         if cfg!(windows) {
             SourceParallelism::Serial
@@ -70,17 +79,35 @@ impl SourceDecoder for EvtxParser {
         }
         let size = input.file.metadata().map_err(|_| invalid())?.len();
         let mut state = codec::State::new(size);
+        let historical = self
+            .replay_partial_sources
+            .as_ref()
+            .is_some_and(|partial| !partial.contains(&input.metadata.evidence_hash));
         let result = self
-            .decode_file_workers(input.file, input.metadata.cancel, workers, &mut |bytes| {
-                state.project_frame(bytes, &mut |row| {
-                    let Ok(record) = decode(row, input.metadata) else {
-                        return Ok(false);
-                    };
-                    emit(record)?;
-                    Ok(true)
+            .decode_file_workers(
+                input.file,
+                input.metadata.cancel,
+                workers,
+                historical,
+                &mut |bytes| {
+                    state.project_frame(bytes, &mut |row| {
+                        let Ok(record) = decode(row, input.metadata) else {
+                            return Ok(false);
+                        };
+                        emit(record)?;
+                        Ok(true)
+                    })
+                },
+            )
+            .and_then(|()| {
+                state.finish_with(|ranges| {
+                    irmind_app::evtx_inactive::hash_inactive_slots(
+                        &mut &*input.file,
+                        ranges,
+                        input.metadata.cancel,
+                    )
                 })
-            })
-            .and_then(|()| state.finish());
+            });
         self.completed(result)
     }
 }

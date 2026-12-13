@@ -36,6 +36,11 @@ impl ParquetStore {
             )));
         }
         let catalog = active.frozen_for_profile(profile).map_err(AppError::from)?;
+        let catalog = if decoder.id() == "parser-evtx" {
+            catalog.for_signed_evtx_replay(&inputs.partial_evtx)
+        } else {
+            catalog
+        };
         let selection = catalog
             .decoder_selection(first.0.decoder().id(), first.0.decoder().version())
             .map_err(AppError::from)?;

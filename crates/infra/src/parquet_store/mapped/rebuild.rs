@@ -17,13 +17,17 @@ struct Inputs {
     ordered_sources: Vec<(u64, SourceManifestV2)>,
     artifact_sequences: BTreeMap<String, u64>,
     empty_evtx: std::collections::BTreeSet<EvidenceHash>,
+    partial_evtx: std::sync::Arc<std::collections::BTreeSet<[u8; 32]>>,
     sets: BTreeMap<EvidenceHash, SourceRecordSetV1>,
     profiles: BTreeMap<EvidenceHash, MappingProfileV1>,
     runs: BTreeMap<EvidenceHash, irmind_domain::MappingRunV1>,
 }
 impl Inputs {
     fn from_entries(entries: &[SignedEntry]) -> Result<Self, AppError> {
-        let mut value = Self::default();
+        let mut value = Self {
+            partial_evtx: irmind_app::evtx_inactive::signed_partial_sources(entries)?,
+            ..Self::default()
+        };
         for entry in entries {
             let bad = || AppError::InvalidChain(entry.seq);
             match entry.kind {
@@ -32,7 +36,11 @@ impl Inputs {
                     value.ordered_sources.push((entry.seq, source.clone()));
                     value.sources.insert(source.source.sha256.clone(), source);
                 }
-                AuditEventKind::EvtxIngestSummaryV1 => {
+                AuditEventKind::EvtxIngestSummaryV1
+                    if !irmind_app::evtx_inactive::EvtxInactiveBatch::is_extension(
+                        &entry.payload,
+                    ) =>
+                {
                     let receipt = irmind_domain::EvtxIngestSummaryV1::decode(&entry.payload)
                         .map_err(|_| bad())?;
                     if receipt.retained_records == 0 {

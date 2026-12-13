@@ -149,6 +149,7 @@ pub use report::{EntityDetails, Finding, FindingKind};
 mod tests;
 
 mod artifact_catalog;
+pub mod evtx_inactive;
 pub use artifact_catalog::{
     ArtifactCatalog, ArtifactCatalogBuilder, SealInventoryBuilder, artifact_catalog,
     seal_inventory, verify_seal_inventory_snapshot,

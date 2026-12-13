@@ -92,6 +92,60 @@ fn recovers_complete_dirty_chunks_without_trusting_file_header_counts() {
 }
 
 #[test]
+fn clean_active_chunks_survive_nonzero_inactive_capacity_without_carving() {
+    let source =
+        include_bytes!("../../../crates/testkit/fixtures/parser-evtx/source/Security.evtx");
+    assert_eq!(source.len(), 4096 + 65_536);
+    let mut bytes = source.to_vec();
+    // An ignored slot may even have a valid chunk header and valid CRCs.
+    bytes.extend_from_slice(&source[4096..]);
+    bytes.resize(bytes.len() + 65_536, 0);
+    bytes.resize(bytes.len() + 65_536, 0x5a);
+
+    let mut output = Vec::new();
+    irmind_evtx::decode(Cursor::new(&bytes), &mut output).unwrap();
+    let rows = frames(&output);
+    assert_eq!(rows.last().unwrap()["accepted"], 14);
+    let diagnostics = &rows[rows.len() - 2];
+    assert_eq!(diagnostics["chunks_valid"], 1);
+    assert_eq!(diagnostics["chunks_empty"], 3);
+    assert_eq!(diagnostics["chunks_invalid"], 0);
+    assert_eq!(
+        diagnostics["inactive_nonzero_slots"],
+        serde_json::json!([[1, 2], [3, 4]])
+    );
+    let mut parallel = Vec::new();
+    irmind_evtx::decode_with_workers(Cursor::new(&bytes), &mut parallel, 4).unwrap();
+    assert_eq!(parallel, output);
+}
+
+#[test]
+fn historical_replay_keeps_the_rows_of_a_preexisting_physical_scan() {
+    let source =
+        include_bytes!("../../../crates/testkit/fixtures/parser-evtx/source/Security.evtx");
+    let mut bytes = source.to_vec();
+    bytes.extend_from_slice(&source[4096..]);
+    let mut current = Vec::new();
+    irmind_evtx::decode(Cursor::new(&bytes), &mut current).unwrap();
+    let mut historical = Vec::new();
+    irmind_evtx::decode_historical_protocol(Cursor::new(&bytes), &mut historical, 4).unwrap();
+
+    let current = frames(&current);
+    let history = frames(&historical);
+    assert_eq!(current.last().unwrap()["accepted"], 14);
+    assert_eq!(history.last().unwrap()["accepted"], 28);
+    assert!(
+        history[history.len() - 2]
+            .get("inactive_nonzero_slots")
+            .is_none()
+    );
+    assert_eq!(
+        &current[1..current.len() - 2],
+        &history[1..current.len() - 2]
+    );
+}
+
+#[test]
 fn empty_files_complete_and_source_errors_use_fixed_codes() {
     for bytes in [
         include_bytes!("../fuzz/seeds/recovery/empty-allocated.evtx"),

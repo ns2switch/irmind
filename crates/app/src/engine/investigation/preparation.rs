@@ -54,7 +54,7 @@ impl Engine<'_> {
         let title = self.screen_and_audit(id_owned, &case.title, "CaseTitle", None)?;
         let scope = self.screen_and_audit(id_owned, &case.scope, "CaseScope", None)?;
         let timeline_limit = if has_indexed_evtx { 6 } else { 20 };
-        let timeline_text = match self.graph.timeline(id_owned, timeline_limit) {
+        let mut timeline_text = match self.graph.timeline(id_owned, timeline_limit) {
             Ok(events) => events
                 .iter()
                 .map(|event| {
@@ -70,6 +70,12 @@ impl Engine<'_> {
             ))) => "The initial timeline was not available within its time limit.".into(),
             Err(error) => return Err(error),
         };
+        if entries.iter().any(|entry| {
+            entry.kind == AuditEventKind::EvtxIngestSummaryV1
+                && crate::evtx_inactive::EvtxInactiveBatch::is_extension(&entry.payload)
+        }) {
+            timeline_text.push_str("\nEVTX coverage is partial. One or more sources include nonzero slots outside the active range. The queries cover indexed records only.");
+        }
         let timeline = self.screen_and_audit(id_owned, &timeline_text, "Timeline", None)?;
         Ok(PreparedInvestigation {
             case,
