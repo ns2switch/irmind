@@ -6,7 +6,7 @@ on:
         description: Published release to verify
         type: choice
         required: true
-        options: [v0.8.7, v0.8.8]
+        options: [v0.8.7, v0.8.8, v0.8.9]
 permissions:
   contents: read
   attestations: read
@@ -32,6 +32,7 @@ jobs:
           case "$RELEASE_TAG" in
             v0.8.7) commit=cb5aff61d8a0165b6cebfeaef079bc4af88f7f58 ;;
             v0.8.8) commit=6bbfe9530555c01ccf34f58d63a562e612ed13c7 ;;
+            v0.8.9) commit=b293f50e61ff9119a5dbebc313b80f4df5d0292c ;;
             *) exit 2 ;;
           esac
           test "$(git rev-parse HEAD)" = "$commit"
