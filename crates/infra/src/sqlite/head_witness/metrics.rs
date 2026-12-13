@@ -31,6 +31,7 @@ pub(crate) fn finish() -> WitnessMetrics {
 }
 
 impl WitnessMetrics {
+    #[cfg(not(debug_assertions))]
     pub(crate) fn merge(&mut self, measured: &Self) {
         for (total, sample) in self.0.iter_mut().zip(&measured.0) {
             total.0 += sample.0;
