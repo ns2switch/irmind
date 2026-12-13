@@ -46,6 +46,18 @@ INSTRUMENTED = """        let row = &indexed.record;
 """ + ORIGINAL
 
 
+def cargo_messages(checkout, env, *arguments):
+    command = ["cargo", *arguments, "--locked", "--message-format", "json"]
+    build = subprocess.run(command, cwd=checkout, env=env, stdout=subprocess.PIPE, check=False)
+    items = [json.loads(line) for line in build.stdout.splitlines()]
+    if build.returncode:
+        for item in items:
+            if item.get("reason") == "compiler-message":
+                print(item["message"]["rendered"] or item["message"]["message"])
+        raise SystemExit(build.returncode)
+    return items
+
+
 def run_tests(checkout, target):
     probe = checkout / PROBE_FILE
     source = probe.read_text(encoding="utf-8")
@@ -54,20 +66,20 @@ def run_tests(checkout, target):
     probe.write_text(source.replace(ORIGINAL, INSTRUMENTED), encoding="utf-8")
 
     env = dict(os.environ, CARGO_TARGET_DIR=str(target), CARGO_INCREMENTAL="0")
-    command = ["cargo", "test", "--locked", "--no-run", "--message-format", "json"]
+    helper_build = cargo_messages(checkout, env, "build", "--manifest-path",
+                                  "helpers/evtx/Cargo.toml", "--bin", "irmind-evtx")
+    helpers = [item["executable"] for item in helper_build
+               if item.get("reason") == "compiler-artifact" and item.get("executable")
+               and item["target"]["name"] == "irmind-evtx"]
+    if len(helpers) != 1:
+        raise RuntimeError("The checkout did not produce exactly one EVTX helper")
+    test_env = dict(env, IRMIND_EVTX_HELPER_TEST=helpers[0], GITHUB_ACTIONS="true")
+    command = ["test", "--no-run"]
     for package in NATIVE:
         command.extend(["-p", f"irmind-mod-mapping-{package}"])
-    build = subprocess.run(command, cwd=checkout, env=env, stdout=subprocess.PIPE, check=False)
-    if build.returncode:
-        for line in build.stdout.splitlines():
-            item = json.loads(line)
-            if item.get("reason") == "compiler-message":
-                print(item["message"]["rendered"] or item["message"]["message"])
-        raise SystemExit(build.returncode)
 
     captured = defaultdict(list)
-    for line in build.stdout.splitlines():
-        item = json.loads(line)
+    for item in cargo_messages(checkout, env, *command):
         if item.get("reason") != "compiler-artifact" or not item.get("executable"):
             continue
         if not item["profile"]["test"]:
@@ -81,7 +93,8 @@ def run_tests(checkout, target):
             continue
         result = subprocess.run([item["executable"], "--nocapture", "--test-threads=1"],
                                 cwd=checkout / "crates" / "modules" / relative.parts[2],
-                                stdout=subprocess.PIPE, stderr=subprocess.STDOUT, check=False)
+                                env=test_env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                                check=False)
         if result.returncode:
             print("\n".join(line.decode("utf-8", "replace")
                             for line in result.stdout.splitlines() if MARKER not in line))
