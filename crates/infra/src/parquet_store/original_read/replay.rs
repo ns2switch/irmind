@@ -41,22 +41,7 @@ impl ReadJob {
         }
         let mut file = self.open(&source.manifest)?;
         authenticate(&mut file, &source.manifest.source, &self.cancel)?;
-        let catalog = self.store.parquet.mapping_catalog.as_ref().ok_or_else(|| {
-            unavailable("The exact source decoder is unavailable in this session")
-        })?;
-        let catalog = if catalog
-            .supports_decoder(source.set.decoder().id(), source.set.decoder().version())
-        {
-            catalog.as_ref().clone()
-        } else {
-            catalog.frozen_for_profile(&source.profile).map_err(|_| unavailable("The signed source decoder is unavailable; use the IRMind version that created this case"))?
-        };
-        let catalog = if source.manifest.parser_id == "parser-evtx" {
-            let partial = irmind_app::evtx_inactive::signed_partial_sources(&entries)?;
-            catalog.for_signed_evtx_replay(&partial)
-        } else {
-            catalog
-        };
+        let catalog = self.replay_catalog(&source, &entries)?;
         let decoder = catalog.decoder(source.set.decoder().id(), source.set.decoder().version())
             .map_err(|_| unavailable("The signed source decoder is unavailable; use the IRMind version that created this case"))?;
         let time = source
@@ -108,6 +93,29 @@ impl ReadJob {
         authenticate(&mut file, &source.manifest.source, &self.cancel)?;
         Ok(record)
     }
+    fn replay_catalog(
+        &self,
+        source: &signed::SignedSource,
+        entries: &[irmind_app::SignedEntry],
+    ) -> Result<irmind_app::source_mapping::MappingCatalog, AppError> {
+        let catalog = self.store.parquet.mapping_catalog.as_ref().ok_or_else(|| {
+            unavailable("The exact source decoder is unavailable in this session")
+        })?;
+        let catalog = if catalog
+            .supports_decoder(source.set.decoder().id(), source.set.decoder().version())
+        {
+            catalog.as_ref().clone()
+        } else {
+            catalog.frozen_for_profile(&source.profile).map_err(|_| unavailable("The signed source decoder is unavailable; use the IRMind version that created this case"))?
+        };
+        Ok(if source.manifest.parser_id == "parser-evtx" {
+            let partial = irmind_app::evtx_inactive::signed_partial_sources(entries)?;
+            catalog.for_signed_evtx_replay(&partial)
+        } else {
+            catalog
+        })
+    }
+
     pub(super) fn open(
         &self,
         manifest: &irmind_domain::SourceManifestV2,
