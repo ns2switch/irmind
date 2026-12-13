@@ -461,6 +461,78 @@ fn assert_episode_queries(parquet: &LocalStore, case: &irmind_app::CaseId) {
 }
 
 #[test]
+fn inactive_slots_are_signed_without_carving_and_verify_in_a_v12_export() {
+    use irmind_app::{ExportVerifier as _, evtx_inactive::EvtxInactiveBatch};
+    let root = tempfile::tempdir().unwrap();
+    let inputs = root.path().join("inputs");
+    std::fs::create_dir(&inputs).unwrap();
+    let fixture =
+        include_bytes!("../../../crates/testkit/fixtures/parser-evtx/source/Security.evtx");
+    let mut bytes = fixture.to_vec();
+    bytes.extend_from_slice(&fixture[4096..]);
+    bytes.extend_from_slice(&[0; 65_536]);
+    bytes.extend_from_slice(&[0x5a; 65_536]);
+    std::fs::write(inputs.join("partial.evtx"), &bytes).unwrap();
+
+    let (engine, store, parser) = setup(root.path());
+    let case = engine
+        .create_case("Synthetic partial EVTX", "Read active slots")
+        .unwrap();
+    let selected = SourceDecoderSelection::new(parser);
+    let use_cases = LargeCaseUseCases {
+        engine: &engine,
+        store: store.as_ref(),
+        parser: &selected,
+    };
+    let cancel = CancellationToken::new();
+    let admitted = use_cases
+        .ingest_local_batch(&case.id, &inputs, &["partial.evtx".into()], false, &cancel)
+        .unwrap();
+    assert_eq!(admitted.len(), 1);
+    let entries = store.entries(&case.id).unwrap();
+    let partial = entries
+        .iter()
+        .find(|entry| EvtxInactiveBatch::is_extension(&entry.payload))
+        .unwrap();
+    let signed = EvtxInactiveBatch::decode(&partial.payload, partial.seq).unwrap();
+    assert_eq!(signed.ranges.len(), 2);
+    assert_eq!(signed.ranges[0].start, 1);
+    assert_eq!(signed.ranges[0].end, 2);
+    assert_eq!(signed.ranges[0].sha256, sha256(&fixture[4096..]));
+    assert_eq!(signed.ranges[1].start, 3);
+    assert_eq!(signed.ranges[1].end, 4);
+    assert_eq!(signed.ranges[1].sha256, sha256(&[0x5a; 65_536]));
+    assert!(
+        engine
+            .case_evidence_status(&case.id, &cancel)
+            .unwrap()
+            .contains("PARTIAL: 2 nonzero slots")
+    );
+    engine.verify(&case.id).unwrap();
+    let rebuilt = use_cases
+        .verify_parquet_rebuild(&case.id, &inputs, &cancel)
+        .unwrap();
+    assert!(rebuilt > 0);
+    engine.seal(&case.id).unwrap();
+    let package = root.path().join("partial.irmind");
+    let expected = irmind_app::export_case_with_originals(
+        &engine,
+        store.as_ref(),
+        &case.id,
+        &package,
+        None,
+        false,
+        &cancel,
+    )
+    .unwrap();
+    let result = LocalExportVerifier
+        .verify_export_details(&package, Some(&expected))
+        .unwrap();
+    assert_eq!(result.format_version, 12);
+    assert_eq!(result.source_manifests, 1);
+}
+
+#[test]
 fn invalid_later_chunk_rolls_back_every_partial_row_and_manifest() {
     let root = tempfile::tempdir().unwrap();
     let (engine, store, parser) = setup(root.path());

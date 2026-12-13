@@ -27,7 +27,7 @@ pub struct VerifiedCaseNotices {
     pub release_mappings: usize,
     pub sigma_runs: Vec<crate::v10_proofs::SigmaV3Notice>,
     pub folder_outcomes: crate::ingest_outcome::FileOutcomeReview,
-    pub evtx: Vec<(String, irmind_domain::EvtxIngestSummaryV1)>,
+    pub evtx: Vec<(String, irmind_domain::EvtxIngestSummaryV1, u32)>,
 }
 
 impl Engine<'_> {

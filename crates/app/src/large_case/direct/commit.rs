@@ -75,24 +75,33 @@ impl LargeCaseUseCases<'_, '_> {
             let (kind, payload) =
                 self.source_event(source, request.selections.get(&source.manifest.source))?;
             let manifest = SourceManifestV2::decode(&payload).map_err(|_| invalid_manifest())?;
-            if let Some(summary) = source.report.evtx {
+            if let Some(summary) = &source.report.evtx {
                 let receipt = EvtxIngestSummaryV1::from_manifest(
                     &manifest,
-                    summary,
+                    summary.counts,
                     source.report.accepted as u64,
                 )
                 .map_err(|_| invalid_manifest())?;
-                receipts.push(receipt);
+                receipts.push((receipt, &summary.inactive[..]));
             }
             sources.push(manifest);
             events.push((AuditOrigin::System, kind, payload));
         }
-        for receipt in &receipts {
+        for (receipt, inactive) in &receipts {
             events.push((
                 AuditOrigin::System,
                 AuditEventKind::EvtxIngestSummaryV1,
                 receipt.encode().map_err(|_| invalid_manifest())?,
             ));
+            for payload in
+                crate::evtx_inactive::EvtxInactiveBatch::encode(&receipt.manifest, inactive)?
+            {
+                events.push((
+                    AuditOrigin::System,
+                    AuditEventKind::EvtxIngestSummaryV1,
+                    payload,
+                ));
+            }
         }
         let nonempty = metadata
             .sources
@@ -125,11 +134,14 @@ impl LargeCaseUseCases<'_, '_> {
         &self,
         request: &CommitContext<'_>,
         sources: &[SourceManifestV2],
-        receipts: &[EvtxIngestSummaryV1],
+        receipts: &[(
+            EvtxIngestSummaryV1,
+            &[crate::evtx_inactive::EvtxInactiveRange],
+        )],
         bound: crate::mapped_ingest::BoundMappedGroup,
         events: &mut Vec<(AuditOrigin, AuditEventKind, String)>,
     ) -> Result<Vec<ParquetArtifact>, AppError> {
-        for receipt in receipts {
+        for (receipt, _) in receipts {
             let mut manifest = None;
             for source in sources {
                 if source.identity().map_err(|_| invalid_manifest())? == receipt.manifest {

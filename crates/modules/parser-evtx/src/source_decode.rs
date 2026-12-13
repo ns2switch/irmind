@@ -80,7 +80,15 @@ impl SourceDecoder for EvtxParser {
                     Ok(true)
                 })
             })
-            .and_then(|()| state.finish());
+            .and_then(|()| {
+                state.finish_with(|ranges| {
+                    irmind_app::evtx_inactive::hash_inactive_slots(
+                        &mut &*input.file,
+                        ranges,
+                        input.metadata.cancel,
+                    )
+                })
+            });
         self.completed(result)
     }
 }
