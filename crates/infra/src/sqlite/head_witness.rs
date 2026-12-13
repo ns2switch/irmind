@@ -1273,10 +1273,10 @@ mod tests {
             .storage
             .root
             .clone();
+        let installation = installation_identity(&store.witness_home()?)?;
         let engine = test_engine(Arc::new(store), false)?;
         let first = engine.create_case("Synthetic WAL rotation one", "local scope")?;
         let second = engine.create_case("Synthetic WAL rotation two", "local scope")?;
-        let installation = installation_identity(home.path())?;
         let rotate = || {
             rotate_installation_key(keystore.as_ref(), installation, random_key, |old, next| {
                 let open = |authenticator| {
@@ -1339,8 +1339,10 @@ mod tests {
         };
         for cut in ["intent", "case", "promotion"] {
             let home = tempfile::tempdir().map_err(crate::storage)?;
-            let database =
-                Connection::open(home.path().join("case.sqlite3")).map_err(crate::storage)?;
+            // Darwin can return a temporary path under a symlinked /var.
+            // Keep SQLite NOFOLLOW and use the physical directory throughout.
+            let root = fs::canonicalize(home.path()).map_err(crate::storage)?;
+            let database = Connection::open(root.join("case.sqlite3")).map_err(crate::storage)?;
             database
                 .execute_batch(
                     "PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL;
@@ -1348,8 +1350,8 @@ mod tests {
                 )
                 .map_err(crate::storage)?;
             drop(database);
-            let mut witness = open(home.path())?;
-            witness.journal = Some(journal::WitnessJournal::open(home.path())?);
+            let mut witness = open(&root)?;
+            witness.journal = Some(journal::WitnessJournal::open(&root)?);
             assert_eq!(
                 witness.observe(&id, old, false)?,
                 CaseHeadObservation::First
@@ -1358,18 +1360,17 @@ mod tests {
             let child =
                 std::process::Command::new(std::env::current_exe().map_err(crate::storage)?)
                     .args(["--exact", "sqlite::head_witness::tests::wal_cut_child"])
-                    .env("IRMIND_TEST_WITNESS_CUT_HOME", home.path())
+                    .env("IRMIND_TEST_WITNESS_CUT_HOME", &root)
                     .env("IRMIND_TEST_WITNESS_CUT_POINT", cut)
                     .output()
                     .map_err(crate::storage)?;
             assert_eq!(child.status.code(), Some(77));
-            let database =
-                Connection::open(home.path().join("case.sqlite3")).map_err(crate::storage)?;
+            let database = Connection::open(root.join("case.sqlite3")).map_err(crate::storage)?;
             let sequence = database
                 .query_row("SELECT sequence FROM head", [], |row| row.get::<_, u64>(0))
                 .map_err(crate::storage)?;
-            let mut witness = open(home.path())?;
-            witness.journal = Some(journal::WitnessJournal::open(home.path())?);
+            let mut witness = open(&root)?;
+            witness.journal = Some(journal::WitnessJournal::open(&root)?);
             if cut == "intent" {
                 assert_eq!(sequence, old.sequence);
                 assert!(witness.observe(&id, old, true).is_err());
