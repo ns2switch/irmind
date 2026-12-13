@@ -227,6 +227,24 @@ impl Engine<'_> {
         Ok(accounting)
     }
 
+    async fn audit_truncated_output(
+        &self,
+        id: &CaseId,
+        result: &Result<(ModelResponse, Option<ModelUsage>), AppError>,
+    ) -> Result<(), AppError> {
+        if matches!(result, Ok((response, _)) if response.truncated) {
+            self.audit_local(
+                id,
+                crate::AuditOrigin::System,
+                crate::AuditEventKind::ModelError,
+                "model output was truncated",
+                None,
+            )
+            .await?;
+        }
+        Ok(())
+    }
+
     async fn model_request_once(
         &self,
         id: &CaseId,
@@ -251,6 +269,7 @@ impl Engine<'_> {
             } => answer,
         };
         crate::diagnostics::model_finished(result.is_ok(), started.elapsed());
+        self.audit_truncated_output(id, &result).await?;
         let reported = match &result {
             Ok((_, usage)) => *usage,
             Err(AppError::ProviderRejectedWithUsage { usage, .. }) => Some(*usage),
