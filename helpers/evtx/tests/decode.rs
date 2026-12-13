@@ -92,6 +92,34 @@ fn recovers_complete_dirty_chunks_without_trusting_file_header_counts() {
 }
 
 #[test]
+fn clean_active_chunks_survive_nonzero_inactive_capacity_without_carving() {
+    let source =
+        include_bytes!("../../../crates/testkit/fixtures/parser-evtx/source/Security.evtx");
+    assert_eq!(source.len(), 4096 + 65_536);
+    let mut bytes = source.to_vec();
+    // An ignored slot may even have a valid chunk header and valid CRCs.
+    bytes.extend_from_slice(&source[4096..]);
+    bytes.extend_from_slice(&[0; 65_536]);
+    bytes.extend_from_slice(&[0x5a; 65_536]);
+
+    let mut output = Vec::new();
+    irmind_evtx::decode(Cursor::new(&bytes), &mut output).unwrap();
+    let rows = frames(&output);
+    assert_eq!(rows.last().unwrap()["accepted"], 14);
+    let diagnostics = &rows[rows.len() - 2];
+    assert_eq!(diagnostics["chunks_valid"], 1);
+    assert_eq!(diagnostics["chunks_empty"], 3);
+    assert_eq!(diagnostics["chunks_invalid"], 0);
+    assert_eq!(
+        diagnostics["inactive_nonzero_slots"],
+        serde_json::json!([[1, 2], [3, 4]])
+    );
+    let mut parallel = Vec::new();
+    irmind_evtx::decode_with_workers(Cursor::new(&bytes), &mut parallel, 4).unwrap();
+    assert_eq!(parallel, output);
+}
+
+#[test]
 fn empty_files_complete_and_source_errors_use_fixed_codes() {
     for bytes in [
         include_bytes!("../fuzz/seeds/recovery/empty-allocated.evtx"),

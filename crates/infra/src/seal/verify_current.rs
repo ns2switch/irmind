@@ -709,7 +709,9 @@ impl ChainState {
                         .or_default() += 1;
                 }
             }
-            AuditEventKind::EvtxIngestSummaryV1 => {
+            AuditEventKind::EvtxIngestSummaryV1
+                if !irmind_app::evtx_inactive::EvtxInactiveBatch::is_extension(&entry.payload) =>
+            {
                 let receipt = irmind_domain::EvtxIngestSummaryV1::decode(&entry.payload)
                     .map_err(|_| AppError::InvalidChain(entry.seq))?;
                 if receipt.retained_records == 0 {

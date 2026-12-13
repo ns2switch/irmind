@@ -32,7 +32,11 @@ impl Inputs {
                     value.ordered_sources.push((entry.seq, source.clone()));
                     value.sources.insert(source.source.sha256.clone(), source);
                 }
-                AuditEventKind::EvtxIngestSummaryV1 => {
+                AuditEventKind::EvtxIngestSummaryV1
+                    if !irmind_app::evtx_inactive::EvtxInactiveBatch::is_extension(
+                        &entry.payload,
+                    ) =>
+                {
                     let receipt = irmind_domain::EvtxIngestSummaryV1::decode(&entry.payload)
                         .map_err(|_| bad())?;
                     if receipt.retained_records == 0 {
