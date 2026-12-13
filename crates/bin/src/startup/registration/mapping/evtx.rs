@@ -41,17 +41,17 @@ const DEFINITIONS: &[Definition] = &[
     Definition::new(
         "mapping-evtx-security-4907",
         include_str!("evtx/security-4907.toml"),
-        "94b8e660dbdfc67def0d121c209f155aff1493c39b9216cc3432d682828a4ecb",
+        "bb689ca1c19232f15e956cb698233c69fe61dab6f0f5e4a7273aa9cebe45428b",
     ),
     Definition::new(
         "mapping-evtx-security-5379",
         include_str!("evtx/security-5379.toml"),
-        "cfc88f64e18da4b9e5dc5e94e2aa66da8f237ae9f384e3bc89a9a190c700682b",
+        "572378ad510c0bca865d7ac25ce8e4ea9be62118d887828f0d83b110c585ad4f",
     ),
     Definition::new(
         "mapping-evtx-wmi-failure-5858",
         include_str!("evtx/wmi-failure-5858.toml"),
-        "3219354e046a9b7b478913712fbcb1b578d9f81437fb5a363911846529ec2de9",
+        "8f48466dd5c8d732aa1ce7b8efcc02bcdeac5eafed10523f0f46e713b26e574c",
     ),
 ];
 

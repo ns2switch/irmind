@@ -117,7 +117,7 @@ fn vectors() -> [Vector; 4] {
             id: "5858",
             provider: WMI,
             channel: "Microsoft-Windows-WMI-Activity/Operational",
-            payload: json!({"UserData":{"Operation_ClientFailure":{"ClientProcessId":"42",
+            payload: json!({"UserData":{"Operation_ClientFailure":{"ClientProcessId":42,
                 "User":"EXAMPLE\\operator","ResultCode":"0x80041003"}}}),
             category: EventCategory::Api,
             event_type: EventType::Error,
@@ -168,19 +168,20 @@ fn registered_supplemental_evtx_tables_match_only_their_own_events() {
 }
 
 #[test]
-fn placeholder_pid_and_account_values_do_not_remove_the_audit_change() {
+fn missing_account_namespace_and_placeholder_pid_keep_the_audit_change() {
     let mapper = DEFINITIONS[1].compile().unwrap();
     let event = source(
         "4907",
         SECURITY,
         "Security",
         &json!({
-            "EventData":{"SubjectUserName":"-","SubjectDomainName":"-","ProcessId":"0x0","ProcessName":"N/A"}
+            "EventData":{"SubjectUserName":"operator","SubjectDomainName":"-","ProcessId":"0x0","ProcessName":"N/A"}
         }),
     );
     let output = mapper.map(&event).unwrap();
     let common = &output.record().common;
     assert_eq!(common.event().outcome(), EventOutcome::Success);
     assert!(common.context().get(CommonField::ProcessPid).is_none());
-    assert!(common.context().get(CommonField::UserName).is_none());
+    assert!(common.context().get(CommonField::UserDomain).is_none());
+    assert!(common.context().get(CommonField::UserName).is_some());
 }
