@@ -2,6 +2,10 @@ use crate::{AppError, CompletionRequest, FixedAppError, ModelOutputProfile};
 use std::num::NonZeroU32;
 
 const CASE_OUTPUT_MAX: u32 = 16_384;
+// Twice the measured P99 for tool replies (522) and final replies (3588),
+// rounded up to 256-token increments with a 1024-token floor.
+const TOOL_ENABLED_OUTPUT: u32 = 1_280;
+const TOOL_FREE_OUTPUT: u32 = 7_424;
 const REQUEST_FRAMING: u64 = 512;
 const ITEM_FRAMING: u64 = 64;
 
@@ -14,12 +18,23 @@ pub struct ModelRequestBounds {
 }
 
 impl ModelRequestBounds {
-    pub fn output_limit(profile: ModelOutputProfile) -> Result<NonZeroU32, AppError> {
+    pub fn output_limit(
+        profile: ModelOutputProfile,
+        request: &CompletionRequest,
+        configured: bool,
+    ) -> Result<NonZeroU32, AppError> {
+        let default_limit = if configured {
+            CASE_OUTPUT_MAX
+        } else if request.tools.is_empty() {
+            TOOL_FREE_OUTPUT
+        } else {
+            TOOL_ENABLED_OUTPUT
+        };
         profile.parameter_value()?;
         NonZeroU32::new(
             profile
                 .maximum_output_tokens
-                .map_or(CASE_OUTPUT_MAX, |v| v.get().min(CASE_OUTPUT_MAX)),
+                .map_or(default_limit, |v| v.get().min(default_limit)),
         )
         .ok_or_else(|| FixedAppError::PolicyModelTokenCountOverflow.into())
     }

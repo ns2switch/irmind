@@ -251,6 +251,16 @@ impl Engine<'_> {
             } => answer,
         };
         crate::diagnostics::model_finished(result.is_ok(), started.elapsed());
+        if matches!(&result, Ok((response, _)) if response.truncated) {
+            self.audit_local(
+                id,
+                crate::AuditOrigin::System,
+                crate::AuditEventKind::ModelError,
+                "model output was truncated",
+                None,
+            )
+            .await?;
+        }
         let reported = match &result {
             Ok((_, usage)) => *usage,
             Err(AppError::ProviderRejectedWithUsage { usage, .. }) => Some(*usage),
