@@ -52,9 +52,8 @@ impl ReadJob {
             catalog.frozen_for_profile(&source.profile).map_err(|_| unavailable("The signed source decoder is unavailable; use the IRMind version that created this case"))?
         };
         let catalog = if source.manifest.parser_id == "parser-evtx" {
-            catalog.for_signed_evtx_replay(irmind_app::evtx_inactive::signed_partial_sources(
-                &entries,
-            )?)
+            let partial = irmind_app::evtx_inactive::signed_partial_sources(&entries)?;
+            catalog.for_signed_evtx_replay(&partial)
         } else {
             catalog
         };
