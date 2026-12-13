@@ -19,10 +19,17 @@ fn input() -> io::Result<File> {
 }
 fn run() -> io::Result<()> {
     let args = std::env::args_os().skip(1).collect::<Vec<_>>();
-    let workers = args
-        .first()
-        .and_then(|arg| arg.to_str())
-        .and_then(|arg| arg.strip_prefix("--protocol-v1-workers="))
+    let worker_arg = args.first().and_then(|arg| arg.to_str());
+    let historical =
+        worker_arg.is_some_and(|arg| arg.starts_with("--protocol-v1-historical-workers="));
+    let workers = worker_arg
+        .and_then(|arg| {
+            if historical {
+                arg.strip_prefix("--protocol-v1-historical-workers=")
+            } else {
+                arg.strip_prefix("--protocol-v1-workers=")
+            }
+        })
         .and_then(|value| value.parse::<usize>().ok())
         .filter(|count| (1..=64).contains(count));
     if args.len() != 1
@@ -66,7 +73,15 @@ fn run() -> io::Result<()> {
         println!("{{\"kind\":\"probe\",\"protocol\":\"irmind-evtx-ndjson-v1\",\"isolated\":true}}");
         return Ok(());
     }
-    irmind_evtx::decode_protocol(file, &mut io::stdout().lock(), workers.unwrap_or(1))
+    if historical {
+        irmind_evtx::decode_historical_protocol(
+            file,
+            &mut io::stdout().lock(),
+            workers.unwrap_or(1),
+        )
+    } else {
+        irmind_evtx::decode_protocol(file, &mut io::stdout().lock(), workers.unwrap_or(1))
+    }
 }
 fn probe(file: &mut File, executable: &std::path::Path) -> io::Result<()> {
     std::thread::scope(|scope| {

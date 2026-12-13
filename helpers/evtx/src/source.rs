@@ -93,7 +93,7 @@ pub(super) struct Source<R> {
 }
 
 impl<R: Read + Seek> Source<R> {
-    pub(super) fn open(mut input: R) -> io::Result<Self> {
+    pub(super) fn open(mut input: R, historical: bool) -> io::Result<Self> {
         let size = input.seek(SeekFrom::End(0))?;
         if size > crate::MAX_SOURCE {
             return Err(crate::invalid());
@@ -125,7 +125,7 @@ impl<R: Read + Seek> Source<R> {
         }
         let content = size - HEADER_BYTES;
         let physical = content / CHUNK_BYTES as u64;
-        let active = if !dirty && content.is_multiple_of(CHUNK_BYTES as u64) {
+        let active = if !historical && !dirty && content.is_multiple_of(CHUNK_BYTES as u64) {
             ActiveSlots::from_header(&header, physical)
         } else {
             None
