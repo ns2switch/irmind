@@ -709,19 +709,7 @@ impl ChainState {
                         .or_default() += 1;
                 }
             }
-            AuditEventKind::EvtxIngestSummaryV1
-                if !irmind_app::evtx_inactive::EvtxInactiveBatch::is_extension(&entry.payload) =>
-            {
-                let receipt = irmind_domain::EvtxIngestSummaryV1::decode(&entry.payload)
-                    .map_err(|_| AppError::InvalidChain(entry.seq))?;
-                if receipt.retained_records == 0 {
-                    let hash = self
-                        .evtx_sources
-                        .get(&receipt.manifest)
-                        .ok_or(AppError::InvalidChain(entry.seq))?;
-                    self.empty_source_hashes.insert(hash.clone());
-                }
-            }
+            AuditEventKind::EvtxIngestSummaryV1 => self.accept_evtx_summary(entry)?,
             AuditEventKind::SourceRecordSetV1 => {
                 let source = irmind_domain::SourceRecordSetV1::decode(&entry.payload)
                     .map_err(|_| AppError::InvalidChain(entry.seq))?;
@@ -733,6 +721,23 @@ impl ChainState {
             }
             AuditEventKind::ParquetArtifactV3 => self.accept_artifact(entry)?,
             _ => {}
+        }
+        Ok(())
+    }
+
+    fn accept_evtx_summary(&mut self, entry: &SignedEntry) -> Result<(), AppError> {
+        if irmind_app::evtx_inactive::EvtxInactiveBatch::is_extension(&entry.payload) {
+            return Ok(());
+        }
+        let invalid = || AppError::InvalidChain(entry.seq);
+        let receipt =
+            irmind_domain::EvtxIngestSummaryV1::decode(&entry.payload).map_err(|_| invalid())?;
+        if receipt.retained_records == 0 {
+            let hash = self
+                .evtx_sources
+                .get(&receipt.manifest)
+                .ok_or_else(invalid)?;
+            self.empty_source_hashes.insert(hash.clone());
         }
         Ok(())
     }
