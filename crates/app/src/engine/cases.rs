@@ -13,6 +13,8 @@ pub struct CaseWorkspaceSnapshot {
     /// Verified presentation entries. Bulk mapping records are loaded by
     /// the purpose-specific custody readers rather than retained in the UI.
     pub audit: Vec<crate::SignedEntry>,
+    /// When present, apply these entries only to a presentation at this head.
+    pub audit_base: Option<[u8; 32]>,
     pub operations: Vec<crate::SignedOperation>,
 }
 
@@ -24,6 +26,7 @@ impl From<crate::custody::VerifiedCase> for CaseWorkspaceSnapshot {
             findings: verified.findings,
             hashes: verified.evidence_hashes,
             audit: verified.entries,
+            audit_base: None,
             operations: verified.operations,
         }
     }

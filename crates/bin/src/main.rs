@@ -316,11 +316,12 @@ impl WorkspaceIo for RootWorkspaceIo {
         id: &irmind_app::CaseId,
         language: irmind_app::ReportDocumentLanguage,
         format: irmind_app::ReportDocumentFormat,
+        audit_base: Option<[u8; 32]>,
         cancel: &irmind_app::CancellationToken,
     ) -> Result<irmind_app::AnalystToolOutcome, AppError> {
         let (receipt, snapshot) = self
             .store
-            .publish_report_from_current_case(engine, id, language, format, cancel)?;
+            .publish_report_from_workspace(engine, id, language, format, audit_base, cancel)?;
         Ok(irmind_app::AnalystToolOutcome::ReportPublished {
             text: format!(
                 "Signed report · SHA-256 {}\nThe report is included in the sealed case export.",

@@ -78,17 +78,40 @@ impl LocalStore {
         ),
         AppError,
     > {
-        engine.plan_and_publish_cited_report(case, cancel, |entries, findings| {
-            let (checkpoint, citations, _) =
-                self.report_coordinates_from_entries(case, entries, findings, cancel)?;
-            Ok(ReportPublicationPlan {
-                checkpoint,
-                citations,
-                analyst: None,
-                language,
-                format,
-            })
-        })
+        self.publish_report_from_workspace(engine, case, language, format, None, cancel)
+    }
+
+    pub fn publish_report_from_workspace(
+        &self,
+        engine: &Engine<'_>,
+        case: &CaseId,
+        language: ReportDocumentLanguage,
+        format: ReportDocumentFormat,
+        audit_base: Option<[u8; 32]>,
+        cancel: &CancellationToken,
+    ) -> Result<
+        (
+            irmind_app::v10_proofs::ReportPublishedV1,
+            irmind_app::CaseWorkspaceSnapshot,
+        ),
+        AppError,
+    > {
+        engine.plan_and_publish_report_for_workspace(
+            case,
+            audit_base,
+            cancel,
+            |entries, findings| {
+                let (checkpoint, citations, _) =
+                    self.report_coordinates_from_entries(case, entries, findings, cancel)?;
+                Ok(ReportPublicationPlan {
+                    checkpoint,
+                    citations,
+                    analyst: None,
+                    language,
+                    format,
+                })
+            },
+        )
     }
 
     fn report_coordinates(

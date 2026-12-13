@@ -244,7 +244,7 @@ impl Engine<'_> {
         Ok(operations)
     }
 
-    pub(super) fn visit_verified_operations(
+    pub(crate) fn visit_verified_operations(
         &self,
         id: &CaseId,
         cancel: &CancellationToken,

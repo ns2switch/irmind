@@ -404,12 +404,24 @@ impl<'scope> CaseRuntime<'scope, '_, '_> {
     }
 
     fn install_case_snapshot(&mut self, snapshot: irmind_app::CaseWorkspaceSnapshot) -> Result<()> {
+        if let Some(base) = snapshot.audit_base
+            && self.state.entries.last().map(|entry| entry.hash) != Some(base)
+        {
+            return self.refresh_after_task();
+        }
         self.state.case = snapshot.case;
         self.state.approvals = snapshot.approvals;
         self.state.approval_sources =
             super::load_approval_sources(self.engine, self.id, &self.state.approvals)?;
         self.state.findings = snapshot.findings;
-        self.install_case_history(snapshot.hashes, snapshot.audit, snapshot.operations)
+        let audit = if snapshot.audit_base.is_some() {
+            let mut audit = std::mem::take(&mut self.state.entries);
+            audit.extend(snapshot.audit);
+            audit
+        } else {
+            snapshot.audit
+        };
+        self.install_case_history(snapshot.hashes, audit, snapshot.operations)
     }
 
     fn finish_success(&mut self, label: &'static str, outcome: AnalystToolOutcome) -> Result<()> {

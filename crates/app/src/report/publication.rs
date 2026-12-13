@@ -75,10 +75,70 @@ impl Engine<'_> {
         &self,
         id: &CaseId,
         cancel: &CancellationToken,
-        plan: impl FnOnce(&[SignedEntry], &[crate::Finding]) -> Result<ReportPublicationPlan, AppError>,
+        plan: impl Fn(&[SignedEntry], &[crate::Finding]) -> Result<ReportPublicationPlan, AppError>,
+    ) -> Result<(ReportPublishedV1, crate::CaseWorkspaceSnapshot), AppError> {
+        self.plan_and_publish_report_for_workspace(id, None, cancel, plan)
+    }
+
+    pub fn plan_and_publish_report_for_workspace(
+        &self,
+        id: &CaseId,
+        audit_base: Option<[u8; 32]>,
+        cancel: &CancellationToken,
+        plan: impl Fn(&[SignedEntry], &[crate::Finding]) -> Result<ReportPublicationPlan, AppError>,
     ) -> Result<(ReportPublishedV1, crate::CaseWorkspaceSnapshot), AppError> {
         self.require_attended_analyst("publish signed report")?;
         let _lock = self.repo.lock_case(id)?;
+        let case = self.repo.get_case(id)?;
+        if case.sealed {
+            return Err(AppError::Sealed);
+        }
+        let reuse_audit = audit_base.is_some()
+            && self.audit_log.last_entry(id)?.map(|entry| entry.hash) == audit_base;
+        let mut coverage = super::coverage::CoverageReplay::default();
+        if let Some(mut verified) =
+            self.verify_workspace_while(case, !reuse_audit, false, cancel, |entry| {
+                coverage.accept(entry, &mut |_, _| Err(AppError::InvalidChain(entry.seq)))?;
+                Ok(())
+            })?
+            && !verified
+                .snapshot
+                .findings
+                .iter()
+                .any(|finding| finding.confirmed)
+        {
+            self.remember_verified_checkpoint(id, Some(&verified.head))?;
+            let entries = std::slice::from_ref(&verified.head);
+            let plan = plan(entries, &verified.snapshot.findings)?;
+            if plan.citations.0.is_empty() {
+                require_report_head(Some(&verified.head), &plan.checkpoint)?;
+                let view = V10CheckpointView::independent_report(
+                    entries,
+                    &plan.checkpoint,
+                    std::collections::BTreeMap::new(),
+                )?;
+                let coverage = coverage.finish(verified.head.seq, None)?;
+                if reuse_audit {
+                    if Some(verified.head.hash) != audit_base {
+                        return Err(AppError::InvalidChain(verified.head.seq));
+                    }
+                    self.visit_verified_operations(id, cancel, |operation| {
+                        verified.snapshot.operations.push(operation);
+                    })?;
+                    verified.snapshot.audit_base = audit_base;
+                }
+                let (receipt, entry) = self.render_and_commit_report(
+                    &verified.snapshot.case,
+                    plan,
+                    view,
+                    &verified.snapshot.findings,
+                    &coverage,
+                    cancel,
+                )?;
+                verified.snapshot.audit.push(entry);
+                return Ok((receipt, verified.snapshot));
+            }
+        }
         let mut verified = self.verified_case_unlocked(id, cancel)?;
         if verified.case.sealed {
             return Err(AppError::Sealed);
@@ -105,13 +165,35 @@ impl Engine<'_> {
             &mut verified.report_catalog,
         )?;
         let coverage = self.resolve_cited_report_coverage(id, view.entries(), cancel)?;
+        let (receipt, entry) = self.render_and_commit_report(
+            &verified.case,
+            plan,
+            view,
+            &verified.findings,
+            &coverage,
+            cancel,
+        )?;
+        verified.entries.push(entry);
+        Ok(receipt)
+    }
+
+    fn render_and_commit_report(
+        &self,
+        case: &crate::Case,
+        plan: ReportPublicationPlan,
+        view: V10CheckpointView<'_>,
+        findings: &[crate::Finding],
+        coverage: &super::coverage::ResolvedReportCoverage,
+        cancel: &CancellationToken,
+    ) -> Result<(ReportPublishedV1, SignedEntry), AppError> {
+        let id = &case.id;
         let store = self.large_case_store.as_ref().ok_or_else(unavailable)?;
         let material = CitedReportMaterial {
-            title: &verified.case.title,
+            title: &case.title,
             checkpoint: &plan.checkpoint,
             view,
-            findings: &verified.findings,
-            coverage: &coverage,
+            findings,
+            coverage,
         };
         let rendered = material.render(
             &plan.citations,
@@ -169,8 +251,7 @@ impl Engine<'_> {
             .zip(objects.iter().map(|(_, body)| body.as_slice()))
             .collect::<Vec<_>>();
         store.commit_report_proofs(id, &bodies, &entry, cancel)?;
-        verified.entries.push(entry);
-        Ok(receipt)
+        Ok((receipt, entry))
     }
 
     pub(crate) fn verify_report_publications(

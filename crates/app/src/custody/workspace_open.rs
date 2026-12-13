@@ -313,6 +313,7 @@ impl WorkspaceReplay {
             audit: self
                 .history
                 .map_or_else(Vec::new, |history| history.finish(&head)),
+            audit_base: None,
             operations,
         };
         Ok(Some(VerifiedWorkspace {
@@ -343,16 +344,29 @@ impl Engine<'_> {
         prepare_seal: bool,
         cancel: &CancellationToken,
     ) -> Result<Option<VerifiedWorkspace>, AppError> {
+        self.verify_workspace_while(case, with_history, prepare_seal, cancel, |_| Ok(()))
+    }
+
+    pub(crate) fn verify_workspace_while(
+        &self,
+        case: Case,
+        with_history: bool,
+        prepare_seal: bool,
+        cancel: &CancellationToken,
+        mut visit: impl FnMut(&SignedEntry) -> Result<(), AppError>,
+    ) -> Result<Option<VerifiedWorkspace>, AppError> {
         let mut replay = Some(WorkspaceReplay::new(&case, with_history, prepare_seal));
         let Some((head, count)) = self.visit_verified_case_entries(
             &case,
             cancel,
             Some(&WorkspaceReplay::accepts_kind),
             |entry| {
-                if let Some(inner) = &mut replay
-                    && !inner.accept(self, &case, entry)?
-                {
-                    replay = None;
+                if let Some(inner) = &mut replay {
+                    if inner.accept(self, &case, entry)? {
+                        visit(entry)?;
+                    } else {
+                        replay = None;
+                    }
                 }
                 Ok(())
             },

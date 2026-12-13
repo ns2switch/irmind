@@ -336,8 +336,8 @@ impl HomeState {
 pub(crate) fn load_rows(engine: &Engine<'_>) -> Result<Vec<CaseRow>> {
     let mut rows = Vec::new();
     for case in engine.repo.list_cases()? {
-        let entries = engine.audit_log.entries(&case.id)?;
-        let operations = engine.audit_log.operations(&case.id)?;
+        let last_entry = engine.audit_log.last_entry(&case.id)?;
+        let last_operation = engine.audit_log.last_operation(&case.id)?;
         rows.push(CaseRow {
             id: case.id,
             title: case.title,
@@ -347,10 +347,9 @@ pub(crate) fn load_rows(engine: &Engine<'_>) -> Result<Vec<CaseRow>> {
             } else {
                 CaseStatus::Open
             },
-            last_activity: entries
-                .last()
+            last_activity: last_entry
                 .map_or(0, |entry| entry.at)
-                .max(operations.last().map_or(0, |entry| entry.at)),
+                .max(last_operation.map_or(0, |entry| entry.at)),
         });
     }
     rows.sort_by(|a, b| {

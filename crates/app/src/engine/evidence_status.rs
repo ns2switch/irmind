@@ -7,6 +7,51 @@ use std::time::{Duration, Instant};
 const DISPLAYED_FILES: usize = 50;
 const EVIDENCE_STATUS_BUDGET: Duration = Duration::from_secs(25);
 
+#[derive(Default)]
+struct EvidenceStatus {
+    sources: Vec<SourceManifestV2>,
+    failures: Vec<RejectedSource>,
+    source_count: usize,
+    failure_count: usize,
+    records: u64,
+    rejected_records: u64,
+}
+
+impl EvidenceStatus {
+    fn accept(&mut self, entry: &crate::SignedEntry) -> Result<(), AppError> {
+        let invalid = || AppError::InvalidChain(entry.seq);
+        match entry.kind {
+            AuditEventKind::SourceManifestV2 => {
+                let manifest = SourceManifestV2::decode(&entry.payload).map_err(|_| invalid())?;
+                self.source_count += 1;
+                self.rejected_records = self
+                    .rejected_records
+                    .checked_add(manifest.rejected_records)
+                    .ok_or_else(invalid)?;
+                if self.sources.len() < DISPLAYED_FILES {
+                    self.sources.push(manifest);
+                }
+            }
+            AuditEventKind::SourceRecordSetV1 => {
+                let records = irmind_domain::SourceRecordSetV1::decode(&entry.payload)
+                    .map_err(|_| invalid())?
+                    .records();
+                self.records = self.records.checked_add(records).ok_or_else(invalid)?;
+            }
+            _ => {}
+        }
+        if entry.origin == "system"
+            && let Some(failure) = RejectedSource::from_audit(entry)?
+        {
+            self.failure_count += 1;
+            if self.failures.len() < DISPLAYED_FILES {
+                self.failures.push(failure);
+            }
+        }
+        Ok(())
+    }
+}
+
 impl Engine<'_> {
     /// A read-only snapshot for the analyst. Content stays inside the case UI.
     pub fn case_evidence_status(
@@ -19,58 +64,67 @@ impl Engine<'_> {
         })
     }
 
-    #[allow(
-        clippy::too_many_lines,
-        reason = "Render all counts and dispositions from one verified case snapshot."
-    )]
     fn read_evidence_status(
         &self,
         id: &CaseId,
         cancel: &CancellationToken,
     ) -> Result<String, AppError> {
         let _lock = self.repo.lock_case(id)?;
+        let mut summary = EvidenceStatus::default();
+        let case = self.repo.get_case(id)?;
+        if let Some(verified) =
+            self.verify_workspace_while(case, false, false, cancel, |entry| summary.accept(entry))?
+        {
+            return self.render_evidence_status(
+                summary,
+                verified.snapshot.hashes.len(),
+                &verified.folder_outcomes,
+                &[],
+                cancel,
+            );
+        }
         let snapshot = self.verified_case_unlocked(id, cancel)?;
-        let entries = &snapshot.entries;
-        let sources = entries
-            .iter()
-            .filter(|entry| entry.kind == AuditEventKind::SourceManifestV2)
-            .map(|entry| {
-                SourceManifestV2::decode(&entry.payload)
-                    .map_err(|_| AppError::InvalidChain(entry.seq))
-            })
-            .collect::<Result<Vec<_>, _>>()?;
-        let evtx = evtx_notices(entries)?;
-        let failures = entries
-            .iter()
-            .filter(|entry| entry.origin == "system")
-            .map(RejectedSource::from_audit)
-            .collect::<Result<Vec<_>, _>>()?
-            .into_iter()
-            .flatten()
-            .collect::<Vec<_>>();
-        let folder = crate::ingest_outcome::FileOutcomeReview::read(entries)?;
-        let local_blobs = snapshot.evidence_hashes.len();
-        let records = entries
-            .iter()
-            .filter(|entry| entry.kind == AuditEventKind::SourceRecordSetV1)
-            .try_fold(0u64, |total, entry| {
-                let set = irmind_domain::SourceRecordSetV1::decode(&entry.payload)
-                    .map_err(|_| AppError::InvalidChain(entry.seq))?;
-                total
-                    .checked_add(set.records())
-                    .ok_or(AppError::InvalidChain(entry.seq))
-            })?;
-        let rejected_records = sources.iter().try_fold(0u64, |total, source| {
-            total
-                .checked_add(source.rejected_records)
-                .ok_or(AppError::InvalidChain(
-                    entries.last().map_or(0, |entry| entry.seq),
-                ))
-        })?;
+        let mut summary = EvidenceStatus::default();
+        for entry in &snapshot.entries {
+            if cancel.is_cancelled() {
+                return Err(AppError::Cancelled);
+            }
+            summary.accept(entry)?;
+        }
+        let evtx = evtx_notices(&snapshot.entries)?;
+        let folder = crate::ingest_outcome::FileOutcomeReview::read(&snapshot.entries)?;
+        self.render_evidence_status(
+            summary,
+            snapshot.evidence_hashes.len(),
+            &folder,
+            &evtx,
+            cancel,
+        )
+    }
+
+    fn render_evidence_status(
+        &self,
+        summary: EvidenceStatus,
+        local_blobs: usize,
+        folder: &crate::ingest_outcome::FileOutcomeReview,
+        evtx: &[(String, EvtxIngestSummaryV1)],
+        cancel: &CancellationToken,
+    ) -> Result<String, AppError> {
+        if cancel.is_cancelled() {
+            return Err(AppError::Cancelled);
+        }
+        let EvidenceStatus {
+            sources,
+            failures,
+            source_count,
+            failure_count,
+            records,
+            rejected_records,
+        } = summary;
         let mut report = format!(
             "Case evidence\nSources: {} · Local evidence blobs: {local_blobs}\nRejected source attempts: {} · Rejected records in accepted sources: {rejected_records}\nRecords committed by source decoders: {records} · Use /graph for indexed event coverage and time range.\nFolder outcomes (folder imports only): {}",
-            sources.len(),
-            failures.len(),
+            source_count,
+            failure_count,
             folder.summary()
         );
         let hints = folder.omitted_format_hints();
@@ -82,7 +136,7 @@ impl Engine<'_> {
             }
         }
         for manifest in sources.iter().take(DISPLAYED_FILES) {
-            self.append_source_status(&mut report, manifest, &evtx)?;
+            self.append_source_status(&mut report, manifest, evtx)?;
         }
         for failed in failures.iter().take(DISPLAYED_FILES) {
             let name = self.guard.screen(failed.source())?.text;
@@ -99,8 +153,8 @@ impl Engine<'_> {
                 notice.sequence
             );
         }
-        if sources.len() > DISPLAYED_FILES
-            || failures.len() > DISPLAYED_FILES
+        if source_count > DISPLAYED_FILES
+            || failure_count > DISPLAYED_FILES
             || folder.limitations.len() > DISPLAYED_FILES
         {
             let _ = write!(
