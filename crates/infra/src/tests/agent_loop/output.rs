@@ -379,7 +379,7 @@ fn transport_failures_settle_the_signed_bound_and_allow_followup() {
         let model = BoundedOutput {
             model: output_model("A bounded follow-up completed.".into(), false, 50),
             report_usage: true,
-            reject_tool_index: false,
+            reject_first: None,
         };
         let response = engine
             .investigate(&id, "Make another request.", &model)
@@ -483,17 +483,33 @@ fn unknown_provider_tool_without_usage_closes_the_turn_without_new_egress() {
             .iter()
             .any(|entry| entry.kind == AuditEventKind::ModelError)
     );
-    assert!(!entries.iter().any(|entry| matches!(
-        entry.kind,
-        AuditEventKind::ModelUsage | AuditEventKind::ToolResult
-    )));
-    assert!(matches!(
-        engine.investigate(&id, "Continue with the synthetic evidence.", &model),
-        Err(AppError::Fixed(
-            irmind_app::FixedAppError::PolicyModelUsageUnsettled
-        ))
-    ));
-    assert_eq!(*model.model.replies.lock().unwrap(), 1);
+    assert!(
+        !entries
+            .iter()
+            .any(|entry| entry.kind == AuditEventKind::ToolResult)
+    );
+    assert!(
+        entries
+            .iter()
+            .any(|entry| entry.kind == AuditEventKind::FinalAnswer)
+    );
+    let usage = engine.case_budget(&id).unwrap().usage;
+    assert_eq!(usage.unconfirmed_model_requests, 1);
+    assert_eq!(usage.unconfirmed_model_tokens, 20_000);
+
+    let followup = BoundedOutput {
+        model: output_model("A bounded follow-up completed.".into(), false, 50),
+        report_usage: true,
+        reject_first: None,
+    };
+    assert!(
+        engine
+            .investigate(&id, "Continue with the synthetic evidence.", &followup)
+            .unwrap()
+            .contains("A bounded follow-up completed.")
+    );
+    assert_eq!(*followup.model.replies.lock().unwrap(), 1);
+    assert_eq!(engine.case_budget(&id).unwrap().usage.model_tokens, 20_070);
     engine.verify(&id).unwrap();
 }
 
