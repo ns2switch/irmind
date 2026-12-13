@@ -99,8 +99,8 @@ fn clean_active_chunks_survive_nonzero_inactive_capacity_without_carving() {
     let mut bytes = source.to_vec();
     // An ignored slot may even have a valid chunk header and valid CRCs.
     bytes.extend_from_slice(&source[4096..]);
-    bytes.extend_from_slice(&[0; 65_536]);
-    bytes.extend_from_slice(&[0x5a; 65_536]);
+    bytes.resize(bytes.len() + 65_536, 0);
+    bytes.resize(bytes.len() + 65_536, 0x5a);
 
     let mut output = Vec::new();
     irmind_evtx::decode(Cursor::new(&bytes), &mut output).unwrap();
