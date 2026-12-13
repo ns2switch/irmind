@@ -256,25 +256,122 @@ impl LlmPort for BoundedOutput {
 }
 
 #[test]
-fn an_unsettled_budgeted_request_prevents_followup_egress() {
-    let (_root, _, engine, id) = engine_fixture();
+fn usage_missing_from_two_responses_charges_each_reservation_and_keeps_case_usable() {
+    let (_root, store, engine, id) = engine_fixture();
     let model = BoundedOutput {
         model: output_model("Response without usage.".into(), false, 0),
         report_usage: false,
         reject_tool_index: false,
     };
-    engine
-        .investigate(&id, "Make one synthetic request.", &model)
-        .unwrap();
-    let error = engine
-        .investigate(&id, "Try again without settlement.", &model)
-        .unwrap_err();
-    assert!(matches!(
-        error,
-        AppError::Fixed(irmind_app::FixedAppError::PolicyModelUsageUnsettled)
-    ));
-    assert_eq!(*model.model.replies.lock().unwrap(), 1);
+    for _ in 0..2 {
+        let response = engine
+            .investigate(&id, "Make one synthetic request.", &model)
+            .unwrap();
+        assert!(response.contains("Response without usage."));
+    }
+    let entries = store.entries(&id).unwrap();
+    let receipts: Vec<_> = entries
+        .iter()
+        .filter(|entry| entry.kind == AuditEventKind::ModelUsage)
+        .map(|entry| serde_json::from_str::<irmind_app::UsageEvent>(&entry.payload).unwrap())
+        .collect();
+    assert_eq!(receipts.len(), 2);
+    assert!(
+        receipts
+            .iter()
+            .all(|receipt| receipt.unconfirmed_request.is_some())
+    );
+    let usage = engine.case_budget(&id).unwrap().usage;
+    assert_eq!(usage.model_tokens, 40_000);
+    assert_eq!(usage.unconfirmed_model_tokens, 40_000);
+    assert_eq!(usage.unconfirmed_model_requests, 2);
+    assert_eq!(*model.model.replies.lock().unwrap(), 2);
     engine.verify(&id).unwrap();
+}
+
+struct LostOutput {
+    after_delta: bool,
+}
+
+#[async_trait]
+impl LlmPort for LostOutput {
+    fn case_request_bounds(
+        &self,
+        _: &CompletionRequest,
+    ) -> Result<Option<irmind_app::ModelRequestBounds>, AppError> {
+        Ok(Some(irmind_app::ModelRequestBounds {
+            input_tokens: 16_000,
+            output_tokens: std::num::NonZeroU32::new(4_000).unwrap(),
+        }))
+    }
+
+    async fn complete(
+        &self,
+        _: CompletionRequest,
+        _: &CancellationToken,
+    ) -> Result<ModelStream, AppError> {
+        panic!("a budgeted case must not use the unbounded adapter entry point")
+    }
+
+    async fn complete_case_request(
+        &self,
+        _: CompletionRequest,
+        _: Option<irmind_app::ModelRequestBounds>,
+        _: &CancellationToken,
+    ) -> Result<ModelStream, AppError> {
+        use irmind_app::{AdapterModelError, FixedAppError, ModelEvent};
+
+        if self.after_delta {
+            let events = [
+                Ok(ModelEvent::TextDelta(
+                    "Unfinished synthetic response".into(),
+                )),
+                Err(
+                    FixedAppError::AdapterModel(AdapterModelError::ProviderStreamIncomplete).into(),
+                ),
+            ];
+            Ok(Box::pin(futures_util::stream::iter(events)))
+        } else {
+            // A timeout before headers is reported as a fixed transport error.
+            Err(FixedAppError::AdapterModel(AdapterModelError::AnthropicRequestFailed).into())
+        }
+    }
+}
+
+#[test]
+fn transport_failures_settle_the_signed_bound_and_allow_followup() {
+    for after_delta in [false, true] {
+        let (_root, store, engine, id) = engine_fixture();
+        let request = engine.investigate(
+            &id,
+            "Send a synthetic request.",
+            &LostOutput { after_delta },
+        );
+        assert!(request.is_err());
+        let usage = engine.case_budget(&id).unwrap().usage;
+        assert_eq!(usage.model_tokens, 20_000);
+        assert_eq!(usage.unconfirmed_model_requests, 1);
+        assert!(
+            store
+                .entries(&id)
+                .unwrap()
+                .iter()
+                .any(|entry| entry.kind == AuditEventKind::ModelUsage)
+        );
+        engine.verify(&id).unwrap();
+
+        let model = BoundedOutput {
+            model: output_model("A bounded follow-up completed.".into(), false, 50),
+            report_usage: true,
+            reject_tool_index: false,
+        };
+        let response = engine
+            .investigate(&id, "Make another request.", &model)
+            .unwrap();
+        assert!(response.contains("A bounded follow-up completed."));
+        assert_eq!(engine.case_budget(&id).unwrap().usage.model_tokens, 20_070);
+        engine.verify(&id).unwrap();
+    }
 }
 
 #[test]

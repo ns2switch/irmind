@@ -130,10 +130,18 @@ pub(super) struct UsageEventWire {
     estimated_cost_microusd: Option<u64>,
     #[serde(default)]
     cache: Option<CacheUsage>,
+    #[serde(default)]
+    unconfirmed_request: Option<u64>,
 }
 impl TryFrom<UsageEventWire> for UsageEvent {
     type Error = AppError;
     fn try_from(value: UsageEventWire) -> Result<Self, Self::Error> {
+        if value
+            .unconfirmed_request
+            .is_some_and(|seq| seq == 0 || value.cache.is_some())
+        {
+            return Err(invalid());
+        }
         ModelUsage {
             input_tokens: value.input_tokens,
             output_tokens: value.output_tokens,
@@ -141,6 +149,7 @@ impl TryFrom<UsageEventWire> for UsageEvent {
         }
         .validate()?;
         Ok(Self {
+            unconfirmed_request: value.unconfirmed_request,
             input_tokens: value.input_tokens,
             output_tokens: value.output_tokens,
             estimated_cost_microusd: value.estimated_cost_microusd,

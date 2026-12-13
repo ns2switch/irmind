@@ -27,7 +27,7 @@ allocation. The estimate uses the actual JSON request size, 512 framing tokens
 per request and 64 per message or tool. It assumes byte-fallback tokenization
 and the stated framing margin. The zero-overrun objective is conditional on
 the provider respecting both bounds. Usage is settled from the signed report;
-a missing settlement or observed root-request bound violation stops further
+an observed root-request bound violation stops further
 model dispatch for that case. Actual reported usage is preserved, including
 an excess by an adapter that breaks its bound. Use `/budget` to review the
 allocation. A blocked request writes no dispatch receipt.
@@ -428,3 +428,18 @@ restrict data access to the adopted tables using table-level permissions or
 a granular RBAC assignment. No log ingestion, role changes, shared keys or
 workspace administration permissions are required.
 [Workspace and table access](https://learn.microsoft.com/en-us/azure/azure-monitor/logs/manage-access) · [Granular RBAC](https://learn.microsoft.com/en-us/azure/azure-monitor/logs/granular-rbac-log-analytics) · [Table plan permissions](https://learn.microsoft.com/en-us/azure/azure-monitor/logs/logs-table-plans).
+
+
+### Requests without provider usage
+
+When the provider does not report usage for a request with a signed
+reservation, IRMind signs an unconfirmed charge. The bound is the locally
+counted input, with the serialization and framing margins above, plus
+the full output reservation. When pricing is available, the cost uses
+the highest applicable input rate and rounds up to the nearest
+microdollar. The case can use its remaining allowance after the charge.
+If the process stopped before recording it, the next request reconciles
+the charge before contacting the provider. The TUI and signed reports
+show the confirmed usage cost estimate and the unconfirmed cost upper
+bound separately. An interrupted older request whose audit entry does
+not contain its reservation still requires review.
