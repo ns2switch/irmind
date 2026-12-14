@@ -38,10 +38,16 @@ impl Engine<'_> {
             .into_iter()
             .filter(|finding| finding.confirmed && !finding.dismissed)
             .map(|finding| {
-                format!(
-                    "{:?}: {} [{}]",
-                    finding.kind, finding.value, finding.evidence_hash
-                )
+                let citation = match finding.details {
+                    Some(crate::EntityDetails::Timeline {
+                        record_index: Some(index),
+                        ..
+                    }) => {
+                        format!("{}#{index}", finding.evidence_hash)
+                    }
+                    _ => finding.evidence_hash,
+                };
+                format!("{:?}: {} [{citation}]", finding.kind, finding.value)
             })
             .collect::<Vec<_>>()
             .join("\n");
