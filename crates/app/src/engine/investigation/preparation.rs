@@ -65,7 +65,10 @@ impl Engine<'_> {
                 })
                 .collect::<Vec<_>>()
                 .join("\n"),
-            Ok(None) => "Initial timeline coverage is partial: event rows were not scanned. Use event_query with a narrow time window and source or event selectors. This preview cannot establish absence.".into(),
+            Ok(None) => format!(
+                "Initial timeline is unavailable within the startup scan allowance. {}",
+                self.graph.initial_graph_summary(id_owned)?
+            ),
             Err(AppError::Fixed(crate::FixedAppError::AdapterPolicy(
                 crate::AdapterPolicyError::GraphQueryDeadline,
             ))) => "The initial timeline was not available within its time limit.".into(),
