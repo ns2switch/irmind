@@ -18,6 +18,10 @@ on:
         description: Rehearse the full release job through packaging, signing and verification without publishing
         type: boolean
         default: false
+      mapping_replay_base:
+        description: Compare synthetic native mapping projections with this commit during signing rehearsal
+        type: string
+        default: ''
       release_profile_benchmark:
         description: Compare the default release profile with ThinLTO on synthetic evidence
         type: boolean
@@ -567,6 +571,7 @@ jobs:
     uses: ./.github/workflows/release-binaries.yml
     with:
       signing_rehearsal: ${{ github.event_name == 'workflow_dispatch' && inputs.release_dry_run == true }}
+      mapping_replay_base: ${{ github.event_name == 'workflow_dispatch' && inputs.release_dry_run == true && inputs.mapping_replay_base || '' }}
 
   ci-matrix-gate:
     name: ${{ (github.event_name != 'pull_request' || (github.event.action != 'labeled' && github.event.action != 'unlabeled') || github.event.label.name == 'full-ci') && 'ci-matrix-gate' || 'ci-matrix-gate (ignored label)' }}

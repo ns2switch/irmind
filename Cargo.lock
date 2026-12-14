@@ -2265,6 +2265,7 @@ dependencies = [
  "irmind-fs",
  "irmind-http",
  "irmind-infra",
+ "irmind-mapping-tables",
  "irmind-mod-cloud-aws",
  "irmind-mod-edr-crowdstrike",
  "irmind-mod-edr-sentinelone",

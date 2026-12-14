@@ -203,6 +203,9 @@ La fase 0 consolida el [formato de caso 7 y la exportación V11](development/cas
 Se puede proponer adelantar un bloque independiente tras completar sus pruebas
 y su revisión.
 
+- **v0.8.11 / v0.8.12 · CloudTrail** — [Ingesta por carpeta y límite de artefactos #485](https://github.com/ns2switch/irmind/issues/485) · [Cronología inicial y admisión de consultas #486](https://github.com/ns2switch/irmind/issues/486) · [Consultas estructuradas a escala #487](https://github.com/ns2switch/irmind/issues/487).
+- **EVTX** — Recuperar registros de rangos de slots inactivos autenticados como evidencia derivada. Conservar el hash de adquisición y distinguir los registros recuperados del log activo.
+
 ## v0.9: evidencia nativa de Windows, detección e intercambio
 
 - Añadir decodificadores nativos aislados para el registro de Windows, `$MFT`,

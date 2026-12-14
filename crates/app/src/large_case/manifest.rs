@@ -44,7 +44,9 @@ impl ManifestIndexBuilder {
                 self.source_hashes.insert(selection.source.sha256.clone());
                 self.sources.push(selection.source);
             }
-            AuditEventKind::EvtxIngestSummaryV1 => {
+            AuditEventKind::EvtxIngestSummaryV1
+                if !crate::evtx_inactive::EvtxInactiveBatch::is_extension(&entry.payload) =>
+            {
                 let receipt = irmind_domain::EvtxIngestSummaryV1::decode(&entry.payload)
                     .map_err(|_| invalid())?;
                 if receipt.retained_records == 0 {

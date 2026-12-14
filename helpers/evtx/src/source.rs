@@ -45,6 +45,36 @@ impl From<InvalidSource> for io::Error {
     }
 }
 
+/// A consistent clean header can identify the live window within the
+/// physically allocated slots. Dirty headers can be stale and keep using
+/// recovery based on physically valid chunks.
+struct ActiveSlots {
+    first: u64,
+    count: u64,
+    physical: u64,
+}
+
+impl ActiveSlots {
+    fn from_header(header: &[u8; 128], physical: u64) -> Option<Self> {
+        let first = u64::from_le_bytes(header[8..16].try_into().ok()?);
+        let last = u64::from_le_bytes(header[16..24].try_into().ok()?);
+        let count = u64::from(u16::from_le_bytes(header[42..44].try_into().ok()?));
+        let logical_count = last.checked_sub(first)?.checked_add(1)?;
+        if count == 0 || count >= physical || count != logical_count {
+            return None;
+        }
+        Some(Self {
+            first: first % physical,
+            count,
+            physical,
+        })
+    }
+
+    fn contains(&self, slot: u64) -> bool {
+        (slot + self.physical - self.first) % self.physical < self.count
+    }
+}
+
 /// One aligned chunk at a time from the authorized input descriptor.
 pub(super) struct Source<R> {
     input: R,
@@ -58,10 +88,12 @@ pub(super) struct Source<R> {
     valid_chunks: u64,
     empty_chunks: u64,
     invalid_chunks: u64,
+    active: Option<ActiveSlots>,
+    inactive_nonzero: Vec<(u64, u64)>,
 }
 
 impl<R: Read + Seek> Source<R> {
-    pub(super) fn open(mut input: R) -> io::Result<Self> {
+    pub(super) fn open(mut input: R, historical: bool) -> io::Result<Self> {
         let size = input.seek(SeekFrom::End(0))?;
         if size > crate::MAX_SOURCE {
             return Err(crate::invalid());
@@ -92,12 +124,18 @@ impl<R: Read + Seek> Source<R> {
             return Err(InvalidSource::InvalidHeader.into());
         }
         let content = size - HEADER_BYTES;
+        let physical = content / CHUNK_BYTES as u64;
+        let active = if !historical && !dirty && content.is_multiple_of(CHUNK_BYTES as u64) {
+            ActiveSlots::from_header(&header, physical)
+        } else {
+            None
+        };
         input.seek(SeekFrom::Start(HEADER_BYTES))?;
         Ok(Self {
             input,
             size,
             next: 0,
-            full_chunks: content / CHUNK_BYTES as u64,
+            full_chunks: physical,
             flags,
             dirty,
             header_checksum_valid,
@@ -105,6 +143,8 @@ impl<R: Read + Seek> Source<R> {
             valid_chunks: 0,
             empty_chunks: 0,
             invalid_chunks: 0,
+            active,
+            inactive_nonzero: Vec::new(),
         })
     }
 
@@ -123,6 +163,25 @@ impl<R: Read + Seek> Source<R> {
             let index = self.next;
             self.next += 1;
             if data.iter().all(|byte| *byte == 0) {
+                self.empty_chunks += 1;
+                continue;
+            }
+            if self
+                .active
+                .as_ref()
+                .is_some_and(|active| !active.contains(index))
+            {
+                if let Some((_, end)) = self
+                    .inactive_nonzero
+                    .last_mut()
+                    .filter(|(_, end)| *end == index)
+                {
+                    *end += 1;
+                } else {
+                    self.inactive_nonzero.push((index, index + 1));
+                }
+                // Outside the active window this is not a failed active chunk.
+                // Its original bytes are preserved and the parent signs the hash.
                 self.empty_chunks += 1;
                 continue;
             }
@@ -168,7 +227,7 @@ impl<R: Read + Seek> Source<R> {
             .valid_chunks
             .checked_sub(unavailable_chunks)
             .ok_or_else(crate::invalid)?;
-        Ok(Some(serde_json::json!({
+        let mut frame = serde_json::json!({
             "kind": "source_diagnostic",
             "flags": self.flags,
             "dirty": self.dirty,
@@ -177,7 +236,11 @@ impl<R: Read + Seek> Source<R> {
             "chunks_empty": self.empty_chunks,
             "chunks_invalid": self.invalid_chunks + unavailable_chunks,
             "chunks_truncated": u64::from(self.truncated_tail()),
-        })))
+        });
+        if !self.inactive_nonzero.is_empty() {
+            frame["inactive_nonzero_slots"] = serde_json::json!(self.inactive_nonzero);
+        }
+        Ok(Some(frame))
     }
 }
 

@@ -13,6 +13,9 @@ use crate::{
     Screened, SourceKind, Tainted, isolate_untrusted, run_async, sha256,
 };
 
+const UNKNOWN_TOOL_FEEDBACK: &str = "The previous response requested an unavailable tool. No proposed tool was executed. Use an offered tool or answer with the evidence already available.";
+const UNKNOWN_TOOL_WITHOUT_USAGE: &str = "The provider requested an unavailable tool and did not report final usage. No proposed tool was executed. Review /budget for the recorded charge.";
+
 struct PreparedInvestigation {
     case: Case,
     screened: Screened,
@@ -415,6 +418,31 @@ impl Engine<'_> {
             Err(AppError::Fixed(crate::FixedAppError::PolicyModelRequestExceedsBudget)) => {
                 return self
                     .finish_limited_turn(id, model, turn, TurnLimit::ModelTokens, cancel, on_text)
+                    .await
+                    .map(Some);
+            }
+            Err(AppError::ProviderRejectedWithUsage {
+                reason: crate::AdapterModelError::UnknownProviderTool,
+                ..
+            }) => {
+                // The rejected batch's usage is settled before giving fixed feedback.
+                turn.messages.push(CompletionMessage::text(
+                    MessageRole::System,
+                    UNKNOWN_TOOL_FEEDBACK.into(),
+                ));
+                return Ok(None);
+            }
+            Err(AppError::Fixed(
+                crate::FixedAppError::AdapterModel(crate::AdapterModelError::UnknownProviderTool)
+                | crate::FixedAppError::AdapterPolicy(crate::AdapterPolicyError::UnknownProviderTool),
+            )) => {
+                let summary = self.completed_work_summary(id).await?;
+                return self
+                    .finish_answer(
+                        id,
+                        &format!("{summary}\n\n{UNKNOWN_TOOL_WITHOUT_USAGE}"),
+                        cancel,
+                    )
                     .await
                     .map(Some);
             }

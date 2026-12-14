@@ -5,8 +5,13 @@ This page is for operators setting up a controlled evaluation. It explains case 
 ## Model output
 
 Case requests reserve input and output tokens before the main model, subagents,
-summaries or compaction can dispatch. The adapter sends the smaller of the
-documented native maximum and 16,384 output tokens in its native limit parameter.
+summaries or compaction can dispatch. By default, a request offering tools
+reserves at most 1,280 output tokens. A request without tools reserves at most
+7,424. Both defaults use twice the observed 99th percentile, rounded up to
+256-token increments with a 1,024-token floor. The adapter applies the same
+cap to the provider request and also respects a lower native maximum.
+An explicit output maximum in the model profile overrides these defaults up
+to 16,384 tokens. Limits on case tokens and turn rounds are independent.
 An API that requires a configured native maximum still points to
 `/settings model` if it is missing. The connection probe runs outside of a
 case and uses the model's native profile.
@@ -15,8 +20,7 @@ In `/settings model`, select **Model output profile** in the model review. Enter
 the model's documented native output maximum and whether the compatible/local API
 requires that parameter. Empty means unknown. These are signed non-secret module
 settings, `IRMIND_MODEL_MAX_OUTPUT_TOKENS` and, for compatible APIs,
-`IRMIND_MODEL_OUTPUT_REQUIRED`. They describe capabilities, not a smaller response
-budget. **Test connection** uses the current, unsaved draft, including its output
+`IRMIND_MODEL_OUTPUT_REQUIRED`. An explicit maximum also sets the output reservation per request, subject to the case request cap. **Test connection** uses the current, unsaved draft, including its output
 maximum; probing does not persist settings or credentials or sign a configuration
 operation. Exact built-in profiles apply only to their documented provider endpoint;
 a local model with the same name does not inherit them.
@@ -27,7 +31,7 @@ allocation. The estimate uses the actual JSON request size, 512 framing tokens
 per request and 64 per message or tool. It assumes byte-fallback tokenization
 and the stated framing margin. The zero-overrun objective is conditional on
 the provider respecting both bounds. Usage is settled from the signed report;
-a missing settlement or observed root-request bound violation stops further
+an observed root-request bound violation stops further
 model dispatch for that case. Actual reported usage is preserved, including
 an excess by an adapter that breaks its bound. Use `/budget` to review the
 allocation. A blocked request writes no dispatch receipt.
@@ -428,3 +432,18 @@ restrict data access to the adopted tables using table-level permissions or
 a granular RBAC assignment. No log ingestion, role changes, shared keys or
 workspace administration permissions are required.
 [Workspace and table access](https://learn.microsoft.com/en-us/azure/azure-monitor/logs/manage-access) · [Granular RBAC](https://learn.microsoft.com/en-us/azure/azure-monitor/logs/granular-rbac-log-analytics) · [Table plan permissions](https://learn.microsoft.com/en-us/azure/azure-monitor/logs/logs-table-plans).
+
+
+### Requests without provider usage
+
+When the provider does not report usage for a request with a signed
+reservation, IRMind signs an unconfirmed charge. The bound is the locally
+counted input, with the serialization and framing margins above, plus
+the full output reservation. When pricing is available, the cost uses
+the highest applicable input rate and rounds up to the nearest
+microdollar. The case can use its remaining allowance after the charge.
+If the process stopped before recording it, the next request reconciles
+the charge before contacting the provider. The TUI and signed reports
+show the confirmed usage cost estimate and the unconfirmed cost upper
+bound separately. An interrupted older request whose audit entry does
+not contain its reservation still requires review.

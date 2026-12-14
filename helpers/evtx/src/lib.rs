@@ -32,11 +32,20 @@ pub fn decode_with_workers<R: Read + Seek + Send>(
     output: &mut dyn Write,
     workers: usize,
 ) -> io::Result<()> {
+    decode_slots(input, output, workers, false)
+}
+
+fn decode_slots<R: Read + Seek + Send>(
+    input: R,
+    output: &mut dyn Write,
+    workers: usize,
+    historical: bool,
+) -> io::Result<()> {
     if !(1..=64).contains(&workers) {
         return Err(invalid());
     }
 
-    let mut source = source::Source::open(input)?;
+    let mut source = source::Source::open(input, historical)?;
     let size = source.size();
     let settings = Arc::new(ParserSettings::new().indent(false));
     let mut writer = output::Output::new(output, size);
@@ -59,7 +68,25 @@ pub fn decode_protocol<R: Read + Seek + Send>(
     output: &mut dyn Write,
     workers: usize,
 ) -> io::Result<()> {
-    match decode_with_workers(input, output, workers) {
+    decode_protocol_slots(input, output, workers, false)
+}
+
+/// Reproduce a signed receipt written before inactive slot receipts existed.
+pub fn decode_historical_protocol<R: Read + Seek + Send>(
+    input: R,
+    output: &mut dyn Write,
+    workers: usize,
+) -> io::Result<()> {
+    decode_protocol_slots(input, output, workers, true)
+}
+
+fn decode_protocol_slots<R: Read + Seek + Send>(
+    input: R,
+    output: &mut dyn Write,
+    workers: usize,
+    historical: bool,
+) -> io::Result<()> {
+    match decode_slots(input, output, workers, historical) {
         Err(error) => {
             let Some(source) = error
                 .get_ref()

@@ -240,7 +240,7 @@ impl CaseWorkflow<'_, '_> {
 
     fn append_evtx_verify_notices(message: &mut String, notices: &irmind_app::VerifiedCaseNotices) {
         use std::fmt::Write as _;
-        for (path, summary) in notices.evtx.iter().take(50) {
+        for (path, summary, inactive) in notices.evtx.iter().take(50) {
             let _ = write!(
                 message,
                 "\nEVTX {}: {} · header CRC {} · records {} accepted / {} rejected · chunks {} valid / {} unallocated / {} rejected / {} truncated tail{}",
@@ -267,6 +267,12 @@ impl CaseWorkflow<'_, '_> {
                     ""
                 }
             );
+            if *inactive != 0 {
+                let _ = write!(
+                    message,
+                    " · PARTIAL: {inactive} nonzero slots outside the active range were not decoded"
+                );
+            }
         }
     }
 

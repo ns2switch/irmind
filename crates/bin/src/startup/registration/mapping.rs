@@ -2,6 +2,9 @@
 use super::{ModuleRegistry, Result};
 use irmind_app::modules::ModuleConfig;
 
+#[cfg(feature = "mapping-evtx")]
+mod evtx;
+
 #[cfg(feature = "mapping-dfir")]
 const DFIR_PARSERS: &[&str] = &[
     #[cfg(feature = "parser-velociraptor")]
@@ -235,7 +238,7 @@ fn register_evtx(registry: &mut ModuleRegistry) -> Result<()> {
     registry.register(Box::new(PowerShellMapping::new()?), &ModuleConfig::new())?;
     registry.register(Box::new(SysmonMapping::new()?), &ModuleConfig::new())?;
     registry.register(Box::new(DnsAnalyticalMapping::new()?), &ModuleConfig::new())?;
-    Ok(())
+    evtx::register(registry)
 }
 #[cfg(feature = "mapping-linux")]
 fn register_linux(registry: &mut ModuleRegistry) -> Result<()> {
@@ -500,7 +503,7 @@ mod tests {
                 + usize::from(cfg!(feature = "parser-plaso"))
                 + usize::from(cfg!(feature = "parser-eztools"))
                 + usize::from(cfg!(feature = "mapping-ocsf"))
-                + 22 * usize::from(cfg!(feature = "mapping-evtx"))
+                + 26 * usize::from(cfg!(feature = "mapping-evtx"))
         );
     }
 }

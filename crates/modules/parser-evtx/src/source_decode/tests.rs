@@ -85,6 +85,7 @@ fn source_limits_and_cancellation_are_enforced() {
     let parser = EvtxParser {
         program: None,
         issue: Some("unavailable".into()),
+        replay_partial_sources: None,
     };
     let cancel = CancellationToken::new();
     cancel.cancel();

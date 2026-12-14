@@ -4,7 +4,16 @@ use crate::{
     ModelResponse, ModelUsage, collect_model_stream_with_progress,
 };
 
-const BOUNDED_REQUEST_LABEL: &str = "bounded case request: ";
+use crate::case_budget::{BOUNDED_REQUEST_LABEL, ModelReservation};
+
+#[derive(Clone, Copy)]
+struct Admission {
+    bounds: crate::ModelRequestBounds,
+    used: u64,
+    limit: u64,
+    seq: u64,
+    reservation: ModelReservation,
+}
 const BOUND_VIOLATION: &str = "provider exceeded the reserved case request bounds";
 
 impl Engine<'_> {
@@ -44,7 +53,8 @@ impl Engine<'_> {
             .and_then(|s| s.split_once('>'))
             .and_then(|(nonce, _)| uuid::Uuid::parse_str(nonce).ok())
             .map(|nonce| nonce.to_string());
-        let (used, limit) = match self.continuation_budget(id, usage, nonce).await? {
+        let bounded = model.case_request_bounds(&request)?.is_some();
+        let (used, limit) = match self.continuation_budget(id, usage, bounded, nonce).await? {
             ContinuationAdmission::Start { used, limit } => (used, limit),
             ContinuationAdmission::Stop(hint) => {
                 first.text.push_str("\n\n");
@@ -103,6 +113,7 @@ impl Engine<'_> {
         &self,
         id: &CaseId,
         usage: Option<ModelUsage>,
+        bounded: bool,
         nonce: Option<String>,
     ) -> Result<ContinuationAdmission, AppError> {
         let used = self.used_model_tokens(id).await?;
@@ -134,17 +145,12 @@ impl Engine<'_> {
                 Ok((limit, rounds))
             })
             .await?;
-        let Some(report) = usage else {
+        if usage.is_none() && !bounded {
             return Ok(ContinuationAdmission::Stop(
                 "Automatic continuation was not started because provider usage is unavailable.",
             ));
-        };
-        let total = used
-            .checked_add(report.input_tokens)
-            .and_then(|n| n.checked_add(report.output_tokens))
-            .ok_or(AppError::Fixed(
-                crate::FixedAppError::PolicyModelTokenCountOverflow,
-            ))?;
+        }
+        let total = accounted_tokens(used, usage)?;
         if total >= limit {
             return Ok(ContinuationAdmission::Stop(
                 "The case token budget is exhausted. Review /budget before another request.",
@@ -158,12 +164,7 @@ impl Engine<'_> {
         Ok(ContinuationAdmission::Start { used, limit })
     }
 
-    async fn admit_model_request(
-        &self,
-        id: &CaseId,
-        bounds: Option<crate::ModelRequestBounds>,
-        label: &str,
-    ) -> Result<Option<(crate::ModelRequestBounds, u64, u64)>, AppError> {
+    async fn reconcile_model_request(&self, id: &CaseId) -> Result<(), AppError> {
         let owned = id.clone();
         let pending = self
             .blocking_local(move |local| {
@@ -173,58 +174,110 @@ impl Engine<'_> {
                         && entry.origin == "policy"
                         && entry.payload == BOUND_VIOLATION
                 }) {
-                    return Err(AppError::Fixed(
-                        FixedAppError::PolicyModelRequestBoundViolated,
-                    ));
+                    return Err(FixedAppError::PolicyModelRequestBoundViolated.into());
                 }
-                Ok(entries
+                let actor = local.signer.actor();
+                let latest = entries
                     .iter()
                     .rev()
-                    .find_map(|entry| match entry.kind {
-                        crate::AuditEventKind::ModelUsage => Some(false),
-                        crate::AuditEventKind::ModelRequest
-                            if entry.payload.starts_with(BOUNDED_REQUEST_LABEL) =>
-                        {
-                            Some(true)
-                        }
-                        _ => None,
-                    })
-                    .unwrap_or(false))
+                    .filter(|entry| entry.actor == actor)
+                    .find(|entry| {
+                        matches!(
+                            entry.kind,
+                            crate::AuditEventKind::ModelUsage | crate::AuditEventKind::ModelRequest
+                        )
+                    });
+                let Some(entry) = latest.filter(|entry| {
+                    entry.kind == crate::AuditEventKind::ModelRequest
+                        && entry.payload.starts_with(BOUNDED_REQUEST_LABEL)
+                }) else {
+                    return Ok(None);
+                };
+                let reservation = ModelReservation::decode(&entry.payload)?
+                    .ok_or(FixedAppError::PolicyModelUsageUnsettled)?;
+                Ok(Some((entry.seq, reservation)))
             })
             .await?;
-        if pending {
-            return Err(FixedAppError::PolicyModelUsageUnsettled.into());
+        if let Some((seq, reservation)) = pending {
+            self.record_unconfirmed_usage(id, seq, reservation).await?;
         }
-        let accounting = if let Some(bounds) = bounds {
-            let used = self.used_model_tokens(id).await?;
-            let owned = id.clone();
-            let limit = self
-                .blocking_local(move |local| {
-                    Ok(local
-                        .case_budget_unlocked(&owned)?
-                        .require_effective()?
-                        .model_tokens)
-                })
-                .await?;
-            bounds.require_available(used, limit)?;
-            Some((bounds, used, limit))
-        } else {
-            None
+        Ok(())
+    }
+
+    async fn admit_model_request(
+        &self,
+        id: &CaseId,
+        bounds: Option<crate::ModelRequestBounds>,
+        label: &str,
+    ) -> Result<Option<Admission>, AppError> {
+        self.reconcile_model_request(id).await?;
+        let Some(bounds) = bounds else {
+            self.audit_local(
+                id,
+                crate::AuditOrigin::System,
+                crate::AuditEventKind::ModelRequest,
+                label,
+                None,
+            )
+            .await?;
+            return Ok(None);
         };
-        let receipt = if accounting.is_some() {
-            format!("{BOUNDED_REQUEST_LABEL}{label}")
-        } else {
-            label.into()
+        let used = self.used_model_tokens(id).await?;
+        let owned = id.clone();
+        let limit = self
+            .blocking_local(move |local| {
+                Ok(local
+                    .case_budget_unlocked(&owned)?
+                    .require_effective()?
+                    .model_tokens)
+            })
+            .await?;
+        bounds.require_available(used, limit)?;
+        let reservation = ModelReservation {
+            input_tokens: bounds.input_tokens,
+            output_tokens: bounds.output_tokens,
+            cost_upper_microusd: self.reservation_cost_upper(bounds)?,
         };
-        self.audit_local(
-            id,
-            crate::AuditOrigin::System,
-            crate::AuditEventKind::ModelRequest,
-            &receipt,
-            None,
-        )
-        .await?;
-        Ok(accounting)
+        let receipt = reservation.encode(label)?;
+        let owned = id.clone();
+        let seq = self
+            .blocking_local(move |local| {
+                let entry = local.signed_entry(
+                    &owned,
+                    crate::AuditOrigin::System,
+                    crate::AuditEventKind::ModelRequest,
+                    &receipt,
+                    None,
+                )?;
+                local.audit_log.append(&entry)?;
+                Ok(entry.seq)
+            })
+            .await?;
+        Ok(Some(Admission {
+            bounds,
+            used,
+            limit,
+            seq,
+            reservation,
+        }))
+    }
+
+    async fn audit_truncated_output(
+        &self,
+        id: &CaseId,
+        result: &Result<(ModelResponse, Option<ModelUsage>), AppError>,
+    ) -> Result<(), AppError> {
+        if matches!(result, Ok((response, _)) if response.truncated) {
+            self.audit_local(
+                id,
+                crate::AuditOrigin::System,
+                crate::AuditEventKind::ModelError,
+                "model output was truncated",
+                None,
+            )
+            .await?;
+        }
+        Ok(())
     }
 
     async fn model_request_once(
@@ -251,13 +304,14 @@ impl Engine<'_> {
             } => answer,
         };
         crate::diagnostics::model_finished(result.is_ok(), started.elapsed());
+        self.audit_truncated_output(id, &result).await?;
         let reported = match &result {
             Ok((_, usage)) => *usage,
             Err(AppError::ProviderRejectedWithUsage { usage, .. }) => Some(*usage),
             Err(_) => None,
         };
-        if let (Some((bounds, used, limit)), Some(usage)) = (accounting, reported)
-            && !bounds.covers(usage)
+        if let (Some(admission), Some(usage)) = (accounting, reported)
+            && !admission.bounds.covers(usage)
         {
             self.audit_local(
                 id,
@@ -267,12 +321,18 @@ impl Engine<'_> {
                 None,
             )
             .await?;
-            self.record_model_usage(id, Some(usage), used, limit)
+            self.record_model_usage(id, Some(usage), admission.used, admission.limit)
                 .await?;
             if let Ok((answer, _)) = &result {
                 self.record_model_reply(id, &answer.raw).await?;
             }
             return Err(FixedAppError::PolicyModelRequestBoundViolated.into());
+        }
+        if let Some(admission) = accounting
+            && reported.is_none()
+        {
+            self.record_unconfirmed_usage(id, admission.seq, admission.reservation)
+                .await?;
         }
         match result {
             Ok(answer) => Ok(answer),
@@ -296,10 +356,10 @@ impl Engine<'_> {
                     None,
                 )
                 .await?;
-                if let (AppError::ProviderRejectedWithUsage { usage, .. }, Some((_, used, limit))) =
+                if let (AppError::ProviderRejectedWithUsage { usage, .. }, Some(admission)) =
                     (&error, accounting)
                 {
-                    self.record_model_usage(id, Some(*usage), used, limit)
+                    self.record_model_usage(id, Some(*usage), admission.used, admission.limit)
                         .await?;
                 }
                 Err(error)
@@ -322,16 +382,21 @@ fn continuation_fits(
     let Some(bounds) = model.case_request_bounds(request)? else {
         return Ok(true);
     };
-    let accounted = usage
-        .and_then(|usage| {
-            used.checked_add(usage.input_tokens)?
-                .checked_add(usage.output_tokens)
-        })
-        .ok_or(FixedAppError::PolicyModelTokenCountOverflow)?;
+    let accounted = accounted_tokens(used, usage)?;
     match bounds.require_available(accounted, limit) {
         Err(AppError::Fixed(FixedAppError::PolicyModelRequestExceedsBudget)) => Ok(false),
         Err(error) => Err(error),
         Ok(()) => Ok(true),
+    }
+}
+fn accounted_tokens(used: u64, usage: Option<ModelUsage>) -> Result<u64, AppError> {
+    match usage {
+        Some(usage) => used
+            .checked_add(usage.input_tokens)
+            .and_then(|n| n.checked_add(usage.output_tokens))
+            .ok_or_else(|| FixedAppError::PolicyModelTokenCountOverflow.into()),
+        // A bounded response without usage has already been charged at its reservation.
+        None => Ok(used),
     }
 }
 fn continuing_request(

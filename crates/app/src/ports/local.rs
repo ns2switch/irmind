@@ -339,7 +339,11 @@ pub struct ParseReport {
     pub evtx: Option<EvtxDecodeSummary>,
 }
 
-pub use irmind_domain::EvtxRecoveryCounts as EvtxDecodeSummary;
+#[derive(Clone, Debug)]
+pub struct EvtxDecodeSummary {
+    pub counts: irmind_domain::EvtxRecoveryCounts,
+    pub inactive: Vec<crate::evtx_inactive::EvtxInactiveRange>,
+}
 
 /// Confidence is intentionally bounded and independent of parser-specific
 /// heuristics. File names may raise a candidate, but not prove the format.

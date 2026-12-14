@@ -4,6 +4,8 @@ use std::collections::BTreeMap;
 use std::fmt::Write as _;
 use std::time::{Duration, Instant};
 
+type EvtxNotice = (String, EvtxIngestSummaryV1, u32);
+
 const DISPLAYED_FILES: usize = 50;
 const EVIDENCE_STATUS_BUDGET: Duration = Duration::from_secs(25);
 
@@ -107,7 +109,7 @@ impl Engine<'_> {
         summary: EvidenceStatus,
         local_blobs: usize,
         folder: &crate::ingest_outcome::FileOutcomeReview,
-        evtx: &[(String, EvtxIngestSummaryV1)],
+        evtx: &[EvtxNotice],
         cancel: &CancellationToken,
     ) -> Result<String, AppError> {
         if cancel.is_cancelled() {
@@ -127,6 +129,13 @@ impl Engine<'_> {
             failure_count,
             folder.summary()
         );
+        let partial_evtx = evtx.iter().filter(|(_, _, skipped)| *skipped != 0).count();
+        if partial_evtx != 0 {
+            let _ = write!(
+                report,
+                "\nPartial EVTX sources with nonzero slots outside the active range: {partial_evtx}"
+            );
+        }
         let hints = folder.omitted_format_hints();
         if !hints.is_empty() {
             report.push_str("\nOmitted evidence · format hints from signed filenames:");
@@ -169,7 +178,7 @@ impl Engine<'_> {
         &self,
         report: &mut String,
         manifest: &SourceManifestV2,
-        evtx: &[(String, EvtxIngestSummaryV1)],
+        evtx: &[EvtxNotice],
     ) -> Result<(), AppError> {
         let name = visible_source(&self.guard.screen(&manifest.source.source)?.text);
         let _ = write!(
@@ -180,9 +189,9 @@ impl Engine<'_> {
             manifest.source.sha256.as_str(),
             manifest.parser_id
         );
-        if let Some((_, summary)) = evtx
+        if let Some((_, summary, inactive)) = evtx
             .iter()
-            .find(|(path, _)| path == &manifest.source.source)
+            .find(|(path, _, _)| path == &manifest.source.source)
         {
             let _ = write!(
                 report,
@@ -204,6 +213,12 @@ impl Engine<'_> {
                 summary.rejected_chunks,
                 u8::from(summary.truncated_tail)
             );
+            if *inactive != 0 {
+                let _ = write!(
+                    report,
+                    " · PARTIAL: {inactive} nonzero slots outside the active range were not decoded"
+                );
+            }
             if summary.rejected_chunks != 0 || summary.truncated_tail {
                 report.push_str(" · WARNING: recovered source may contain gaps");
             }
@@ -246,9 +261,7 @@ fn within_evidence_budget<T>(
 }
 
 /// A bounded view of authenticated EVTX receipts, keyed by signed source name.
-pub(crate) fn evtx_notices(
-    entries: &[crate::SignedEntry],
-) -> Result<Vec<(String, EvtxIngestSummaryV1)>, AppError> {
+pub(crate) fn evtx_notices(entries: &[crate::SignedEntry]) -> Result<Vec<EvtxNotice>, AppError> {
     let mut manifests: BTreeMap<EvidenceHash, String> = BTreeMap::new();
     for entry in entries
         .iter()
@@ -265,18 +278,34 @@ pub(crate) fn evtx_notices(
             );
         }
     }
-    entries
+    let mut summaries = Vec::new();
+    let mut inactive = BTreeMap::<String, u32>::new();
+    for entry in entries
         .iter()
         .filter(|entry| entry.kind == AuditEventKind::EvtxIngestSummaryV1)
-        .map(|entry| {
+    {
+        if crate::evtx_inactive::EvtxInactiveBatch::is_extension(&entry.payload) {
+            let batch = crate::evtx_inactive::EvtxInactiveBatch::decode(&entry.payload, entry.seq)?;
+            *inactive.entry(batch.manifest).or_default() += batch
+                .ranges
+                .iter()
+                .map(|range| range.end - range.start)
+                .sum::<u32>();
+        } else {
             let receipt = EvtxIngestSummaryV1::decode(&entry.payload)
                 .map_err(|_| AppError::InvalidChain(entry.seq))?;
             let path = manifests
                 .get(&receipt.manifest)
                 .ok_or(AppError::InvalidChain(entry.seq))?;
-            Ok((path.clone(), receipt))
-        })
-        .collect()
+            summaries.push((path.clone(), receipt, 0));
+        }
+    }
+    for (_, receipt, skipped) in &mut summaries {
+        *skipped = inactive
+            .remove(receipt.manifest.as_str())
+            .unwrap_or_default();
+    }
+    Ok(summaries)
 }
 
 fn visible_source(value: &str) -> String {

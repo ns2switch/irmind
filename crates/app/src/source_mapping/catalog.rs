@@ -114,6 +114,21 @@ impl MappingCatalog {
         self.decoders.contains_key(&(id.into(), version.into()))
     }
 
+    #[must_use]
+    pub fn for_signed_evtx_replay(
+        mut self,
+        partial_sources: &Arc<std::collections::BTreeSet<[u8; 32]>>,
+    ) -> Self {
+        for ((id, _), source) in &mut self.decoders {
+            if id == "parser-evtx"
+                && let Some(replay) = source.for_signed_evtx_replay(partial_sources.clone())
+            {
+                *source = replay;
+            }
+        }
+        self
+    }
+
     pub fn decoder(&self, id: &str, version: &str) -> Result<&dyn SourceDecoder, MappingError> {
         self.decoders
             .get(&(id.into(), version.into()))

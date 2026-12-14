@@ -377,6 +377,7 @@ fn model_terminal_prefix_with_usage(
     let accounting = history.append(
         AuditEventKind::ModelUsage,
         serde_json::to_string(&irmind_app::UsageEvent {
+            unconfirmed_request: None,
             cache: reported.cache,
             input_tokens: reported.input_tokens,
             output_tokens: reported.output_tokens,

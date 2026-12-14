@@ -47,12 +47,14 @@ impl Engine<'_> {
         let findings = self.findings_unlocked(id, view.entries())?;
         let coverage =
             self.resolve_cited_report_coverage(id, view.entries(), &CancellationToken::new())?;
+        let usage = crate::case_budget_usage(view.entries())?;
         CitedReportMaterial {
             title: &case.title,
             checkpoint,
             view,
             findings: &findings,
             coverage: &coverage,
+            usage,
         }
         .render(citations, None, language, format, verify_row)
     }
@@ -64,6 +66,7 @@ pub(super) struct CitedReportMaterial<'a> {
     pub view: V10CheckpointView<'a>,
     pub findings: &'a [super::Finding],
     pub coverage: &'a crate::ResolvedReportCoverage,
+    pub usage: crate::CaseBudgetUsage,
 }
 
 impl CitedReportMaterial<'_> {
@@ -119,12 +122,16 @@ impl CitedReportMaterial<'_> {
                 citations,
             })
             .collect::<Vec<_>>();
+        let mut limitations = self.coverage.limitations();
+        if self.usage.unconfirmed_model_requests != 0 {
+            limitations.push(super::ReportLimitation::UnconfirmedModelCost(&self.usage));
+        }
         ReportDocument {
             case_id: &self.checkpoint.case_id,
             title: self.title,
             confirmed: &confirmed,
             analyst: analyst.map(|sections| sections.0.each_ref().map(String::as_str)),
-            limitations: &self.coverage.limitations(),
+            limitations: &limitations,
         }
         .render(language, format)
     }
