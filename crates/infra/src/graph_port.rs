@@ -499,6 +499,13 @@ impl<'a> InitialEventInventory<'a> {
     }
 }
 
+fn with_coverage(filter: &GraphQueryFilter, output: String) -> String {
+    match filter.coverage_notice() {
+        Some(notice) => format!("{notice}\n{output}"),
+        None => output,
+    }
+}
+
 #[cfg(test)]
 mod initial_inventory_tests {
     use super::InitialEventInventory;
@@ -534,12 +541,5 @@ mod initial_inventory_tests {
             }
             .exceeds_scan()
         );
-    }
-}
-
-fn with_coverage(filter: &GraphQueryFilter, output: String) -> String {
-    match filter.coverage_notice() {
-        Some(notice) => format!("{notice}\n{output}"),
-        None => output,
     }
 }
