@@ -58,6 +58,18 @@ pub trait EvidenceStore: Send + Sync {
 pub trait EvidenceGraph: Send + Sync {
     fn graph_version(&self) -> &'static str;
     fn graph_summary(&self, id: &CaseId) -> Result<String, AppError>;
+    /// Initial model context may omit the timeline instead of scanning the case.
+    fn initial_timeline(
+        &self,
+        id: &CaseId,
+        limit: usize,
+    ) -> Result<Option<Vec<TimelineEvent>>, AppError> {
+        self.timeline(id, limit).map(Some)
+    }
+    /// The initial summary can use authenticated metadata when scanning is too costly.
+    fn initial_graph_summary(&self, id: &CaseId) -> Result<String, AppError> {
+        self.graph_summary(id)
+    }
     fn timeline(&self, id: &CaseId, limit: usize) -> Result<Vec<TimelineEvent>, AppError> {
         self.timeline_filtered(id, &GraphQueryFilter::default(), limit)
     }

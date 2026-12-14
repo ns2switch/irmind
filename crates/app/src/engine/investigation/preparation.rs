@@ -54,8 +54,8 @@ impl Engine<'_> {
         let title = self.screen_and_audit(id_owned, &case.title, "CaseTitle", None)?;
         let scope = self.screen_and_audit(id_owned, &case.scope, "CaseScope", None)?;
         let timeline_limit = if has_indexed_evtx { 6 } else { 20 };
-        let mut timeline_text = match self.graph.timeline(id_owned, timeline_limit) {
-            Ok(events) => events
+        let mut timeline_text = match self.graph.initial_timeline(id_owned, timeline_limit) {
+            Ok(Some(events)) => events
                 .iter()
                 .map(|event| {
                     format!(
@@ -65,6 +65,7 @@ impl Engine<'_> {
                 })
                 .collect::<Vec<_>>()
                 .join("\n"),
+            Ok(None) => "Initial timeline coverage is partial: event rows were not scanned. Use event_query with a narrow time window and source or event selectors. This preview cannot establish absence.".into(),
             Err(AppError::Fixed(crate::FixedAppError::AdapterPolicy(
                 crate::AdapterPolicyError::GraphQueryDeadline,
             ))) => "The initial timeline was not available within its time limit.".into(),
