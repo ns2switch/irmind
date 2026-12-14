@@ -529,7 +529,8 @@ mod initial_inventory_tests {
             !InitialEventInventory {
                 files: 128,
                 bytes: 32 * 1024 * 1024,
-                rows: 100_000
+                rows: 100_000,
+                ..InitialEventInventory::default()
             }
             .exceeds_scan()
         );
