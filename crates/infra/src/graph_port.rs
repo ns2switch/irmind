@@ -56,10 +56,18 @@ impl EvidenceGraph for LocalStore {
                 Err(error) => return Err(error),
             }
         }
-        let InitialEventInventory { files, bytes, rows } = inventory;
+        let dates = inventory.partition_days.map_or_else(
+            || " Signed partition dates are unavailable.".to_owned(),
+            |(first, last)| {
+                format!(" Signed UTC partition days run from {first} through {last}, inclusive.")
+            },
+        );
+        let InitialEventInventory {
+            files, bytes, rows, ..
+        } = inventory;
         Ok(format!(
             "Partial graph summary from the signed catalog: {rows} indexed rows in {files} event artifacts, \
-             {bytes} bytes. Event rows were not scanned for this summary. Use event_query with a narrow time \
+             {bytes} bytes.{dates} Event rows were not scanned for this summary. Use event_query with a narrow time \
              window and source or event selectors. The summary cannot establish absence."
         ))
     }
@@ -458,14 +466,15 @@ impl LocalStore {
 }
 
 #[derive(Default)]
-struct InitialEventInventory {
+struct InitialEventInventory<'a> {
     files: usize,
     bytes: u64,
     rows: u64,
+    partition_days: Option<(&'a str, &'a str)>,
 }
 
-impl InitialEventInventory {
-    fn read(artifacts: &[ParquetArtifact]) -> Self {
+impl<'a> InitialEventInventory<'a> {
+    fn read(artifacts: &'a [ParquetArtifact]) -> Self {
         let mut inventory = Self::default();
         for artifact in artifacts {
             let ParquetArtifact::V3(signed) = artifact;
@@ -473,6 +482,11 @@ impl InitialEventInventory {
                 inventory.files += 1;
                 inventory.bytes = inventory.bytes.saturating_add(artifact.size());
                 inventory.rows = inventory.rows.saturating_add(signed.pipeline().rows());
+                let date = artifact.partition_date();
+                if date != "unknown" {
+                    let (first, last) = inventory.partition_days.unwrap_or((date, date));
+                    inventory.partition_days = Some((date.min(first), date.max(last)));
+                }
             }
         }
         inventory
@@ -494,18 +508,19 @@ mod initial_inventory_tests {
         for stats in [
             InitialEventInventory {
                 files: 129,
-                bytes: 0,
-                rows: 0,
+                ..InitialEventInventory::default()
             },
             InitialEventInventory {
                 files: 1,
                 bytes: 32 * 1024 * 1024 + 1,
                 rows: 1,
+                ..InitialEventInventory::default()
             },
             InitialEventInventory {
                 files: 1,
                 bytes: 1024,
                 rows: 100_001,
+                ..InitialEventInventory::default()
             },
         ] {
             assert!(stats.exceeds_scan());
