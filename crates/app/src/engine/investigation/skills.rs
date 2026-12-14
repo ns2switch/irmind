@@ -19,6 +19,7 @@ impl Engine<'_> {
             .blocking_local(|local| local.skill_catalog_text())
             .await?;
         if !catalog.is_empty() {
+            turn.objective_index += 1;
             turn.messages.insert(2, untrusted_user_message(&format!("Available forensic methods (name and description only):\n{catalog}\nUse skill_read when a method is relevant."), &turn.nonce));
         }
         let Some(command) = input

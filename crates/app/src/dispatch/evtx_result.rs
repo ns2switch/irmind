@@ -103,10 +103,17 @@ impl Engine<'_> {
         let to = call.arg("to").ok_or_else(invalid_result)?;
         let mut lines = String::new();
         let mut visible = 0;
-        let mut status = result.status;
+        let mut coordinates_only = 0;
+        let retrieved = result.rows.len();
+        let coverage = result.status.label();
+        let order = if query.descending {
+            "descending"
+        } else {
+            "ascending"
+        };
         let scoped = self.guard.case_evidence_guard(id);
         let guard = scoped.as_deref().unwrap_or(self.guard.as_ref());
-        for row in result.rows {
+        for (position, row) in result.rows.into_iter().enumerate() {
             let source = EvidenceHash::parse(&row.source_sha256).map_err(|_| invalid_result())?;
             let time =
                 IndexedTime::from_rfc3339(&row.timestamp, false).map_err(|_| invalid_result())?;
@@ -123,34 +130,41 @@ impl Engine<'_> {
             } else {
                 project_screened_fields(&screened.text, &query.fields)?
             };
-            let line = format!(
-                "{} source={}#{} {}\n",
+            let coordinate = format!(
+                "{} source={}#{}",
                 time.to_rfc3339(),
                 source.as_str(),
-                row.record_index,
-                body
+                row.record_index
             );
-            // Reserve the fixed metadata and keep each row and coordinate intact.
-            if lines.len() + line.len() > max.saturating_sub(256) {
-                if matches!(
-                    status,
-                    EvtxQueryStatus::Complete | EvtxQueryStatus::RowLimit
-                ) {
-                    status = EvtxQueryStatus::ResponseLimit;
+            let line = format!("{coordinate} {body}\n");
+            let room = max.saturating_sub(512).saturating_sub(lines.len());
+            // Preserve a coordinate for subsequent matches before spending
+            // the remaining bytes on a large result body.
+            let min_remaining = (retrieved - position - 1) * 176;
+            if line.len() <= room.saturating_sub(min_remaining) {
+                lines.push_str(&line);
+            } else {
+                let fallback = format!("{coordinate} [body omitted; use raw_records]\n");
+                if fallback.len() > room {
+                    break;
                 }
-                break;
+                lines.push_str(&fallback);
+                coordinates_only += 1;
             }
-            lines.push_str(&line);
             visible += 1;
         }
+        let next = if visible < retrieved || coordinates_only > 0 {
+            " Response byte limit reached. Request fewer fields or narrow the time window or event selectors."
+        } else if result.status != EvtxQueryStatus::Complete {
+            " Narrow the interval or add an event selector before concluding absence."
+        } else {
+            ""
+        };
         let header = format!(
-            "EVTX [{from}, {to}): {}; {} files and {} rows inspected; {} unavailable rows; {visible} hits returned.\n",
-            status.label(),
-            result.files_inspected,
-            result.rows_inspected,
-            result.unavailable_rows,
+            "EVTX [{from}, {to}): {coverage}; {} files and {} rows inspected; {} unavailable rows. Showing {visible} of {retrieved} retrieved rows in {order} timestamp order; {coordinates_only} coordinates have omitted bodies.{next}\n",
+            result.files_inspected, result.rows_inspected, result.unavailable_rows,
         );
-        if header.len() > max {
+        if header.len() + lines.len() > max {
             return Ok(crate::ports::model::output::utf8_prefix("EVTX response limit", max).into());
         }
         Ok(format!("{header}{lines}"))
@@ -170,12 +184,24 @@ fn project_screened_fields(text: &str, fields: &[EvtxProjectionField]) -> Result
     let mut projection = serde_json::Map::new();
     for field in fields {
         let key = format!("{}.{}", field.section, field.name);
-        let selected = value
+        let section = value
             .get("Event")
-            .and_then(|event| event.get(field.section))
-            .and_then(|section| section.get(&field.name))
-            .cloned()
-            .unwrap_or(serde_json::Value::Null);
+            .and_then(|event| event.get(field.section));
+        let selected = if field.section == "UserData" {
+            // A UserData selector names a leaf, not a subtree or an array.
+            section
+                .and_then(|root| {
+                    field
+                        .name
+                        .split('.')
+                        .try_fold(root, |node, key| node.get(key))
+                })
+                .filter(|value| !value.is_object() && !value.is_array())
+        } else {
+            section.and_then(|section| section.get(&field.name))
+        }
+        .cloned()
+        .unwrap_or(serde_json::Value::Null);
         projection.insert(key, selected);
     }
     let mut body = serde_json::to_string(&projection).map_err(|_| invalid_result())?;
@@ -193,6 +219,25 @@ fn invalid_result() -> AppError {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn userdata_projection_does_not_fall_back_or_expose_subtrees() {
+        let fields = ["EventXML.Param1", "EventXML.Params", "EventXML.Param2"].map(|name| {
+            EvtxProjectionField {
+                section: "UserData",
+                name: name.into(),
+            }
+        });
+        let result = project_screened_fields(
+            r#"{"Event":{"EventData":{"Param1":"different","Param2":"fallback"},"UserData":{"EventXML":{"Param1":"selected","Params":{"Secret":"hidden"}}}}}"#,
+            &fields,
+        )
+        .unwrap_or_default();
+        assert_eq!(
+            result,
+            r#"{"UserData.EventXML.Param1":"selected","UserData.EventXML.Param2":null,"UserData.EventXML.Params":null}"#
+        );
+    }
 
     #[test]
     fn projection_keeps_guard_decision_and_returns_only_requested_fields() {

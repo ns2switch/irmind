@@ -40,6 +40,54 @@ impl EvidenceGraph for LocalStore {
             .summary_native(id, &artifacts, &CancellationToken::new())
     }
 
+    fn initial_graph_summary(&self, id: &CaseId) -> Result<String, AppError> {
+        let artifacts = self.query_artifacts(id, &GraphQueryFilter::default())?;
+        let inventory = InitialEventInventory::read(&artifacts);
+        if !inventory.exceeds_scan() {
+            match self
+                .parquet
+                .queries(&artifacts.source_names)
+                .summary_native(id, &artifacts, &CancellationToken::new())
+            {
+                Ok(summary) => return Ok(summary),
+                Err(AppError::Fixed(irmind_app::FixedAppError::AdapterPolicy(
+                    irmind_app::AdapterPolicyError::GraphQueryDeadline,
+                ))) => {}
+                Err(error) => return Err(error),
+            }
+        }
+        let dates = inventory.partition_days.map_or_else(
+            || " Signed partition dates are unavailable.".to_owned(),
+            |(first, last)| {
+                format!(" Signed UTC partition days run from {first} through {last}, inclusive.")
+            },
+        );
+        let InitialEventInventory {
+            files, bytes, rows, ..
+        } = inventory;
+        Ok(format!(
+            "Partial graph summary from the signed catalog: {rows} indexed rows in {files} event artifacts, \
+             {bytes} bytes.{dates} Event rows were not scanned for this summary. Use event_query with a narrow time \
+             window and source or event selectors. The summary cannot establish absence."
+        ))
+    }
+
+    fn initial_timeline(
+        &self,
+        id: &CaseId,
+        limit: usize,
+    ) -> Result<Option<Vec<TimelineEvent>>, AppError> {
+        let filter = GraphQueryFilter::default();
+        let artifacts = self.query_artifacts(id, &filter)?;
+        if InitialEventInventory::read(&artifacts).exceeds_scan() {
+            return Ok(None);
+        }
+        self.parquet
+            .queries(&artifacts.source_names)
+            .timeline_native(id, &artifacts, &filter, limit, &CancellationToken::new())
+            .map(Some)
+    }
+
     fn timeline_filtered(
         &self,
         id: &CaseId,
@@ -417,9 +465,81 @@ impl LocalStore {
     }
 }
 
+#[derive(Default)]
+struct InitialEventInventory<'a> {
+    files: usize,
+    bytes: u64,
+    rows: u64,
+    partition_days: Option<(&'a str, &'a str)>,
+}
+
+impl<'a> InitialEventInventory<'a> {
+    fn read(artifacts: &'a [ParquetArtifact]) -> Self {
+        let mut inventory = Self::default();
+        for artifact in artifacts {
+            let ParquetArtifact::V3(signed) = artifact;
+            if signed.core().schema == irmind_domain::ArtifactSchemaV2::CommonEvents {
+                inventory.files += 1;
+                inventory.bytes = inventory.bytes.saturating_add(artifact.size());
+                inventory.rows = inventory.rows.saturating_add(signed.pipeline().rows());
+                let date = artifact.partition_date();
+                if date != "unknown" {
+                    let (first, last) = inventory.partition_days.unwrap_or((date, date));
+                    inventory.partition_days = Some((date.min(first), date.max(last)));
+                }
+            }
+        }
+        inventory
+    }
+
+    fn exceeds_scan(&self) -> bool {
+        // Compressed sizes alone cannot bound the number of decoded rows.
+        // Only optional startup work uses these limits.
+        self.files > 128 || self.bytes > 32 * 1024 * 1024 || self.rows > 100_000
+    }
+}
+
 fn with_coverage(filter: &GraphQueryFilter, output: String) -> String {
     match filter.coverage_notice() {
         Some(notice) => format!("{notice}\n{output}"),
         None => output,
+    }
+}
+
+#[cfg(test)]
+mod initial_inventory_tests {
+    use super::InitialEventInventory;
+
+    #[test]
+    fn startup_scan_is_bounded_even_for_highly_compressed_event_rows() {
+        for stats in [
+            InitialEventInventory {
+                files: 129,
+                ..InitialEventInventory::default()
+            },
+            InitialEventInventory {
+                files: 1,
+                bytes: 32 * 1024 * 1024 + 1,
+                rows: 1,
+                ..InitialEventInventory::default()
+            },
+            InitialEventInventory {
+                files: 1,
+                bytes: 1024,
+                rows: 100_001,
+                ..InitialEventInventory::default()
+            },
+        ] {
+            assert!(stats.exceeds_scan());
+        }
+        assert!(
+            !InitialEventInventory {
+                files: 128,
+                bytes: 32 * 1024 * 1024,
+                rows: 100_000,
+                ..InitialEventInventory::default()
+            }
+            .exceeds_scan()
+        );
     }
 }

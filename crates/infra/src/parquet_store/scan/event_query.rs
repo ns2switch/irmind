@@ -49,7 +49,7 @@ const COLUMNS: &[&str] = &[
 
 type Key = (IndexedInstant, EvidenceHash, u64);
 type Fields = serde_json::Map<String, Value>;
-type ScreenedProjection = (Fields, String, Vec<String>, Fields);
+type ScreenedProjection = (Fields, String, Vec<String>, Fields, Option<(String, u16)>);
 
 struct Candidate<'a> {
     event: CommonEventV1,
@@ -71,6 +71,10 @@ struct Scan<'a> {
     scanned_rows: usize,
     sources: BTreeSet<EvidenceHash>,
     hits: Vec<(Key, EventQueryRow, Fields)>,
+    uncategorized: Vec<(Key, EventQueryRow, Fields)>,
+    uncategorized_matches: usize,
+    uncategorized_counts: BTreeMap<u16, usize>,
+    matching_rows: usize,
     categories: BTreeMap<EventCategory, usize>,
     answer: EventQueryAnswer,
 }
@@ -98,6 +102,11 @@ impl ParquetStore {
                 parser == "parser-linux" && query.admits_source(hash, parser)
             })
         });
+        let evtx_context = catalog.source_decoders.iter().any(|(hash, decoder)| {
+            decoder.as_ref().is_some_and(|(parser, _)| {
+                parser == "parser-evtx" && query.admits_source(hash, parser)
+            })
+        });
         let mut scan = Scan {
             query,
             scope,
@@ -111,7 +120,7 @@ impl ParquetStore {
                 artifacts: catalog,
                 filter: &query.time,
                 schema: ArtifactSchemaV2::CommonEvents.as_str(),
-                columns: if query.requests_screening() || linux_context {
+                columns: if query.requests_screening() || linux_context || evtx_context {
                     COLUMNS
                 } else {
                     &COLUMNS[..COLUMNS.len() - 1]
@@ -122,6 +131,10 @@ impl ParquetStore {
             },
             sources: BTreeSet::new(),
             hits: Vec::new(),
+            uncategorized: Vec::new(),
+            uncategorized_matches: 0,
+            uncategorized_counts: BTreeMap::new(),
+            matching_rows: 0,
             categories: BTreeMap::new(),
             answer: EventQueryAnswer::default(),
         };
@@ -162,6 +175,15 @@ impl<'case> Scan<'case> {
             .source
             .as_ref()
             .is_some_and(|source| !self.catalog.source_decoders.contains_key(source))
+        {
+            self.limit(EventQueryLimit::IndexIncomplete);
+        }
+        if query.parser.is_some()
+            && !self.catalog.source_decoders.iter().any(|(hash, decoder)| {
+                decoder
+                    .as_ref()
+                    .is_some_and(|(parser, _)| query.admits_source(hash, parser))
+            })
         {
             self.limit(EventQueryLimit::IndexIncomplete);
         }
@@ -508,7 +530,9 @@ impl<'case> Scan<'case> {
                     self.scanned_rows += 1;
                     continue;
                 };
-                if self.query.matches_common(&candidate.event) == EventMatch::Match {
+                if self.query.matches_common(&candidate.event) == EventMatch::Match
+                    || self.can_observe_uncategorized(&candidate.event)
+                {
                     if let Some(last) = ranges.last_mut().filter(|last| last.end == physical_row) {
                         last.end += 1;
                     } else {
@@ -682,31 +706,69 @@ impl<'case> Scan<'case> {
         self.answer.rows_inspected += 1;
         self.sources.insert(hash.clone());
         self.count_categories(&event);
-        if self.query.matches_common(&event) != EventMatch::Match {
+        let categorized_match = self.query.matches_common(&event) == EventMatch::Match;
+        if !categorized_match && !self.can_observe_uncategorized(&event) {
             return Ok(());
         }
         let Some(time) = time else {
             self.limit(EventQueryLimit::IndexIncomplete);
             return Ok(());
         };
-        let Some((fields, notice, detections, hints)) =
+        if !self.query.follows_cursor(time.instant(), &hash, index) {
+            return Ok(());
+        }
+        let Some((fields, notice, detections, hints, evtx_group)) =
             self.project(&event, raw, parser, guard_schema(parser, binding))?
         else {
             return Ok(());
         };
-        self.add(
-            (time.instant(), hash.clone(), index),
-            EventQueryRow {
-                source_sha256: hash.as_str().into(),
-                record_index: index,
-                time: time.to_rfc3339(),
-                fields,
-                notice,
-                detections,
-            },
-            hints,
-        );
+        let key = (time.instant(), hash.clone(), index);
+        let row = EventQueryRow {
+            source_sha256: hash.as_str().into(),
+            record_index: index,
+            time: time.to_rfc3339(),
+            fields,
+            notice,
+            detections,
+            evtx_group,
+        };
+        if categorized_match {
+            self.matching_rows += 1;
+            self.add(key, row, hints);
+        } else {
+            if let Some((_, id)) = row.evtx_group.as_ref() {
+                *self.uncategorized_counts.entry(*id).or_default() += 1;
+            }
+            if !self.query.permits_raw_category_fallback() {
+                return Ok(());
+            }
+            self.uncategorized_matches += 1;
+            let position = self.uncategorized.binary_search_by(|(existing, _, _)| {
+                let order = existing.cmp(&key);
+                if self.query.descending {
+                    order.reverse()
+                } else {
+                    order
+                }
+            });
+            let limit = self.query.limit.min(8);
+            if let Err(position) = position
+                && position < limit
+            {
+                if self.uncategorized.len() == limit {
+                    self.uncategorized.pop();
+                }
+                self.uncategorized.insert(position, (key, row, hints));
+            }
+        }
         Ok(())
+    }
+
+    fn can_observe_uncategorized(&self, event: &CommonEventV1) -> bool {
+        event.event().categories().iter().next().is_none()
+            && (self.query.permits_raw_category_fallback()
+                || (self.query.inspects_evtx_coverage()
+                    && event.origin().parser() == "parser-evtx"))
     }
 
     fn project(
@@ -728,9 +790,10 @@ impl<'case> Scan<'case> {
                 String::new(),
                 Vec::new(),
                 Fields::new(),
+                None,
             ))
         };
-        if !presentation_required && !ssh_context {
+        if !presentation_required && !ssh_context && parser != "parser-evtx" {
             return Ok(default());
         }
         if raw.len() > MAX_SOURCE_BYTES {
@@ -782,16 +845,14 @@ impl<'case> Scan<'case> {
             }
         }
         let fields = self.project_fields(event, parser, &visible, source.is_some());
-        let hints = if ssh_context {
-            ssh_hints(&visible, event)
-        } else {
-            Fields::new()
-        };
         Ok(Some((
             fields,
             notice.to_owned(),
             screened.detections,
-            hints,
+            presentation_hints(ssh_context, &visible, event),
+            (parser == "parser-evtx")
+                .then(|| evtx_group(&raw, &visible))
+                .flatten(),
         )))
     }
 
@@ -869,6 +930,17 @@ impl<'case> Scan<'case> {
                 .map(|(name, count)| (name.as_str().to_owned(), count))
                 .collect();
         }
+        let mut counts = self.uncategorized_counts.into_iter().collect::<Vec<_>>();
+        counts.sort_unstable_by_key(|(id, count)| (std::cmp::Reverse(*count), *id));
+        self.answer.uncategorized_evtx = counts.into_iter().take(5).collect();
+        self.answer.matching_rows = Some(self.matching_rows);
+        if self.hits.is_empty() && !self.uncategorized.is_empty() {
+            self.answer
+                .reasons
+                .insert(EventQueryLimit::UncategorizedFallback);
+            self.hits = self.uncategorized;
+            self.answer.matching_rows = Some(self.uncategorized_matches);
+        }
         let row_limited = self.answer.reasons.contains(&EventQueryLimit::RowLimit);
         for (_, mut row, hints) in self.hits {
             if row_limited {
@@ -885,6 +957,34 @@ impl<'case> Scan<'case> {
             }
         }
         Ok(self.answer)
+    }
+}
+
+fn evtx_group(raw: &Value, visible: &Value) -> Option<(String, u16)> {
+    let system = visible.pointer("/source/Event/System")?;
+    let original = raw.pointer("/source/Event/System")?;
+    let channel = system.get("Channel")?.as_str()?;
+    let id = system.get("EventID")?;
+    if original.get("Channel") != system.get("Channel")
+        || original.get("EventID") != Some(id)
+        || channel.len() > 128
+        || channel.chars().any(char::is_control)
+    {
+        return None;
+    }
+    let id = id.get("#text").unwrap_or(id);
+    let id = id
+        .as_u64()
+        .and_then(|id| u16::try_from(id).ok())
+        .or_else(|| id.as_str()?.parse().ok())?;
+    Some((channel.to_owned(), id))
+}
+
+fn presentation_hints(ssh: bool, visible: &Value, event: &CommonEventV1) -> Fields {
+    if ssh {
+        ssh_hints(visible, event)
+    } else {
+        Fields::new()
     }
 }
 

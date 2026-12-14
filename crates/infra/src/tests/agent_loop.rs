@@ -481,3 +481,84 @@ fn long_signed_history_is_compacted_and_recent_turns_survive() {
             .any(|entry| entry.kind == irmind_domain::AuditEventKind::ConversationSummary)
     );
 }
+
+#[test]
+fn active_objective_stays_outside_compaction_after_tool_rounds() {
+    #[derive(Default)]
+    struct LongTurn {
+        rounds: Mutex<usize>,
+        requests: Mutex<Vec<CompletionRequest>>,
+    }
+
+    #[async_trait]
+    impl LlmPort for LongTurn {
+        async fn complete(
+            &self,
+            request: CompletionRequest,
+            _: &CancellationToken,
+        ) -> Result<ModelStream, AppError> {
+            request.validate()?;
+            let summary = request.tools.is_empty();
+            self.requests.lock().map_err(storage)?.push(request);
+            let mut rounds = self.rounds.lock().map_err(storage)?;
+            let (text, calls) = if summary {
+                ("Earlier observations summarized.".to_owned(), Vec::new())
+            } else if *rounds < 7 {
+                *rounds += 1;
+                (
+                    "Synthetic investigation progress. ".repeat(225),
+                    vec![irmind_app::ModelToolCall::from_proposal(
+                        &format!("round_{}", *rounds),
+                        ProposedCall {
+                            tool: Tool::GraphSummary,
+                            args: BTreeMap::new(),
+                        },
+                    )?],
+                )
+            } else {
+                ("Investigation complete.".to_owned(), Vec::new())
+            };
+            Ok(irmind_app::single_completion_stream(
+                ModelResponse {
+                    text,
+                    calls,
+                    raw: "synthetic frame".into(),
+                    truncated: false,
+                },
+                None,
+            ))
+        }
+    }
+
+    let (_root, _store, engine, case) = engine_fixture();
+    let model = LongTurn::default();
+    let question = "Which observation preceded the synthetic service restart?";
+    engine.investigate(&case, question, &model).unwrap();
+    let requests = model.requests.lock().unwrap();
+    let summaries: Vec<_> = requests
+        .iter()
+        .filter(|request| request.tools.is_empty())
+        .collect();
+    assert!(!summaries.is_empty());
+    assert!(summaries.iter().all(|request| {
+        request
+            .messages
+            .iter()
+            .all(|message| !message.content.contains(question))
+    }));
+    assert!(
+        requests
+            .iter()
+            .filter(|request| !request.tools.is_empty())
+            .all(|request| {
+                request
+                    .messages
+                    .iter()
+                    .filter(|message| {
+                        message.role == irmind_app::MessageRole::User && message.content == question
+                    })
+                    .count()
+                    == 1
+            })
+    );
+}
