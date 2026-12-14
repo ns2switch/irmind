@@ -40,6 +40,38 @@ impl EvidenceGraph for LocalStore {
             .summary_native(id, &artifacts, &CancellationToken::new())
     }
 
+    fn initial_graph_summary(&self, id: &CaseId) -> Result<String, AppError> {
+        let artifacts = self.query_artifacts(id, &GraphQueryFilter::default())?;
+        let (files, bytes) = initial_event_inventory(&artifacts);
+        if exceeds_initial_scan(files, bytes) {
+            return Ok(format!(
+                "Partial graph summary from the signed catalog: {files} indexed event artifacts, \
+                 {bytes} bytes. Event rows were not scanned. Use event_query with a narrow time \
+                 window and source or event selectors. The summary cannot establish absence."
+            ));
+        }
+        self.parquet
+            .queries(&artifacts.source_names)
+            .summary_native(id, &artifacts, &CancellationToken::new())
+    }
+
+    fn initial_timeline(
+        &self,
+        id: &CaseId,
+        limit: usize,
+    ) -> Result<Option<Vec<TimelineEvent>>, AppError> {
+        let filter = GraphQueryFilter::default();
+        let artifacts = self.query_artifacts(id, &filter)?;
+        let (files, bytes) = initial_event_inventory(&artifacts);
+        if exceeds_initial_scan(files, bytes) {
+            return Ok(None);
+        }
+        self.parquet
+            .queries(&artifacts.source_names)
+            .timeline_native(id, &artifacts, &filter, limit, &CancellationToken::new())
+            .map(Some)
+    }
+
     fn timeline_filtered(
         &self,
         id: &CaseId,
@@ -415,6 +447,20 @@ impl LocalStore {
         }
         Ok(())
     }
+}
+
+fn initial_event_inventory(artifacts: &[ParquetArtifact]) -> (usize, u64) {
+    artifacts
+        .iter()
+        .filter(|artifact| artifact.schema_version() == "irmind-events-v4")
+        .fold((0, 0), |(files, bytes), artifact| {
+            (files + 1, bytes.saturating_add(artifact.size()))
+        })
+}
+
+fn exceeds_initial_scan(files: usize, bytes: u64) -> bool {
+    // Limit optional startup work independently of explicit analyst queries.
+    files > 128 || bytes > 32 * 1024 * 1024
 }
 
 fn with_coverage(filter: &GraphQueryFilter, output: String) -> String {
