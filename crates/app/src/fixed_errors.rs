@@ -84,6 +84,11 @@ pub enum FixedAppError {
     )]
     StorageCaseStagingCapacity { required: u64, available: u64 },
 
+    #[error(
+        "storage: the estimated signed Parquet metadata needs at least {required} bytes, above the {available}-byte staging allowance; committed sources are preserved"
+    )]
+    StorageCaseArtifactMetadataCapacity { required: usize, available: usize },
+
     #[error(transparent)]
     Definition(crate::DefinitionError),
     #[error("model: LLM module is not registered")]
