@@ -53,6 +53,11 @@ const DEFINITIONS: &[Definition] = &[
         include_str!("evtx/wmi-failure-5858.toml"),
         "8f48466dd5c8d732aa1ce7b8efcc02bcdeac5eafed10523f0f46e713b26e574c",
     ),
+    Definition::new(
+        "mapping-evtx-rdp-connection-1149",
+        include_str!("evtx/rdp-connection-1149.toml"),
+        "5f40d6274b56d610f3709e7bd86c1ab657b59bd1eb61c6a7e40fa6edca6793cb",
+    ),
 ];
 
 struct SupplementalMapper(&'static Definition);

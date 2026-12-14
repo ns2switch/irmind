@@ -133,13 +133,8 @@ fn projection(value: Option<&String>) -> Result<Vec<EvtxProjectionField>, Domain
             {
                 "System"
             }
-            "EventData"
-                if !name.is_empty()
-                    && name.len() <= 64
-                    && name.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_') =>
-            {
-                "EventData"
-            }
+            "EventData" if projection_segment(name) => "EventData",
+            "UserData" if userdata_projection_path(name) => "UserData",
             _ => return Err(DomainError::InvalidScope),
         };
         let field = EvtxProjectionField {
@@ -152,6 +147,19 @@ fn projection(value: Option<&String>) -> Result<Vec<EvtxProjectionField>, Domain
         fields.push(field);
     }
     Ok(fields)
+}
+
+fn projection_segment(name: &str) -> bool {
+    !name.is_empty()
+        && name.len() <= 64
+        && name
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || byte == b'_')
+}
+
+fn userdata_projection_path(path: &str) -> bool {
+    let count = path.split('.').count();
+    (2..=4).contains(&count) && path.split('.').all(projection_segment)
 }
 
 fn utc_nanos(value: &str) -> Result<i128, DomainError> {
@@ -258,7 +266,7 @@ mod tests {
         let mut args = query_args();
         args.insert(
             "fields".into(),
-            "System.EventID,EventData.TaskContent".into(),
+            "System.EventID,EventData.TaskContent,UserData.EventXML.Param1".into(),
         );
         let query = EvtxQuery::parse(&args).unwrap();
         assert_eq!(
@@ -268,7 +276,19 @@ mod tests {
                 name: "TaskContent".into()
             }
         );
+        assert_eq!(
+            query.fields[2],
+            EvtxProjectionField {
+                section: "UserData",
+                name: "EventXML.Param1".into()
+            }
+        );
         for value in [
+            "UserData.EventXML",
+            "UserData.EventXML.#attributes",
+            "UserData.EventXML..Param1",
+            "UserData.A.B.C.D.E",
+            "UserData.EventXML.*",
             "System.Provider.Name",
             "EventData../TaskName",
             "EventData.*",

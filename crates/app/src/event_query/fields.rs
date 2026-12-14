@@ -200,6 +200,17 @@ pub(super) fn lookup<'a>(parser: &str, name: &'a str) -> Option<Descriptor<'a>> 
             } else if field
                 .strip_prefix("Event.EventData.")
                 .is_some_and(|p| !p.contains('.'))
+                || field.strip_prefix("Event.UserData.").is_some_and(|path| {
+                    let segments = path.split('.').count();
+                    (2..=4).contains(&segments)
+                        && path.split('.').all(|segment| {
+                            !segment.is_empty()
+                                && segment.len() <= 64
+                                && segment
+                                    .bytes()
+                                    .all(|byte| byte.is_ascii_alphanumeric() || byte == b'_')
+                        })
+                })
                 || ["Event.System.Channel", "Event.System.Computer"].contains(&field)
             {
                 Kind::Text

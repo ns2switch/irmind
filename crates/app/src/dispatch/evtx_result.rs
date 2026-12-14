@@ -170,12 +170,24 @@ fn project_screened_fields(text: &str, fields: &[EvtxProjectionField]) -> Result
     let mut projection = serde_json::Map::new();
     for field in fields {
         let key = format!("{}.{}", field.section, field.name);
-        let selected = value
+        let section = value
             .get("Event")
-            .and_then(|event| event.get(field.section))
-            .and_then(|section| section.get(&field.name))
-            .cloned()
-            .unwrap_or(serde_json::Value::Null);
+            .and_then(|event| event.get(field.section));
+        let selected = if field.section == "UserData" {
+            // A UserData selector names a leaf, not a subtree or an array.
+            section
+                .and_then(|root| {
+                    field
+                        .name
+                        .split('.')
+                        .try_fold(root, |node, key| node.get(key))
+                })
+                .filter(|value| !value.is_object() && !value.is_array())
+        } else {
+            section.and_then(|section| section.get(&field.name))
+        }
+        .cloned()
+        .unwrap_or(serde_json::Value::Null);
         projection.insert(key, selected);
     }
     let mut body = serde_json::to_string(&projection).map_err(|_| invalid_result())?;
@@ -193,6 +205,25 @@ fn invalid_result() -> AppError {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn userdata_projection_does_not_fall_back_or_expose_subtrees() {
+        let fields = ["EventXML.Param1", "EventXML.Params", "EventXML.Param2"].map(|name| {
+            EvtxProjectionField {
+                section: "UserData",
+                name: name.into(),
+            }
+        });
+        let result = project_screened_fields(
+            r#"{"Event":{"EventData":{"Param1":"different","Param2":"fallback"},"UserData":{"EventXML":{"Param1":"selected","Params":{"Secret":"hidden"}}}}}"#,
+            &fields,
+        )
+        .unwrap_or_default();
+        assert_eq!(
+            result,
+            r#"{"UserData.EventXML.Param1":"selected","UserData.EventXML.Param2":null,"UserData.EventXML.Params":null}"#
+        );
+    }
 
     #[test]
     fn projection_keeps_guard_decision_and_returns_only_requested_fields() {
