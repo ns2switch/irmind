@@ -22,6 +22,10 @@ const FINAL_ROW_GROUPS: usize = 64;
 const FILE_SOURCES: usize = 128;
 const BUFFER_BYTES: usize = 1024 * 1024;
 const ROW_GROUP: usize = 8192;
+const MAX_UNRESERVED_ARTIFACTS: usize = 8192;
+// The previous count allowed up to 8,192 V3 descriptors at a 16 KiB
+// binary-envelope limit. Charge their hexadecimal representation instead.
+const CAPTURED_METADATA_BYTES: usize = MAX_UNRESERVED_ARTIFACTS * 32 * 1024;
 type Key = (Partition, ArtifactKind);
 struct ScopeCache {
     date: String,
@@ -91,6 +95,7 @@ pub(in crate::parquet_store) struct DirectWriting {
     allocation_proof: Option<AllocationProof>,
     in_window: bool,
     staged: Vec<StagedArtifact>,
+    staged_metadata_bytes: usize,
     hash: EvidenceHash,
     parser: (String, String),
     routes: BTreeMap<String, Option<irmind_domain::MappingIdentityV1>>,
@@ -117,6 +122,7 @@ impl DirectWriting {
             allocation_proof: None,
             in_window: false,
             staged: Vec::new(),
+            staged_metadata_bytes: 0,
             hash,
             parser: (parser.name.into(), parser.version.into()),
             routes,
@@ -461,12 +467,27 @@ impl DirectWriting {
     }
 
     fn record_finished(&mut self, output: Option<StagedArtifact>) -> Result<(), AppError> {
-        if let Some(output) = output {
-            self.staged.push(output);
-        }
-        if self.staged.len() > 8192 {
+        let Some(output) = output else {
+            return Ok(());
+        };
+        if self.quota.is_some() {
+            let bytes = captured_metadata_charge(&output.manifest)?;
+            let required = self.staged_metadata_bytes.saturating_add(bytes);
+            if required > CAPTURED_METADATA_BYTES {
+                return Err(
+                    irmind_app::FixedAppError::StorageCaseArtifactMetadataCapacity {
+                        required,
+                        available: CAPTURED_METADATA_BYTES,
+                    }
+                    .into(),
+                );
+            }
+            self.staged_metadata_bytes = required;
+        } else if self.staged.len() == MAX_UNRESERVED_ARTIFACTS {
             return Err(invalid_source());
         }
+        self.staged.try_reserve(1).map_err(super::storage)?;
+        self.staged.push(output);
         Ok(())
     }
 
@@ -491,10 +512,90 @@ impl DirectWriting {
     }
 }
 
+// The physical manifest already counts paths and source hashes. Include
+// space for V3 framing and the per-source signed mapping bindings as well.
+// All temporary Parquet writes remain charged to the separate extent ledger.
+fn captured_metadata_charge(
+    manifest: &irmind_domain::V3PhysicalManifest,
+) -> Result<usize, AppError> {
+    let physical = manifest.encode().map_err(|_| invalid_source())?.len();
+    Ok(physical
+        .saturating_add(2048)
+        .saturating_add(manifest.source_hashes.len().saturating_mul(2048))
+        .min(32 * 1024))
+}
+
 #[cfg(test)]
 mod allocation_tests {
     use super::*;
     use irmind_app::{PartitionLimits, PartitionProfile};
+
+    #[test]
+    fn captured_group_capacity_depends_on_descriptor_bytes() -> Result<(), AppError> {
+        use irmind_domain::{
+            ARTIFACT_V2_MAX_DATE_TUPLES, ARTIFACT_V2_PARTITION_POLICY, ARTIFACT_V2_SCOPE_KEYS,
+            ARTIFACT_V2_STABLE_ORDER, ARTIFACT_V2_TIME_SEMANTICS, ArtifactPartitionV2,
+            ArtifactSchemaV2,
+        };
+
+        let root = tempfile::tempdir().map_err(super::super::storage)?;
+        let hash = EvidenceHash::from_bytes([7; 32]);
+        let partition = ArtifactPartitionV2 {
+            date: "2026-01-02".into(),
+            key_set: ARTIFACT_V2_SCOPE_KEYS.into(),
+            policy: ARTIFACT_V2_PARTITION_POLICY.into(),
+            tuple_cap: ARTIFACT_V2_MAX_DATE_TUPLES,
+            all_scope_overflow: false,
+            scopes: Vec::new(),
+        };
+        let prefix = partition.path_prefix().map_err(|_| invalid_source())?;
+        let artifact = |ordinal| StagedArtifact {
+            rows: Some(1),
+            temporary: root.path().join(format!("{ordinal}.tmp")),
+            reservation: None,
+            manifest: irmind_domain::V3PhysicalManifest {
+                path: format!("{prefix}{ordinal}.parquet"),
+                size: 2_000,
+                sha256: hash.clone(),
+                parser_id: "parser-json".into(),
+                parser_version: "json-v1".into(),
+                schema: ArtifactSchemaV2::CommonEvents,
+                partition: partition.clone(),
+                source_hashes: vec![hash.clone()],
+                time_semantics: ARTIFACT_V2_TIME_SEMANTICS.into(),
+                stable_order: ARTIFACT_V2_STABLE_ORDER.into(),
+                builder_version: "test".into(),
+                superseded_hashes: Vec::new(),
+            },
+        };
+        let mut writer = DirectWriting::new(
+            hash.clone(),
+            irmind_app::ParserIdentity {
+                name: "parser-json",
+                version: "json-v1",
+            },
+            BTreeMap::new(),
+            None,
+        )
+        .with_capture_quota(Some(crate::parquet_store::mapped::CaptureQuota::new(
+            root.path().to_owned(),
+            1024,
+            0,
+        )));
+        for index in 0..=MAX_UNRESERVED_ARTIFACTS {
+            writer.record_finished(Some(artifact(index)))?;
+        }
+        assert_eq!(writer.staged.len(), MAX_UNRESERVED_ARTIFACTS + 1);
+        writer.staged_metadata_bytes = CAPTURED_METADATA_BYTES;
+        assert!(matches!(
+            writer.record_finished(Some(artifact(MAX_UNRESERVED_ARTIFACTS + 1))),
+            Err(AppError::Fixed(
+                irmind_app::FixedAppError::StorageCaseArtifactMetadataCapacity { .. }
+            ))
+        ));
+        assert_eq!(writer.staged.len(), MAX_UNRESERVED_ARTIFACTS + 1);
+        Ok(())
+    }
 
     #[test]
     fn rejects_a_tentative_partition_after_an_earlier_group_consumes_its_slot()
