@@ -42,17 +42,26 @@ impl EvidenceGraph for LocalStore {
 
     fn initial_graph_summary(&self, id: &CaseId) -> Result<String, AppError> {
         let artifacts = self.query_artifacts(id, &GraphQueryFilter::default())?;
-        let (files, bytes) = initial_event_inventory(&artifacts);
-        if exceeds_initial_scan(files, bytes) {
-            return Ok(format!(
-                "Partial graph summary from the signed catalog: {files} indexed event artifacts, \
-                 {bytes} bytes. Event rows were not scanned. Use event_query with a narrow time \
-                 window and source or event selectors. The summary cannot establish absence."
-            ));
+        let inventory = InitialEventInventory::read(&artifacts);
+        if !inventory.exceeds_scan() {
+            match self
+                .parquet
+                .queries(&artifacts.source_names)
+                .summary_native(id, &artifacts, &CancellationToken::new())
+            {
+                Ok(summary) => return Ok(summary),
+                Err(AppError::Fixed(irmind_app::FixedAppError::AdapterPolicy(
+                    irmind_app::AdapterPolicyError::GraphQueryDeadline,
+                ))) => {}
+                Err(error) => return Err(error),
+            }
         }
-        self.parquet
-            .queries(&artifacts.source_names)
-            .summary_native(id, &artifacts, &CancellationToken::new())
+        let InitialEventInventory { files, bytes, rows } = inventory;
+        Ok(format!(
+            "Partial graph summary from the signed catalog: {rows} indexed rows in {files} event artifacts, \
+             {bytes} bytes. Event rows were not scanned for this summary. Use event_query with a narrow time \
+             window and source or event selectors. The summary cannot establish absence."
+        ))
     }
 
     fn initial_timeline(
@@ -62,8 +71,7 @@ impl EvidenceGraph for LocalStore {
     ) -> Result<Option<Vec<TimelineEvent>>, AppError> {
         let filter = GraphQueryFilter::default();
         let artifacts = self.query_artifacts(id, &filter)?;
-        let (files, bytes) = initial_event_inventory(&artifacts);
-        if exceeds_initial_scan(files, bytes) {
+        if InitialEventInventory::read(&artifacts).exceeds_scan() {
             return Ok(None);
         }
         self.parquet
@@ -449,18 +457,68 @@ impl LocalStore {
     }
 }
 
-fn initial_event_inventory(artifacts: &[ParquetArtifact]) -> (usize, u64) {
-    artifacts
-        .iter()
-        .filter(|artifact| artifact.schema_version() == "irmind-events-v4")
-        .fold((0, 0), |(files, bytes), artifact| {
-            (files + 1, bytes.saturating_add(artifact.size()))
-        })
+#[derive(Default)]
+struct InitialEventInventory {
+    files: usize,
+    bytes: u64,
+    rows: u64,
 }
 
-fn exceeds_initial_scan(files: usize, bytes: u64) -> bool {
-    // Limit optional startup work independently of explicit analyst queries.
-    files > 128 || bytes > 32 * 1024 * 1024
+impl InitialEventInventory {
+    fn read(artifacts: &[ParquetArtifact]) -> Self {
+        let mut inventory = Self::default();
+        for artifact in artifacts {
+            let ParquetArtifact::V3(signed) = artifact;
+            if signed.core().schema == irmind_domain::ArtifactSchemaV2::CommonEvents {
+                inventory.files += 1;
+                inventory.bytes = inventory.bytes.saturating_add(artifact.size());
+                inventory.rows = inventory.rows.saturating_add(signed.pipeline().rows());
+            }
+        }
+        inventory
+    }
+
+    fn exceeds_scan(&self) -> bool {
+        // Compressed sizes alone cannot bound the number of decoded rows.
+        // Only optional startup work uses these limits.
+        self.files > 128 || self.bytes > 32 * 1024 * 1024 || self.rows > 100_000
+    }
+}
+
+#[cfg(test)]
+mod initial_inventory_tests {
+    use super::InitialEventInventory;
+
+    #[test]
+    fn startup_scan_is_bounded_even_for_highly_compressed_event_rows() {
+        for stats in [
+            InitialEventInventory {
+                files: 129,
+                bytes: 0,
+                rows: 0,
+            },
+            InitialEventInventory {
+                files: 1,
+                bytes: 32 * 1024 * 1024 + 1,
+                rows: 1,
+            },
+            InitialEventInventory {
+                files: 1,
+                bytes: 1024,
+                rows: 100_001,
+            },
+        ] {
+            assert!(stats.exceeds_scan());
+        }
+        assert!(
+            !InitialEventInventory {
+                files: 128,
+                bytes: 32 * 1024 * 1024,
+                rows: 100_000
+            }
+            .exceeds_scan()
+        );
+    }
 }
 
 fn with_coverage(filter: &GraphQueryFilter, output: String) -> String {
