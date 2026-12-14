@@ -124,7 +124,7 @@ impl CitedReportMaterial<'_> {
             .collect::<Vec<_>>();
         let mut limitations = self.coverage.limitations();
         if self.usage.unconfirmed_model_requests != 0 {
-            limitations.push(super::ReportLimitation::UnconfirmedModelCost(self.usage));
+            limitations.push(super::ReportLimitation::UnconfirmedModelCost(&self.usage));
         }
         ReportDocument {
             case_id: &self.checkpoint.case_id,

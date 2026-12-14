@@ -62,7 +62,7 @@ pub enum ReportLimitation<'a> {
         receipt: &'a EvidenceHash,
     },
     SigmaSourceClasses(&'a crate::v10_proofs::SigmaV3Notice),
-    UnconfirmedModelCost(crate::CaseBudgetUsage),
+    UnconfirmedModelCost(&'a crate::CaseBudgetUsage),
 }
 
 impl ReportDocument<'_> {
@@ -398,6 +398,16 @@ fn render_cost(amount: Option<u64>, language: ReportDocumentLanguage) -> String 
 #[allow(clippy::unwrap_used)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn report_limitations_remain_small_per_source() {
+        // A report may carry one limitation for every source in the case.
+        let delegated_skill = std::mem::size_of::<(&str, &str, &[u8; 32])>();
+        assert!(
+            std::mem::size_of::<ReportLimitation<'_>>()
+                <= delegated_skill + std::mem::size_of::<usize>()
+        );
+    }
 
     #[test]
     fn two_languages_have_literal_citations_and_a_separate_coverage_section() {
