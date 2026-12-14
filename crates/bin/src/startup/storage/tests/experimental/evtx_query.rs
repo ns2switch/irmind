@@ -71,7 +71,7 @@ impl EvtxQueryModel {
                 .unwrap();
             assert!(result.content.contains("<UNTRUSTED_"), "{}", result.content);
             assert!(
-                result.content.contains("1 hits returned"),
+                result.content.contains("Showing 1 of 1 retrieved rows"),
                 "{}",
                 result.content
             );

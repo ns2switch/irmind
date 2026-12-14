@@ -103,10 +103,17 @@ impl Engine<'_> {
         let to = call.arg("to").ok_or_else(invalid_result)?;
         let mut lines = String::new();
         let mut visible = 0;
-        let mut status = result.status;
+        let mut coordinates_only = 0;
+        let retrieved = result.rows.len();
+        let coverage = result.status.label();
+        let order = if query.descending {
+            "descending"
+        } else {
+            "ascending"
+        };
         let scoped = self.guard.case_evidence_guard(id);
         let guard = scoped.as_deref().unwrap_or(self.guard.as_ref());
-        for row in result.rows {
+        for (position, row) in result.rows.into_iter().enumerate() {
             let source = EvidenceHash::parse(&row.source_sha256).map_err(|_| invalid_result())?;
             let time =
                 IndexedTime::from_rfc3339(&row.timestamp, false).map_err(|_| invalid_result())?;
@@ -123,34 +130,41 @@ impl Engine<'_> {
             } else {
                 project_screened_fields(&screened.text, &query.fields)?
             };
-            let line = format!(
-                "{} source={}#{} {}\n",
+            let coordinate = format!(
+                "{} source={}#{}",
                 time.to_rfc3339(),
                 source.as_str(),
-                row.record_index,
-                body
+                row.record_index
             );
-            // Reserve the fixed metadata and keep each row and coordinate intact.
-            if lines.len() + line.len() > max.saturating_sub(256) {
-                if matches!(
-                    status,
-                    EvtxQueryStatus::Complete | EvtxQueryStatus::RowLimit
-                ) {
-                    status = EvtxQueryStatus::ResponseLimit;
+            let line = format!("{coordinate} {body}\n");
+            let room = max.saturating_sub(512).saturating_sub(lines.len());
+            // Preserve a coordinate for subsequent matches before spending
+            // the remaining bytes on a large result body.
+            let min_remaining = (retrieved - position - 1) * 176;
+            if line.len() <= room.saturating_sub(min_remaining) {
+                lines.push_str(&line);
+            } else {
+                let fallback = format!("{coordinate} [body omitted; use raw_records]\n");
+                if fallback.len() > room {
+                    break;
                 }
-                break;
+                lines.push_str(&fallback);
+                coordinates_only += 1;
             }
-            lines.push_str(&line);
             visible += 1;
         }
+        let next = if visible < retrieved || coordinates_only > 0 {
+            " Response byte limit reached. Request fewer fields or narrow the time window or event selectors."
+        } else if result.status != EvtxQueryStatus::Complete {
+            " Narrow the interval or add an event selector before concluding absence."
+        } else {
+            ""
+        };
         let header = format!(
-            "EVTX [{from}, {to}): {}; {} files and {} rows inspected; {} unavailable rows; {visible} hits returned.\n",
-            status.label(),
-            result.files_inspected,
-            result.rows_inspected,
-            result.unavailable_rows,
+            "EVTX [{from}, {to}): {coverage}; {} files and {} rows inspected; {} unavailable rows. Showing {visible} of {retrieved} retrieved rows in {order} timestamp order; {coordinates_only} coordinates have omitted bodies.{next}\n",
+            result.files_inspected, result.rows_inspected, result.unavailable_rows,
         );
-        if header.len() > max {
+        if header.len() + lines.len() > max {
             return Ok(crate::ports::model::output::utf8_prefix("EVTX response limit", max).into());
         }
         Ok(format!("{header}{lines}"))
