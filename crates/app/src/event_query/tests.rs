@@ -104,6 +104,65 @@ fn row(input: &Value) -> Value {
 }
 
 #[test]
+fn raw_category_fallback_requires_explicit_source_predicates() {
+    let mut args = argument_map(&json!({
+        "from": "2026-01-02T00:00:00Z",
+        "to": "2026-01-03T00:00:00Z",
+        "parser": "parser-evtx",
+        "category": "network",
+        "predicates": [{"field": "source.Event.System.EventID", "op": "eq", "value": 1120}],
+    }));
+    assert!(
+        EventQuery::parse(&args)
+            .unwrap()
+            .permits_raw_category_fallback()
+    );
+    args.insert("outcome".into(), "success".into());
+    assert!(
+        !EventQuery::parse(&args)
+            .unwrap()
+            .permits_raw_category_fallback()
+    );
+    args.remove("outcome");
+    args.remove("predicates");
+    assert!(
+        !EventQuery::parse(&args)
+            .unwrap()
+            .permits_raw_category_fallback()
+    );
+}
+
+#[test]
+fn continuation_uses_the_full_coordinate_at_equal_timestamps() {
+    let source = EvidenceHash::parse(&"1".repeat(64)).unwrap();
+    let later = EvidenceHash::parse(&"2".repeat(64)).unwrap();
+    let timestamp = "2026-01-02T03:04:05Z";
+    let at = IndexedTime::from_rfc3339(timestamp, false)
+        .unwrap()
+        .instant();
+    let mut args = argument_map(&json!({
+        "from": "2026-01-02T00:00:00Z",
+        "to": "2026-01-03T00:00:00Z",
+        "parser": "parser-evtx",
+        "after": format!("{timestamp}/{}#7", source.as_str()),
+    }));
+    let query = EventQuery::parse(&args).unwrap();
+    assert!(!query.follows_cursor(at, &source, 7));
+    assert!(!query.follows_cursor(at, &source, 6));
+    assert!(query.follows_cursor(at, &source, 8));
+    assert!(query.follows_cursor(at, &later, 0));
+    args.insert("order".into(), "desc".into());
+    let query = EventQuery::parse(&args).unwrap();
+    assert!(query.follows_cursor(at, &source, 6));
+    assert!(!query.follows_cursor(at, &later, 0));
+    args.insert(
+        "after".into(),
+        format!("2026-01-03T00:00:00Z/{}#7", source.as_str()),
+    );
+    assert!(EventQuery::parse(&args).is_err());
+}
+
+#[test]
 #[allow(clippy::too_many_lines, clippy::cognitive_complexity)]
 fn approved_event_query_vectors() {
     let document: Value = serde_json::from_str(include_str!(
@@ -209,4 +268,23 @@ fn approved_event_query_vectors() {
         assert_eq!(actual, status, "{id}");
         assert_eq!(json!(coordinates), vector["coordinates"], "{id}");
     }
+}
+
+#[test]
+fn event_page_prioritizes_diversity_without_reordering_endpoint_observations() {
+    let rows = || {
+        vec![
+            (Some(("System".into(), 1)), "first ".into()),
+            (Some(("System".into(), 1)), "second ".into()),
+            (Some(("System".into(), 2)), "third ".into()),
+        ]
+    };
+    assert_eq!(
+        super::render_event_page(rows(), false),
+        ("first third second ".into(), true)
+    );
+    assert_eq!(
+        super::render_event_page(rows(), true),
+        ("first second third ".into(), false)
+    );
 }
