@@ -54,26 +54,7 @@ impl Engine<'_> {
         let title = self.screen_and_audit(id_owned, &case.title, "CaseTitle", None)?;
         let scope = self.screen_and_audit(id_owned, &case.scope, "CaseScope", None)?;
         let timeline_limit = if has_indexed_evtx { 6 } else { 20 };
-        let mut timeline_text = match self.graph.initial_timeline(id_owned, timeline_limit) {
-            Ok(Some(events)) => events
-                .iter()
-                .map(|event| {
-                    format!(
-                        "{} {} [{}#{}]",
-                        event.at, event.event, event.evidence_hash, event.record_index
-                    )
-                })
-                .collect::<Vec<_>>()
-                .join("\n"),
-            Ok(None) => format!(
-                "Initial timeline is unavailable within the startup scan allowance. {}",
-                self.graph.initial_graph_summary(id_owned)?
-            ),
-            Err(AppError::Fixed(crate::FixedAppError::AdapterPolicy(
-                crate::AdapterPolicyError::GraphQueryDeadline,
-            ))) => "The initial timeline was not available within its time limit.".into(),
-            Err(error) => return Err(error),
-        };
+        let mut timeline_text = self.initial_timeline_text(id_owned, timeline_limit)?;
         if entries.iter().any(|entry| {
             entry.kind == AuditEventKind::EvtxIngestSummaryV1
                 && crate::evtx_inactive::EvtxInactiveBatch::is_extension(&entry.payload)
@@ -95,6 +76,30 @@ impl Engine<'_> {
             copied_sources,
             has_indexed_evtx,
         })
+    }
+
+    fn initial_timeline_text(&self, id: &CaseId, limit: usize) -> Result<String, AppError> {
+        let timeline = match self.graph.initial_timeline(id, limit) {
+            Ok(Some(events)) => events
+                .iter()
+                .map(|event| {
+                    format!(
+                        "{} {} [{}#{}]",
+                        event.at, event.event, event.evidence_hash, event.record_index
+                    )
+                })
+                .collect::<Vec<_>>()
+                .join("\n"),
+            Ok(None) => format!(
+                "Initial timeline is unavailable within the startup scan allowance. {}",
+                self.graph.initial_graph_summary(id)?
+            ),
+            Err(AppError::Fixed(crate::FixedAppError::AdapterPolicy(
+                crate::AdapterPolicyError::GraphQueryDeadline,
+            ))) => "The initial timeline was not available within its time limit.".into(),
+            Err(error) => return Err(error),
+        };
+        Ok(timeline)
     }
 
     fn audit_investigation_start(
