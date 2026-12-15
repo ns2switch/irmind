@@ -171,13 +171,11 @@ impl Engine<'_> {
                     None,
                 )
                 .await?;
-                return Err(
-                    if local_tool || super::error::model_policy_refusal(&error).is_some() {
-                        error
-                    } else {
-                        remote_tool_error(error)
-                    },
-                );
+                return Err(if local_tool {
+                    error
+                } else {
+                    remote_tool_error(error)
+                });
             }
         };
         if cancel.is_cancelled() {
