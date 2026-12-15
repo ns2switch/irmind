@@ -223,6 +223,11 @@ impl Engine<'_> {
                     None,
                 )
                 .await?;
+                let denial = if origin == crate::AuditOrigin::Model {
+                    format!("{tool} denied: {reason}")
+                } else {
+                    format!("denied: {reason}")
+                };
                 let (text, status) = if quota_reached {
                     let owned = id.clone();
                     let notice = self
@@ -232,12 +237,9 @@ impl Engine<'_> {
                                 .notice("case tool call limit"))
                         })
                         .await?;
-                    (
-                        format!("{tool} denied: {reason}. {notice}"),
-                        "tool budget exhausted",
-                    )
+                    (format!("{denial}. {notice}"), "tool budget exhausted")
                 } else {
-                    (format!("{tool} denied: {reason}"), "denied by policy")
+                    (denial, "denied by policy")
                 };
                 Ok(ToolFeedback::policy_notice(text, status))
             }

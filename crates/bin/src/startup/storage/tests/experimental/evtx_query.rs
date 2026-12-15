@@ -106,11 +106,9 @@ impl LlmPort for EvtxQueryModel {
         let first = self.requests.fetch_add(1, Ordering::SeqCst) == 0;
         let calls = if first {
             assert!(request.tools.iter().any(|tool| tool.name == "evtx_query"));
-            assert!(
-                request.messages[0]
-                    .content
-                    .contains("use evtx_query before text_search")
-            );
+            let guidance = &request.messages[0].content;
+            assert!(guidance.contains("use a Windows-specific query when offered"));
+            assert!(guidance.contains("Use only tools advertised for this turn"));
             ["firewall", "task"]
                 .into_iter()
                 .zip(query_args())
