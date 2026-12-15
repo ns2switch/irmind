@@ -233,11 +233,11 @@ impl Engine<'_> {
                         })
                         .await?;
                     (
-                        format!("denied: {reason}. {notice}"),
+                        format!("{tool} denied: {reason}. {notice}"),
                         "tool budget exhausted",
                     )
                 } else {
-                    (format!("denied: {reason}"), "denied by policy")
+                    (format!("{tool} denied: {reason}"), "denied by policy")
                 };
                 Ok(ToolFeedback::policy_notice(text, status))
             }
@@ -314,12 +314,24 @@ impl Engine<'_> {
                 ));
             }
             Err(error) if origin == crate::AuditOrigin::Model => {
+                if let Some(reason) = error::model_policy_refusal(&error) {
+                    let notice = format!("{} denied: {reason}.", call.tool().as_str());
+                    self.audit_local(
+                        id,
+                        crate::AuditOrigin::Policy,
+                        AuditEventKind::Denied,
+                        &notice,
+                        None,
+                    )
+                    .await?;
+                    return Ok(ToolFeedback::policy_notice(notice, reason));
+                }
                 let Some(message) = local::recoverable_tool_failure(&error) else {
                     return Err(error);
                 };
                 return Ok(ToolFeedback {
                     outcome: crate::TurnToolOutcome::Failed(message),
-                    ..format!("Tool error: {message}").into()
+                    ..format!("{} error: {message}", call.tool().as_str()).into()
                 });
             }
             other => other?,
