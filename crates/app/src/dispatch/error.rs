@@ -64,6 +64,14 @@ pub(crate) fn public_tool_error(error: AppError) -> AppError {
     }
 }
 
+pub(super) fn policy_denial_text(origin: crate::AuditOrigin, tool: &str, reason: &str) -> String {
+    if origin == crate::AuditOrigin::Model {
+        format!("{tool} denied: {reason}")
+    } else {
+        format!("denied: {reason}")
+    }
+}
+
 /// Recognize a refusal at the tool boundary. Free-text adapter errors are
 /// never copied to the model or the audit receipt.
 pub(super) fn model_policy_refusal(error: &AppError) -> Option<&'static str> {
