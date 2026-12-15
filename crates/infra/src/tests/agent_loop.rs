@@ -2,6 +2,7 @@ use super::*;
 use irmind_app::AuditEventKind;
 #[allow(clippy::unwrap_used)]
 mod output;
+mod policy_feedback;
 mod rpc;
 mod tool_lifecycle;
 
@@ -104,6 +105,13 @@ fn engine_fixture() -> (tempfile::TempDir, Arc<LocalStore>, Engine<'static>, Cas
 fn engine_fixture_with_clock(
     clock: Arc<dyn irmind_app::Clock>,
 ) -> (tempfile::TempDir, Arc<LocalStore>, Engine<'static>, CaseId) {
+    engine_fixture_with_graph(clock, None)
+}
+
+fn engine_fixture_with_graph(
+    clock: Arc<dyn irmind_app::Clock>,
+    graph: Option<Arc<dyn irmind_app::EvidenceGraph>>,
+) -> (tempfile::TempDir, Arc<LocalStore>, Engine<'static>, CaseId) {
     let root = tempfile::tempdir().expect("temporary case root");
     let store = Arc::new(open_source_store(root.path()).expect("local store"));
     let signer = Arc::new(LocalSigner {
@@ -114,7 +122,7 @@ fn engine_fixture_with_clock(
         EnginePorts::new(
             store.clone(),
             store.clone(),
-            store.clone(),
+            graph.unwrap_or_else(|| store.clone()),
             store.clone(),
             CryptoPorts::new(
                 signer.clone(),

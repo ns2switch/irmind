@@ -64,6 +64,35 @@ pub(crate) fn public_tool_error(error: AppError) -> AppError {
     }
 }
 
+/// Recognize a refusal at the tool boundary. Free-text adapter errors are
+/// never copied to the model or the audit receipt.
+pub(super) fn model_policy_refusal(error: &AppError) -> Option<&'static str> {
+    use crate::source_queries::SourceQueryError as Query;
+    use AdapterPolicyError as Adapter;
+    match error {
+        AppError::Policy(_) => Some("case policy does not allow this request"),
+        AppError::Fixed(FixedAppError::AdapterPolicy(Adapter::GraphQueryFileLimit)) => {
+            Some("the query selected too many Parquet files. Narrow the source or time range")
+        }
+        AppError::SourceQuery(Query::Scope) => Some("the request exceeds the approved scope"),
+        AppError::SourceQuery(Query::Budget | Query::DispatchQuota | Query::Limit) => {
+            Some("the source query reached its approved resource limit")
+        }
+        AppError::SourceQuery(Query::Disabled | Query::Unavailable | Query::Subagent) => {
+            Some("this source query is unavailable in the current context")
+        }
+        AppError::SourceQuery(Query::Approval) => {
+            Some("the source query requires matching approval")
+        }
+        AppError::Fixed(FixedAppError::AdapterPolicy(reason))
+            if reason.to_string().starts_with("policy denied:") =>
+        {
+            Some("adapter policy does not allow this request")
+        }
+        _ => None,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
