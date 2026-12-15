@@ -71,10 +71,6 @@ impl Engine<'_> {
         if context_bytes(&turn.messages) <= 48_000 {
             return Ok(());
         }
-        let outbound = super::evidence_feedback::compact(&turn.messages, &turn.nonce);
-        if context_bytes(&outbound) <= 48_000 {
-            return Ok(());
-        }
         let mut keep_from = turn.messages.len().saturating_sub(8).max(2);
         while keep_from + 1 < turn.messages.len()
             && context_bytes(&turn.messages[keep_from..]) > 40_000
@@ -91,7 +87,11 @@ impl Engine<'_> {
                 "case context exceeds the safe model limit".into(),
             ));
         }
-        let older = outbound
+        // Later requests without tools use the full screened history. Apply
+        // the size trigger and summarize that same history so deduplicating
+        // the regular outbound view cannot skip a required compaction.
+        let older = turn
+            .messages
             .iter()
             .enumerate()
             .take(keep_from)
