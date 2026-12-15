@@ -482,15 +482,10 @@ impl<'a> InitialEventInventory<'a> {
     }
 
     fn use_catalog_preview(&self) -> bool {
-        // A case with EVTX keeps the historical investigation context, including
-        // in mixed cases. The native scan still enforces its file and time limits.
-        !self.has_evtx_events && self.exceeds_scan()
-    }
-
-    fn exceeds_scan(&self) -> bool {
-        // Compressed sizes alone cannot bound the number of decoded rows.
-        // Only optional startup work uses these limits.
-        self.files > 128 || self.bytes > 32 * 1024 * 1024 || self.rows > 100_000
+        // #486 reached the existing ordered scan file limit before the
+        // first model request. Keep the native path wherever that guard
+        // admits the unfiltered startup scan, and preserve EVTX preparation.
+        !self.has_evtx_events && self.files > crate::parquet_store::MAX_QUERY_FILES
     }
 }
 
@@ -506,60 +501,25 @@ mod initial_inventory_tests {
     use super::InitialEventInventory;
 
     #[test]
-    fn evtx_preview_keeps_native_scan_within_the_existing_file_limit() {
-        let evtx = InitialEventInventory {
-            files: 129,
-            rows: 150_000,
-            has_evtx_events: true,
+    fn only_a_non_evtx_case_above_the_native_file_limit_uses_the_preview() {
+        let at_limit = InitialEventInventory {
+            files: crate::parquet_store::MAX_QUERY_FILES,
+            rows: 1_000_000,
+            bytes: 48 * 1024 * 1024,
             ..InitialEventInventory::default()
         };
-        assert!(!evtx.use_catalog_preview());
-        assert!(
-            InitialEventInventory {
-                has_evtx_events: false,
-                ..evtx
-            }
-            .use_catalog_preview()
-        );
+        assert!(!at_limit.use_catalog_preview());
+        let above_limit = InitialEventInventory {
+            files: crate::parquet_store::MAX_QUERY_FILES + 1,
+            ..at_limit
+        };
+        assert!(above_limit.use_catalog_preview());
         assert!(
             !InitialEventInventory {
-                files: 8_193,
-                ..evtx
+                has_evtx_events: true,
+                ..above_limit
             }
             .use_catalog_preview()
-        );
-    }
-
-    #[test]
-    fn startup_scan_is_bounded_even_for_highly_compressed_event_rows() {
-        for stats in [
-            InitialEventInventory {
-                files: 129,
-                ..InitialEventInventory::default()
-            },
-            InitialEventInventory {
-                files: 1,
-                bytes: 32 * 1024 * 1024 + 1,
-                rows: 1,
-                ..InitialEventInventory::default()
-            },
-            InitialEventInventory {
-                files: 1,
-                bytes: 1024,
-                rows: 100_001,
-                ..InitialEventInventory::default()
-            },
-        ] {
-            assert!(stats.exceeds_scan());
-        }
-        assert!(
-            !InitialEventInventory {
-                files: 128,
-                bytes: 32 * 1024 * 1024,
-                rows: 100_000,
-                ..InitialEventInventory::default()
-            }
-            .exceeds_scan()
         );
     }
 }
