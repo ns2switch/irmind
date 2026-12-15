@@ -223,11 +223,7 @@ impl Engine<'_> {
                     None,
                 )
                 .await?;
-                let denial = if origin == crate::AuditOrigin::Model {
-                    format!("{tool} denied: {reason}")
-                } else {
-                    format!("denied: {reason}")
-                };
+                let denial = error::policy_denial_text(origin, tool, reason);
                 let (text, status) = if quota_reached {
                     let owned = id.clone();
                     let notice = self
