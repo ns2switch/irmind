@@ -8,7 +8,7 @@ use parquet::arrow::arrow_reader::{ArrowPredicateFn, ParquetRecordBatchReaderBui
 use std::sync::mpsc::{SyncSender, sync_channel};
 use std::time::Instant;
 
-pub(crate) const MAX_QUERY_FILES: usize = 8192;
+pub(super) const MAX_QUERY_FILES: usize = 8192;
 mod bloom;
 mod common;
 mod event_query;
