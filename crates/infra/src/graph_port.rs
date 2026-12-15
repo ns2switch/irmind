@@ -43,7 +43,7 @@ impl EvidenceGraph for LocalStore {
     fn initial_graph_summary(&self, id: &CaseId) -> Result<String, AppError> {
         let artifacts = self.query_artifacts(id, &GraphQueryFilter::default())?;
         let inventory = InitialEventInventory::read(&artifacts);
-        if !inventory.exceeds_scan() {
+        if !inventory.use_catalog_preview() {
             match self
                 .parquet
                 .queries(&artifacts.source_names)
@@ -79,7 +79,7 @@ impl EvidenceGraph for LocalStore {
     ) -> Result<Option<Vec<TimelineEvent>>, AppError> {
         let filter = GraphQueryFilter::default();
         let artifacts = self.query_artifacts(id, &filter)?;
-        if InitialEventInventory::read(&artifacts).exceeds_scan() {
+        if InitialEventInventory::read(&artifacts).use_catalog_preview() {
             return Ok(None);
         }
         self.parquet
@@ -470,6 +470,7 @@ struct InitialEventInventory<'a> {
     files: usize,
     bytes: u64,
     rows: u64,
+    has_non_evtx_events: bool,
     partition_days: Option<(&'a str, &'a str)>,
 }
 
@@ -480,6 +481,7 @@ impl<'a> InitialEventInventory<'a> {
             let ParquetArtifact::V3(signed) = artifact;
             if signed.core().schema == irmind_domain::ArtifactSchemaV2::CommonEvents {
                 inventory.files += 1;
+                inventory.has_non_evtx_events |= signed.core().parser_id != "parser-evtx";
                 inventory.bytes = inventory.bytes.saturating_add(artifact.size());
                 inventory.rows = inventory.rows.saturating_add(signed.pipeline().rows());
                 let date = artifact.partition_date();
@@ -490,6 +492,14 @@ impl<'a> InitialEventInventory<'a> {
             }
         }
         inventory
+    }
+
+    fn use_catalog_preview(&self) -> bool {
+        // An EVTX-only investigation uses the chronological preview within its
+        // existing Parquet deadline and file limit. A count of compressed rows
+        // is not a reason to drop the small, authenticated chronology.
+        self.files > crate::parquet_store::MAX_QUERY_FILES
+            || (self.has_non_evtx_events && self.exceeds_scan())
     }
 
     fn exceeds_scan(&self) -> bool {
