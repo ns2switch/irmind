@@ -138,7 +138,7 @@ fn uncopied_evidence_read_is_signed_as_error_and_the_batch_continues() {
     assert!(
         tools[1]
             .content
-            .contains("raw_records, text_search or entity_timeline")
+            .contains("Use the indexed evidence tools offered in this turn")
     );
     assert!(!tools[1].content.contains(&hash));
     assert!(!tools[1].content.contains("synthetic-host.ndjson"));
