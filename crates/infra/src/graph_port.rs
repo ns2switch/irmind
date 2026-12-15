@@ -67,8 +67,8 @@ impl EvidenceGraph for LocalStore {
         } = inventory;
         Ok(format!(
             "Partial graph summary from the signed catalog: {rows} indexed rows in {files} event artifacts, \
-             {bytes} bytes.{dates} Event rows were not scanned for this summary. Use event_query with a narrow time \
-             window and source or event selectors. The summary cannot establish absence."
+             {bytes} bytes.{dates} Event rows were not scanned for this summary. Narrow the time \
+             window and use a source or event selector where available. The summary cannot establish absence."
         ))
     }
 
@@ -519,6 +519,30 @@ fn with_coverage(filter: &GraphQueryFilter, output: String) -> String {
 #[cfg(test)]
 mod initial_inventory_tests {
     use super::InitialEventInventory;
+
+    #[test]
+    fn evtx_preview_keeps_native_scan_within_the_existing_file_limit() {
+        let evtx = InitialEventInventory {
+            files: 129,
+            rows: 150_000,
+            ..InitialEventInventory::default()
+        };
+        assert!(!evtx.use_catalog_preview());
+        assert!(
+            InitialEventInventory {
+                has_non_evtx_events: true,
+                ..evtx
+            }
+            .use_catalog_preview()
+        );
+        assert!(
+            InitialEventInventory {
+                files: crate::parquet_store::MAX_QUERY_FILES + 1,
+                ..evtx
+            }
+            .use_catalog_preview()
+        );
+    }
 
     #[test]
     fn startup_scan_is_bounded_even_for_highly_compressed_event_rows() {
