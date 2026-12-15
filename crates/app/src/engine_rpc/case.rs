@@ -69,7 +69,7 @@ pub(super) fn status(
     let blobs = engine.evidence_store.evidence_hashes(case_id)?.len();
     let indexed_summary = engine
         .graph
-        .initial_graph_summary(case_id)
+        .graph_summary(case_id)
         .ok()
         .map(|summary| {
             engine.guard.screen(&summary).map(|screened| {

@@ -33,7 +33,6 @@ use profile::PartitionPhase;
 mod query;
 pub(crate) use query::QueryStore;
 mod scan;
-pub(crate) use scan::MAX_QUERY_FILES;
 mod spool;
 mod store_bridge;
 mod time_cell;

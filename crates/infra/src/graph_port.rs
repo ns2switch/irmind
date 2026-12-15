@@ -43,19 +43,6 @@ impl EvidenceGraph for LocalStore {
     fn initial_graph_summary(&self, id: &CaseId) -> Result<String, AppError> {
         let artifacts = self.query_artifacts(id, &GraphQueryFilter::default())?;
         let inventory = InitialEventInventory::read(&artifacts);
-        if !inventory.use_catalog_preview() {
-            match self
-                .parquet
-                .queries(&artifacts.source_names)
-                .summary_native(id, &artifacts, &CancellationToken::new())
-            {
-                Ok(summary) => return Ok(summary),
-                Err(AppError::Fixed(irmind_app::FixedAppError::AdapterPolicy(
-                    irmind_app::AdapterPolicyError::GraphQueryDeadline,
-                ))) => {}
-                Err(error) => return Err(error),
-            }
-        }
         let dates = inventory.partition_days.map_or_else(
             || " Signed partition dates are unavailable.".to_owned(),
             |(first, last)| {
@@ -470,7 +457,7 @@ struct InitialEventInventory<'a> {
     files: usize,
     bytes: u64,
     rows: u64,
-    has_non_evtx_events: bool,
+    has_evtx_events: bool,
     partition_days: Option<(&'a str, &'a str)>,
 }
 
@@ -481,7 +468,7 @@ impl<'a> InitialEventInventory<'a> {
             let ParquetArtifact::V3(signed) = artifact;
             if signed.core().schema == irmind_domain::ArtifactSchemaV2::CommonEvents {
                 inventory.files += 1;
-                inventory.has_non_evtx_events |= signed.core().parser_id != "parser-evtx";
+                inventory.has_evtx_events |= signed.core().parser_id == "parser-evtx";
                 inventory.bytes = inventory.bytes.saturating_add(artifact.size());
                 inventory.rows = inventory.rows.saturating_add(signed.pipeline().rows());
                 let date = artifact.partition_date();
@@ -495,11 +482,9 @@ impl<'a> InitialEventInventory<'a> {
     }
 
     fn use_catalog_preview(&self) -> bool {
-        // An EVTX-only investigation uses the chronological preview within its
-        // existing Parquet deadline and file limit. A count of compressed rows
-        // is not a reason to drop the small, authenticated chronology.
-        self.files > crate::parquet_store::MAX_QUERY_FILES
-            || (self.has_non_evtx_events && self.exceeds_scan())
+        // A case with EVTX keeps the historical investigation context, including
+        // in mixed cases. The native scan still enforces its file and time limits.
+        !self.has_evtx_events && self.exceeds_scan()
     }
 
     fn exceeds_scan(&self) -> bool {
@@ -525,19 +510,20 @@ mod initial_inventory_tests {
         let evtx = InitialEventInventory {
             files: 129,
             rows: 150_000,
+            has_evtx_events: true,
             ..InitialEventInventory::default()
         };
         assert!(!evtx.use_catalog_preview());
         assert!(
             InitialEventInventory {
-                has_non_evtx_events: true,
+                has_evtx_events: false,
                 ..evtx
             }
             .use_catalog_preview()
         );
         assert!(
-            InitialEventInventory {
-                files: crate::parquet_store::MAX_QUERY_FILES + 1,
+            !InitialEventInventory {
+                files: 8_193,
                 ..evtx
             }
             .use_catalog_preview()

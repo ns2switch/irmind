@@ -58,10 +58,7 @@ impl Engine<'_> {
     fn execute_graph_lookup_tool(&self, call: &AuthorizedCall) -> Result<Vec<u8>, AppError> {
         let filter = graph_filter(call)?;
         Ok(match call.tool() {
-            Tool::GraphSummary => self
-                .graph
-                .initial_graph_summary(call.case_id())?
-                .into_bytes(),
+            Tool::GraphSummary => self.graph.graph_summary(call.case_id())?.into_bytes(),
             Tool::EntityLookup => self
                 .graph
                 .entity_lookup_filtered(
