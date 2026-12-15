@@ -197,6 +197,8 @@ pub enum AdapterPolicyError {
         "Parquet scan reached its time limit. Retry with a narrower time window or configure this operation's scan budget."
     )]
     GraphQueryDeadline,
+    #[error("too many Parquet partitions; narrow the query")]
+    GraphQueryFileLimit,
     #[error(
         "Original record unavailable. Use indexed raw_records, or authorize the source directory with /verify <root>."
     )]

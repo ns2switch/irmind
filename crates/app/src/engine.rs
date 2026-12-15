@@ -479,6 +479,9 @@ impl Engine<'_> {
         if self.mcp_runtime.is_some() {
             tools.push(tool_catalog::mcp_call());
         }
+        tools.retain(|spec| {
+            Tool::parse(spec.name).is_ok_and(|tool| !self.policy.denied_tools.contains(&tool))
+        });
         if let Some(spec) = tools
             .iter_mut()
             .find(|spec| spec.name == "edr_process_tree")
