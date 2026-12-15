@@ -38,6 +38,7 @@ struct TurnContext {
     case_lock: std::sync::Mutex<Option<Box<dyn crate::CaseLock>>>,
     budget: crate::CaseBudgetLimits,
     messages: Vec<CompletionMessage>,
+    objective_index: usize,
     catalog: Vec<crate::tool_catalog::ToolSpec>,
     has_readable_sources: bool,
     nonce: uuid::Uuid,
@@ -345,6 +346,7 @@ impl Engine<'_> {
             untrusted_user_message(&format!("{label}: {}", message.content), &nonce)
         }));
         let greeting_only = is_greeting_only(&screened.text);
+        let objective_index = messages.len();
         messages.push(CompletionMessage::text(MessageRole::User, screened.text));
         let mut catalog = if greeting_only {
             Vec::new()
@@ -363,6 +365,7 @@ impl Engine<'_> {
             case_lock: std::sync::Mutex::new(None),
             budget,
             messages,
+            objective_index,
             catalog,
             has_readable_sources,
             nonce,

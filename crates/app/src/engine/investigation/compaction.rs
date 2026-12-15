@@ -68,8 +68,7 @@ impl Engine<'_> {
         turn: &mut TurnContext,
         cancel: &CancellationToken,
     ) -> Result<(), AppError> {
-        let bytes = context_bytes(&turn.messages);
-        if bytes <= 48_000 {
+        if context_bytes(&turn.messages) <= 48_000 {
             return Ok(());
         }
         let mut keep_from = turn.messages.len().saturating_sub(8).max(2);
@@ -88,41 +87,37 @@ impl Engine<'_> {
                 "case context exceeds the safe model limit".into(),
             ));
         }
-        let mut summary = String::new();
-        let mut chunk = String::new();
-        for message in &turn.messages[2..keep_from] {
-            let line = format!("{:?}: {}\n", message.role, message.content);
-            let mut rest = line.as_str();
-            while !rest.is_empty() {
-                if chunk.len() == 24_000 {
-                    summary = self
-                        .summarize_chunk(id, model, &summary, &chunk, &turn.nonce, cancel)
-                        .await?;
-                    chunk.clear();
-                }
-                let part = crate::ports::model::output::utf8_prefix(rest, 24_000 - chunk.len());
-                if part.is_empty() {
-                    summary = self
-                        .summarize_chunk(id, model, &summary, &chunk, &turn.nonce, cancel)
-                        .await?;
-                    chunk.clear();
-                    continue;
-                }
-                chunk.push_str(part);
-                rest = &rest[part.len()..];
-            }
-        }
-        if !chunk.is_empty() {
-            summary = self
-                .summarize_chunk(id, model, &summary, &chunk, &turn.nonce, cancel)
-                .await?;
+        // Later requests without tools use the full screened history. Apply
+        // the size trigger and summarize that same history so deduplicating
+        // the regular outbound view cannot skip a required compaction.
+        let older = turn
+            .messages
+            .iter()
+            .enumerate()
+            .take(keep_from)
+            .skip(2)
+            .filter_map(|(index, message)| (index != turn.objective_index).then_some(message));
+        let summary = self
+            .summarize_older_messages(id, model, older, &turn.nonce, cancel)
+            .await?;
+        if summary.is_empty() {
+            return Err(AppError::Model(
+                "case context exceeds the safe model limit".into(),
+            ));
         }
         let condensed = untrusted_user_message(
             &format!("Prior conversation summary: {summary}"),
             &turn.nonce,
         );
+        let objective_compacted = turn.objective_index < keep_from;
+        let objective_bytes = if objective_compacted {
+            context_bytes(std::slice::from_ref(&turn.messages[turn.objective_index]))
+        } else {
+            0
+        };
         if context_bytes(&turn.messages[..2])
-            + condensed.content.len()
+            + context_bytes(std::slice::from_ref(&condensed))
+            + objective_bytes
             + context_bytes(&turn.messages[keep_from..])
             > 48_000
         {
@@ -138,8 +133,55 @@ impl Engine<'_> {
             None,
         )
         .await?;
-        turn.messages.splice(2..keep_from, [condensed]);
+        let mut replacement = vec![condensed];
+        if objective_compacted {
+            replacement.push(turn.messages[turn.objective_index].clone());
+            turn.objective_index = 3;
+        } else {
+            turn.objective_index -= keep_from - 3;
+        }
+        turn.messages.splice(2..keep_from, replacement);
         Ok(())
+    }
+
+    async fn summarize_older_messages<'message>(
+        &self,
+        id: &CaseId,
+        model: &dyn LlmPort,
+        older: impl Iterator<Item = &'message CompletionMessage> + Send,
+        nonce: &uuid::Uuid,
+        cancel: &CancellationToken,
+    ) -> Result<String, AppError> {
+        let mut summary = String::new();
+        let mut chunk = String::new();
+        for message in older {
+            let line = format!("{:?}: {}\n", message.role, message.content);
+            let mut rest = line.as_str();
+            while !rest.is_empty() {
+                if chunk.len() == 24_000 {
+                    summary = self
+                        .summarize_chunk(id, model, &summary, &chunk, nonce, cancel)
+                        .await?;
+                    chunk.clear();
+                }
+                let part = crate::ports::model::output::utf8_prefix(rest, 24_000 - chunk.len());
+                if part.is_empty() {
+                    summary = self
+                        .summarize_chunk(id, model, &summary, &chunk, nonce, cancel)
+                        .await?;
+                    chunk.clear();
+                    continue;
+                }
+                chunk.push_str(part);
+                rest = &rest[part.len()..];
+            }
+        }
+        if !chunk.is_empty() {
+            summary = self
+                .summarize_chunk(id, model, &summary, &chunk, nonce, cancel)
+                .await?;
+        }
+        Ok(summary)
     }
 
     async fn summarize_chunk(

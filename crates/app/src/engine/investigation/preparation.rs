@@ -34,20 +34,7 @@ impl Engine<'_> {
             .collect();
         let findings = self.findings_unlocked(id_owned, &entries)?;
         let detection_context = detection_context(&entries, &findings)?;
-        let findings = findings
-            .into_iter()
-            .filter(|finding| finding.confirmed && !finding.dismissed)
-            .map(|finding| {
-                format!(
-                    "{:?}: {} [{}]",
-                    finding.kind, finding.value, finding.evidence_hash
-                )
-            })
-            .collect::<Vec<_>>()
-            .join("\n");
-        let findings = self
-            .screen_and_audit(id_owned, &findings, "ConfirmedFindings", None)?
-            .text;
+        let findings = self.confirmed_findings_text(id_owned, findings)?;
         self.audit_investigation_start(id_owned, alert_owned, descriptor)?;
         let screened =
             self.screen_and_audit(id_owned, alert_owned, AuditEventKind::Prompt.as_str(), None)?;
@@ -91,6 +78,33 @@ impl Engine<'_> {
             copied_sources,
             has_indexed_evtx,
         })
+    }
+
+    fn confirmed_findings_text(
+        &self,
+        id: &CaseId,
+        findings: Vec<Finding>,
+    ) -> Result<String, AppError> {
+        let findings = findings
+            .into_iter()
+            .filter(|finding| finding.confirmed && !finding.dismissed)
+            .map(|finding| {
+                let citation = match finding.details {
+                    Some(crate::EntityDetails::Timeline {
+                        record_index: Some(index),
+                        ..
+                    }) => {
+                        format!("{}#{index}", finding.evidence_hash)
+                    }
+                    _ => finding.evidence_hash,
+                };
+                format!("{:?}: {} [{citation}]", finding.kind, finding.value)
+            })
+            .collect::<Vec<_>>()
+            .join("\n");
+        Ok(self
+            .screen_and_audit(id, &findings, "ConfirmedFindings", None)?
+            .text)
     }
 
     fn audit_investigation_start(
