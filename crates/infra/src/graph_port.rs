@@ -40,6 +40,41 @@ impl EvidenceGraph for LocalStore {
             .summary_native(id, &artifacts, &CancellationToken::new())
     }
 
+    fn initial_graph_summary(&self, id: &CaseId) -> Result<String, AppError> {
+        let artifacts = self.query_artifacts(id, &GraphQueryFilter::default())?;
+        let inventory = InitialEventInventory::read(&artifacts);
+        let dates = inventory.partition_days.map_or_else(
+            || " Signed partition dates are unavailable.".to_owned(),
+            |(first, last)| {
+                format!(" Signed UTC partition days run from {first} through {last}, inclusive.")
+            },
+        );
+        let InitialEventInventory {
+            files, bytes, rows, ..
+        } = inventory;
+        Ok(format!(
+            "Partial graph summary from the signed catalog: {rows} indexed rows in {files} event artifacts, \
+             {bytes} bytes.{dates} Event rows were not scanned for this summary. Narrow the time \
+             window and use a source or event selector where available. The summary cannot establish absence."
+        ))
+    }
+
+    fn initial_timeline(
+        &self,
+        id: &CaseId,
+        limit: usize,
+    ) -> Result<Option<Vec<TimelineEvent>>, AppError> {
+        let filter = GraphQueryFilter::default();
+        let artifacts = self.query_artifacts(id, &filter)?;
+        if InitialEventInventory::read(&artifacts).use_catalog_preview() {
+            return Ok(None);
+        }
+        self.parquet
+            .queries(&artifacts.source_names)
+            .timeline_native(id, &artifacts, &filter, limit, &CancellationToken::new())
+            .map(Some)
+    }
+
     fn timeline_filtered(
         &self,
         id: &CaseId,
@@ -417,9 +452,74 @@ impl LocalStore {
     }
 }
 
+#[derive(Default)]
+struct InitialEventInventory<'a> {
+    files: usize,
+    bytes: u64,
+    rows: u64,
+    has_evtx_events: bool,
+    partition_days: Option<(&'a str, &'a str)>,
+}
+
+impl<'a> InitialEventInventory<'a> {
+    fn read(artifacts: &'a [ParquetArtifact]) -> Self {
+        let mut inventory = Self::default();
+        for artifact in artifacts {
+            let ParquetArtifact::V3(signed) = artifact;
+            if signed.core().schema == irmind_domain::ArtifactSchemaV2::CommonEvents {
+                inventory.files += 1;
+                inventory.has_evtx_events |= signed.core().parser_id == "parser-evtx";
+                inventory.bytes = inventory.bytes.saturating_add(artifact.size());
+                inventory.rows = inventory.rows.saturating_add(signed.pipeline().rows());
+                let date = artifact.partition_date();
+                if date != "unknown" {
+                    let (first, last) = inventory.partition_days.unwrap_or((date, date));
+                    inventory.partition_days = Some((date.min(first), date.max(last)));
+                }
+            }
+        }
+        inventory
+    }
+
+    fn use_catalog_preview(&self) -> bool {
+        // #486 reached the existing ordered scan file limit before the
+        // first model request. Keep the native path wherever that guard
+        // admits the unfiltered startup scan, and preserve EVTX preparation.
+        !self.has_evtx_events && self.files > crate::parquet_store::MAX_QUERY_FILES
+    }
+}
+
 fn with_coverage(filter: &GraphQueryFilter, output: String) -> String {
     match filter.coverage_notice() {
         Some(notice) => format!("{notice}\n{output}"),
         None => output,
+    }
+}
+
+#[cfg(test)]
+mod initial_inventory_tests {
+    use super::InitialEventInventory;
+
+    #[test]
+    fn only_a_non_evtx_case_above_the_native_file_limit_uses_the_preview() {
+        let at_limit = InitialEventInventory {
+            files: crate::parquet_store::MAX_QUERY_FILES,
+            rows: 1_000_000,
+            bytes: 48 * 1024 * 1024,
+            ..InitialEventInventory::default()
+        };
+        assert!(!at_limit.use_catalog_preview());
+        let above_limit = InitialEventInventory {
+            files: crate::parquet_store::MAX_QUERY_FILES + 1,
+            ..at_limit
+        };
+        assert!(above_limit.use_catalog_preview());
+        assert!(
+            !InitialEventInventory {
+                has_evtx_events: true,
+                ..above_limit
+            }
+            .use_catalog_preview()
+        );
     }
 }
