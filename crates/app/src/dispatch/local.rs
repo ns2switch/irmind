@@ -197,7 +197,7 @@ pub(super) fn recoverable_tool_failure(error: &AppError) -> Option<&'static str>
     use crate::{AdapterPolicyError as Adapter, FixedAppError as Fixed};
     let message = match error {
         AppError::Fixed(Fixed::AdapterPolicy(Adapter::SourceOriginalNotCopied)) => {
-            "This source was ingested without copying the original. Use the indexed evidence tools offered in this turn, and cite the source hash and record index. The analyst can authorize original records with /verify <root> or use /ingest --copy-original when first ingesting the source in a new case."
+            "This source was ingested without copying the original. Use raw_records, text_search or entity_timeline, and cite the source hash and record index. The analyst can authorize original records with /verify <root> or use /ingest --copy-original when first ingesting the source in a new case."
         }
         AppError::Fixed(Fixed::AdapterPolicy(Adapter::CopiedSourceTooLarge)) => {
             "This copied source exceeds the whole-evidence read limit. Use indexed records instead."
@@ -209,7 +209,7 @@ pub(super) fn recoverable_tool_failure(error: &AppError) -> Option<&'static str>
             "No indexed event matches this source hash and record index."
         }
         AppError::Fixed(Fixed::AdapterPolicy(Adapter::OriginalRecordReadLimited)) => {
-            "The original-record read reached its time or concurrency limit. Use an offered indexed evidence tool or try again later."
+            "The original-record read reached its time or concurrency limit. Use indexed raw_records or try again later."
         }
         AppError::Fixed(Fixed::AdapterPolicy(Adapter::GraphQueryDeadline)) => {
             "The local query reached its time limit. Narrow the scope or time range."

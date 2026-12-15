@@ -64,14 +64,6 @@ pub(crate) fn public_tool_error(error: AppError) -> AppError {
     }
 }
 
-pub(super) fn policy_denial_text(origin: crate::AuditOrigin, tool: &str, reason: &str) -> String {
-    if origin == crate::AuditOrigin::Model {
-        format!("{tool} denied: {reason}")
-    } else {
-        format!("denied: {reason}")
-    }
-}
-
 /// Recognize a refusal at the tool boundary. Free-text adapter errors are
 /// never copied to the model or the audit receipt.
 pub(super) fn model_policy_refusal(error: &AppError) -> Option<&'static str> {
@@ -82,11 +74,7 @@ pub(super) fn model_policy_refusal(error: &AppError) -> Option<&'static str> {
         AppError::Fixed(FixedAppError::AdapterPolicy(Adapter::GraphQueryFileLimit)) => {
             Some("the query selected too many Parquet files. Narrow the source or time range")
         }
-        AppError::Fixed(FixedAppError::AdapterPolicy(Adapter::GraphFilterOutsideCaseScope))
-        | AppError::SourceQuery(Query::Scope) => Some("the request exceeds the approved scope"),
-        AppError::Fixed(FixedAppError::AdapterPolicy(Adapter::GraphQueryDeadline)) => {
-            Some("the local query reached its time limit. Narrow the source or time range")
-        }
+        AppError::SourceQuery(Query::Scope) => Some("the request exceeds the approved scope"),
         AppError::SourceQuery(Query::Budget | Query::DispatchQuota | Query::Limit) => {
             Some("the source query reached its approved resource limit")
         }
@@ -96,16 +84,10 @@ pub(super) fn model_policy_refusal(error: &AppError) -> Option<&'static str> {
         AppError::SourceQuery(Query::Approval) => {
             Some("the source query requires matching approval")
         }
-        AppError::Fixed(FixedAppError::PolicyToolResultExceeds5MB) => {
-            Some("the tool output exceeds the size limit. Narrow the request")
-        }
         AppError::Fixed(FixedAppError::AdapterPolicy(reason))
             if reason.to_string().starts_with("policy denied:") =>
         {
             Some("adapter policy does not allow this request")
-        }
-        AppError::Hook(crate::hooks::HookError::Blocked) => {
-            Some("a required hook blocked the request")
         }
         _ => None,
     }

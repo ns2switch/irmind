@@ -12,7 +12,7 @@ impl Engine<'_> {
         input: &str,
         cancel: &crate::CancellationToken,
     ) -> Result<(), AppError> {
-        if self.skills.is_none() || self.policy.denied_tools.contains(&Tool::SkillRead) {
+        if self.skills.is_none() {
             return Ok(());
         }
         let catalog = self

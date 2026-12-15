@@ -66,7 +66,7 @@ fn local_catalog() -> Vec<ToolSpec> {
         },
         ToolSpec {
             name: "evidence_read",
-            description: "Read a bounded excerpt of a copied original listed in the case context. Never use this for a source ingested without a copy. To show events, use an indexed evidence tool offered for this turn and cite source hash and record index.",
+            description: "Read a bounded excerpt of a copied original listed in the case context. Never use this for a source ingested without a copy. To show events, use indexed raw_records, text_search or entity_timeline and cite source hash and record index.",
             parameters: json!({"type":"object","properties":{"hash":{"type":"string"},"limit":{"type":"integer"}},"required":["hash"],"additionalProperties":false}),
         },
         ToolSpec {
