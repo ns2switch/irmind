@@ -711,6 +711,9 @@ jobs:
           syft-version: v1.55.0
           upload-artifact: false
           upload-release-assets: false
+      - name: Record the pinned Linux build images in both attested SBOMs
+        run: |
+          python3 .github/scripts/release_build_environment.py annotate-sbom release/BUILD-ENVIRONMENT.json release/IRMind-SBOM.spdx.json release/IRMind-EVTX-SBOM.spdx.json
       - uses: taiki-e/install-action@1e29709c0ec63babbe8f266397a465f29a825f91 # v2
         with: {tool: 'cargo-geiger@0.13.0', fallback: cargo-binstall}
         env:
@@ -759,6 +762,11 @@ jobs:
         with: {subject-path: 'release/IRMind-macos-*.dmg'}
       - uses: sigstore/cosign-installer@6f9f17788090df1f26f669e9d70d6ae9567deba6 # v4.1.2
         with: {cosign-release: 'v3.1.4'} # fixes GHSA-fx35-mq7g-6g98 in the bundled default
+      - name: Compare the tag build with its exact signed rehearsal
+        if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: bash .github/scripts/compare_signed_rehearsal.sh release
       - name: Sign the binaries, build environment inventory and checksums with GitHub OIDC
         run: |
           for file in release/irmind-linux-x86_64 release/irmind-linux-aarch64 release/irmind-macos-aarch64 release/irmind-macos-x86_64 release/irmind-windows-x86_64.exe release/irmind-evtx-linux-x86_64 release/irmind-evtx-linux-aarch64 release/irmind-evtx-macos-aarch64 release/irmind-evtx-macos-x86_64 release/irmind-evtx-windows-x86_64.exe release/BUILD-ENVIRONMENT.json release/NATIVE-MAPPING-INPUTS.json release/SHA256SUMS; do
@@ -781,6 +789,18 @@ jobs:
               cosign verify-blob "$dmg" --bundle "$dmg.sigstore.json" --certificate-identity "$EXPECTED_IDENTITY" --certificate-oidc-issuer https://token.actions.githubusercontent.com
             fi
           done
+      - name: Ensure a branch rehearsal cannot satisfy the tag signing identity
+        if: github.event_name == 'workflow_dispatch' && inputs.release_dry_run == true
+        env:
+          EXPECTED_TAG_IDENTITY: https://github.com/${{ github.repository }}/.github/workflows/ci.yml@refs/tags/v0.8.12
+        run: |
+          if cosign verify-blob release/SHA256SUMS --bundle release/SHA256SUMS.sigstore.json \
+              --certificate-identity "$EXPECTED_TAG_IDENTITY" \
+              --certificate-oidc-issuer https://token.actions.githubusercontent.com; then
+            echo "Verification unexpectedly accepted a different SAN"
+            exit 1
+          fi
+          echo "The known-good rehearsal bundle was rejected with a different SAN."
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         if: github.event_name == 'workflow_dispatch' && inputs.release_dry_run == true
         with: {name: signed-release-dry-run, path: release/, if-no-files-found: error, retention-days: 30}

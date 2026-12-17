@@ -1,10 +1,18 @@
 """Require a complete, commit-bound build environment before release signing."""
 
+import contextlib
+import copy
+import hashlib
+import io
+import json
 from pathlib import Path
 import tempfile
 import unittest
 
-from release_build_environment import FILENAME, NATIVE_FIELDS, PLATFORMS, assemble, write_json
+from release_build_environment import (
+    FILENAME, NATIVE_FIELDS, PLATFORMS, annotate_sbom, assemble, compare_native_hosts, write_json,
+)
+from run_pinned_linux_release import LOCK, command, read_lock
 
 
 class BuildEnvironmentTests(unittest.TestCase):
@@ -14,6 +22,8 @@ class BuildEnvironmentTests(unittest.TestCase):
         self.artifacts = Path(temporary.name)
         self.commit = "f" * 40
         self.reports = {}
+        self.lock_bytes = LOCK.read_bytes()
+        self.lock = read_lock(self.lock_bytes)
         for destination, (system, _, _) in PLATFORMS.items():
             self.reports[destination] = {
                 "destination": destination,
@@ -25,6 +35,12 @@ class BuildEnvironmentTests(unittest.TestCase):
                 "cargo": "1.95.0",
                 "native": dict.fromkeys(NATIVE_FIELDS[system], "1.0"),
             }
+            if destination in self.lock["targets"]:
+                self.reports[destination].update(
+                    container_image=self.lock["targets"][destination]["image"],
+                    toolchain_lock_sha256=hashlib.sha256(self.lock_bytes).hexdigest(),
+                    ubuntu_snapshot=self.lock["ubuntu_snapshot"],
+                )
             (self.artifacts / destination).mkdir()
             self.write_report(destination)
 
@@ -58,6 +74,47 @@ class BuildEnvironmentTests(unittest.TestCase):
         self.write_report("windows-x86_64")
         with self.assertRaisesRegex(ValueError, "missing required tool versions"):
             assemble(self.artifacts, self.commit)
+
+    def test_linux_report_must_match_reviewed_digest(self):
+        self.reports["linux-aarch64"]["container_image"] = "ubuntu@sha256:" + "a" * 64
+        self.write_report("linux-aarch64")
+        with self.assertRaisesRegex(ValueError, "not compiled with the pinned image"):
+            assemble(self.artifacts, self.commit)
+
+    def test_all_linux_phases_launch_the_same_platform_and_image(self):
+        for target, entry in self.lock["targets"].items():
+            for mode in ("observe", "build"):
+                args = command(target, mode, "native-runner", "", Path("/workspace"),
+                               Path("/ca.pem"), self.lock_bytes)
+                self.assertEqual(args[args.index("--platform") + 1], entry["platform"])
+                self.assertEqual(args[-4], entry["image"])
+                self.assertIn("no-new-privileges", args)
+
+    def test_native_image_drift_warns_and_linux_toolchain_drift_blocks(self):
+        rehearsal = assemble(self.artifacts, self.commit)
+        tag = copy.deepcopy(rehearsal)
+        tag["targets"]["macos-x86_64"]["image_version"] = "different"
+        tag["targets"]["linux-x86_64"]["image_version"] = "different host, same container"
+        with contextlib.redirect_stdout(io.StringIO()) as output:
+            compare_native_hosts(rehearsal, tag)
+        self.assertIn("::warning::macos-x86_64", output.getvalue())
+        self.assertNotIn("linux-x86_64", output.getvalue())
+        tag["targets"]["linux-x86_64"]["native"]["compiler"] = "different"
+        with self.assertRaisesRegex(ValueError, "Linux build inputs differ"):
+            compare_native_hosts(rehearsal, tag)
+
+    def test_spdx_annotation_preserves_existing_inventory(self):
+        path = self.artifacts / "sbom.json"
+        existing = {
+            "creationInfo": {"created": "2026-01-02T03:04:05Z"},
+            "packages": [{"name": "synthetic package"}],
+        }
+        write_json(path, existing)
+        annotate_sbom(assemble(self.artifacts, self.commit), path)
+        after = json.loads(path.read_bytes())
+        self.assertEqual(after["packages"], existing["packages"])
+        for entry in self.lock["targets"].values():
+            self.assertIn(entry["image"], after["annotations"][0]["comment"])
 
 
 if __name__ == "__main__":

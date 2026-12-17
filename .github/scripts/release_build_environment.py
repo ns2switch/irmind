@@ -1,6 +1,7 @@
 """Record native build tools and assemble the five signed release reports."""
 
 import argparse
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -8,6 +9,7 @@ import platform
 import subprocess
 
 from build_release_binaries import PLATFORMS
+from run_pinned_linux_release import LOCK, read_lock
 
 FILENAME = "BUILD-ENVIRONMENT.json"
 NATIVE_FIELDS = {
@@ -51,7 +53,7 @@ def native_versions(destination):
 
 
 def record(destination, runner, commit):
-    return {
+    report = {
         "source_commit": commit,
         "destination": destination,
         "runner_label": runner,
@@ -61,6 +63,11 @@ def record(destination, runner, commit):
         "cargo": version("cargo", "-vV"),
         "native": native_versions(destination),
     }
+    if destination.startswith("linux-"):
+        report["container_image"] = os.environ["OCI_IMAGE"]
+        report["toolchain_lock_sha256"] = os.environ["LOCK_SHA256"]
+        report["ubuntu_snapshot"] = os.environ["UBUNTU_SNAPSHOT"]
+    return report
 
 
 def validate(report, destination, commit):
@@ -75,16 +82,58 @@ def validate(report, destination, commit):
 
 def assemble(artifacts, commit):
     targets = {}
+    contents = LOCK.read_bytes()
+    lock = read_lock(contents)
     for destination in PLATFORMS:
         path = artifacts / destination / FILENAME
         report = json.loads(path.read_text(encoding="utf-8"))
         validate(report, destination, commit)
+        if destination in lock["targets"]:
+            expected = {
+                "container_image": lock["targets"][destination]["image"],
+                "toolchain_lock_sha256": hashlib.sha256(contents).hexdigest(),
+                "ubuntu_snapshot": lock["ubuntu_snapshot"],
+            }
+            if any(report.get(key) != value for key, value in expected.items()):
+                raise ValueError(f"{destination} was not compiled with the pinned image and toolchain")
         targets[destination] = report
     return {"schema_version": 1, "source_commit": commit, "targets": targets}
 
 
 def write_json(path, report):
     path.write_bytes((json.dumps(report, indent=2, sort_keys=True) + "\n").encode("utf-8"))
+
+
+def annotate_sbom(environment, path):
+    doc = json.loads(path.read_text(encoding="utf-8"))
+    identities = {
+        target: info["container_image"] for target, info in environment["targets"].items()
+        if target.startswith("linux-")
+    }
+    annotation = {
+        "annotationDate": doc["creationInfo"]["created"],
+        "annotationType": "OTHER",
+        "annotator": "Tool: IRMind release workflow",
+        "comment": "Linux OCI build images: " + json.dumps(identities, sort_keys=True),
+    }
+    doc.setdefault("annotations", []).append(annotation)
+    write_json(path, doc)
+
+
+def compare_native_hosts(rehearsal, build):
+    if rehearsal["source_commit"] != build["source_commit"]:
+        raise ValueError("The signed rehearsal does not match the release commit")
+    if set(rehearsal["targets"]) != set(build["targets"]) or set(build["targets"]) != set(PLATFORMS):
+        raise ValueError("The signed rehearsal must cover all five targets")
+    for target, actual in build["targets"].items():
+        expected = rehearsal["targets"][target]
+        if target.startswith("linux-"):
+            keys = ("container_image", "toolchain_lock_sha256", "ubuntu_snapshot", "rustc", "cargo")
+            if (any(actual[key] != expected[key] for key in keys)
+                    or any(actual["native"][key] != expected["native"][key] for key in ("compiler", "linker"))):
+                raise ValueError(f"{target}: Linux build inputs differ from the signed rehearsal")
+        elif actual != expected:
+            print(f"::warning::{target}: native runner image or toolchain differs from the signed rehearsal")
 
 
 def main():
@@ -97,7 +146,22 @@ def main():
     aggregate = modes.add_parser("assemble")
     aggregate.add_argument("artifacts", type=Path)
     aggregate.add_argument("output", type=Path)
+    sbom = modes.add_parser("annotate-sbom")
+    sbom.add_argument("environment", type=Path)
+    sbom.add_argument("output", nargs="+", type=Path)
+    compare = modes.add_parser("compare")
+    compare.add_argument("rehearsal", type=Path)
+    compare.add_argument("environment", type=Path)
     args = parser.parse_args()
+    if args.mode == "annotate-sbom":
+        environment = json.loads(args.environment.read_bytes())
+        for path in args.output:
+            annotate_sbom(environment, path)
+        return
+    if args.mode == "compare":
+        compare_native_hosts(json.loads(args.rehearsal.read_bytes()),
+                             json.loads(args.environment.read_bytes()))
+        return
     commit = version("git", "rev-parse", "HEAD")
     if args.mode == "record":
         report = record(args.destination, args.runner, commit)
