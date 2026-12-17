@@ -37,8 +37,8 @@ on:
 permissions:
   contents: read
 concurrency:
-  # An unrelated label must not cancel a run that supplies the required checks.
-  group: rust-${{ github.workflow }}-${{ github.head_ref || github.ref_name }}-${{ github.event_name == 'pull_request' && (github.event.action == 'labeled' || github.event.action == 'unlabeled') && github.event.label.name != 'full-ci' && 'ignored-label' || (github.event_name == 'schedule' && 'nightly' || 'checks') }}
+  # Labels and manual release rehearsals have no ownership of the required PR check.
+  group: rust-${{ github.workflow }}-${{ github.head_ref || github.ref_name }}-${{ github.event_name == 'pull_request' && (github.event.action == 'labeled' || github.event.action == 'unlabeled') && github.event.label.name != 'full-ci' && 'ignored-label' || (github.event_name == 'schedule' && 'nightly' || (github.event_name == 'workflow_dispatch' && inputs.release_dry_run && 'release-rehearsal' || 'checks')) }}
   cancel-in-progress: true
 env:
   CARGO_INCREMENTAL: 0

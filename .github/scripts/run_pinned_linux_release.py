@@ -80,7 +80,7 @@ def command(destination, mode, runner, baseline, workspace, ca_bundle, contents)
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("destination", choices=ARCHITECTURES)
-    parser.add_argument("mode", choices=("observe", "build", "toolchain"))
+    parser.add_argument("mode", choices=("observe", "build", "toolchain", "linker"))
     parser.add_argument("runner")
     parser.add_argument("--baseline", default="")
     args = parser.parse_args()
