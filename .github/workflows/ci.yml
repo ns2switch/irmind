@@ -186,6 +186,8 @@ jobs:
         run: |
           python3 -B .github/scripts/test_release_platforms.py
           python3 -B .github/scripts/test_release_build_environment.py
+          python3 -B .github/scripts/test_release_preflight.py
+          python3 -B .github/scripts/test_check_dco.py
       - name: Test release-note policy links and retry behavior
         if: needs.dco.outputs.docs_only != 'true'
         run: |
