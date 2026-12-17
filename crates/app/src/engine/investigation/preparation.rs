@@ -80,7 +80,7 @@ impl Engine<'_> {
 
     fn initial_timeline_text(&self, id: &CaseId, limit: usize) -> Result<String, AppError> {
         let timeline = match self.graph.initial_timeline(id, limit) {
-            Ok(Some(events)) => events
+            Ok((Some(events), coverage)) => events
                 .iter()
                 .map(|event| {
                     format!(
@@ -88,9 +88,10 @@ impl Engine<'_> {
                         event.at, event.event, event.evidence_hash, event.record_index
                     )
                 })
+                .chain(coverage)
                 .collect::<Vec<_>>()
                 .join("\n"),
-            Ok(None) => format!(
+            Ok((None, _)) => format!(
                 "Initial timeline is unavailable within the startup scan allowance. {}",
                 self.graph.initial_graph_summary(id)?
             ),
