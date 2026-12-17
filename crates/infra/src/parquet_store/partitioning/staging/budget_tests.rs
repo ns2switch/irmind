@@ -78,7 +78,7 @@ fn only_source_format_and_source_limits_allow_exclusion_retries() -> Result<(), 
             irmind_app::SourceFailureReason::Limit,
         ),
     ] {
-        match source_preflight_result(Err(AppError::Fixed(error)), "flows.gz") {
+        match source_preflight_result::<()>(Err(AppError::Fixed(error)), "flows.gz") {
             Err(AppError::SourceFailure(rejected)) => {
                 assert_eq!(rejected.source(), "flows.gz");
                 assert_eq!(rejected.reason(), reason);
@@ -87,11 +87,11 @@ fn only_source_format_and_source_limits_allow_exclusion_retries() -> Result<(), 
         }
     }
     assert!(matches!(
-        source_preflight_result(Err(AppError::Cancelled), "flows.gz"),
+        source_preflight_result::<()>(Err(AppError::Cancelled), "flows.gz"),
         Err(AppError::Cancelled)
     ));
     assert!(matches!(
-        source_preflight_result(Err(no_space()), "flows.gz"),
+        source_preflight_result::<()>(Err(no_space()), "flows.gz"),
         Err(AppError::Fixed(
             irmind_app::FixedAppError::StorageNormalizedStagingSpace
         ))

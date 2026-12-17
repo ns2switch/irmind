@@ -86,6 +86,18 @@ pub(super) fn check_tail(
     }
     Ok(())
 }
+pub(super) fn witness_head(
+    receipt: &CaseDeletedV1,
+) -> Result<irmind_app::case_head::CaseHead, AppError> {
+    let mut hash = [0; 32];
+    hex::decode_to_slice(&receipt.last_chain_hash, &mut hash)
+        .map_err(|_| CaseLifecycleError::InvalidReceipt)?;
+    Ok(irmind_app::case_head::CaseHead {
+        sequence: receipt.entry_count,
+        hash,
+    })
+}
+
 pub(super) fn commit_intent(
     store: &LocalStore,
     operation: &SignedOperation,
@@ -115,5 +127,10 @@ pub(super) fn commit_intent(
         params![id.as_str(), operation.seq, operation.operation],
     )
     .map_err(storage)?;
-    tx.commit().map_err(storage)
+    let head = witness_head(receipt)?;
+    store.prepare_case_head_deletion(&id, head, operation.hash)?;
+    tx.commit().map_err(|_| AppError::CaseHeadCommitPending)?;
+    store
+        .complete_case_head_deletion(&id, head, operation.hash, false)
+        .map_err(|_| AppError::CaseHeadCommitPending)
 }

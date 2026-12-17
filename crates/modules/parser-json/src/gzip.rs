@@ -26,8 +26,8 @@ pub(super) fn prefix(mut input: impl Read) -> Result<(bool, impl Read), AppError
 
 pub(super) fn sample(input: &[u8]) -> Vec<u8> {
     let mut output = Vec::new();
-    // A truncated sample can positively identify the format. Admission reads
-    // every member and verifies its trailer before reserving staging space.
+    // A truncated sample can positively identify the format. The full
+    // decode authenticates every member before staged output can be published.
     let _ = MultiGzDecoder::new(&input[..input.len().min(SAMPLE_BYTES)])
         .take(SAMPLE_BYTES as u64)
         .read_to_end(&mut output);
@@ -84,16 +84,17 @@ pub(super) fn preflight_reader(
     }
     let mut input = reader(input, cancel, LIMIT);
     let mut buffer = [0; 16 * 1024];
-    let mut decoded = 0u64;
     loop {
         let result = input.read(&mut buffer).map_err(|_| invalid());
-        let count = check(&input, cancel, result)?;
-        if count == 0 {
+        if check(&input, cancel, result)? == 0 {
             break;
         }
-        decoded += count as u64;
     }
-    NormalizedSourceBudget::try_new(decoded, NormalizedExpansionProfile::DecodedJson16).map(Some)
+    NormalizedSourceBudget::try_new(
+        input.bytes_read(),
+        NormalizedExpansionProfile::DecodedJson16,
+    )
+    .map(Some)
 }
 
 fn invalid() -> AppError {

@@ -20,7 +20,8 @@ use windows_sys::Win32::Security::{
 };
 use windows_sys::Win32::Storage::FileSystem::{
     BY_HANDLE_FILE_INFORMATION, FILE_ALL_ACCESS, FILE_ATTRIBUTE_DIRECTORY,
-    FILE_ATTRIBUTE_REPARSE_POINT, GetFileInformationByHandle, MOVEFILE_WRITE_THROUGH, MoveFileExW,
+    FILE_ATTRIBUTE_REPARSE_POINT, FILE_ID_INFO, FileIdInfo, GetFileInformationByHandle,
+    GetFileInformationByHandleEx, MOVEFILE_WRITE_THROUGH, MoveFileExW,
 };
 use windows_sys::Win32::System::Threading::{GetCurrentProcess, OpenProcessToken};
 
@@ -39,6 +40,31 @@ pub fn regular_file_has_single_link(file: &fs::File) -> io::Result<bool> {
     let info = file_information(file.as_raw_handle()).ok_or_else(io::Error::last_os_error)?;
     Ok(info.nNumberOfLinks == 1
         && info.dwFileAttributes & (FILE_ATTRIBUTE_DIRECTORY | FILE_ATTRIBUTE_REPARSE_POINT) == 0)
+}
+
+/// Return the volume and native file identifier for an open Windows file.
+pub fn open_file_identity(file: &fs::File) -> io::Result<(u64, u128)> {
+    use std::os::windows::io::AsRawHandle as _;
+    let mut identity = FILE_ID_INFO::default();
+    let size = u32::try_from(std::mem::size_of::<FILE_ID_INFO>())
+        .map_err(|_| io::Error::other("invalid file identity buffer size"))?;
+    // SAFETY: the owned file keeps its handle alive. The synchronous query
+    // writes at most size bytes into an initialized, aligned FILE_ID_INFO.
+    let status = unsafe {
+        GetFileInformationByHandleEx(
+            file.as_raw_handle(),
+            FileIdInfo,
+            (&raw mut identity).cast(),
+            size,
+        )
+    };
+    if status == 0 {
+        return Err(io::Error::last_os_error());
+    }
+    Ok((
+        identity.VolumeSerialNumber,
+        u128::from_le_bytes(identity.FileId.Identifier),
+    ))
 }
 
 struct Token(HANDLE);

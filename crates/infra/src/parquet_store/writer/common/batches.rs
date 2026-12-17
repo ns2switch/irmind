@@ -57,18 +57,36 @@ pub(in crate::parquet_store::writer) fn events(
     extend(&base, columns)
 }
 
+pub(in crate::parquet_store::writer) fn entity_tables(
+    rows: &[RecordRow],
+) -> Result<(RecordBatch, RecordBatch), AppError> {
+    let pairs = pairs(rows)?;
+    Ok((
+        entities_for_pairs(rows, &pairs, false)?,
+        entities_for_pairs(rows, &pairs, true)?,
+    ))
+}
+
+#[cfg(test)]
 pub(in crate::parquet_store::writer) fn entities(
     rows: &[RecordRow],
     coobservations: bool,
 ) -> Result<RecordBatch, AppError> {
-    let pairs = pairs(rows)?;
+    entities_for_pairs(rows, &pairs(rows)?, coobservations)
+}
+
+fn entities_for_pairs(
+    rows: &[RecordRow],
+    pairs: &[Pair<'_>],
+    coobservations: bool,
+) -> Result<RecordBatch, AppError> {
     let indices = pairs.iter().map(|p| p.0).collect::<Vec<_>>();
     let common = selected(rows, &indices)?;
-    let columns = entity_base(&pairs, coobservations);
+    let columns = entity_base(pairs, coobservations);
     let base = RecordBatch::try_from_iter(columns).map_err(storage)?;
     let base = super::super::precise::columns(&base, rows, &indices)?;
     let mut columns = classification(&common);
-    columns.extend(association(&pairs));
+    columns.extend(association(pairs));
     if coobservations {
         columns.push((
             "co_observations",

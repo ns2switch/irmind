@@ -12,6 +12,10 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
 pub const MAPPED_GROUP_SOURCES: usize = 128;
+pub const MAPPED_WINDOW_GROUPS: usize = 8;
+pub type PreparedMappedWindow =
+    std::collections::VecDeque<Result<Box<dyn PreparedMappedIngest>, AppError>>;
+
 pub const MAPPED_GROUP_EXCLUSIONS: usize = 16;
 
 #[derive(Clone, Copy)]
@@ -95,6 +99,12 @@ pub struct MappedSourceAcquisition {
 pub trait PreparedMappedIngest: Send {
     fn metadata(&self) -> &PreparedMappedGroup;
     fn publish(&mut self, cancel: &CancellationToken) -> Result<(), AppError>;
+    /// Recheck acquisition identity before an append spanning several groups.
+    fn recheck_source_snapshots(&self, _cancel: &CancellationToken) -> Result<(), AppError> {
+        Err(AppError::Policy(
+            "atomic publication window is unsupported".into(),
+        ))
+    }
     /// No I/O after the atomic signed append; Drop must retain this group.
     fn retain_committed(&mut self);
 }

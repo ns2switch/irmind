@@ -204,7 +204,10 @@ impl BudgetEditor {
 }
 
 fn append_usage(lines: &mut Vec<String>, used: CaseBudgetUsage) {
-    let tokens = if used.provider_usage_available {
+    let has_unconfirmed = used.unconfirmed_model_requests != 0;
+    let tokens = if has_unconfirmed {
+        format!("{} (includes unconfirmed reservations)", used.model_tokens)
+    } else if used.provider_usage_available {
         used.model_tokens.to_string()
     } else {
         format!("unavailable; reported at least {}", used.model_tokens)
@@ -225,8 +228,13 @@ fn append_usage(lines: &mut Vec<String>, used: CaseBudgetUsage) {
     } else {
         lines.push("Input breakdown: unavailable".into());
     }
+    let output_label = if has_unconfirmed {
+        "Charged"
+    } else {
+        "Reported"
+    };
     lines.push(format!(
-        "Reported output {} · inclusive input {}{}",
+        "{output_label} output {} · inclusive input {}{}",
         used.output_tokens,
         used.input_tokens,
         if used.provider_usage_available {
@@ -239,13 +247,26 @@ fn append_usage(lines: &mut Vec<String>, used: CaseBudgetUsage) {
         "Calls {} · reserved cloud bytes {}",
         used.tool_calls, used.cloud_bytes
     ));
-    if used.provider_usage_available
-        && let Some(cost) = used.cost_microusd
-    {
+    if let Some(cost) = used.cost_microusd {
+        let cost_label = if has_unconfirmed {
+            "Confirmed usage cost estimate"
+        } else {
+            "Estimated cost"
+        };
         lines.push(format!(
-            "Estimated cost: ${}.{:06} USD",
+            "{cost_label}: ${}.{:06} USD",
             cost / 1_000_000,
             cost % 1_000_000
+        ));
+    }
+    if has_unconfirmed {
+        let amount = used.unconfirmed_cost_upper_microusd.map_or_else(
+            || "unavailable".into(),
+            |cost| format!("${}.{:06} USD", cost / 1_000_000, cost % 1_000_000),
+        );
+        lines.push(format!(
+            "Unconfirmed: {} requests · {} tokens · cost upper bound {amount}",
+            used.unconfirmed_model_requests, used.unconfirmed_model_tokens
         ));
     }
 }
@@ -259,6 +280,30 @@ mod tests {
         let limits = CaseBudgetLimits::default();
         BudgetEditor::new(limits, limits, None)
     }
+    #[test]
+    fn unconfirmed_cost_is_shown_separately_from_confirmed_cost() {
+        let mut lines = Vec::new();
+        append_usage(
+            &mut lines,
+            CaseBudgetUsage {
+                model_tokens: 40_070,
+                unconfirmed_model_requests: 2,
+                unconfirmed_model_tokens: 40_000,
+                cost_microusd: Some(84),
+                unconfirmed_cost_upper_microusd: Some(480),
+                ..CaseBudgetUsage::default()
+            },
+        );
+        assert!(
+            lines
+                .iter()
+                .any(|line| line.contains("Confirmed usage cost estimate: $0.000084"))
+        );
+        assert!(lines.iter().any(|line| {
+            line.contains("Unconfirmed: 2 requests · 40000 tokens · cost upper bound $0.000480")
+        }));
+    }
+
     #[test]
     fn cache_breakdown_is_visible_and_partial_reporting_is_explicit() {
         let usage = CaseBudgetUsage {

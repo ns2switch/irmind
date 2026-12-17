@@ -553,7 +553,9 @@ fn home_list_state(state: &HomeState) -> ListState {
                 .keystore
                 .as_ref()
                 .map_or(0, |status| status.credentials.len());
-            selected.select(Some(if state.ui_selection.keystore_action_focus {
+            selected.select(Some(if state.pending_migration.is_some() {
+                3
+            } else if state.ui_selection.keystore_action_focus {
                 4 + count + state.keystore_action_selected
             } else {
                 3 + state.keystore_selected

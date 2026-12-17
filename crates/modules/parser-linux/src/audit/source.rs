@@ -36,11 +36,12 @@ impl Groups {
             row.nanos,
             row.serial,
         );
+        let nodes = (row.fields.len() + usize::from(row.enrichment.is_some())) * 2 + 1;
         if raw.len() > MAX_GROUP_BYTES
             || self.groups.get(&key).is_some_and(|g| {
                 g.fields.len() >= MAX_GROUP_RECORDS
                     || g.bytes + raw.len() > MAX_GROUP_BYTES
-                    || g.nodes + row.fields.len() * 2 + 1 > irmind_domain::SOURCE_MAX_NODES - 16
+                    || g.nodes + nodes > irmind_domain::SOURCE_MAX_NODES - 16
             })
         {
             return Err(invalid());
@@ -63,13 +64,15 @@ impl Groups {
         {
             ready.push(finish(&key, group, true)?);
         }
-        let fields = SourceValue::object(
-            row.fields
-                .iter()
-                .map(|(name, value)| ((*name).into(), source_value(&row, name, value)))
-                .collect(),
-        )
-        .map_err(|_| invalid())?;
+        let mut fields = row
+            .fields
+            .iter()
+            .map(|(name, value)| ((*name).into(), source_value(&row, name, value)))
+            .collect::<Vec<_>>();
+        if let Some(enrichment) = row.enrichment {
+            fields.push(("auditd_interpreted".into(), text(enrichment)));
+        }
+        let fields = SourceValue::object(fields).map_err(|_| invalid())?;
         let group = self.groups.entry(key.clone()).or_insert_with(|| Group {
             fields: vec![],
             members: vec![],
@@ -81,7 +84,7 @@ impl Groups {
         if precision(&row).code() < group.precision.code() {
             group.precision = precision(&row);
         }
-        group.nodes += row.fields.len() * 2 + 1;
+        group.nodes += nodes;
         group.bytes += raw.len();
         group.fields.push(fields);
         group.members.push(member(index, offset));

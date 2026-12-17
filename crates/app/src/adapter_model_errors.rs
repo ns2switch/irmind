@@ -42,6 +42,8 @@ pub enum AdapterModelError {
     InvalidProviderContentDelta,
     #[error("model: invalid provider tool index")]
     InvalidProviderToolIndex,
+    #[error("model: provider requested an unknown tool")]
+    UnknownProviderTool,
     #[error("model: missing completion token usage")]
     MissingCompletionTokenUsage,
     #[error("model: missing input token usage")]

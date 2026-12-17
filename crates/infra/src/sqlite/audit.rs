@@ -31,6 +31,22 @@ impl AuditLog for LocalStore {
             .optional().map_err(storage)
     }
 
+    fn observe_verified_head(
+        &self,
+        id: &CaseId,
+        head: irmind_app::case_head::CaseHead,
+    ) -> Result<Option<irmind_app::case_head::CaseHeadObservation>, AppError> {
+        self.observe_case_head(id, head)
+    }
+
+    fn check_existing_head(
+        &self,
+        id: &CaseId,
+        head: irmind_app::case_head::CaseHead,
+    ) -> Result<(), AppError> {
+        self.check_case_head_prefix(id, head)
+    }
+
     fn transact(&self, entry: &SignedEntry, mutation: CaseMutation) -> Result<(), AppError> {
         if self
             .seal_dir
@@ -84,27 +100,9 @@ impl AuditLog for LocalStore {
                     return Err(AppError::Sealed);
                 }
             }
-            CaseMutation::Seal(id) => {
-                if entry.case_id != id.as_str()
-                    || entry.kind != irmind_domain::AuditEventKind::CaseSealed
-                    || entry.actor != Actor::Analyst
-                {
-                    return Err(AppError::Fixed(irmind_app::FixedAppError::AdapterPolicy(
-                        irmind_app::AdapterPolicyError::InvalidCaseSealTransaction,
-                    )));
-                }
-                let changed = tx
-                    .execute(
-                        "UPDATE cases SET sealed=1, seal_pending=1 WHERE id=?1 AND sealed=0",
-                        [id.as_str()],
-                    )
-                    .map_err(storage)?;
-                if changed != 1 {
-                    return Err(AppError::Sealed);
-                }
-            }
+            CaseMutation::Seal { id, seal } => stage_seal(&tx, entry, &id, &seal)?,
         }
-        tx.commit().map_err(storage)
+        self.commit_case_entries(tx, entry, entry)
     }
 
     fn append_batch(&self, entries: &[SignedEntry]) -> Result<(), AppError> {
@@ -127,14 +125,22 @@ impl AuditLog for LocalStore {
         for entry in entries {
             append_entry_tx(&tx, entry)?;
         }
-        tx.commit().map_err(storage)
+        let last = entries
+            .last()
+            .ok_or_else(|| storage_reason("empty audit batch"))?;
+        self.commit_case_entries(tx, first, last)
     }
 
     fn append_source_query_dispatch(
         &self,
         dispatch: &irmind_app::source_queries::SourceQueryDispatch<'_>,
     ) -> Result<(), AppError> {
-        self.append_coordinated_query(dispatch)
+        self.append_coordinated_query(
+            dispatch.entries,
+            dispatch.source,
+            dispatch.limits,
+            dispatch.reservation,
+        )
     }
 
     fn entries(&self, id: &CaseId) -> Result<Vec<SignedEntry>, AppError> {
@@ -146,12 +152,50 @@ impl AuditLog for LocalStore {
         Ok(entries)
     }
 
+    fn visit_audit_prefix(
+        &self,
+        id: &CaseId,
+        visitor: &mut dyn FnMut(SignedEntry) -> Result<(), AppError>,
+    ) -> Result<usize, AppError> {
+        self.for_each_audit_entry_with_limit(id, Some(1024 * 1024), visitor)
+    }
+
+    fn visit_workspace_entries(
+        &self,
+        id: &CaseId,
+        accepts_kind: &dyn Fn(irmind_domain::AuditEventKind) -> bool,
+        visitor: &mut dyn FnMut(SignedEntry) -> Result<(), AppError>,
+    ) -> Result<Option<usize>, AppError> {
+        self.reject_deleted(id)?;
+        {
+            let conn = self.conn()?;
+            let mut statement = conn
+                .prepare("SELECT DISTINCT kind FROM audit WHERE case_id=?1")
+                .map_err(storage)?;
+            let kinds = statement
+                .query_map([id.as_str()], |row| row.get::<_, String>(0))
+                .map_err(storage)?;
+            for kind in kinds {
+                let kind = kind.map_err(storage)?;
+                if !irmind_domain::AuditEventKind::parse(&kind).is_ok_and(accepts_kind) {
+                    return Ok(None);
+                }
+            }
+        }
+        self.for_each_audit_entry(id, visitor).map(Some)
+    }
+
     fn last_operation(&self, id: &CaseId) -> Result<Option<SignedOperation>, AppError> {
         self.conn()?.query_row("SELECT case_id,seq,at,actor,operation,prev,hash,sig,public_key FROM operational_audit WHERE case_id=?1 ORDER BY seq DESC LIMIT 1", [id.as_str()], map_operation)
             .optional().map_err(storage)
     }
 
     fn append_operation(&self, entry: &SignedOperation) -> Result<(), AppError> {
+        if self.head_witness_configured {
+            let id = CaseId::parse(&entry.case_id).map_err(|_| AppError::InvalidCaseId)?;
+            let head = self.last_entry(&id)?.ok_or(AppError::InvalidChain(0))?;
+            self.require_verified_write_base(&id, (&head).into())?;
+        }
         let mut conn = self.conn()?;
         let tx = conn.transaction().map_err(storage)?;
         let last: Option<(u64, Vec<u8>)> = tx
@@ -179,12 +223,30 @@ impl AuditLog for LocalStore {
     }
 
     fn operations(&self, id: &CaseId) -> Result<Vec<SignedOperation>, AppError> {
+        let mut operations = Vec::new();
+        self.visit_operations(id, &mut |entry| {
+            operations.push(entry);
+            Ok(())
+        })?;
+        Ok(operations)
+    }
+
+    fn visit_operations(
+        &self,
+        id: &CaseId,
+        visitor: &mut dyn FnMut(SignedOperation) -> Result<(), AppError>,
+    ) -> Result<(), AppError> {
         let conn = self.conn()?;
-        let mut stmt = conn.prepare("SELECT case_id,seq,at,actor,operation,prev,hash,sig,public_key FROM operational_audit WHERE case_id=?1 ORDER BY seq").map_err(storage)?;
-        stmt.query_map([id.as_str()], map_operation)
+        let mut stmt = conn
+            .prepare("SELECT case_id,seq,at,actor,operation,prev,hash,sig,public_key FROM operational_audit WHERE case_id=?1 ORDER BY seq")
+            .map_err(storage)?;
+        for entry in stmt
+            .query_map([id.as_str()], map_operation)
             .map_err(storage)?
-            .collect::<Result<Vec<_>, _>>()
-            .map_err(storage)
+        {
+            visitor(entry.map_err(storage)?)?;
+        }
+        Ok(())
     }
 
     fn lock_global_operations(&self) -> Result<Box<dyn CaseLock>, AppError> {
@@ -244,6 +306,15 @@ impl LocalStore {
     pub(crate) fn for_each_audit_entry(
         &self,
         id: &CaseId,
+        visitor: impl FnMut(SignedEntry) -> Result<(), AppError>,
+    ) -> Result<usize, AppError> {
+        self.for_each_audit_entry_with_limit(id, None, visitor)
+    }
+
+    fn for_each_audit_entry_with_limit(
+        &self,
+        id: &CaseId,
+        max_payload: Option<usize>,
         mut visitor: impl FnMut(SignedEntry) -> Result<(), AppError>,
     ) -> Result<usize, AppError> {
         let conn = self.conn()?;
@@ -251,12 +322,15 @@ impl LocalStore {
         let mut count = 0usize;
         let mut rows = statement.query([id.as_str()]).map_err(storage)?;
         while let Some(row) = rows.next().map_err(storage)? {
-            if count == 0 {
+            if let Some(max) = (count == 0)
+                .then_some(irmind_app::case_format::MAX_CASE_ROOT_BYTES)
+                .or(max_payload)
+            {
                 let payload = row.get_ref(6).map_err(storage)?;
                 if !matches!(payload, rusqlite::types::ValueRef::Text(text)
-                    if text.len() <= irmind_app::case_format::MAX_CASE_ROOT_BYTES)
+                    if text.len() <= max)
                 {
-                    return Err(AppError::InvalidChain(1));
+                    return Err(AppError::InvalidChain(count as u64 + 1));
                 }
             }
             let entry = map_entry(row).map_err(storage)?;
@@ -285,4 +359,46 @@ fn check_root(entry: &SignedEntry) -> Result<(), AppError> {
     verify_signature(&entry.public_key, &entry.hash, &entry.sig)
         .map_err(|_| AppError::InvalidChain(entry.seq))?;
     irmind_app::case_format::admit_case_root(entry)
+}
+
+fn stage_seal(
+    tx: &Transaction<'_>,
+    entry: &SignedEntry,
+    id: &CaseId,
+    seal: &CaseSeal,
+) -> Result<(), AppError> {
+    if entry.case_id != id.as_str()
+        || entry.kind != irmind_domain::AuditEventKind::CaseSealed
+        || entry.actor != Actor::Analyst
+        || seal.seq != entry.seq
+        || seal.hash != entry.hash
+        || seal.public_key != entry.public_key
+        || seal.analyst_key_fingerprint != hex(&sha256(&entry.public_key))
+    {
+        return Err(AppError::Fixed(irmind_app::FixedAppError::AdapterPolicy(
+            irmind_app::AdapterPolicyError::InvalidCaseSealTransaction,
+        )));
+    }
+    verify_signature(
+        &seal.public_key,
+        &irmind_app::seal_challenge(id, seal.seq, &seal.hash, &entry.payload),
+        &seal.sig,
+    )
+    .map_err(|_| AppError::InvalidChain(entry.seq))?;
+    let data = serde_json::to_string(seal).map_err(storage)?;
+    tx.execute(
+        "INSERT INTO seal_intent(case_id,data) VALUES (?1,?2)",
+        params![id.as_str(), data],
+    )
+    .map_err(storage)?;
+    let changed = tx
+        .execute(
+            "UPDATE cases SET sealed=1, seal_pending=1 WHERE id=?1 AND sealed=0",
+            [id.as_str()],
+        )
+        .map_err(storage)?;
+    if changed != 1 {
+        return Err(AppError::Sealed);
+    }
+    Ok(())
 }

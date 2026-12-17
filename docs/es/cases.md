@@ -44,6 +44,37 @@ admiten de 1 a 30 segundos. La verificación de custodia y la reproducción de u
 original tienen controles propios. Se mantienen los límites de filas, ficheros
 y memoria.
 
+## Testigo local de la cabeza del caso
+
+En la primera verificación completa en esta instalación, IRMind registra la
+cabeza firmada en un testigo local autenticado con una clave dedicada del
+keystore. Un caso existente se abre como de costumbre y el aviso de primera
+observación explica cuándo empieza esta protección. El testigo se conserva
+fuera del caso y de su exportación.
+
+Si solo el caso pierde entradas firmadas válidas después de esa observación,
+al reabrirlo se indica que hay que reconciliar la cabeza. Conserva el caso y
+su testigo mientras recuperas el sufijo esperado. Si el keystore no está
+disponible, la verificación de la cadena y del sello sigue indicando lo que
+demuestran sus claves de confianza. Recupera el acceso al keystore antes de
+escribir. Un caso que se traslada sin su testigo establece una nueva primera
+observación en la instalación de destino.
+
+Para cambiar el backend de secretos, selecciona **Migrate secrets backend**
+en `/settings keystore` y reinicia. Cierra antes las demás sesiones de
+IRMind. IRMind conserva el keystore original y verifica los testigos
+locales en el destino antes de seleccionarlo. Si se interrumpe la
+transferencia, vuelve a abrir con el backend original y reintenta.
+
+Cierra las demás sesiones de IRMind antes de ejecutar
+`irmind case rotate-witness-key`. Si la rotación se interrumpe, repite el
+comando para completarla. La verificación sigue disponible mientras
+la rotación está pendiente. Las escrituras esperan a que termine.
+
+Una copia antigua coherente del caso y su testigo puede superar la
+verificación. Sella el caso terminado y conserva una exportación verificada
+de forma independiente en otro almacenamiento para mayor protección.
+
 ## Consultar la evidencia de un caso
 
 Ejecuta `/evidence` o pregunta «¿Qué hemos ingerido?» para ver la lista firmada
@@ -61,6 +92,14 @@ la respuesta debe indicar qué queda sin verificar. `raw_records` usa por defect
 los campos indexados. Si se pide un original local sin autorización para esa
 sesión, muestra la vista indexada y la identifica como tal. Usa `/verify <raíz>`
 para autorizar los originales verificados durante la sesión.
+
+ContentGuard identifica una redacción por campo, regla e intervalo de bytes
+UTF-8. Para consultar un campo indexado completo antes de la redacción en la
+consola local del analista, ejecuta
+`irmind raw-records <id-del-caso> <hash> <índice> --analyst-field Event.EventData.TaskContent`.
+IRMind verifica la cita y muestra el valor como texto escapado para ese comando
+explícito. Si el campo no está disponible en el índice, verifica el original
+en su raíz autorizada y consúltalo en local.
 
 El índice debe identificar una fila dentro del recuento firmado de la fuente
 autenticada. Ambas vistas y las consultas delegadas usan ese límite. Reproducir

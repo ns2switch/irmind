@@ -5,11 +5,13 @@ mod prepared;
 mod read;
 #[cfg(test)]
 mod tests;
+mod volume_window;
 use super::super::{AppError, CancellationToken, ParquetStore, invalid_source};
 use super::staging::SourceReservation;
-use crate::parquet_store::writer::direct::DirectWriting;
+use crate::parquet_store::{mapped::CaptureQuota, writer::direct::DirectWriting};
 use irmind_app::{MappedIngestRequest, PreparedMappedGroup, PreparedMappedIngest};
 use std::collections::{BTreeMap, BTreeSet};
+use std::sync::Arc;
 const RAW_GROUP_TARGET: u64 = 512 * 1024 * 1024;
 
 struct Speculation {
@@ -23,6 +25,21 @@ impl ParquetStore {
         request: &MappedIngestRequest<'_>,
         cancel: &CancellationToken,
     ) -> Result<Option<Box<dyn PreparedMappedIngest>>, AppError> {
+        self.prepare_direct_with_workers(request, cancel, self.workers.count(), None)
+            .map(|prepared| prepared.map(|value| Box::new(value) as Box<dyn PreparedMappedIngest>))
+    }
+
+    #[expect(
+        clippy::too_many_lines,
+        reason = "Keep preparation and replay under the same signed inventory"
+    )]
+    fn prepare_direct_with_workers(
+        &self,
+        request: &MappedIngestRequest<'_>,
+        cancel: &CancellationToken,
+        workers: usize,
+        shared_quota: Option<&Arc<CaptureQuota>>,
+    ) -> Result<Option<prepared::Prepared>, AppError> {
         let Some(catalog) = self.mapping_catalog.as_ref() else {
             return Ok(None);
         };
@@ -39,8 +56,7 @@ impl ParquetStore {
             relative_paths: &paths,
             ..*request
         };
-        let workers = self.workers.count();
-        let budgets = self.preflight_direct_group(request, workers, cancel)?;
+        let budgets = self.preflight_direct_group(request, workers, cancel, shared_quota)?;
         let mut allocator =
             super::Allocator::from_signed_iter(request.committed_artifacts.iter(), request.limits)?;
         let hash = group_identity(request, identity);
@@ -48,56 +64,134 @@ impl ParquetStore {
             .into_iter()
             .map(|(mapping, route)| (route, mapping))
             .collect::<std::collections::BTreeMap<_, _>>();
+        let quota = budgets
+            .values()
+            .find_map(SourceReservation::captured)
+            .map(|capture| capture.pool().clone());
         let mut writing =
-            DirectWriting::new(hash.clone(), identity, routes.clone(), self.profile.clone());
-        let Speculation {
-            mut sources,
-            disorder,
-        } = self.speculate_group(
-            request,
-            workers,
-            &mut writing,
-            &mut allocator,
-            &budgets,
-            cancel,
-        )?;
-        if let Some((path, source_hash)) = disorder {
-            drop(writing);
-            writing = DirectWriting::new(hash, identity, routes, self.profile.clone());
-            allocator = super::Allocator::from_signed_iter(
-                request.committed_artifacts.iter(),
-                request.limits,
-            )?;
-            sources = fallback::Replay {
-                store: self,
-                request,
-                cancel,
-                budgets: &budgets,
+            DirectWriting::new(hash.clone(), identity, routes.clone(), self.profile.clone())
+                .with_capture_quota(quota.clone());
+        if shared_quota.is_some() {
+            if !budgets.values().all(|budget| budget.captured().is_some()) {
+                return Ok(None);
             }
-            .group(
-                sources,
-                (&path, &source_hash),
+            writing.record_allocations();
+        }
+        let replay = fallback::Replay {
+            store: self,
+            request,
+            cancel,
+            budgets: &budgets,
+        };
+        let sources = if quota.is_some() {
+            replay.staged_group(workers, &mut writing, &mut allocator)?
+        } else {
+            let Speculation {
+                mut sources,
+                disorder,
+            } = self.speculate_group(
+                request,
                 workers,
                 &mut writing,
                 &mut allocator,
+                &budgets,
+                cancel,
             )?;
-        }
-        self.validate_direct_sources(request, &sources, cancel)?;
+            if let Some((path, source_hash)) = disorder {
+                drop(writing);
+                writing = DirectWriting::new(hash, identity, routes, self.profile.clone())
+                    .with_capture_quota(quota);
+                allocator = super::Allocator::from_signed_iter(
+                    request.committed_artifacts.iter(),
+                    request.limits,
+                )?;
+                sources = replay.group(
+                    sources,
+                    (&path, &source_hash),
+                    workers,
+                    &mut writing,
+                    &mut allocator,
+                )?;
+            }
+            sources
+        };
+        self.validate_direct_sources(request, &sources, &budgets, cancel)?;
+        let proof = writing.take_allocation_proof();
         let staged = writing.finish(&self.case_dir(request.case_id)?, workers, cancel)?;
-        let projections = prepared::projections(&catalog, &staged)?;
+        let prepared = self.prepare_direct_output(request, &catalog, budgets, sources, staged)?;
+        let prepared = prepared.with_allocation_proof(proof);
+        Ok(Some(prepared))
+    }
+
+    fn prepare_captured_group(
+        &self,
+        request: &MappedIngestRequest<'_>,
+        cancel: &CancellationToken,
+        budgets: BTreeMap<String, SourceReservation>,
+        inventory: &super::Allocator,
+    ) -> Result<prepared::Prepared, AppError> {
+        let identity = request
+            .parser
+            .identity_for_source(&request.relative_paths[0])?;
+        let catalog = self
+            .mapping_catalog
+            .as_ref()
+            .ok_or_else(invalid_source)?
+            .for_decoder(identity);
+        let routes = crate::parquet_store::mapped::projection_routes_for_direct(&catalog)?
+            .into_iter()
+            .map(|(mapping, route)| (route, mapping))
+            .collect();
+        let quota = budgets
+            .values()
+            .find_map(SourceReservation::captured)
+            .map(|capture| capture.pool().clone())
+            .ok_or_else(invalid_source)?;
+        let mut writing = DirectWriting::new(
+            group_identity(request, identity),
+            identity,
+            routes,
+            self.profile.clone(),
+        )
+        .with_capture_quota(Some(quota));
+        let replay = fallback::Replay {
+            store: self,
+            request,
+            cancel,
+            budgets: &budgets,
+        };
+        let sources = replay.staged_group(1, &mut writing, &mut inventory.clone())?;
+        self.validate_direct_sources(request, &sources, &budgets, cancel)?;
+        let staged = writing.finish(&self.case_dir(request.case_id)?, 1, cancel)?;
+        self.prepare_direct_output(request, &catalog, budgets, sources, staged)
+    }
+
+    fn prepare_direct_output(
+        &self,
+        request: &MappedIngestRequest<'_>,
+        catalog: &irmind_app::source_mapping::MappingCatalog,
+        budgets: BTreeMap<String, SourceReservation>,
+        sources: Vec<irmind_app::MappedSourceAcquisition>,
+        staged: Vec<super::super::StagedArtifact>,
+    ) -> Result<prepared::Prepared, AppError> {
+        let projections = prepared::projections(catalog, &staged)?;
         let metadata = PreparedMappedGroup {
             sources,
             snapshots: catalog.snapshots().map_err(AppError::from)?,
             projections,
         };
-        Ok(Some(Box::new(prepared::Prepared::new(
+        let gzip_snapshots = budgets
+            .into_iter()
+            .filter(|(_, reservation)| reservation.snapshot().is_some())
+            .collect();
+        Ok(prepared::Prepared::new(
             self.case_dir(request.case_id)?,
-            request.source_root.to_owned(),
+            (request.source_root.to_owned(), gzip_snapshots),
             metadata,
             staged,
             request.copy_original,
             self.profile.clone(),
-        ))))
+        ))
     }
     fn speculate_group(
         &self,
@@ -162,6 +256,7 @@ impl ParquetStore {
         &self,
         request: &MappedIngestRequest<'_>,
         sources: &[irmind_app::MappedSourceAcquisition],
+        budgets: &BTreeMap<String, SourceReservation>,
         cancel: &CancellationToken,
     ) -> Result<(), AppError> {
         let mut unique = BTreeSet::new();
@@ -177,7 +272,23 @@ impl ParquetStore {
                     irmind_app::FixedAppError::PolicyMappedSourceAlreadyIndexed,
                 ));
             }
-            self.verify_direct_source(request, &source.manifest, cancel)?;
+            let cloudtrail_gzip = budgets
+                .get(&source.manifest.source)
+                .and_then(SourceReservation::captured)
+                .is_some()
+                && !source.decoded.routes().is_empty()
+                && source.decoded.routes().iter().all(|route| {
+                    route
+                        .mapping()
+                        .is_some_and(|mapping| mapping.id() == "mapping-cloudtrail")
+                });
+            // The decoder compared the SHA-256 of exactly the compressed
+            // bytes it consumed with admission. Gzip checked its trailers.
+            // Prepared::publish still securely resolves and compares the
+            // acquisition snapshot after the durability barriers.
+            if !cloudtrail_gzip {
+                self.verify_direct_source(request, &source.manifest, cancel)?;
+            }
         }
         Ok(())
     }
@@ -209,13 +320,19 @@ impl ParquetStore {
         request: &MappedIngestRequest<'_>,
         workers: usize,
         cancel: &CancellationToken,
+        shared_quota: Option<&Arc<CaptureQuota>>,
     ) -> Result<BTreeMap<String, SourceReservation>, AppError> {
-        self.preflight_direct_group_with_space(request, workers, cancel, || {
+        let quota = match shared_quota {
+            Some(quota) => quota.clone(),
+            None => self.direct_capture_quota(request.case_id)?,
+        };
+        self.preflight_direct_group_with_quota(request, workers, cancel, &quota, || {
             fs4::available_space(self.spool_dir(request.case_id)?)
                 .map_err(crate::parquet_store::storage)
         })
     }
 
+    #[cfg(test)]
     fn preflight_direct_group_with_space(
         &self,
         request: &MappedIngestRequest<'_>,
@@ -223,21 +340,42 @@ impl ParquetStore {
         cancel: &CancellationToken,
         available: impl FnOnce() -> Result<u64, AppError>,
     ) -> Result<BTreeMap<String, SourceReservation>, AppError> {
+        let quota = self.direct_capture_quota(request.case_id)?;
+        self.preflight_direct_group_with_quota(request, workers, cancel, &quota, available)
+    }
+
+    fn preflight_direct_group_with_quota(
+        &self,
+        request: &MappedIngestRequest<'_>,
+        workers: usize,
+        cancel: &CancellationToken,
+        quota: &Arc<CaptureQuota>,
+        available: impl FnOnce() -> Result<u64, AppError>,
+    ) -> Result<BTreeMap<String, SourceReservation>, AppError> {
         let mut budgets = BTreeMap::new();
         let mut spool_sizes = Vec::new();
         let mut sort_sizes = Vec::new();
         let mut total = 0u64;
-        let allowances = self.direct_source_allowances(request, workers, cancel)?;
+        let allowances = self.direct_source_allowances(request, workers, cancel, quota)?;
         for (source, (physical, reservation)) in request.relative_paths.iter().zip(allowances) {
+            if reservation.captured().is_some() {
+                budgets.insert(source.clone(), reservation);
+                continue;
+            }
             // Preserve the historical group formula for default decoders, while
             // including the full expanded reservation for compact-source profiles.
             let expanded = reservation
                 .normalized_bytes
                 .checked_sub(super::staging::MAX_STAGED_ROW)
                 .ok_or_else(invalid_source)?;
+            let copy_bytes = if request.copy_original && reservation.captured().is_none() {
+                physical
+            } else {
+                0
+            };
             total = total
                 .checked_add(expanded)
-                .and_then(|n| n.checked_add(if request.copy_original { physical } else { 0 }))
+                .and_then(|n| n.checked_add(copy_bytes))
                 .ok_or_else(invalid_source)?;
             if request.parser.identity_for_source(source)?.name == "parser-azure-flow" {
                 spool_sizes.push(reservation.normalized_bytes);
@@ -262,15 +400,35 @@ impl ParquetStore {
         Ok(budgets)
     }
 
+    fn direct_capture_quota(
+        &self,
+        case: &irmind_domain::CaseId,
+    ) -> Result<Arc<CaptureQuota>, AppError> {
+        Ok(CaptureQuota::profiled(
+            self.spool_dir(case)?,
+            50 * 1024 * 1024 * 1024,
+            64 * 1024 * 1024,
+            self.profile.clone(),
+        ))
+    }
+
     fn direct_source_allowances(
         &self,
         request: &MappedIngestRequest<'_>,
         workers: usize,
         cancel: &CancellationToken,
+        capture_quota: &Arc<CaptureQuota>,
     ) -> Result<Vec<(u64, SourceReservation)>, AppError> {
         let allowance = |source: &str| {
             let mut file = open_group_source(request.source_root, source)?;
-            self.normalized_allowance(&mut file, request.parser, source, cancel)
+            self.normalized_allowance_with_capture(
+                &mut file,
+                request.parser,
+                source,
+                Some(capture_quota),
+                request.copy_original,
+                cancel,
+            )
         };
         let concurrent = |source: &str| {
             request

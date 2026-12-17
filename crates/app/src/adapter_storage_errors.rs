@@ -70,7 +70,9 @@ pub enum AdapterStorageError {
     CannotReadSelectedEvidence,
     #[error("storage: cannot unlock encrypted keystore")]
     CannotUnlockEncryptedKeystore,
-    #[error("storage: encrypted keystore is open in another process")]
+    #[error(
+        "storage: encrypted keystore is in use by another IRMind process; close the IRMind session using this data directory and retry"
+    )]
     EncryptedKeystoreIsOpenInAnotherProcess,
     #[error("storage: encrypted keystore not found")]
     EncryptedKeystoreNotFound,

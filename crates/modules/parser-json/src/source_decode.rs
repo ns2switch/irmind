@@ -37,6 +37,28 @@ impl SourceDecoder for JsonSourceDecoder {
         crate::gzip::preflight_reader(input, size, cancel)
     }
 
+    fn supports_capture_decode(&self) -> bool {
+        true
+    }
+
+    fn decode_capture(
+        &self,
+        mut input: SourceInput<'_>,
+        budget: DecodeBudget,
+        emit: &mut dyn FnMut(Tainted<SourceRecordV1>) -> Result<(), AppError>,
+    ) -> Result<(ParseReport, NormalizedSourceBudget), AppError> {
+        let (compressed, reader) = crate::gzip::prefix(&mut input.reader)?;
+        if !compressed {
+            return Err(invalid());
+        }
+        let (report, decoded_bytes) = decode_gzip(input.metadata, reader, budget, emit)?;
+        let expansion = NormalizedSourceBudget::try_new(
+            decoded_bytes,
+            irmind_app::source_mapping::NormalizedExpansionProfile::DecodedJson16,
+        )?;
+        Ok((report, expansion))
+    }
+
     fn decode_reader(
         &self,
         input: SourceInput<'_>,
@@ -65,24 +87,7 @@ fn decode(
     }
     let (compressed, mut reader) = crate::gzip::prefix(reader)?;
     if compressed {
-        let mut decoded = crate::gzip::reader(
-            reader,
-            metadata.cancel,
-            budget
-                .decoded_byte_ceiling()
-                .unwrap_or(NormalizedSourceBudget::MAX_DECODED_BYTES),
-        );
-        let mut callback_failed = false;
-        let result = decode_frames(metadata, &mut decoded, None, budget, &mut |record| {
-            let result = emit(record);
-            callback_failed |= result.is_err();
-            result
-        });
-        return if callback_failed {
-            result
-        } else {
-            crate::gzip::check(&decoded, metadata.cancel, result)
-        };
+        return decode_gzip(metadata, reader, budget, emit).map(|(report, _)| report);
     }
     if let Some(ceiling) = budget.decoded_byte_ceiling() {
         // The input may change encodings after admission. The decoded bytes
@@ -117,6 +122,36 @@ fn decode(
         budget,
         emit,
     )
+}
+
+fn decode_gzip(
+    metadata: SourceMetadata<'_>,
+    reader: impl std::io::Read,
+    budget: DecodeBudget,
+    emit: &mut dyn FnMut(Tainted<SourceRecordV1>) -> Result<(), AppError>,
+) -> Result<(ParseReport, u64), AppError> {
+    let mut decoded = crate::gzip::reader(
+        reader,
+        metadata.cancel,
+        budget
+            .decoded_byte_ceiling()
+            .unwrap_or(NormalizedSourceBudget::MAX_DECODED_BYTES),
+    );
+    let mut callback_failed = false;
+    let result = decode_frames(metadata, &mut decoded, None, budget, &mut |record| {
+        let result = emit(record);
+        callback_failed |= result.is_err();
+        result
+    });
+    if callback_failed {
+        return result.map(|report| (report, decoded.bytes_read()));
+    }
+    let result = result.and_then(|report| {
+        std::io::copy(&mut decoded, &mut std::io::sink()).map_err(|_| invalid())?;
+        Ok(report)
+    });
+    let count = decoded.bytes_read();
+    crate::gzip::check(&decoded, metadata.cancel, result).map(|report| (report, count))
 }
 
 fn decode_plain(

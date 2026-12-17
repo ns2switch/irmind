@@ -77,7 +77,7 @@ struct ToolDelta {
 struct StreamState {
     raw: String,
     text: String,
-    tools: BTreeMap<usize, ToolDelta>,
+    tools: BTreeMap<u64, ToolDelta>,
     invalid_tool_index: bool,
     usage: UsageSnapshots,
     terminal_usage: bool,
@@ -269,18 +269,26 @@ impl StreamState {
     }
 
     fn apply_tool_delta(&mut self, call: &Value) -> Result<(), AppError> {
+        let invalid = || model_error(AdapterModelError::InvalidProviderToolIndex);
         let index = call
             .get("index")
             .and_then(Value::as_u64)
-            .and_then(|index| usize::try_from(index).ok())
-            .filter(|index| *index < 16)
-            .ok_or({
-                AppError::Fixed(irmind_app::FixedAppError::AdapterModel(
-                    irmind_app::AdapterModelError::InvalidProviderToolIndex,
-                ))
-            })?;
+            .ok_or_else(invalid)?;
+        // An index identifies a stream slot. Limit live slots, not the
+        // numeric distance between valid slot labels.
+        if !self.tools.contains_key(&index) && self.tools.len() >= 16 {
+            return Err(invalid());
+        }
+        let id = call.get("id").and_then(Value::as_str);
+        if id.is_some_and(|id| {
+            self.tools
+                .iter()
+                .any(|(&other, tool)| other != index && tool.id.as_deref() == Some(id))
+        }) {
+            return Err(invalid());
+        }
         let collected = self.tools.entry(index).or_default();
-        if let Some(id) = call.get("id").and_then(Value::as_str) {
+        if let Some(id) = id {
             if collected.id.as_deref().is_some_and(|prior| prior != id) {
                 return Err(AppError::Fixed(irmind_app::FixedAppError::AdapterModel(
                     irmind_app::AdapterModelError::ProviderToolIDChanged,
@@ -316,30 +324,35 @@ impl StreamState {
         }
         let truncated = self.finish_reason == Some(FinishReason::Length);
         let usage = self.usage.finish();
+        let terminal_usage = usage.filter(|_| self.terminal_usage);
         if self.invalid_tool_index {
-            let reason = AdapterModelError::InvalidProviderToolIndex;
-            return Err(if let Some(usage) = usage.filter(|_| self.terminal_usage) {
-                AppError::ProviderRejectedWithUsage { reason, usage }
-            } else {
-                model_error(reason)
-            });
+            return Err(rejected(
+                AdapterModelError::InvalidProviderToolIndex,
+                terminal_usage,
+            ));
         }
         let mut calls = Vec::with_capacity(self.tools.len());
-        for (expected, (index, tool)) in self.tools.into_iter().enumerate() {
+        for tool in self.tools.into_values() {
             if truncated {
                 break;
-            }
-            if index != expected {
-                return Err(AppError::Fixed(irmind_app::FixedAppError::AdapterModel(
-                    irmind_app::AdapterModelError::IncompleteProviderToolCall,
-                )));
             }
             let id = tool
                 .id
                 .ok_or(AppError::Fixed(irmind_app::FixedAppError::AdapterModel(
                     irmind_app::AdapterModelError::IncompleteProviderToolCall,
                 )))?;
-            let proposal = parse_tool(&tool.name, &tool.arguments)?;
+            let proposal = parse_tool(&tool.name, &tool.arguments).map_err(|error| {
+                if matches!(
+                    error,
+                    AppError::Fixed(FixedAppError::AdapterModel(
+                        AdapterModelError::UnknownProviderTool
+                    ))
+                ) {
+                    rejected(AdapterModelError::UnknownProviderTool, terminal_usage)
+                } else {
+                    error
+                }
+            })?;
             calls.push(ModelToolCall::new(id, proposal, tool.arguments)?);
         }
         Ok((
@@ -354,12 +367,16 @@ impl StreamState {
     }
 }
 
+fn rejected(reason: AdapterModelError, usage: Option<ModelUsage>) -> AppError {
+    match usage {
+        Some(usage) => AppError::ProviderRejectedWithUsage { reason, usage },
+        None => model_error(reason),
+    }
+}
+
 fn parse_tool(name: &str, arguments: &str) -> Result<ProposedCall, AppError> {
-    let tool = Tool::parse(name).map_err(|_| {
-        AppError::Fixed(irmind_app::FixedAppError::AdapterPolicy(
-            irmind_app::AdapterPolicyError::UnknownProviderTool,
-        ))
-    })?;
+    let tool =
+        Tool::parse(name).map_err(|_| model_error(AdapterModelError::UnknownProviderTool))?;
     let value: Value = serde_json::from_str(arguments)
         .map_err(|error| AppError::Model(format!("invalid provider tool arguments: {error}")))?;
     let object = value.as_object().ok_or({
@@ -389,12 +406,45 @@ mod tests {
     use super::*;
 
     #[test]
+    fn unknown_tool_rejects_all_calls_and_only_settles_terminal_usage() {
+        let body = concat!(
+            "data: {\"id\":\"req\",\"choices\":[{\"index\":0,\"delta\":{\"tool_calls\":[",
+            "{\"index\":0,\"id\":\"known\",\"function\":{\"name\":\"graph_summary\",\"arguments\":\"{}\"}},",
+            "{\"index\":1,\"id\":\"unknown\",\"function\":{\"name\":\"unsupported_synthetic_tool\",\"arguments\":\"{}\"}}",
+            "]},\"finish_reason\":\"tool_calls\"}]}\n\n"
+        );
+        let usage = concat!(
+            "data: {\"id\":\"req\",\"choices\":[],",
+            "\"usage\":{\"prompt_tokens\":40,\"completion_tokens\":12}}\n\n"
+        );
+        let terminal = format!("{body}{usage}data: [DONE]\n\n");
+        assert!(matches!(
+            parse_profile(terminal.as_bytes(), UsageProfile::DeepSeek),
+            Err(AppError::ProviderRejectedWithUsage {
+                reason: AdapterModelError::UnknownProviderTool,
+                usage: ModelUsage {
+                    input_tokens: 40,
+                    output_tokens: 12,
+                    ..
+                },
+            })
+        ));
+        let interim_only = format!("{usage}{body}data: [DONE]\n\n");
+        assert!(matches!(
+            parse_profile(interim_only.as_bytes(), UsageProfile::DeepSeek),
+            Err(AppError::Fixed(FixedAppError::AdapterModel(
+                AdapterModelError::UnknownProviderTool
+            )))
+        ));
+    }
+
+    #[test]
     fn invalid_tool_index_discards_the_response_and_requires_terminal_usage() {
         let terminal = concat!(
             "data: {\"id\":\"req\",\"choices\":[],",
             "\"usage\":{\"prompt_tokens\":40,\"completion_tokens\":12}}\n\n"
         );
-        for index in ["\"index\":16,", "\"index\":null,", "\"index\":1.0,", ""] {
+        for index in ["\"index\":-1,", "\"index\":null,", "\"index\":1.0,", ""] {
             let body = format!(
                 "data: {{\"id\":\"req\",\"choices\":[{{\"index\":0,\"delta\":{{\"tool_calls\":[\
                 {{\"index\":0,\"id\":\"synthetic\",\"function\":{{\"name\":\"graph_summary\",\"arguments\":\"{{}}\"}}}},\
@@ -438,6 +488,63 @@ mod tests {
                 AppError::Fixed(FixedAppError::AdapterModel(
                     AdapterModelError::ProviderStreamIncomplete
                 ))
+            ));
+        }
+    }
+
+    #[test]
+    fn parallel_tool_deltas_can_arrive_out_of_order_with_sparse_indices() {
+        let chunks = [
+            r#"{"choices":[{"index":0,"delta":{"tool_calls":[{"index":21,"id":"later","type":"function","function":{"name":"graph_summary","arguments":"{"}},{"index":7,"id":"first","type":"function","function":{"name":"graph_summary","arguments":"{"}}]}}]}"#,
+            r#"{"choices":[{"index":0,"delta":{"tool_calls":[{"index":7,"function":{"arguments":"}"}},{"index":21,"id":"later","function":{"arguments":"}"}}]},"finish_reason":"tool_calls"}]}"#,
+            r#"{"choices":[],"usage":{"prompt_tokens":40,"completion_tokens":12}}"#,
+        ];
+        let stream = chunks.map(|chunk| format!("data: {chunk}\n\n")).join("") + "data: [DONE]\n\n";
+        let (reply, usage) = parse_profile(stream.as_bytes(), UsageProfile::DeepSeek).unwrap();
+        assert_eq!(
+            reply
+                .calls
+                .iter()
+                .map(irmind_app::ModelToolCall::id)
+                .collect::<Vec<_>>(),
+            ["first", "later"]
+        );
+        assert!(reply.raw.contains("\"index\":21"));
+        assert_eq!(usage.unwrap().input_tokens, 40);
+    }
+
+    #[test]
+    fn tool_slot_count_and_ambiguous_ids_remain_invalid_with_terminal_usage() {
+        for calls in [
+            (0..17)
+                .map(|i| {
+                    serde_json::json!({"index": i*3, "id": format!("c{i}"),
+                "function": {"name": "graph_summary", "arguments": "{}"}})
+                })
+                .collect::<Vec<_>>(),
+            [0, 7]
+                .into_iter()
+                .map(|i| {
+                    serde_json::json!({"index": i, "id": "same",
+                "function": {"name": "graph_summary", "arguments": "{}"}})
+                })
+                .collect(),
+        ] {
+            let frame = serde_json::json!({"choices":[{"index":0, "delta":{"tool_calls": calls},
+                "finish_reason":"tool_calls"}]});
+            let sse = format!(
+                "data: {frame}\n\ndata: {{\"choices\":[],\"usage\":{{\"prompt_tokens\":40,\"completion_tokens\":12}}}}\n\ndata: [DONE]\n\n"
+            );
+            assert!(matches!(
+                parse_profile(sse.as_bytes(), UsageProfile::DeepSeek),
+                Err(AppError::ProviderRejectedWithUsage {
+                    reason: AdapterModelError::InvalidProviderToolIndex,
+                    usage: ModelUsage {
+                        input_tokens: 40,
+                        output_tokens: 12,
+                        ..
+                    },
+                })
             ));
         }
     }

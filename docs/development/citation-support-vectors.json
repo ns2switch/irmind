@@ -1,0 +1,15 @@
+{
+  "rows": [
+    {"source": "0000000000000000000000000000000000000000000000000000000000000001", "index": 0, "timestamp": "2026-01-02T03:04:05Z", "provider": "Microsoft-Windows-Security-Auditing", "event_id": 4624, "target_account": "sample-alice", "comment": "Created SAMPLE-ALICE at 03:00:00Z"},
+    {"source": "0000000000000000000000000000000000000000000000000000000000000001", "index": 1, "timestamp": "2026-01-02T03:00:00Z", "provider": "Microsoft-Windows-Security-Auditing", "event_id": 4720, "target_account": "sample-alice", "subject_account": "sample-admin"}
+  ],
+  "claims": [
+    {"text": "Account SAMPLE-ALICE was created at 2026-01-02T04:00:00+01:00.", "rows": [1], "expected": "supported"},
+    {"text": "Account SAMPLE-ALICE was created at 2026-01-02T03:04:05Z.", "rows": [0], "expected": "unsupported"},
+    {"text": "Account SAMPLE-ALICE was created at 2026-01-02T03:00:00Z.", "rows": [0], "expected": "unsupported"},
+    {"text": "Account sample-admin was created at 2026-01-02T03:00:00Z.", "rows": [1], "expected": "unsupported"},
+    {"text": "The administrator created the account to hide a compromise.", "rows": [1], "expected": "not-checkable"},
+    {"text": "Account sample-alice was created at 2026-01-02 03:00:00.", "rows": [1], "expected": "not-checkable"},
+    {"text": "Account sample-alice was created at 2026-01-02T03:00:00Z.", "rows": [999], "expected": "not-checkable"}
+  ]
+}

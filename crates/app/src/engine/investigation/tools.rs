@@ -83,7 +83,7 @@ impl Engine<'_> {
                 Err(error) => {
                     self.close_unexecuted(case, turn, &presented[index..], Stop::Error, progress)
                         .await?;
-                    return Err(error);
+                    return Err(crate::dispatch::public_tool_error(error));
                 }
             };
             if turn.cloud_limit_reached || used as u64 >= turn.budget.tool_calls {
@@ -129,7 +129,7 @@ impl Engine<'_> {
                     });
                     self.close_unexecuted(case, turn, &presented[index + 1..], stop, progress)
                         .await?;
-                    return Err(error);
+                    return Err(crate::dispatch::public_tool_error(error));
                 }
             };
             progress(ModelProgress::ToolFinished {

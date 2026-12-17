@@ -131,7 +131,7 @@ impl Engine<'_> {
     }
 }
 
-fn replay_budget(entries: &[SignedEntry]) -> Result<BudgetReplay<'_>, AppError> {
+fn replay_budget(entries: &[SignedEntry]) -> Result<BudgetReplay, AppError> {
     let (first, rest) = entries.split_first().ok_or(AppError::InvalidChain(0))?;
     let mut budget = BudgetReplay::new(first, current_case_creation(first)?.source_queries);
     for entry in rest {

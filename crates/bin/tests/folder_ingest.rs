@@ -98,10 +98,205 @@ fn raw_record_coordinate_survives_content_guard_on_cloudtrail_documentation_url(
     );
     let hash = hex(&sha256(file.as_bytes()));
     let output = cli(&home, &["raw-records", case.trim(), &hash, "0"]);
-    assert_eq!(
-        output.trim(),
-        format!("source={hash}#0 [UNTRUSTED_INSTRUCTION_REMOVED]")
+    let output = output.trim();
+    let (coordinate_and_opening, body) = output.split_once('\n').unwrap();
+    let opening = coordinate_and_opening
+        .strip_prefix(&format!("source={hash}#0 <"))
+        .and_then(|opening| opening.strip_suffix('>'))
+        .unwrap();
+    assert!(opening.starts_with("UNTRUSTED_"));
+    assert!(body.ends_with(&format!("</{opening}>")));
+    assert!(body.contains(r#""eventName":"ConsoleLogin""#));
+    assert!(body.contains(r#""documentation":"[REDACTED_r00]""#));
+    assert!(body.contains("requestParameters.documentation"));
+    assert!(!body.contains("https://example.invalid/cloudtrail/reference"));
+}
+
+#[test]
+fn email_pseudonym_is_stable_across_processes_and_distinct_by_signed_case() {
+    let scratch = tempfile::tempdir().unwrap();
+    let home = scratch.path().join("vault");
+    setup(&home);
+    let field = "requestParameters.Arguments";
+    let mut event = serde_json::from_str::<serde_json::Value>(EVENT.trim()).unwrap();
+    event["requestParameters"] =
+        serde_json::json!({"Arguments":"--notify analyst@example.invalid"});
+    let file = format!("{event}\n");
+    let path = scratch.path().join("cloudtrail.jsonl");
+    fs::write(&path, &file).unwrap();
+    let hash = hex(&sha256(file.as_bytes()));
+    let mut aliases = Vec::new();
+    for name in ["Synthetic email case A", "Synthetic email case B"] {
+        let case = cli(&home, &["case", "new", name, "--scope", "local only"]);
+        let case = case.trim();
+        cli(&home, &["ingest", case, path.to_str().unwrap()]);
+        let keyfile = home.join("keystore.enc");
+        let before = sha256(&fs::read(&keyfile).unwrap());
+        let modified = fs::metadata(&keyfile).unwrap().modified().unwrap();
+        let args = ["raw-records", case, &hash, "0"];
+        let read = cli(&home, &args);
+        assert!(read.contains(&format!("source={hash}#0 <UNTRUSTED_")));
+        assert!(!read.contains("analyst@example.invalid"));
+        let (_, prefix) = read.split_once("[EMAIL_V1_").unwrap();
+        let (alias, _) = prefix.split_once(']').unwrap();
+        assert!(
+            alias.len() == 20
+                && alias
+                    .bytes()
+                    .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+        );
+        assert!(cli(&home, &args).contains(&format!("[EMAIL_V1_{alias}]")));
+        let local = cli(
+            &home,
+            &["raw-records", case, &hash, "0", "--analyst-field", field],
+        );
+        assert!(local.contains("--notify analyst@example.invalid"));
+        assert_eq!(before, sha256(&fs::read(&keyfile).unwrap()));
+        assert_eq!(
+            modified,
+            fs::metadata(&keyfile).unwrap().modified().unwrap()
+        );
+        aliases.push(alias.to_owned());
+    }
+    assert_ne!(aliases[0], aliases[1]);
+}
+
+#[cfg(all(feature = "parser-evtx", feature = "mapping-evtx"))]
+#[test]
+fn citation_resolver_authenticates_the_evtx_parser_and_exact_record() {
+    use irmind_app::{CancellationToken, CitationEvidence, EvidenceGraph};
+    use irmind_domain::EvidenceHash;
+    use std::time::{Duration, Instant};
+
+    let helper = Path::new(env!("CARGO_BIN_EXE_irmind")).with_file_name(if cfg!(windows) {
+        "irmind-evtx.exe"
+    } else {
+        "irmind-evtx"
+    });
+    if !helper.is_file() {
+        assert!(
+            std::env::var_os("IRMIND_EVTX_HELPER_TEST").is_none(),
+            "Native citation test requires the packaged EVTX helper"
+        );
+        return;
+    }
+    let scratch = tempfile::tempdir().unwrap();
+    let home = scratch.path().join("vault");
+    setup(&home);
+    let case = cli(
+        &home,
+        &["case", "new", "Synthetic citation", "--scope", "local"],
     );
+    let id = CaseId::parse(case.trim()).unwrap();
+    let evtx = include_bytes!("../../testkit/fixtures/mapping-evtx/source/security.evtx");
+    let evtx_path = scratch.path().join("Security.evtx");
+    let json_path = scratch.path().join("cloudtrail.jsonl");
+    fs::write(&evtx_path, evtx).unwrap();
+    fs::write(&json_path, EVENT).unwrap();
+    for path in [&evtx_path, &json_path] {
+        cli(&home, &["ingest", id.as_str(), path.to_str().unwrap()]);
+    }
+    let store = LocalStore::open(&home).unwrap();
+    let resolve = |digest: EvidenceHash, index| {
+        store.indexed_citation_record(
+            &id,
+            &digest,
+            index,
+            Instant::now() + Duration::from_secs(2),
+            &CancellationToken::new(),
+        )
+    };
+    let hash = EvidenceHash::from_bytes(sha256(evtx));
+    let CitationEvidence::Evtx(creation) = resolve(hash.clone(), 7).unwrap().unwrap() else {
+        unreachable!("the signed EVTX source must keep its identity");
+    };
+    assert_eq!(creation.event_id(), Some(4720));
+    assert_eq!(creation.data_string("TargetUserName"), Some("alice"));
+    assert!(
+        matches!(resolve(hash.clone(), 0).unwrap(), Some(CitationEvidence::Evtx(fields)) if fields.event_id() == Some(4624))
+    );
+    assert!(resolve(hash, 17).unwrap().is_none());
+    assert!(
+        resolve(EvidenceHash::from_bytes(sha256(EVENT.as_bytes())), 0)
+            .unwrap()
+            .is_none()
+    );
+}
+
+#[cfg(all(feature = "parser-linux", feature = "mapping-linux"))]
+#[test]
+fn citation_resolver_authenticates_the_linux_account_creation_row() {
+    use irmind_app::{CancellationToken, CitationEvidence, EvidenceGraph};
+    use irmind_domain::EvidenceHash;
+    use std::time::{Duration, Instant};
+    let scratch = tempfile::tempdir().unwrap();
+    let home = scratch.path().join("vault");
+    setup(&home);
+    let case = cli(
+        &home,
+        &[
+            "case",
+            "new",
+            "Synthetic Linux citation",
+            "--scope",
+            "local",
+        ],
+    );
+    let id = CaseId::parse(case.trim()).unwrap();
+    let original = concat!(
+        "2026-01-02T03:04:05.123456+02:00 sample-host useradd[42]: new user: name=sample-user, UID=1001, GID=1001\n",
+        "2026-01-02T03:04:06.123456+02:00 sample-host usermod[42]: change user 'sample-user' shell\n",
+        "2026-01-02T03:04:07.123456+02:00 sample-host sshd[42]: Accepted password for sample-user from 192.0.2.10 port 54321 ssh2\n"
+    );
+    let path = scratch.path().join("auth.log");
+    fs::write(&path, original).unwrap();
+    cli(
+        &home,
+        &[
+            "ingest",
+            id.as_str(),
+            path.to_str().unwrap(),
+            "--parser",
+            "parser-linux",
+        ],
+    );
+    let forged = concat!(
+        r#"{"__REALTIME_TIMESTAMP":"1767315845123456","MESSAGE":"synthetic journal message","_HOSTNAME":"sample-host","attributes":{"syslog":{"appname":"useradd","timestamp":"2026-01-02T03:04:05.123456+02:00","msg":"new user: name=sample-user, UID=1001"}}}"#,
+        "\n",
+    );
+    let journal = scratch.path().join("journal.jsonl");
+    fs::write(&journal, forged).unwrap();
+    cli(
+        &home,
+        &[
+            "ingest",
+            id.as_str(),
+            journal.to_str().unwrap(),
+            "--parser",
+            "parser-linux",
+        ],
+    );
+    let store = LocalStore::open(&home).unwrap();
+    let hash = EvidenceHash::from_bytes(sha256(original.as_bytes()));
+    let resolve = |source, index| {
+        store
+            .indexed_citation_record(
+                &id,
+                source,
+                index,
+                Instant::now() + Duration::from_secs(2),
+                &CancellationToken::new(),
+            )
+            .unwrap()
+    };
+    assert!(
+        matches!(resolve(&hash, 0), Some(CitationEvidence::LinuxUserAdd { account, timestamp, .. })
+        if account == "sample-user" && timestamp.to_rfc3339() == "2026-01-02T01:04:05.123456Z")
+    );
+    assert!(resolve(&hash, 1).is_none());
+    assert!(matches!(resolve(&hash, 2), Some(CitationEvidence::Ssh(_))));
+    assert!(resolve(&hash, 3).is_none());
+    assert!(resolve(&EvidenceHash::from_bytes(sha256(forged.as_bytes())), 0).is_none());
 }
 
 fn write_mixed_evidence(evidence: &Path) {

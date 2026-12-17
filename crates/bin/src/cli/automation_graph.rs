@@ -71,6 +71,9 @@ impl AutomationContext<'_, '_> {
         };
         let id = parse_id(&case_id)?;
         let entries = engine.verify_cancelable(&id, cancel)?;
+        if let Some(notice) = engine.case_head_notice(&id) {
+            eprintln!("{notice}");
+        }
         let signed = store.entries(&id)?;
         let folder = irmind_app::ingest_outcome::FileOutcomeReview::read(&signed)?;
         if folder.skipped + folder.failed + folder.matched + folder.mismatched != 0 {
@@ -248,7 +251,12 @@ impl AutomationContext<'_, '_> {
     }
 
     pub(super) fn handle_graph_search(self, command: Command) -> Result<bool> {
-        let Self { store, guard, .. } = self;
+        let Self {
+            store,
+            guard,
+            engine,
+            ..
+        } = self;
         match command {
             Command::TextSearch {
                 case_id,
@@ -268,16 +276,15 @@ impl AutomationContext<'_, '_> {
                 case_id,
                 hash,
                 index,
+                analyst_field,
             } => {
                 let id = parse_id(&case_id)?;
-                let _case_lock = store.lock_case(&id)?;
-                let result = store.raw_record(&id, &hash, index)?;
-                let (prefix, excerpt) =
-                    irmind_app::split_raw_record_display(&result, &hash, index as u64);
-                println!(
-                    "{prefix}{}",
-                    irmind_app::ContentGuard::screen(guard.as_ref(), excerpt)?.text
-                );
+                let result = if let Some(field) = analyst_field {
+                    engine.analyst_indexed_field(&id, &hash, index, &field)?
+                } else {
+                    engine.guarded_indexed_record(&id, &hash, index)?
+                };
+                println!("{result}");
             }
             _ => return Err(anyhow!("invalid command dispatch")),
         }

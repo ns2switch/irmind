@@ -116,6 +116,7 @@ impl Engine<'_> {
                 id: case,
                 selections: &BTreeMap::new(),
                 known_artifacts: &artifacts,
+                staged_artifacts: &[],
                 empty_evtx_sources: &index.empty_evtx_sources,
                 cancel,
             },
@@ -149,8 +150,11 @@ impl Engine<'_> {
         if cancel.is_cancelled() {
             return Err(AppError::Cancelled);
         }
-        self.audit_log.append_batch(&entries[start..])?;
-        prepared.retain_committed();
+        let commit = self.audit_log.append_batch(&entries[start..]);
+        if matches!(commit, Ok(()) | Err(AppError::CaseHeadCommitPending)) {
+            prepared.retain_committed();
+        }
+        commit?;
         Ok(hash.clone())
     }
 }

@@ -10,9 +10,20 @@ pub fn check_case_prefix_entries(
     cancel: &CancellationToken,
     check: impl Sync + Fn(usize, [u8; 32], &SignedEntry) -> Result<(), AppError>,
 ) -> Result<(), AppError> {
+    check_case_window(entries, [0; 32], workers, 4_096, cancel, check)
+}
+
+fn check_case_window(
+    entries: &[SignedEntry],
+    preceding_hash: [u8; 32],
+    workers: usize,
+    parallel_threshold: usize,
+    cancel: &CancellationToken,
+    check: impl Sync + Fn(usize, [u8; 32], &SignedEntry) -> Result<(), AppError>,
+) -> Result<(), AppError> {
     let check_range = |offset: usize, range: &[SignedEntry]| {
         let mut previous = if offset == 0 {
-            [0; 32]
+            preceding_hash
         } else {
             entries[offset - 1].hash
         };
@@ -25,7 +36,7 @@ pub fn check_case_prefix_entries(
         }
         Ok(())
     };
-    if workers < 2 || entries.len() < 4_096 {
+    if workers < 2 || entries.len() < parallel_threshold {
         return check_range(0, entries);
     }
     let size = entries.len().div_ceil(workers.min(7));
@@ -130,6 +141,34 @@ impl SealPreview {
 
 pub(crate) mod incremental;
 mod migration;
+mod replay_witness;
+pub use replay_witness::AuditReplayWitness;
 mod seal_verify;
+mod streamed_evidence;
+mod workspace_open;
+
+fn owned_audit_bytes(entry: &crate::SignedEntry) -> usize {
+    entry.payload.len()
+        + entry.origin.len()
+        + entry.case_id.len()
+        + entry.public_key.len()
+        + entry.sig.len()
+        + entry.evidence.as_ref().map_or(0, String::len)
+        + std::mem::size_of::<crate::SignedEntry>()
+}
+
 pub(crate) use seal_verify::VerifiedCase;
 pub use seal_verify::VerifiedCaseNotices;
+pub use workspace_open::IngestionBatches;
+pub(crate) use workspace_open::VerifiedWorkspace;
+
+/// Diagnostic projection tied to an authenticated audit head.
+#[doc(hidden)]
+pub struct StreamedCaseViews {
+    pub head: [u8; 32],
+    pub count: usize,
+    pub approvals: Vec<crate::ApprovalRequest>,
+    pub findings: Vec<crate::Finding>,
+    pub budget: crate::CaseBudgetStatus,
+    pub folder_outcomes: crate::ingest_outcome::FileOutcomeReview,
+}

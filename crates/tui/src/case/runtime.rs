@@ -232,7 +232,13 @@ impl<'scope> CaseRuntime<'scope, '_, '_> {
                             irmind_app::FixedAppError::EvidenceStatusDeadline { .. }
                         )))
                 );
+            let report_snapshot =
+                matches!(&result, Ok(Ok(AnalystToolOutcome::ReportPublished { .. })));
             match result {
+                Ok(Ok(AnalystToolOutcome::ReportPublished { text, snapshot })) => {
+                    self.finish_success(label, AnalystToolOutcome::Result(text))?;
+                    self.install_case_snapshot(*snapshot)?;
+                }
                 Ok(Ok(text)) => self.finish_success(label, text)?,
                 Ok(Err(irmind_app::AppError::Cancelled)) => {
                     if label == "Ingest" {
@@ -262,26 +268,30 @@ impl<'scope> CaseRuntime<'scope, '_, '_> {
             }
             // /evidence does not change approvals, findings or the audit head.
             // Avoid another custody traversal if the summary timed out.
-            let refreshed = if evidence_snapshot {
-                Ok(())
-            } else {
-                self.refresh_after_task()
-            };
-            if let Some(summary) = self.interrupted_summary.take() {
-                if refreshed.and_then(|()| self.refresh()).is_err() {
-                    return Err(anyhow::anyhow!(
-                        "{summary}\nThe case view could not be refreshed. Check custody with /verify before continuing."
-                    ));
-                }
-            } else {
-                refreshed?;
-            }
+            self.refresh_finished_task(evidence_snapshot || report_snapshot)?;
         }
         self.state.running_since = None;
         self.state.model_round = None;
         self.state.progress_status = None;
         self.state.demo_pending_event = None;
         Ok(())
+    }
+
+    fn refresh_finished_task(&mut self, snapshot_is_current: bool) -> Result<()> {
+        let refreshed = if snapshot_is_current {
+            Ok(())
+        } else {
+            self.refresh_after_task()
+        };
+        if let Some(summary) = self.interrupted_summary.take() {
+            refreshed.and_then(|()| self.refresh()).map_err(|_| {
+                anyhow::anyhow!(
+                    "{summary}\nThe case view could not be refreshed. Check custody with /verify before continuing."
+                )
+            })
+        } else {
+            refreshed
+        }
     }
 
     fn finish_task_error(&mut self, label: &str, error: &irmind_app::AppError) -> bool {
@@ -389,13 +399,29 @@ impl<'scope> CaseRuntime<'scope, '_, '_> {
     }
 
     fn refresh_after_task(&mut self) -> Result<()> {
-        self.state.case = self.engine.repo.get_case(self.id)?;
-        self.state.approvals = self.engine.pending_approvals(self.id)?;
+        let snapshot = self.engine.refresh_case_workspace(self.id, self.shutdown)?;
+        self.install_case_snapshot(snapshot)
+    }
+
+    fn install_case_snapshot(&mut self, snapshot: irmind_app::CaseWorkspaceSnapshot) -> Result<()> {
+        if let Some(base) = snapshot.audit_base
+            && self.state.entries.last().map(|entry| entry.hash) != Some(base)
+        {
+            return self.refresh_after_task();
+        }
+        self.state.case = snapshot.case;
+        self.state.approvals = snapshot.approvals;
         self.state.approval_sources =
             super::load_approval_sources(self.engine, self.id, &self.state.approvals)?;
-        self.state.findings = self.engine.findings(self.id)?;
-        self.state.needs_refresh = true;
-        Ok(())
+        self.state.findings = snapshot.findings;
+        let audit = if snapshot.audit_base.is_some() {
+            let mut audit = std::mem::take(&mut self.state.entries);
+            audit.extend(snapshot.audit);
+            audit
+        } else {
+            snapshot.audit
+        };
+        self.install_case_history(snapshot.hashes, audit, snapshot.operations)
     }
 
     fn finish_success(&mut self, label: &'static str, outcome: AnalystToolOutcome) -> Result<()> {
@@ -514,20 +540,25 @@ impl<'scope> CaseRuntime<'scope, '_, '_> {
                 .saturating_sub(1),
         );
         if self.active.is_none() && self.state.needs_refresh {
-            let _case_lock = self.engine.repo.lock_case(self.id)?;
-            self.state.hashes = self.engine.evidence_store.evidence_hashes(self.id)?;
-            self.state.entries = self.engine.audit_log.entries(self.id)?;
-            self.state.instance_sources =
-                irmind_app::recorded_instance_sources(&self.state.entries)?;
-            self.state.operations = self.engine.audit_log.operations(self.id)?;
-            if !super::no_case_evidence(
-                self.state.hashes.is_empty(),
-                self.state.entries.iter().map(|entry| entry.kind),
-            ) {
-                self.state.conversation.clear_empty_evidence_hint();
-            }
-            self.state.needs_refresh = false;
+            self.refresh_after_task()?;
         }
+        Ok(())
+    }
+
+    fn install_case_history(
+        &mut self,
+        hashes: Vec<String>,
+        entries: Vec<irmind_app::SignedEntry>,
+        operations: Vec<irmind_app::SignedOperation>,
+    ) -> Result<()> {
+        self.state.instance_sources = irmind_app::recorded_instance_sources(&entries)?;
+        if !super::no_case_evidence(hashes.is_empty(), entries.iter().map(|entry| entry.kind)) {
+            self.state.conversation.clear_empty_evidence_hint();
+        }
+        self.state.hashes = hashes;
+        self.state.entries = entries;
+        self.state.operations = operations;
+        self.state.needs_refresh = false;
         Ok(())
     }
 

@@ -286,6 +286,25 @@ fn settings_sections_have_versioned_snapshots() {
 }
 
 #[test]
+fn keystore_confirmation_stays_visible_with_many_credentials() {
+    let mut state = settings_fixture_state();
+    state.mode = Mode::Keystore;
+    state.ui_selection.keystore_action_focus = true;
+    state.keystore_action_selected = 4;
+    state.pending_migration = Some("secrets");
+    let keystore = state.keystore.as_mut().expect("keystore");
+    keystore.credentials = (0..60)
+        .map(|index| CredentialStatus {
+            name: format!("SYNTHETIC_{index}"),
+            present: false,
+        })
+        .collect();
+    let screen = snapshot_screen(&state, items::keystore_items(&state));
+    assert!(screen.contains("Migrate backend?"));
+    assert!(screen.contains("2. Migrate and sign"));
+}
+
+#[test]
 fn model_parameters_do_not_appear_in_connectors() {
     let mut state = HomeState::new(Vec::new(), false);
     state.mode = Mode::Modules;

@@ -25,9 +25,10 @@ impl Subscription {
     fn authenticate(
         &mut self,
         entries: &[SignedEntry],
+        generation: [u8; 32],
+        through: u64,
         cancel: &CancellationToken,
     ) -> Result<(), AppError> {
-        let generation = fingerprint(entries, cancel)?;
         if self.generation == Some(generation) {
             return Ok(());
         }
@@ -35,12 +36,20 @@ impl Subscription {
             SubagentJournal::for_verification(self.case.clone()).map_err(|_| invalid())?;
         let mut skills = crate::SkillReceiptVerifier::default();
         let services = self.engine.skills.as_ref().ok_or_else(invalid)?;
-        for entry in entries {
+        let mut replay = EventFingerprint::new();
+        self.visit_entries(&mut |entry| {
             if cancel.is_cancelled() {
                 return Err(AppError::Cancelled);
             }
-            journal.accept(entry, self.engine.verifier.as_ref())?;
-            skills.accept(entry, services.compiler.as_ref())?;
+            if entry.seq > through {
+                return Ok(());
+            }
+            replay.accept(&entry);
+            journal.accept(&entry, self.engine.verifier.as_ref())?;
+            skills.accept(&entry, services.compiler.as_ref())
+        })?;
+        if replay.finish() != generation {
+            return Err(invalid());
         }
         let ports = self.engine.subagents.as_ref().ok_or_else(invalid)?;
         journal.verify_stored_branches(
@@ -54,6 +63,23 @@ impl Subscription {
         self.generation = Some(generation);
         Ok(())
     }
+    fn visit_entries(
+        &self,
+        visit: &mut dyn FnMut(SignedEntry) -> Result<(), AppError>,
+    ) -> Result<(), AppError> {
+        if self
+            .engine
+            .audit_log
+            .visit_workspace_entries(&self.case, &|_| true, visit)?
+            .is_none()
+        {
+            for entry in self.engine.audit_log.entries(&self.case)? {
+                visit(entry)?;
+            }
+        }
+        Ok(())
+    }
+
     fn events(
         &self,
         entry: &SignedEntry,
@@ -115,9 +141,34 @@ impl EngineEventSubscription for Subscription {
         if cancel.is_cancelled() {
             return Err(AppError::Cancelled);
         }
-        let entries = self.engine.audit_log.entries(&self.case)?;
-        self.authenticate(&entries, cancel)?;
-        let last = position(entries.last().ok_or_else(invalid)?.seq, 64)?;
+        let mut entries = Vec::new();
+        let mut fingerprint = EventFingerprint::new();
+        let mut last = None;
+        self.visit_entries(&mut |entry| {
+            if cancel.is_cancelled() {
+                return Err(AppError::Cancelled);
+            }
+            fingerprint.accept(&entry);
+            last = Some(entry.seq);
+            if matches!(
+                entry.kind,
+                AuditEventKind::SubagentTypeSnapshotV1
+                    | AuditEventKind::SubagentPlanV2
+                    | AuditEventKind::SubagentPlanApprovalV1
+                    | AuditEventKind::SubagentReservationV1
+                    | AuditEventKind::SubagentCheckpointV1
+                    | AuditEventKind::SubagentResultV1
+                    | AuditEventKind::NeedsApproval
+                    | AuditEventKind::ApprovalGranted
+                    | AuditEventKind::ApprovalDenied
+            ) {
+                entries.push(entry);
+            }
+            Ok(())
+        })?;
+        let last = last.ok_or_else(invalid)?;
+        self.authenticate(&entries, fingerprint.finish(), last, cancel)?;
+        let last = position(last, 64)?;
         if cursor.position > last {
             return Err(invalid());
         }
@@ -150,29 +201,36 @@ impl EngineEventSubscription for Subscription {
             }
             result.next.position = position(entry.seq, 64)?;
         }
+        result.next.position = last;
         Ok(result)
     }
 }
 
-fn fingerprint(entries: &[SignedEntry], cancel: &CancellationToken) -> Result<[u8; 32], AppError> {
-    use sha2::{Digest, Sha256};
-    let mut state = Sha256::new();
-    state.update(b"irmind-event-cache-v1\0");
-    for entry in entries {
-        if cancel.is_cancelled() {
-            return Err(AppError::Cancelled);
-        }
+struct EventFingerprint(sha2::Sha256);
+
+impl EventFingerprint {
+    fn new() -> Self {
+        use sha2::Digest;
+        Self(sha2::Sha256::new_with_prefix(b"irmind-event-cache-v1\0"))
+    }
+
+    fn accept(&mut self, entry: &SignedEntry) {
+        use sha2::Digest;
         for bytes in [
             entry.canonical().as_slice(),
             entry.hash.as_slice(),
             entry.sig.as_slice(),
             entry.public_key.as_slice(),
         ] {
-            state.update((bytes.len() as u64).to_be_bytes());
-            state.update(bytes);
+            self.0.update((bytes.len() as u64).to_be_bytes());
+            self.0.update(bytes);
         }
     }
-    Ok(state.finalize().into())
+
+    fn finish(self) -> [u8; 32] {
+        use sha2::Digest;
+        self.0.finalize().into()
+    }
 }
 
 struct TaskPresentation {

@@ -11,10 +11,42 @@ type Routes = BTreeMap<Option<MappingIdentityV1>, String>;
 const LANE_BYTES: usize = 160 * 1024 * 1024;
 mod batches;
 
-pub(super) struct OrderedOutput<'a, 'catalog> {
-    pub(super) acc: &'a mut SourceRecordAccumulator<'catalog>,
-    pub(super) spool: &'a mut dyn Write,
+pub(super) struct TupleSpool<'a> {
+    pub(super) writer: std::io::BufWriter<&'a mut std::fs::File>,
+    pub(super) reservation: Option<&'a mut super::ExtentLease>,
+    pub(super) bytes: u64,
     pub(super) disk: &'a mut DiskLease,
+}
+
+impl TupleSpool<'_> {
+    fn reserve_record(&mut self) -> Result<(), AppError> {
+        self.bytes = self.bytes.checked_add(49).ok_or_else(invalid_source)?;
+        if let Some(reservation) = &mut self.reservation {
+            reservation.before_write(self.writer.get_ref(), self.bytes)?;
+        }
+        Ok(())
+    }
+
+    pub(super) fn finish(&mut self) -> Result<(), AppError> {
+        self.writer.flush().map_err(crate::parquet_store::storage)?;
+        if let Some(reservation) = &mut self.reservation {
+            use std::io::Seek as _;
+            let size = self
+                .writer
+                .get_mut()
+                .stream_position()
+                .map_err(crate::parquet_store::storage)?;
+            reservation
+                .trim(self.writer.get_ref(), size)
+                .map_err(crate::parquet_store::storage)?;
+        }
+        Ok(())
+    }
+}
+
+pub(super) struct OrderedOutput<'a, 'catalog, 'file> {
+    pub(super) acc: &'a mut SourceRecordAccumulator<'catalog>,
+    pub(super) spool: &'a mut TupleSpool<'file>,
     pub(super) emit: &'a mut dyn FnMut(RecordRow) -> Result<(), AppError>,
 }
 
@@ -24,14 +56,9 @@ pub(super) fn decode_projected(
     decoder: &dyn irmind_app::SourceDecoder,
     metadata: SourceMetadata<'_>,
     routes: &Routes,
-    output: OrderedOutput<'_, '_>,
+    output: OrderedOutput<'_, '_, '_>,
 ) -> Result<irmind_app::ParseReport, AppError> {
-    let OrderedOutput {
-        acc,
-        spool,
-        disk,
-        emit,
-    } = output;
+    let OrderedOutput { acc, spool, emit } = output;
     let budget = input.decode_budget;
     let lanes = (budget.workers() / 2).min(budget.queued_bytes() / LANE_BYTES);
     let id = input.parser.identity_for_source(input.relative_path)?;
@@ -53,9 +80,10 @@ pub(super) fn decode_projected(
                     .profile
                     .as_ref()
                     .map(|p| p.mapping_timer(MappingPhase::ValidateAndMap));
-                acc.accept(&source, spool)?
+                spool.reserve_record()?;
+                acc.accept(&source, &mut spool.writer)?
             };
-            disk.add(49)?;
+            spool.disk.add(49)?;
             emit(project(&mapped)?)
         });
     }
@@ -82,8 +110,9 @@ pub(super) fn decode_projected(
         let mut pool = OrderedPool::new(scope, lanes, &prepare)?;
         let mut commit = |outputs: Vec<(PreparedSourceRecord<'_>, RecordRow)>| {
             for (prepared, row) in outputs {
-                acc.accept_prepared(prepared, spool)?;
-                disk.add(49)?;
+                spool.reserve_record()?;
+                acc.accept_prepared(prepared, &mut spool.writer)?;
+                spool.disk.add(49)?;
                 emit(row)?;
             }
             Ok(())

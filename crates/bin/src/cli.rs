@@ -226,6 +226,9 @@ pub(super) enum Command {
         case_id: String,
         hash: String,
         index: usize,
+        /// Show this authenticated field as escaped local analyst-only text.
+        #[arg(long)]
+        analyst_field: Option<String>,
     },
     Export {
         case_id: String,
@@ -279,6 +282,8 @@ pub(super) enum CaseCommand {
         severity: String,
     },
     List,
+    /// Rotate or resume rotating the installation's witness key. Close other sessions first.
+    RotateWitnessKey,
     Show {
         case_id: String,
     },

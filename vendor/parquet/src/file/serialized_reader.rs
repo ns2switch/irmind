@@ -43,6 +43,35 @@ use bytes::Bytes;
 use std::collections::VecDeque;
 use std::{fs::File, io::Read, path::Path, sync::Arc};
 
+/// Returns the compressed plus decoded bytes required to read an indexed
+/// page, including its serialized header. Only the bounded header is read.
+#[cfg(not(feature = "encryption"))]
+pub fn indexed_page_read_bytes(
+    reader: &impl ChunkReader,
+    range: std::ops::Range<u64>,
+) -> Result<usize> {
+    let count = range
+        .end
+        .checked_sub(range.start)
+        .and_then(|n| usize::try_from(n).ok())
+        .filter(|&n| n != 0 && range.end <= reader.len())
+        .ok_or_else(|| general_err!("Invalid indexed page range"))?;
+    let bytes = reader.get_bytes(range.start, count.min(4096))?;
+    let mut input = std::io::Cursor::new(bytes.as_ref());
+    let mut protocol = ThriftReadInputProtocol::new(&mut input);
+    let header = PageHeader::read_thrift_without_stats(&mut protocol)?;
+    let compressed = usize::try_from(header.compressed_page_size)
+        .map_err(|_| general_err!("Invalid indexed compressed page size"))?;
+    let decoded = usize::try_from(header.uncompressed_page_size)
+        .map_err(|_| general_err!("Invalid indexed decoded page size"))?;
+    if compressed.checked_add(input.position() as usize) != Some(count) {
+        return Err(general_err!("Indexed page size does not match the page header"));
+    }
+    count
+        .checked_add(decoded)
+        .ok_or_else(|| general_err!("Indexed page read size overflow"))
+}
+
 impl TryFrom<File> for SerializedFileReader<File> {
     type Error = ParquetError;
 

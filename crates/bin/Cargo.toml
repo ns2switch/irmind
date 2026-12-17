@@ -1,6 +1,6 @@
 [package]
 name = "irmind"
-version = "0.8.3"
+version = "0.8.11"
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
@@ -70,7 +70,7 @@ parser-gcp-audit = ["dep:irmind-mod-parser-gcp-audit", "mapping-gcp-audit"]
 mapping-falco = ["dep:irmind-mod-mapping-falco", "parser-falco"]
 mapping-kubernetes = ["dep:irmind-mod-mapping-kubernetes", "parser-kubernetes"]
 mapping-cloudtrail = ["dep:irmind-mod-mapping-cloudtrail", "parser-json"]
-mapping-evtx = ["dep:irmind-mod-mapping-evtx", "parser-evtx"]
+mapping-evtx = ["dep:irmind-mod-mapping-evtx", "dep:irmind-mapping-tables", "parser-evtx"]
 mapping-ocsf = ["dep:irmind-mod-mapping-ocsf", "parser-ocsf"]
 mapping-network = ["dep:irmind-mod-mapping-network"]
 mapping-syslog = ["dep:irmind-mod-mapping-syslog", "parser-syslog"]
@@ -175,6 +175,7 @@ irmind-mod-parser-falco = { path = "../modules/parser-falco", version = "0.1.0",
 irmind-mod-mapping-ocsf = { path = "../modules/mapping-ocsf", version = "0.1.0", optional = true }
 irmind-mod-mapping-network = { path = "../modules/mapping-network", version = "0.1.0", optional = true }
 irmind-mod-mapping-syslog = { path = "../modules/mapping-syslog", version = "0.1.0", optional = true }
+irmind-mapping-tables = { path = "../mapping-tables", version = "0.1.0", optional = true }
 irmind-mod-mapping-evtx = { path = "../modules/mapping-evtx", version = "0.1.0", optional = true }
 irmind-mod-mapping-cloudtrail = { path = "../modules/mapping-cloudtrail", version = "0.1.0", optional = true }
 irmind-mod-mapping-dfir = { path = "../modules/mapping-dfir", version = "0.1.0", optional = true }

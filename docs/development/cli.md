@@ -67,7 +67,7 @@ For automation, the scope argument uses `v2;sources=...;accounts=...;projects=..
 | `irmind entity-timeline <CASE_ID> <KIND> <VALUE> [--limit <N>]` | Show activity for an entity. |
 | `irmind graph-path <CASE_ID> <FROM_KIND> <FROM_VALUE> <TO_KIND> <TO_VALUE>` | Find a bounded path. |
 | `irmind text-search <CASE_ID> <QUERY> [--limit <N>]` | Search indexed text. |
-| `irmind raw-records <CASE_ID> <HASH> <INDEX>` | Read one source record. |
+| `irmind raw-records <CASE_ID> <HASH> <INDEX> [--analyst-field <FIELD>]` | Read one verified indexed record. `--analyst-field` prints one pre-redaction scalar as escaped text on the local analyst console. |
 
 The timeline, entity, neighbors, entity-timeline, graph-path, and text-search commands accept optional `--from <UTC> --to <UTC>`, `--account <ID>` or `--project <ID>`, and `--region <NAME>`. The UTC bounds must be paired. Filtered queries must stay within their case scope and the organization ceiling. Neighbor counts over more than 4,096 matching records are explicitly marked as partial.
 

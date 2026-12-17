@@ -25,11 +25,26 @@ pub enum StructuredRecord {
 
 impl StructuredRecord {
     pub fn parse(input: &str) -> Result<Self, StructuredRecordError> {
-        if input.len() > MAX_INPUT {
+        Self::parse_with_limits(input, MAX_INPUT, MAX_DEPTH, MAX_VALUE)
+    }
+
+    pub fn parse_guard_v2(input: &str) -> Result<Self, StructuredRecordError> {
+        Self::parse_with_limits(input, 64 * 1024, 16, 64 * 1024)
+    }
+
+    fn parse_with_limits(
+        input: &str,
+        bytes: usize,
+        depth: u8,
+        value: usize,
+    ) -> Result<Self, StructuredRecordError> {
+        if input.len() > bytes {
             return Err(StructuredRecordError::Limit);
         }
         let mut budget = Budget {
             remaining: MAX_NODES,
+            depth,
+            value,
             error: StructuredRecordError::Format,
         };
         let mut reader = serde_json::Deserializer::from_str(input);
@@ -50,6 +65,8 @@ impl StructuredRecord {
 
 struct Budget {
     remaining: usize,
+    depth: u8,
+    value: usize,
     error: StructuredRecordError,
 }
 
@@ -77,7 +94,7 @@ impl<'de> DeserializeSeed<'de> for Seed<'_> {
         self,
         deserializer: D,
     ) -> Result<Self::Value, D::Error> {
-        if self.depth > MAX_DEPTH {
+        if self.depth > self.budget.depth {
             return Err(self.budget.limit());
         }
         self.budget.consume()?;
@@ -115,7 +132,7 @@ impl<'de> Visitor<'de> for Seed<'_> {
     }
 
     fn visit_str<E: serde::de::Error>(self, value: &str) -> Result<Self::Value, E> {
-        if value.len() > MAX_VALUE {
+        if value.len() > self.budget.value {
             return Err(self.budget.limit());
         }
         Ok(StructuredRecord::Scalar(Value::String(value.to_owned())))

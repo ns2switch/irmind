@@ -11,6 +11,9 @@ pub(super) type Header<'a> = (
 );
 
 pub(super) fn detect(line: &str) -> Option<u8> {
+    if !line.starts_with('<') {
+        return file_format(line).is_ok().then_some(92);
+    }
     let (_, rest) = priority(line).ok()?;
     if let Some(body) = rest.strip_prefix("1 ") {
         let raw = body.split(' ').next()?;
@@ -80,6 +83,35 @@ pub(super) fn classic(body: &str, context: LegacyTimestamp) -> Result<Header<'_>
         .get(16..)
         .filter(|_| body.as_bytes().get(15) == Some(&b' '))
         .ok_or_else(invalid)?;
+    tagged(time, rest)
+}
+
+/// A file header with an explicit RFC 3339 timestamp and no PRI.
+pub(super) fn file_format(line: &str) -> Result<(&str, Header<'_>), AppError> {
+    let (time, rest) = line.split_once(' ').ok_or_else(invalid)?;
+    let resolved = timestamp::explicit(time)?;
+    let (_, tag_and_message) = rest.split_once(' ').ok_or_else(invalid)?;
+    let (_, message) = tag_and_message.split_once(':').ok_or_else(invalid)?;
+    // RSYSLOG_FileFormat inserts a space before a nonempty message. In access
+    // logs the same colon can delimit an endpoint's address and port.
+    if !message.is_empty() && !message.starts_with(' ') {
+        return Err(invalid());
+    }
+    let header = tagged(resolved, rest)?;
+    let (_, host, app, pid, ..) = &header;
+    if app.is_empty()
+        || host
+            .bytes()
+            .chain(app.bytes())
+            .any(|byte| !byte.is_ascii_graphic())
+        || pid.is_some_and(|pid| pid.is_empty() || !pid.bytes().all(|byte| byte.is_ascii_digit()))
+    {
+        return Err(invalid());
+    }
+    Ok((time, header))
+}
+
+fn tagged(time: String, rest: &str) -> Result<Header<'_>, AppError> {
     let (host, rest) = rest.split_once(' ').ok_or_else(invalid)?;
     if host.is_empty() || host.len() > 255 {
         return Err(invalid());

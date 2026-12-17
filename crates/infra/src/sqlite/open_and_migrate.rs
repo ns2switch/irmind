@@ -21,6 +21,8 @@ impl LocalStore {
         let query_dispatch_ready = super::source_query_dispatch::consistent(&db)?;
         let store = Self {
             db: Mutex::new(db),
+            head_witness: None,
+            head_witness_configured: false,
             query_dispatch_ready,
             parquet,
             graph_catalog: Mutex::new(std::collections::HashMap::new()),

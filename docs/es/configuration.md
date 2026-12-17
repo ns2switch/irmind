@@ -7,9 +7,14 @@ Esta página es para quienes preparan una evaluación controlada. Explica el alc
 ## Salida del modelo
 
 Las peticiones del caso reservan entrada y salida antes de enviar una llamada
-del agente principal, un subagente, un resumen o una compactación. El adaptador
-envía el menor valor entre el máximo nativo documentado y 16.384 tokens de
-salida en el parámetro del proveedor. Si la API exige un máximo nativo
+del agente principal, un subagente, un resumen o una compactación. Por defecto,
+una llamada con herramientas reserva hasta 1.280 tokens de salida y una
+sin herramientas, hasta 7.424. Ambos valores duplican el percentil 99 observado
+y redondean hacia arriba en múltiplos de 256, con un mínimo de 1.024.
+El adaptador aplica la misma cota a la llamada y respeta un máximo nativo
+inferior. Un máximo de salida explícito en el perfil sustituye estos valores
+hasta 16.384 tokens. Los límites de tokens del caso y de rondas son independientes.
+Si la API exige un máximo nativo
 configurado y falta, muestra `/settings model`. La prueba de conexión se
 ejecuta fuera de un caso y usa el perfil nativo.
 
@@ -17,7 +22,7 @@ En la revisión de `/settings model`, **Model output profile** permite escribir 
 máximo nativo y elegir si la API compatible/local exige el parámetro. Vacío
 significa desconocido. Son valores no secretos firmados del módulo:
 `IRMIND_MODEL_MAX_OUTPUT_TOKENS` y `IRMIND_MODEL_OUTPUT_REQUIRED` para APIs
-compatibles. No sirven para introducir un presupuesto de respuesta más bajo.
+compatibles. Un máximo explícito también fija la reserva de salida por petición, sujeto al tope de las peticiones del caso.
 Los perfiles incluidos solo se aplican al proveedor y modelo exactos, nunca a un
 modelo local que reutilice el nombre. La ventana de contexto no es el máximo de
 salida.
@@ -28,7 +33,7 @@ asignación. La estimación usa el tamaño real de la petición JSON, 512 tokens
 de margen por petición y 64 por mensaje o herramienta. Presupone tokenización
 con alternativa por bytes y el margen indicado. El objetivo de exceso cero
 depende de que el proveedor respete ambas cotas. Se liquida con el uso firmado.
-Una liquidación ausente o un exceso observado en una llamada principal bloquea
+Un exceso observado en una llamada principal bloquea
 más envíos del caso. Se conserva el uso informado, incluido el exceso del
 proveedor que incumple su cota. Revisa la asignación en `/budget`. Una petición
 bloqueada no genera recibo de envío.
@@ -442,3 +447,18 @@ a las tablas adoptadas con permisos por tabla o una asignación de RBAC granular
 La aplicación no necesita permisos de ingesta, cambios de roles, claves
 compartidas o administración del workspace.
 [Acceso al workspace y las tablas](https://learn.microsoft.com/en-us/azure/azure-monitor/logs/manage-access) · [RBAC granular](https://learn.microsoft.com/en-us/azure/azure-monitor/logs/granular-rbac-log-analytics) · [Permisos para el plan de tabla](https://learn.microsoft.com/en-us/azure/azure-monitor/logs/logs-table-plans).
+
+
+### Liquidación sin uso comunicado
+
+Si el proveedor no comunica el uso de una petición con reserva firmada,
+IRMind registra y firma un cargo no confirmado. La cota es la entrada
+calculada con el margen de serialización y enmarcado descrito arriba más
+toda la reserva de salida. Cuando se conoce la tarifa, el coste usa la
+tarifa de entrada aplicable más alta y se redondea al microdólar
+superior. El presupuesto restante se puede usar después de ese cargo.
+Si el proceso se interrumpió antes de registrar el cargo, se reconcilia al
+intentar el siguiente envío antes de contactar al proveedor. La TUI y los
+informes firmados distinguen el coste estimado de uso confirmado de la
+cota del coste no confirmado. Una petición antigua interrumpida cuyo
+registro no conserva su reserva sigue requiriendo revisión.

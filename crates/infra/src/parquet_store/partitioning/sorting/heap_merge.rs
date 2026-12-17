@@ -76,7 +76,13 @@ pub(super) fn merge(
             cancel,
         )?;
     }
-    let mut writer = RunWriter::new(store, case)?;
+    let mut writer = RunWriter::new(
+        store,
+        case,
+        runs.first()
+            .and_then(|run| run.reservation.as_ref())
+            .map(crate::parquet_store::mapped::ExtentLease::sibling),
+    )?;
     while let Some(head) = heap.pop() {
         if cancel.is_cancelled() {
             return Err(AppError::Cancelled);

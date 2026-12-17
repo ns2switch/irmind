@@ -10,7 +10,9 @@ pub use document::*;
 mod entity_details;
 mod literal;
 mod publication;
+mod streamed;
 pub use publication::*;
+pub use streamed::{ReportReplay, verify_streamed_reports};
 mod pdf;
 mod render;
 pub use entity_details::EntityDetails;
@@ -93,8 +95,24 @@ fn replay_findings(
     entries: &[SignedEntry],
     known_evidence: &std::collections::BTreeSet<String>,
 ) -> Result<Vec<Finding>, AppError> {
-    let mut findings = BTreeMap::<String, Finding>::new();
+    let mut replay = FindingReplay::default();
     for entry in entries {
+        replay.accept(entry)?;
+    }
+    let notices = crate::source_queries::result_limit_notices(entries)?;
+    let limited = notices
+        .iter()
+        .map(crate::source_queries::SourceQueryLimitNotice::capture_sha256)
+        .collect();
+    replay.finish(known_evidence, &limited)
+}
+
+/// State for validating finding transitions independently of the audit payloads.
+#[derive(Clone, Default)]
+pub(crate) struct FindingReplay(BTreeMap<String, (u64, Finding)>);
+
+impl FindingReplay {
+    pub(crate) fn accept(&mut self, entry: &SignedEntry) -> Result<(), AppError> {
         match entry.kind {
             AuditEventKind::FindingProposed => {
                 let finding: Finding = serde_json::from_str(&entry.payload)
@@ -108,14 +126,17 @@ fn replay_findings(
                     || finding.value.len() > 2_000
                     || finding.value.contains('\0')
                     || entry.evidence.as_deref() != Some(finding.evidence_hash.as_str())
-                    || !finding.valid_for(known_evidence)
-                    || findings.insert(finding.id.clone(), finding).is_some()
+                    || self
+                        .0
+                        .insert(finding.id.clone(), (entry.seq, finding))
+                        .is_some()
                 {
                     return Err(AppError::InvalidChain(entry.seq));
                 }
             }
             AuditEventKind::FindingConfirmed => {
-                let finding = findings
+                let (_, finding) = self
+                    .0
                     .get_mut(&entry.payload)
                     .ok_or(AppError::InvalidChain(entry.seq))?;
                 if entry.actor != Actor::Analyst
@@ -130,7 +151,8 @@ fn replay_findings(
             AuditEventKind::FindingDismissed => {
                 let event: FindingDismissal = serde_json::from_str(&entry.payload)
                     .map_err(|_| AppError::InvalidChain(entry.seq))?;
-                let finding = findings
+                let (_, finding) = self
+                    .0
                     .get_mut(&event.id)
                     .ok_or(AppError::InvalidChain(entry.seq))?;
                 if entry.actor != Actor::Analyst
@@ -146,19 +168,28 @@ fn replay_findings(
             }
             _ => {}
         }
+        Ok(())
     }
-    let notices = crate::source_queries::result_limit_notices(entries)?;
-    let limited = notices
-        .iter()
-        .map(crate::source_queries::SourceQueryLimitNotice::capture_sha256)
-        .collect::<std::collections::BTreeSet<_>>();
-    for finding in findings.values_mut() {
-        finding.source_query_limited = limited.contains(finding.evidence_hash.as_str())
-            || matches!(&finding.details, Some(EntityDetails::Hypothesis { supporting_evidence, refuting_evidence })
+
+    pub(crate) fn finish(
+        self,
+        known_evidence: &std::collections::BTreeSet<String>,
+        limited: &std::collections::BTreeSet<&str>,
+    ) -> Result<Vec<Finding>, AppError> {
+        self.0.into_values().map(|(seq, mut finding)| {
+            let confirmed = finding.confirmed;
+            finding.confirmed = false;
+            if !finding.valid_for(known_evidence) {
+                return Err(AppError::InvalidChain(seq));
+            }
+            finding.confirmed = confirmed;
+            finding.source_query_limited = limited.contains(finding.evidence_hash.as_str())
+                || matches!(&finding.details, Some(EntityDetails::Hypothesis { supporting_evidence, refuting_evidence })
                 if supporting_evidence.iter().chain(refuting_evidence)
                     .any(|hash| limited.contains(hash.as_str())));
+            Ok(finding)
+        }).collect()
     }
-    Ok(findings.into_values().collect())
 }
 
 impl Engine<'_> {
@@ -223,7 +254,18 @@ impl Engine<'_> {
                 crate::FixedAppError::PolicyInvalidFindingValue,
             ));
         }
-        let known_evidence = self.known_evidence(id, &self.audit_log.entries(id)?)?;
+        let mut known_evidence = self.copied_evidence(id)?;
+        if self
+            .audit_log
+            .visit_workspace_entries(id, &|_| true, &mut |entry| {
+                Self::add_known_evidence(&mut known_evidence, &entry)
+            })?
+            .is_none()
+        {
+            for entry in self.audit_log.entries(id)? {
+                Self::add_known_evidence(&mut known_evidence, &entry)?;
+            }
+        }
         if !known_evidence.contains(evidence_hash) {
             return Err(AppError::Fixed(
                 crate::FixedAppError::PolicyFindingEvidenceIsAbsentFromCase,
@@ -267,8 +309,7 @@ impl Engine<'_> {
         if self.repo.get_case(id)?.sealed {
             return Err(AppError::Sealed);
         }
-        self.verify_unlocked(id)?;
-        let findings = self.findings_unlocked(id, &self.audit_log.entries(id)?)?;
+        let findings = self.verified_findings_unlocked(id)?;
         if !findings
             .iter()
             .any(|finding| finding.id == finding_id && !finding.confirmed && !finding.dismissed)
@@ -302,8 +343,7 @@ impl Engine<'_> {
         if self.repo.get_case(id)?.sealed {
             return Err(AppError::Sealed);
         }
-        self.verify_unlocked(id)?;
-        let findings = self.findings_unlocked(id, &self.audit_log.entries(id)?)?;
+        let findings = self.verified_findings_unlocked(id)?;
         if !findings
             .iter()
             .any(|finding| finding.id == finding_id && !finding.confirmed && !finding.dismissed)
@@ -327,8 +367,18 @@ impl Engine<'_> {
 
     pub fn findings(&self, id: &CaseId) -> Result<Vec<Finding>, AppError> {
         let _case_lock = self.repo.lock_case(id)?;
-        self.verify_unlocked(id)?;
-        self.findings_unlocked(id, &self.audit_log.entries(id)?)
+        self.verified_findings_unlocked(id)
+    }
+
+    fn verified_findings_unlocked(&self, id: &CaseId) -> Result<Vec<Finding>, AppError> {
+        if let Some(verified) =
+            self.verify_bounded_case_unlocked(id, false, false, &crate::CancellationToken::new())?
+        {
+            return Ok(verified.snapshot.findings);
+        }
+        Ok(self
+            .verified_case_unlocked(id, &crate::CancellationToken::new())?
+            .findings)
     }
 
     pub(crate) fn findings_unlocked(
@@ -345,18 +395,30 @@ impl Engine<'_> {
         id: &CaseId,
         entries: &[SignedEntry],
     ) -> Result<std::collections::BTreeSet<String>, AppError> {
-        let mut hashes = self
+        let mut hashes = self.copied_evidence(id)?;
+        for entry in entries {
+            Self::add_known_evidence(&mut hashes, entry)?;
+        }
+        Ok(hashes)
+    }
+
+    fn copied_evidence(&self, id: &CaseId) -> Result<std::collections::BTreeSet<String>, AppError> {
+        Ok(self
             .evidence_store
             .evidence_hashes(id)?
             .into_iter()
-            .collect::<std::collections::BTreeSet<_>>();
-        for entry in entries {
-            if let Some(source) = SourceManifestV1::decode_signed(entry.kind, &entry.payload)
-                .map_err(|_| AppError::InvalidChain(entry.seq))?
-            {
-                hashes.insert(source.sha256.as_str().to_owned());
-            }
+            .collect())
+    }
+
+    fn add_known_evidence(
+        hashes: &mut std::collections::BTreeSet<String>,
+        entry: &SignedEntry,
+    ) -> Result<(), AppError> {
+        if let Some(source) = SourceManifestV1::decode_signed(entry.kind, &entry.payload)
+            .map_err(|_| AppError::InvalidChain(entry.seq))?
+        {
+            hashes.insert(source.sha256.as_str().to_owned());
         }
-        Ok(hashes)
+        Ok(())
     }
 }

@@ -3,7 +3,7 @@ mod runs;
 
 use super::super::{
     Allocator,
-    staging::{Input, MAX_STAGED_ROW, normalized_source_limit, source_sample},
+    staging::{Input, MAX_STAGED_ROW, normalized_source_limit},
 };
 use super::{
     AppError, CancellationToken, DirectWriting, MappedIngestRequest, ParquetStore, invalid_source,
@@ -78,7 +78,7 @@ pub(super) fn plan(
         cluster_context: None,
         cancel,
     };
-    let sample_hash = irmind_app::sha256(&source_sample(&mut input.file)?);
+    let sample_hash = irmind_app::sha256(&input.source_sample()?);
     input.file.rewind().map_err(storage)?;
     let mut reader = HashingReader::new(&mut input.file);
     let mut locator_runs = LocatorRuns::default();

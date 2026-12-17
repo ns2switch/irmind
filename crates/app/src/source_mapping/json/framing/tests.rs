@@ -47,6 +47,55 @@ fn oversized_record_retains_a_bounded_prefix_and_the_next_record_is_not_consumed
 }
 
 #[test]
+fn quote_escape_and_nesting_survive_buffer_boundaries() {
+    let wrapper = r#"{"Records":["#;
+    let start = r#"{"message":""#;
+    let tail = r#"\"}[]\\text","inner":{"items":[1,2]}}"#;
+    let second = r#"{"following":true}"#;
+    let cancel = CancellationToken::new();
+    for boundary in [4096, 8192] {
+        let padding = "x".repeat(boundary - wrapper.len() - start.len() - 1);
+        let first = format!("{start}{padding}{tail}");
+        let source = format!("{wrapper}{first},{second}]}}");
+        assert_eq!(&source.as_bytes()[boundary - 1..=boundary], br#"\""#);
+        assert!(serde_json::from_str::<serde_json::Value>(&source).is_ok());
+        let mut input = Cursor::new(source.as_bytes());
+        let mut frames = JsonFrames::new(&mut input, &cancel);
+        for expected in [first.as_str(), second] {
+            let frame = frames.next_frame().unwrap().unwrap();
+            assert_eq!(frame.bytes(), expected.as_bytes());
+            assert_eq!(frame.offset(), source.find(expected).unwrap() as u64);
+        }
+        assert!(frames.next_frame().unwrap().is_none());
+    }
+}
+
+#[test]
+fn scanning_a_buffered_record_still_checks_cancellation_between_chunks() {
+    struct CancelsOnRead<'a> {
+        source: &'a [u8],
+        cancel: &'a CancellationToken,
+    }
+    impl Read for CancelsOnRead<'_> {
+        fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+            let count = self.source.read(buf)?;
+            self.cancel.cancel();
+            Ok(count)
+        }
+    }
+
+    let cancel = CancellationToken::new();
+    let source = format!("{{\"text\":\"{}\"}}", "x".repeat(8192));
+    let mut input = CancelsOnRead {
+        source: source.as_bytes(),
+        cancel: &cancel,
+    };
+    let mut frames = JsonFrames::new(&mut input, &cancel);
+    assert!(matches!(frames.value_frame(), Err(AppError::Cancelled)));
+    assert_eq!(frames.position, CANCEL_INTERVAL);
+}
+
+#[test]
 fn duplicate_wrapper_metadata_and_truncated_frames_remain_errors() {
     for input in [
         r#"{"metadata":1,"metadata":2,"Records":[{"x":1}]}"#,

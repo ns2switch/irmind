@@ -227,14 +227,14 @@ fn risky(guard: &MandatoryGuard, value: &str) -> bool {
             .any(|c| c.is_control() && c != '\n' && c != '\t')
 }
 
-fn looks_encoded(input: &str) -> bool {
+pub(super) fn looks_encoded(input: &str) -> bool {
     (16..=2_048).contains(&input.len())
         && input
             .bytes()
             .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'+' | b'/' | b'-' | b'_' | b'='))
 }
 
-fn encoded_instruction(guard: &MandatoryGuard, input: &str) -> bool {
+pub(super) fn encoded_instruction(guard: &MandatoryGuard, input: &str) -> bool {
     if input.len().is_multiple_of(2) && input.bytes().all(|b| b.is_ascii_hexdigit()) {
         let hex = input
             .as_bytes()

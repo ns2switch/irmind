@@ -1004,7 +1004,8 @@ mod matrix {
                 Some(95)
             } else {
                 None
-            }
+            },
+            "syslog score for {name} ({expected})"
         );
         #[cfg(feature = "parser-linux")]
         assert_eq!(

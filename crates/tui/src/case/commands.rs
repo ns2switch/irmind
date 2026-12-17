@@ -903,8 +903,9 @@ impl<'env, 'ports> CaseRuntime<'_, 'env, 'ports> {
                     English
                 };
                 let format = if format == "pdf" { Pdf } else { Markdown };
-                self.start_task("Publish report", move |cancel| {
-                    io.publish_cited_report(engine, id, language, format, &cancel)
+                let audit_base = self.state.entries.last().map(|entry| entry.hash);
+                self.start_tool_task("Publish report", move |cancel| {
+                    io.publish_cited_report(engine, id, language, format, audit_base, &cancel)
                 });
             }
             _ => self

@@ -53,6 +53,7 @@ pub struct Anthropic {
     key: SecretString,
     model: String,
     output: irmind_app::ModelOutputProfile,
+    output_configured: bool,
 }
 
 fn trusted_system(messages: &[CompletionMessage]) -> Result<String, AppError> {
@@ -99,10 +100,11 @@ impl Anthropic {
             model,
             key,
         )?;
-        client.output = client.output.configured(
-            config.value("IRMIND_MODEL_MAX_OUTPUT_TOKENS"),
-            config.value("IRMIND_MODEL_OUTPUT_REQUIRED"),
-        )?;
+        let maximum = config.value("IRMIND_MODEL_MAX_OUTPUT_TOKENS");
+        client.output_configured = maximum.is_some();
+        client.output = client
+            .output
+            .configured(maximum, config.value("IRMIND_MODEL_OUTPUT_REQUIRED"))?;
         Ok(client)
     }
 
@@ -154,6 +156,7 @@ impl Anthropic {
             key: SecretString::from(key),
             model: model.to_owned(),
             output: native_output_profile(endpoint.host_str(), model),
+            output_configured: false,
         })
     }
 
@@ -306,7 +309,7 @@ impl LlmPort for Anthropic {
         &self,
         request: &CompletionRequest,
     ) -> Result<Option<ModelRequestBounds>, AppError> {
-        let limit = ModelRequestBounds::output_limit(self.output)?;
+        let limit = ModelRequestBounds::output_limit(self.output, request, self.output_configured)?;
         let body = self.body_with_limit(request, Some(limit.get()))?;
         ModelRequestBounds::for_json(&body, request, limit).map(Some)
     }
@@ -321,7 +324,9 @@ impl LlmPort for Anthropic {
         if cancel.is_cancelled() {
             return Err(AppError::Cancelled);
         }
-        if bounds.output_tokens > ModelRequestBounds::output_limit(self.output)? {
+        if bounds.output_tokens
+            > ModelRequestBounds::output_limit(self.output, &request, self.output_configured)?
+        {
             return Err(AppError::Model("invalid case output limit".into()));
         }
         let body = self.body_with_limit(&request, Some(bounds.output_tokens.get()))?;
@@ -388,7 +393,7 @@ mod tests {
     #[test]
     fn case_bounds_use_the_actual_native_max_tokens_field() {
         let client = Anthropic::new("claude-sonnet-4-6", "synthetic".into()).unwrap();
-        let request = CompletionRequest {
+        let mut request = CompletionRequest {
             messages: vec![CompletionMessage::text(
                 MessageRole::User,
                 "Synthetic request".into(),
@@ -399,11 +404,18 @@ mod tests {
         let body = client
             .body_with_limit(&request, Some(bound.output_tokens.get()))
             .unwrap();
-        assert_eq!(body["max_tokens"], 16_384);
+        assert_eq!(body["max_tokens"], 7_424);
         assert_eq!(
             bound.input_tokens,
             u64::try_from(serde_json::to_vec(&body).unwrap().len()).unwrap() + 512 + 64
         );
+        request.tools = irmind_app::tool_catalog::catalog()[..1].to_vec();
+        let tool_bound = client.case_request_bounds(&request).unwrap().unwrap();
+        let tool_body = client
+            .body_with_limit(&request, Some(tool_bound.output_tokens.get()))
+            .unwrap();
+        assert_eq!(tool_bound.output_tokens.get(), 1_280);
+        assert_eq!(tool_body["max_tokens"], tool_bound.output_tokens.get());
     }
 
     #[test]

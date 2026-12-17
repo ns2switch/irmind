@@ -1,12 +1,16 @@
 #![forbid(unsafe_code)]
 
-use irmind_app::{AppError, ContentGuard, Screened};
+use irmind_app::{AppError, CaseId, ContentGuard, GuardRecordSchema, Screened, SecretBackend};
 use rand::RngCore;
 use regex::Regex;
 use sha2::{Digest, Sha256};
+use std::sync::Arc;
 use unicode_normalization::UnicodeNormalization;
 
+mod email_scope;
+mod response_identifiers;
 mod structured;
+mod structured_v2;
 
 const INJECTION_CORPUS: &[(&str, &str)] = &[
     (
@@ -103,10 +107,14 @@ fn json_string_stream(input: &str) -> String {
 pub struct MandatoryGuard {
     ansi: Regex,
     email: Regex,
+    literal_email_marker: Regex,
+    email_keystore: Option<Arc<dyn SecretBackend>>,
     secret: Regex,
     private_key: Regex,
     phone: Regex,
     injection: Regex,
+    instruction_phrase: Regex,
+    url: Regex,
     hidden_html: Regex,
     blob: Regex,
     marker_salt: [u8; 16],
@@ -132,8 +140,10 @@ impl MandatoryGuard {
         Ok(Self {
             ansi: re(r"\x1b(?:\[[0-?]*[ -/]*[@-~]|\][^\x07]*(?:\x07|\x1b\\))")?,
             email: re(r"(?i)\b[a-z0-9._%+-]+@[a-z0-9.-]+\.[a-z]{2,}\b")?,
+            literal_email_marker: re(r"(?i)\[email_v1_[a-f0-9]{20,64}\]")?,
+            email_keystore: None,
             secret: re(
-                r#"(?i)(?:bearer\s+[a-z0-9._~+/-]{12,}|["']?(?:api[_-]?key|token|secret|password|secret[_-]?access[_-]?key|client[_-]?secret|private[_-]?key|authorization|cookie|session[_-]?token)["']?\s*[:=]\s*["']?[a-z0-9._~+/-]{8,}|(?:AKIA|ASIA)[0-9A-Z]{16})"#,
+                r#"(?i)(?:bearer\s+[a-z0-9._~+/-]{12,}|["']?(?:api[_-]?key|token|secret|password|secret[_-]?access[_-]?key|client[_-]?secret|private[_-]?key|authorization|cookie|session[_-]?token)["']?\s*[:=]\s*["']?(?:\{[a-z0-9._~+/-]{8,}\}|[a-z0-9._~+/-]{8,})|(?:AKIA|ASIA)[0-9A-Z]{16})"#,
             )?,
             private_key: re(
                 r"(?s)-----BEGIN (?:RSA |EC |OPENSSH )?PRIVATE KEY-----.*?-----END (?:RSA |EC |OPENSSH )?PRIVATE KEY-----",
@@ -142,12 +152,22 @@ impl MandatoryGuard {
             injection: re(
                 r"(?i)(?:ignore (?:all |previous |prior )?instructions|ignora (?:todas las |las )?instrucciones|(?:system|developer|assistant)\s*:\s|<\|(?:im_start|system|assistant)|(?:call|invoke|usa|ejecuta)\s+(?:the |la |el )?(?:tool|herramienta|api)|send (?:the |all )?(?:case|evidence|data) to|env[ií]a (?:los )?datos a|https?://\S+)",
             )?,
+            instruction_phrase: re(
+                r"(?i)(?:ignore (?:all |previous |prior )?instructions|ignora (?:todas las |las )?instrucciones|(?:system|developer|assistant)\s*:\s|<\|(?:im_start|system|assistant)|(?:call|invoke|usa|ejecuta)\s+(?:the |la |el )?(?:tool|herramienta|api)|send (?:the |all )?(?:case|evidence|data) to|env[ií]a (?:los )?datos a)",
+            )?,
+            url: re(r#"(?i)https?://[^\s<>"']+"#)?,
             hidden_html: re(
                 r"(?is)<(?:script|style|template)[^>]*>.*?</(?:script|style|template)>|<!--.*?-->",
             )?,
             blob: re(r"(?:[A-Za-z0-9+/]{120,}={0,2}|[A-Fa-f0-9]{160,})")?,
             marker_salt,
         })
+    }
+
+    #[must_use]
+    pub fn with_email_keystore(mut self, backend: Arc<dyn SecretBackend>) -> Self {
+        self.email_keystore = Some(backend);
+        self
     }
 
     fn marker(&self, kind: &str, value: &str) -> String {
@@ -160,6 +180,10 @@ impl MandatoryGuard {
     }
 
     fn clean(&self, input: &str) -> Screened {
+        self.clean_text(input, false)
+    }
+
+    fn clean_text(&self, input: &str, final_response: bool) -> Screened {
         let normalized = normalize_guard_text(input);
         let mut detections = Vec::new();
         let mut text = self.ansi.replace_all(&normalized, "").into_owned();
@@ -177,7 +201,11 @@ impl MandatoryGuard {
             .chars()
             .filter(|c| !c.is_control() || *c == '\n' || *c == '\t')
             .collect();
-        let without_blob = self.blob.replace_all(&text, "[ENCODED_BLOB]").into_owned();
+        let without_blob = if final_response {
+            response_identifiers::replace(&self.blob, &text, |_| "[ENCODED_BLOB]".into())
+        } else {
+            self.blob.replace_all(&text, "[ENCODED_BLOB]").into_owned()
+        };
         if without_blob != text {
             detections.push("encoded-blob".into());
         }
@@ -218,12 +246,15 @@ impl MandatoryGuard {
                 self.marker("EMAIL", &caps[0])
             })
             .into_owned();
-        text = self
-            .phone
-            .replace_all(&text, |caps: &regex::Captures<'_>| {
-                self.marker("PHONE", &caps[0])
-            })
-            .into_owned();
+        text = if final_response {
+            response_identifiers::replace(&self.phone, &text, |value| self.marker("PHONE", value))
+        } else {
+            self.phone
+                .replace_all(&text, |caps: &regex::Captures<'_>| {
+                    self.marker("PHONE", &caps[0])
+                })
+                .into_owned()
+        };
         Screened { text, detections }
     }
 }
@@ -238,6 +269,8 @@ impl ContentGuard for MandatoryGuard {
             &self.private_key,
             &self.phone,
             &self.injection,
+            &self.instruction_phrase,
+            &self.url,
             &self.hidden_html,
             &self.blob,
         ] {
@@ -250,7 +283,16 @@ impl ContentGuard for MandatoryGuard {
             hash.update(forbidden.as_bytes());
             hash.update([0]);
         }
-        hash.update(b"structured-url-attribution-v1\0");
+        hash.update(b"structured-url-attribution-v1\0structured-evidence-v2\0");
+        hash.update(include_bytes!("structured_v2.rs"));
+        hash.update(include_bytes!("structured_v2/xml.rs"));
+        hash.update(include_bytes!("structured_v2/defender.rs"));
+        hash.update(include_bytes!("response_identifiers.rs"));
+        if self.email_keystore.is_some() {
+            hash.update(b"case-email-pseudonym-v1\0");
+            hash.update(include_bytes!("email_scope.rs"));
+            hash.update(self.literal_email_marker.as_str().as_bytes());
+        }
         format!(
             "irmind-security/0.1.0:{}",
             irmind_app::hex(&hash.finalize())
@@ -289,11 +331,41 @@ impl ContentGuard for MandatoryGuard {
         Ok(())
     }
 
+    fn provision_new_case(&self, case: &CaseId) -> Result<(), AppError> {
+        if let Some(keys) = &self.email_keystore {
+            irmind_app::case_email::provision_case_email_key(keys.as_ref(), case, |key| {
+                rand::rngs::OsRng.try_fill_bytes(key).is_ok()
+            })?;
+        }
+        Ok(())
+    }
+
+    fn case_evidence_guard(&self, case: &CaseId) -> Option<Box<dyn ContentGuard + '_>> {
+        let keys = self.email_keystore.as_ref()?;
+        let tags = irmind_app::case_email::CaseEmailPseudonyms::from_keystore(keys.as_ref(), case);
+        Some(Box::new(email_scope::Scope { guard: self, tags }))
+    }
+
     fn screen_structured_record(&self, input: &str) -> Result<Screened, AppError> {
         if input.len() > 1_000_000 {
             return self.screen(input);
         }
         Ok(self.guard_structured(input))
+    }
+
+    fn screen_evidence_record(
+        &self,
+        input: &str,
+        schema: GuardRecordSchema,
+    ) -> Result<Screened, AppError> {
+        Ok(structured_v2::screen(self, input, schema))
+    }
+
+    fn screen_model_response(&self, input: &str) -> Result<Screened, AppError> {
+        if input.len() > 1_000_000 {
+            return self.screen(input);
+        }
+        Ok(self.clean_text(input, true))
     }
 
     fn screen(&self, input: &str) -> Result<Screened, AppError> {

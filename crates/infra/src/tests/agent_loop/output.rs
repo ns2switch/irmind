@@ -173,7 +173,7 @@ fn preventive_budget_rejects_twenty_thousand_tokens_after_two_hundred_ninety_tho
     let model = BoundedOutput {
         model: output_model("Synthetic response.".into(), false, 19_980),
         report_usage: true,
-        reject_tool_index: false,
+        reject_first: None,
     };
     let before = store
         .entries(&id)
@@ -202,7 +202,7 @@ fn preventive_budget_rejects_twenty_thousand_tokens_after_two_hundred_ninety_tho
 struct BoundedOutput {
     model: OutputModel,
     report_usage: bool,
-    reject_tool_index: bool,
+    reject_first: Option<irmind_app::AdapterModelError>,
 }
 
 #[async_trait]
@@ -232,12 +232,28 @@ impl LlmPort for BoundedOutput {
         cancel: &CancellationToken,
     ) -> Result<ModelStream, AppError> {
         assert_eq!(bounds.unwrap().total()?, 20_000);
-        if self.reject_tool_index {
-            *self.model.replies.lock().unwrap() += 1;
-            return Err(AppError::ProviderRejectedWithUsage {
-                reason: irmind_app::AdapterModelError::InvalidProviderToolIndex,
-                usage: self.model.usage,
-            });
+        if let Some(reason) = self.reject_first {
+            let mut replies = self.model.replies.lock().unwrap();
+            if *replies == 0 {
+                *replies += 1;
+                return Err(if self.report_usage {
+                    AppError::ProviderRejectedWithUsage {
+                        reason,
+                        usage: self.model.usage,
+                    }
+                } else {
+                    AppError::Fixed(irmind_app::FixedAppError::AdapterModel(reason))
+                });
+            }
+            if reason == irmind_app::AdapterModelError::UnknownProviderTool {
+                assert!(request.messages.iter().any(|message| {
+                    message.role == irmind_app::MessageRole::System
+                        && message.content.contains("No proposed tool was executed")
+                }));
+                assert!(!request.messages.iter().any(|message| {
+                    message.role == irmind_app::MessageRole::Tool || !message.tool_calls.is_empty()
+                }));
+            }
         }
         if self.report_usage {
             return self.model.complete(request, cancel).await;
@@ -256,25 +272,122 @@ impl LlmPort for BoundedOutput {
 }
 
 #[test]
-fn an_unsettled_budgeted_request_prevents_followup_egress() {
-    let (_root, _, engine, id) = engine_fixture();
+fn usage_missing_from_two_responses_charges_each_reservation_and_keeps_case_usable() {
+    let (_root, store, engine, id) = engine_fixture();
     let model = BoundedOutput {
         model: output_model("Response without usage.".into(), false, 0),
         report_usage: false,
-        reject_tool_index: false,
+        reject_first: None,
     };
-    engine
-        .investigate(&id, "Make one synthetic request.", &model)
-        .unwrap();
-    let error = engine
-        .investigate(&id, "Try again without settlement.", &model)
-        .unwrap_err();
-    assert!(matches!(
-        error,
-        AppError::Fixed(irmind_app::FixedAppError::PolicyModelUsageUnsettled)
-    ));
-    assert_eq!(*model.model.replies.lock().unwrap(), 1);
+    for _ in 0..2 {
+        let response = engine
+            .investigate(&id, "Make one synthetic request.", &model)
+            .unwrap();
+        assert!(response.contains("Response without usage."));
+    }
+    let entries = store.entries(&id).unwrap();
+    let receipts: Vec<_> = entries
+        .iter()
+        .filter(|entry| entry.kind == AuditEventKind::ModelUsage)
+        .map(|entry| serde_json::from_str::<irmind_app::UsageEvent>(&entry.payload).unwrap())
+        .collect();
+    assert_eq!(receipts.len(), 2);
+    assert!(
+        receipts
+            .iter()
+            .all(|receipt| receipt.unconfirmed_request.is_some())
+    );
+    let usage = engine.case_budget(&id).unwrap().usage;
+    assert_eq!(usage.model_tokens, 40_000);
+    assert_eq!(usage.unconfirmed_model_tokens, 40_000);
+    assert_eq!(usage.unconfirmed_model_requests, 2);
+    assert_eq!(*model.model.replies.lock().unwrap(), 2);
     engine.verify(&id).unwrap();
+}
+
+struct LostOutput {
+    after_delta: bool,
+}
+
+#[async_trait]
+impl LlmPort for LostOutput {
+    fn case_request_bounds(
+        &self,
+        _: &CompletionRequest,
+    ) -> Result<Option<irmind_app::ModelRequestBounds>, AppError> {
+        Ok(Some(irmind_app::ModelRequestBounds {
+            input_tokens: 16_000,
+            output_tokens: std::num::NonZeroU32::new(4_000).unwrap(),
+        }))
+    }
+
+    async fn complete(
+        &self,
+        _: CompletionRequest,
+        _: &CancellationToken,
+    ) -> Result<ModelStream, AppError> {
+        panic!("a budgeted case must not use the unbounded adapter entry point")
+    }
+
+    async fn complete_case_request(
+        &self,
+        _: CompletionRequest,
+        _: Option<irmind_app::ModelRequestBounds>,
+        _: &CancellationToken,
+    ) -> Result<ModelStream, AppError> {
+        use irmind_app::{AdapterModelError, FixedAppError, ModelEvent};
+
+        if self.after_delta {
+            let events = [
+                Ok(ModelEvent::TextDelta(
+                    "Unfinished synthetic response".into(),
+                )),
+                Err(
+                    FixedAppError::AdapterModel(AdapterModelError::ProviderStreamIncomplete).into(),
+                ),
+            ];
+            Ok(Box::pin(futures_util::stream::iter(events)))
+        } else {
+            // A timeout before headers is reported as a fixed transport error.
+            Err(FixedAppError::AdapterModel(AdapterModelError::AnthropicRequestFailed).into())
+        }
+    }
+}
+
+#[test]
+fn transport_failures_settle_the_signed_bound_and_allow_followup() {
+    for after_delta in [false, true] {
+        let (_root, store, engine, id) = engine_fixture();
+        let request = engine.investigate(
+            &id,
+            "Send a synthetic request.",
+            &LostOutput { after_delta },
+        );
+        assert!(request.is_err());
+        let usage = engine.case_budget(&id).unwrap().usage;
+        assert_eq!(usage.model_tokens, 20_000);
+        assert_eq!(usage.unconfirmed_model_requests, 1);
+        assert!(
+            store
+                .entries(&id)
+                .unwrap()
+                .iter()
+                .any(|entry| entry.kind == AuditEventKind::ModelUsage)
+        );
+        engine.verify(&id).unwrap();
+
+        let model = BoundedOutput {
+            model: output_model("A bounded follow-up completed.".into(), false, 50),
+            report_usage: true,
+            reject_first: None,
+        };
+        let response = engine
+            .investigate(&id, "Make another request.", &model)
+            .unwrap();
+        assert!(response.contains("A bounded follow-up completed."));
+        assert_eq!(engine.case_budget(&id).unwrap().usage.model_tokens, 20_070);
+        engine.verify(&id).unwrap();
+    }
 }
 
 #[test]
@@ -283,7 +396,7 @@ fn rejected_response_settles_documented_usage_without_executing_a_tool_or_blocki
     let malformed = BoundedOutput {
         model: output_model(String::new(), false, 300),
         report_usage: true,
-        reject_tool_index: true,
+        reject_first: Some(irmind_app::AdapterModelError::InvalidProviderToolIndex),
     };
     let error = engine
         .investigate(&id, "Make one synthetic request.", &malformed)
@@ -310,7 +423,7 @@ fn rejected_response_settles_documented_usage_without_executing_a_tool_or_blocki
     let good = BoundedOutput {
         model: output_model("A bounded follow-up completed.".into(), false, 50),
         report_usage: true,
-        reject_tool_index: false,
+        reject_first: None,
     };
     let answer = engine
         .investigate(&id, "Make another synthetic request.", &good)
@@ -319,6 +432,84 @@ fn rejected_response_settles_documented_usage_without_executing_a_tool_or_blocki
     assert_eq!(engine.case_budget(&id).unwrap().usage.model_tokens, 390);
     assert_eq!(*malformed.model.replies.lock().unwrap(), 1);
     assert_eq!(*good.model.replies.lock().unwrap(), 1);
+    engine.verify(&id).unwrap();
+}
+
+#[test]
+fn unknown_provider_tool_returns_a_fixed_notice_after_settlement() {
+    let (_root, store, engine, id) = engine_fixture();
+    let model = BoundedOutput {
+        model: output_model(String::new(), false, 50),
+        report_usage: true,
+        reject_first: Some(irmind_app::AdapterModelError::UnknownProviderTool),
+    };
+    let answer = engine
+        .investigate(&id, "Explain the synthetic evidence.", &model)
+        .unwrap();
+    assert!(answer.contains("and the final part."));
+    assert_eq!(*model.model.replies.lock().unwrap(), 2);
+    assert_eq!(engine.case_budget(&id).unwrap().usage.model_tokens, 140);
+    let entries = store.entries(&id).unwrap();
+    assert_eq!(
+        entries
+            .iter()
+            .filter(|entry| entry.kind == AuditEventKind::ModelError)
+            .count(),
+        1,
+    );
+    assert!(!entries.iter().any(|entry| matches!(
+        entry.kind,
+        AuditEventKind::Proposal | AuditEventKind::ToolResult
+    )));
+    engine.verify(&id).unwrap();
+}
+
+#[test]
+fn unknown_provider_tool_without_usage_closes_the_turn_without_new_egress() {
+    let (_root, store, engine, id) = engine_fixture();
+    let model = BoundedOutput {
+        model: output_model(String::new(), false, 50),
+        report_usage: false,
+        reject_first: Some(irmind_app::AdapterModelError::UnknownProviderTool),
+    };
+    let answer = engine
+        .investigate(&id, "Explain the synthetic evidence.", &model)
+        .unwrap();
+    assert!(answer.contains("did not report final usage"));
+    assert_eq!(*model.model.replies.lock().unwrap(), 1);
+    let entries = store.entries(&id).unwrap();
+    assert!(
+        entries
+            .iter()
+            .any(|entry| entry.kind == AuditEventKind::ModelError)
+    );
+    assert!(
+        !entries
+            .iter()
+            .any(|entry| entry.kind == AuditEventKind::ToolResult)
+    );
+    assert!(
+        entries
+            .iter()
+            .any(|entry| entry.kind == AuditEventKind::FinalAnswer)
+    );
+    let usage = engine.case_budget(&id).unwrap().usage;
+    assert_eq!(usage.unconfirmed_model_requests, 1);
+    assert_eq!(usage.unconfirmed_model_tokens, 20_000);
+
+    let followup = BoundedOutput {
+        model: output_model("A bounded follow-up completed.".into(), false, 50),
+        report_usage: true,
+        reject_first: None,
+    };
+    assert!(
+        engine
+            .investigate(&id, "Continue with the synthetic evidence.", &followup)
+            .unwrap()
+            .contains("A bounded follow-up completed.")
+    );
+    assert_eq!(*followup.model.replies.lock().unwrap(), 1);
+    assert_eq!(engine.case_budget(&id).unwrap().usage.model_tokens, 20_070);
     engine.verify(&id).unwrap();
 }
 
@@ -343,7 +534,7 @@ fn preventive_budget_blocks_an_automatic_continuation_after_settling_first_usage
     let model = BoundedOutput {
         model: output_model("First bounded response.".into(), true, 3_980),
         report_usage: true,
-        reject_tool_index: false,
+        reject_first: None,
     };
     let answer = engine
         .investigate(&id, "Read the response.", &model)
@@ -383,7 +574,7 @@ fn preventive_budget_blocks_history_compaction_at_the_transport_boundary() {
     let bounded = BoundedOutput {
         model: output_model("Must not be returned.".into(), false, 0),
         report_usage: true,
-        reject_tool_index: false,
+        reject_first: None,
     };
     let answer = engine
         .investigate(&id, "Summarize synthetic history.", &bounded)
@@ -408,7 +599,8 @@ fn provider_bound_violation_accounts_actual_usage_and_blocks_later_egress() {
         let model = BoundedOutput {
             model: output_model("Provider ignored the output cap.".into(), false, 4_001),
             report_usage: true,
-            reject_tool_index,
+            reject_first: reject_tool_index
+                .then_some(irmind_app::AdapterModelError::InvalidProviderToolIndex),
         };
         let error = engine
             .investigate(&id, "Make one synthetic request.", &model)

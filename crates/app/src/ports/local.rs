@@ -2,7 +2,7 @@ use crate::{
     Actor, AppError, CancellationToken, Case, CaseId, CaseSeal, GraphQueryFilter, SignedEntry,
     SignedOperation, TimelineEvent,
 };
-use irmind_domain::{ParquetArtifact, SourceManifestV1};
+use irmind_domain::{EvidenceHash, ParquetArtifact, SourceManifestV1};
 use std::path::Path;
 pub trait CaseLock: Send {}
 
@@ -22,6 +22,27 @@ pub trait Repository: Send + Sync {
 /// Maximum source size eligible for the whole-evidence reader.
 pub const MAX_COPIED_EVIDENCE_BYTES: u64 = 50_000_000;
 
+/// A case prefix the engine verified while holding the case lock.
+pub struct VerifiedIndexedCase<'a> {
+    pub(crate) id: &'a CaseId,
+    pub(crate) entries: &'a [SignedEntry],
+    pub(crate) operations: &'a [SignedOperation],
+}
+
+impl VerifiedIndexedCase<'_> {
+    pub fn id(&self) -> &CaseId {
+        self.id
+    }
+
+    pub fn entries(&self) -> &[SignedEntry] {
+        self.entries
+    }
+
+    pub fn operation_head(&self) -> Option<(u64, [u8; 32])> {
+        self.operations.last().map(|entry| (entry.seq, entry.hash))
+    }
+}
+
 pub trait EvidenceStore: Send + Sync {
     fn put_evidence(&self, id: &CaseId, hash: &str, bytes: &[u8]) -> Result<(), AppError>;
     fn get_evidence(&self, id: &CaseId, hash: &str) -> Result<Vec<u8>, AppError>;
@@ -37,6 +58,18 @@ pub trait EvidenceStore: Send + Sync {
 pub trait EvidenceGraph: Send + Sync {
     fn graph_version(&self) -> &'static str;
     fn graph_summary(&self, id: &CaseId) -> Result<String, AppError>;
+    /// Initial model context may omit the timeline instead of scanning the case.
+    fn initial_timeline(
+        &self,
+        id: &CaseId,
+        limit: usize,
+    ) -> Result<Option<Vec<TimelineEvent>>, AppError> {
+        self.timeline(id, limit).map(Some)
+    }
+    /// The initial summary can use authenticated metadata when scanning is too costly.
+    fn initial_graph_summary(&self, id: &CaseId) -> Result<String, AppError> {
+        self.graph_summary(id)
+    }
     fn timeline(&self, id: &CaseId, limit: usize) -> Result<Vec<TimelineEvent>, AppError> {
         self.timeline_filtered(id, &GraphQueryFilter::default(), limit)
     }
@@ -132,16 +165,76 @@ pub trait EvidenceGraph: Send + Sync {
         limit: usize,
     ) -> Result<String, AppError>;
     fn raw_record(&self, id: &CaseId, hash: &str, index: usize) -> Result<String, AppError>;
+    fn query_indexed_events(
+        &self,
+        _id: &CaseId,
+        _query: &crate::event_query::EventQuery,
+        _context: crate::event_query::EventReadContext<'_>,
+        _cancel: &crate::CancellationToken,
+    ) -> Result<crate::event_query::EventQueryAnswer, AppError> {
+        let mut answer = crate::event_query::EventQueryAnswer::default();
+        answer
+            .reasons
+            .insert(crate::event_query::EventQueryLimit::IndexIncomplete);
+        Ok(answer)
+    }
+
+    fn query_indexed_evtx(
+        &self,
+        _id: &CaseId,
+        _query: &irmind_domain::EvtxQuery,
+        _cancel: &CancellationToken,
+    ) -> Result<crate::EvtxQueryAnswer, AppError> {
+        Ok(crate::EvtxQueryAnswer {
+            status: crate::EvtxQueryStatus::Unavailable,
+            ..crate::EvtxQueryAnswer::default()
+        })
+    }
+    /// Resolve evidence for a registered claim against an authenticated indexed row.
+    fn indexed_citation_record(
+        &self,
+        _id: &CaseId,
+        _source: &EvidenceHash,
+        _index: u64,
+        _deadline: std::time::Instant,
+        _cancel: &CancellationToken,
+    ) -> Result<Option<crate::CitationEvidence>, AppError> {
+        Ok(None)
+    }
+    fn raw_record_from_verified_case(
+        &self,
+        case: &VerifiedIndexedCase<'_>,
+        hash: &EvidenceHash,
+        index: usize,
+    ) -> Result<String, AppError> {
+        self.raw_record(case.id(), hash.as_str(), index)
+    }
 }
 
 pub enum CaseMutation {
     None,
     Create(Case),
     Scope { id: CaseId, new_scope: String },
-    Seal(CaseId),
+    Seal { id: CaseId, seal: CaseSeal },
 }
 
 pub trait AuditLog: Send + Sync {
+    /// Compare the local witness under the case lease after full verification.
+    fn observe_verified_head(
+        &self,
+        _id: &CaseId,
+        _head: crate::case_head::CaseHead,
+    ) -> Result<Option<crate::case_head::CaseHeadObservation>, AppError> {
+        Ok(None)
+    }
+    /// Check an authenticated prefix without enrolling it or promoting an intent.
+    fn check_existing_head(
+        &self,
+        _id: &CaseId,
+        _head: crate::case_head::CaseHead,
+    ) -> Result<(), AppError> {
+        Ok(())
+    }
     fn last_entry(&self, id: &CaseId) -> Result<Option<SignedEntry>, AppError>;
     fn transact(&self, entry: &SignedEntry, mutation: CaseMutation) -> Result<(), AppError>;
     /// Append every signed entry in one durable transaction, or none of them.
@@ -159,9 +252,39 @@ pub trait AuditLog: Send + Sync {
         self.transact(entry, CaseMutation::None)
     }
     fn entries(&self, id: &CaseId) -> Result<Vec<SignedEntry>, AppError>;
+    /// Ordered view for a bounded verification pass. The visitor must not
+    /// perform storage I/O through the same audit cursor.
+    fn visit_audit_prefix(
+        &self,
+        _id: &CaseId,
+        _visitor: &mut dyn FnMut(SignedEntry) -> Result<(), AppError>,
+    ) -> Result<usize, AppError> {
+        Err(AppError::Policy("bounded audit cursor unavailable".into()))
+    }
+    /// Optional cursor for workspace opening. Its kind predicate is only an
+    /// eligibility hint. None selects full verification without trusting it.
+    fn visit_workspace_entries(
+        &self,
+        _id: &CaseId,
+        _accepts_kind: &dyn Fn(irmind_domain::AuditEventKind) -> bool,
+        _visitor: &mut dyn FnMut(SignedEntry) -> Result<(), AppError>,
+    ) -> Result<Option<usize>, AppError> {
+        Ok(None)
+    }
     fn last_operation(&self, id: &CaseId) -> Result<Option<SignedOperation>, AppError>;
     fn append_operation(&self, entry: &SignedOperation) -> Result<(), AppError>;
     fn operations(&self, id: &CaseId) -> Result<Vec<SignedOperation>, AppError>;
+    /// Visit the operational chain in sequence order using one read snapshot.
+    fn visit_operations(
+        &self,
+        id: &CaseId,
+        visitor: &mut dyn FnMut(SignedOperation) -> Result<(), AppError>,
+    ) -> Result<(), AppError> {
+        for entry in self.operations(id)? {
+            visitor(entry)?;
+        }
+        Ok(())
+    }
     fn lock_global_operations(&self) -> Result<Box<dyn CaseLock>, AppError>;
     fn global_operations(&self) -> Result<Vec<SignedOperation>, AppError>;
     fn append_global_operation(&self, entry: &SignedOperation) -> Result<(), AppError>;
@@ -228,7 +351,11 @@ pub struct ParseReport {
     pub evtx: Option<EvtxDecodeSummary>,
 }
 
-pub use irmind_domain::EvtxRecoveryCounts as EvtxDecodeSummary;
+#[derive(Clone, Debug)]
+pub struct EvtxDecodeSummary {
+    pub counts: irmind_domain::EvtxRecoveryCounts,
+    pub inactive: Vec<crate::evtx_inactive::EvtxInactiveRange>,
+}
 
 /// Confidence is intentionally bounded and independent of parser-specific
 /// heuristics. File names may raise a candidate, but not prove the format.
@@ -257,6 +384,12 @@ impl ParserConfidence {
 /// Format-specific, bounded evidence decoder. `detect` receives at most 64 KiB
 /// from the caller and must remain pure and cheap.
 pub trait LogParser: StreamingEventParser {
+    /// Expose a structured view of an authenticated indexed text record for
+    /// this exact parser version, without opening original evidence.
+    fn indexed_event_fields(&self, _raw: &str) -> Option<crate::source_mapping::SourceValue> {
+        None
+    }
+
     /// Identify a known non-event document from the bounded format sample.
     fn non_event_source(
         &self,
@@ -367,6 +500,16 @@ pub trait LargeCaseStore: Send + Sync {
         _cancel: &CancellationToken,
     ) -> Result<Option<Box<dyn crate::PreparedMappedIngest>>, AppError> {
         Ok(None)
+    }
+
+    /// Prepare a bounded prefix of the pending local groups. Only the caller
+    /// can publish it, one group at a time in canonical order.
+    fn prepare_mapped_window(
+        &self,
+        _request: crate::MappedIngestRequest<'_>,
+        _cancel: &CancellationToken,
+    ) -> Result<crate::mapped_ingest::PreparedMappedWindow, AppError> {
+        Ok(std::collections::VecDeque::new())
     }
 
     /// Prepares one authenticated query capture with its mapped artifacts.
@@ -525,14 +668,45 @@ pub struct Screened {
     pub detections: Vec<String>,
 }
 
+/// Schema obtained from the authenticated source inventory, never from row text.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum GuardRecordSchema {
+    Generic,
+    Evtx,
+    EvtxSourceProjection,
+    CloudTrail,
+}
+
 pub trait ContentGuard: Send + Sync {
     fn fingerprint(&self) -> String;
     fn self_test(&self) -> Result<(), AppError>;
     fn screen(&self, input: &str) -> Result<Screened, AppError>;
 
+    fn provision_new_case(&self, _case: &CaseId) -> Result<(), AppError> {
+        Ok(())
+    }
+
+    /// Scope a presentation to an authenticated case after admission.
+    fn case_evidence_guard(&self, _case: &CaseId) -> Option<Box<dyn ContentGuard + '_>> {
+        None
+    }
+
+    /// Screen a complete response before the analyst sees it.
+    fn screen_model_response(&self, input: &str) -> Result<Screened, AppError> {
+        self.screen(input)
+    }
+
     /// Call only for the complete structured text of a verified evidence row.
     fn screen_structured_record(&self, input: &str) -> Result<Screened, AppError> {
         self.screen(input)
+    }
+
+    fn screen_evidence_record(
+        &self,
+        input: &str,
+        _schema: GuardRecordSchema,
+    ) -> Result<Screened, AppError> {
+        self.screen_structured_record(input)
     }
 }
 

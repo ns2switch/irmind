@@ -25,6 +25,7 @@ pub const MANIFEST: ModuleManifest = ModuleManifest {
 pub struct EvtxParser {
     program: Option<Arc<Program>>,
     issue: Option<String>,
+    replay_partial_sources: Option<Arc<std::collections::BTreeSet<[u8; 32]>>>,
 }
 fn bad(message: &'static str) -> AppError {
     AppError::Policy(message.into())
@@ -68,10 +69,12 @@ impl EvtxParser {
             Ok(program) => Self {
                 program: Some(Arc::new(program)),
                 issue: None,
+                replay_partial_sources: None,
             },
             Err(error) => Self {
                 program: None,
                 issue: Some(error.to_string()),
+                replay_partial_sources: None,
             },
         }
     }
@@ -96,6 +99,7 @@ impl EvtxParser {
         file: &File,
         cancel: &CancellationToken,
         workers: usize,
+        historical: bool,
         frame: &mut dyn FnMut(&[u8]) -> Result<(), AppError>,
     ) -> Result<(), AppError> {
         if cancel.is_cancelled() {
@@ -111,8 +115,17 @@ impl EvtxParser {
                 "EVTX source size limit reached (4294967296 bytes); entire file rejected; no partial ingestion",
             ));
         }
+        let workers = std::num::NonZeroU8::new(
+            u8::try_from(workers.min(64)).map_err(|_| bad("invalid EVTX worker budget"))?,
+        )
+        .ok_or_else(|| bad("invalid EVTX worker budget"))?;
+        let mode = if historical {
+            Mode::DecodeHistorical(workers)
+        } else {
+            Mode::DecodeParallel(workers)
+        };
         let child = program
-            .spawn_cancelable(file, Mode::DecodeParallel(std::num::NonZeroU8::new(u8::try_from(workers.min(64)).map_err(|_| bad("invalid EVTX worker budget"))?).ok_or_else(|| bad("invalid EVTX worker budget"))?), &|| cancel.is_cancelled())
+            .spawn_cancelable(file, mode, &|| cancel.is_cancelled())
             .map_err(|_| if cancel.is_cancelled() { AppError::Cancelled } else { bad("cannot start the contained EVTX decoder; check BFE/MpsSvc and the verified sandbox") })?;
         let result = input::run(
             child,

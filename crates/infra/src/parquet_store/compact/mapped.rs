@@ -49,6 +49,7 @@ pub(super) fn stage(
             rows: None,
             temporary,
             manifest: metadata.core().clone(),
+            reservation: None,
         },
         metadata.pipeline().clone(),
     ))

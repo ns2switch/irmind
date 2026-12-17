@@ -40,6 +40,8 @@ struct ChunkDiagnostics {
     chunks_empty: u64,
     chunks_invalid: u64,
     chunks_truncated: u64,
+    #[serde(default)]
+    inactive_nonzero_slots: Vec<(u32, u32)>,
 }
 
 impl ChunkDiagnostics {
@@ -49,7 +51,19 @@ impl ChunkDiagnostics {
             .chunks_valid
             .checked_add(self.chunks_empty)
             .and_then(|total| total.checked_add(self.chunks_invalid));
-        if self.dirty != (self.flags & 1 != 0)
+        let ranges = &self.inactive_nonzero_slots;
+        let invalid_ranges = ranges
+            .iter()
+            .any(|&(first, end)| first >= end || u64::from(end) > payload / 65_536)
+            || ranges.windows(2).any(|pair| pair[0].1 >= pair[1].0);
+        if invalid_ranges
+            || (!ranges.is_empty() && (self.dirty || seen == 0))
+            || ranges
+                .iter()
+                .map(|&(first, end)| u64::from(end - first))
+                .sum::<u64>()
+                > self.chunks_empty
+            || self.dirty != (self.flags & 1 != 0)
             || (!self.dirty && !self.header_checksum_valid)
             || full_chunks != Some(payload / 65_536)
             || self.chunks_truncated != u64::from(!payload.is_multiple_of(65_536))
@@ -87,7 +101,8 @@ pub(super) struct State {
     ready: bool,
     complete: bool,
     saw_diagnostic: bool,
-    diagnostic: Option<EvtxDecodeSummary>,
+    diagnostic: Option<irmind_domain::EvtxRecoveryCounts>,
+    inactive: Vec<(u32, u32)>,
     source_error: Option<EvtxSourceFormatError>,
     report: ParseReport,
     seen: u64,
@@ -102,6 +117,7 @@ impl State {
             complete: false,
             saw_diagnostic: false,
             diagnostic: None,
+            inactive: Vec::new(),
             source_error: None,
             report: ParseReport {
                 accepted: 0,
@@ -187,7 +203,7 @@ impl State {
                 self.complete = true;
             }
             Frame::SourceDiagnostic(diagnostics) if self.ready && !self.saw_diagnostic => {
-                self.accept_diagnostic(&diagnostics)?;
+                self.accept_diagnostic(diagnostics)?;
             }
             Frame::Complete { accepted, rejected } if self.ready => {
                 if accepted != self.decoder_accepted || rejected != self.decoder_rejected {
@@ -200,9 +216,9 @@ impl State {
         Ok(())
     }
 
-    fn accept_diagnostic(&mut self, diagnostics: &ChunkDiagnostics) -> Result<(), AppError> {
+    fn accept_diagnostic(&mut self, diagnostics: ChunkDiagnostics) -> Result<(), AppError> {
         diagnostics.validate(self.size, self.seen)?;
-        self.diagnostic = Some(EvtxDecodeSummary {
+        self.diagnostic = Some(irmind_domain::EvtxRecoveryCounts {
             flags: diagnostics.flags,
             header_crc_valid: diagnostics.header_checksum_valid,
             valid_chunks: u32::try_from(diagnostics.chunks_valid)
@@ -213,6 +229,7 @@ impl State {
                 .map_err(|_| bad("invalid EVTX chunk diagnostics"))?,
             truncated_tail: diagnostics.chunks_truncated != 0,
         });
+        self.inactive = diagnostics.inactive_nonzero_slots;
         self.saw_diagnostic = true;
         Ok(())
     }
@@ -231,17 +248,38 @@ impl State {
         }
         Ok(())
     }
-    pub(super) fn finish(mut self) -> Result<ParseReport, AppError> {
+    #[cfg(any(test, feature = "fuzzing"))]
+    pub(super) fn finish(self) -> Result<ParseReport, AppError> {
+        self.finish_with(|ranges| {
+            if ranges.is_empty() {
+                Ok(Vec::new())
+            } else {
+                Err(bad(
+                    "EVTX inactive slot hashes require the original descriptor",
+                ))
+            }
+        })
+    }
+
+    pub(super) fn finish_with(
+        mut self,
+        hash: impl FnOnce(
+            &[(u32, u32)],
+        )
+            -> Result<Vec<irmind_app::evtx_inactive::EvtxInactiveRange>, AppError>,
+    ) -> Result<ParseReport, AppError> {
         if let Some(error) = self.source_error {
             return Err(AppError::Fixed(FixedAppError::EvtxSourceFormat(error)));
         }
         if !self.complete {
             return Err(bad("EVTX decoder ended without completion"));
         }
-        self.report.evtx = Some(
-            self.diagnostic
+        self.report.evtx = Some(EvtxDecodeSummary {
+            counts: self
+                .diagnostic
                 .ok_or_else(|| bad("missing EVTX source diagnostic"))?,
-        );
+            inactive: hash(&self.inactive)?,
+        });
         Ok(self.report)
     }
 }

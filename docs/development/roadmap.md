@@ -167,13 +167,33 @@ Phase 0 consolidates [case format 7 and export V11](case-7-export-v11-contract.m
   ingestion. It bounds `raw_records` by the authenticated source record count,
   adds approved EVTX coverage, and keeps the worker input open across
   containment launcher death. [EVTX #478](https://github.com/ns2switch/irmind/pull/478) · [Containment #481](https://github.com/ns2switch/irmind/pull/481).
-- **v0.8.4** targets CloudTrail throughput and global space reservation,
-  adds a storage diagnostic and modern Linux log support, and includes the
-  structured EVTX query, citation support checks, follow-up EVTX mappings
-  and operational event labels. [EVTX #480](https://github.com/ns2switch/irmind/pull/480).
-- **v0.8.5** adds offline PCAP and PCAPNG ingestion under case format 8 and
-  export V12, subject to the approved contract and validation.
-  [PCAP #479](https://github.com/ns2switch/irmind/pull/479).
+- **v0.8.4** focuses on reliability. It includes structured EVTX queries,
+  citation support checks, modern Linux logs and faster signed report publication.
+- **v0.8.5** targets answer accuracy with [ContentGuard v2](contentguard-v2-contract.md)
+  and [structured event queries](event-query-contract.md). Both contracts need
+  approval. Qualification measures three runs of the Windows and Linux controls
+  with citations that support the answers.
+- **v0.8.6** improves structured evidence queries, first and last observations,
+  citation support checks and private email presentation.
+- **v0.8.7** targets bounded engine memory for large cases using streaming
+  audit verification and projections bound to the verified case head.
+- **v0.8.8** covers CloudTrail throughput, reads and disk reservation at volume.
+  Batch acquisition that changes custody stays in v0.9.
+- **v0.8.9** parallelizes CloudTrail Parquet writing with deterministic
+  publication and uses existing authenticated Bloom filters in entity queries.
+- **v0.8.10** adds the case-head witness once
+  its durability and write overhead are qualified.
+- A later patch adds offline PCAP and PCAPNG ingestion under case 8 and
+  export V12 after qualification. [PCAP #479](https://github.com/ns2switch/irmind/pull/479).
+- The derived Tantivy text index is deferred. Its prototype and comparison
+  with Parquet search remain in the evaluation branch.
+  [Index contract](https://github.com/ns2switch/irmind/blob/docs/derived-text-index-contract/docs/development/derived-text-index-contract.md).
+
+An independent block may be proposed earlier once it has passed qualification
+and review.
+
+- **v0.8.11 / v0.8.12 · CloudTrail** — [Folder ingestion and artifact limit #485](https://github.com/ns2switch/irmind/issues/485) · [Startup timeline and query admission #486](https://github.com/ns2switch/irmind/issues/486) · [Structured queries at scale #487](https://github.com/ns2switch/irmind/issues/487).
+- **EVTX** — Recover records from authenticated inactive slot ranges as derived evidence. Retain the acquisition hash and distinguish carved records from the active log.
 
 ## v0.9: Native Windows evidence, detection and interchange
 

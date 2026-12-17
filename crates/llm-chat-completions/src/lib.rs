@@ -25,6 +25,7 @@ pub struct ChatCompletionsClient {
     model: String,
     profile: ChatProfile,
     output: irmind_app::ModelOutputProfile,
+    output_configured: bool,
 }
 
 impl ChatCompletionsClient {
@@ -102,6 +103,7 @@ impl ChatCompletionsClient {
             model: model.to_owned(),
             profile,
             output: output_profile(profile, endpoint.host_str(), model),
+            output_configured: false,
         })
     }
 
@@ -111,6 +113,7 @@ impl ChatCompletionsClient {
         required: Option<&str>,
     ) -> Result<Self, AppError> {
         self.output = self.output.configured(maximum, required)?;
+        self.output_configured = maximum.is_some();
         Ok(self)
     }
 
@@ -294,7 +297,7 @@ impl LlmPort for ChatCompletionsClient {
         request: &CompletionRequest,
     ) -> Result<Option<ModelRequestBounds>, AppError> {
         request.validate()?;
-        let limit = ModelRequestBounds::output_limit(self.output)?;
+        let limit = ModelRequestBounds::output_limit(self.output, request, self.output_configured)?;
         let body = self.request_body_with_limit(request, Some(limit.get()));
         ModelRequestBounds::for_json(&body, request, limit).map(Some)
     }
@@ -310,7 +313,9 @@ impl LlmPort for ChatCompletionsClient {
             return Err(AppError::Cancelled);
         }
         request.validate()?;
-        if bounds.output_tokens > ModelRequestBounds::output_limit(self.output)? {
+        if bounds.output_tokens
+            > ModelRequestBounds::output_limit(self.output, &request, self.output_configured)?
+        {
             return Err(AppError::Model("invalid case output limit".into()));
         }
         let body = self.request_body_with_limit(&request, Some(bounds.output_tokens.get()));
@@ -390,7 +395,7 @@ mod tests {
             ChatProfile::DeepSeek,
         )
         .unwrap();
-        let request = CompletionRequest {
+        let mut request = CompletionRequest {
             messages: vec![CompletionMessage::text(
                 MessageRole::User,
                 "Synthetic request é".into(),
@@ -399,12 +404,18 @@ mod tests {
         };
         let bound = client.case_request_bounds(&request).unwrap().unwrap();
         let body = client.request_body_with_limit(&request, Some(bound.output_tokens.get()));
-        assert_eq!(body["max_tokens"], 16_384);
+        assert_eq!(body["max_tokens"], 7_424);
         assert_eq!(
             bound.input_tokens,
             u64::try_from(serde_json::to_vec(&body).unwrap().len()).unwrap() + 512 + 64
         );
         assert_eq!(client.request_body(&request)["max_tokens"], 393_216);
+        request.tools = irmind_app::tool_catalog::catalog()[..1].to_vec();
+        let tool_bound = client.case_request_bounds(&request).unwrap().unwrap();
+        let tool_body =
+            client.request_body_with_limit(&request, Some(tool_bound.output_tokens.get()));
+        assert_eq!(tool_bound.output_tokens.get(), 1_280);
+        assert_eq!(tool_body["max_tokens"], tool_bound.output_tokens.get());
     }
 
     #[test]

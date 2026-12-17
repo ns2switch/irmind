@@ -12,13 +12,71 @@ use std::sync::Arc;
 use std::time::Instant;
 
 const OPEN_FILES: usize = 192;
+// Eight speculative lanes leave headroom for capture and sort descriptors on
+// installations with a 1,024-descriptor budget. An over-wide group goes through
+// the ordinary writer so extra lanes never alter its physical file boundaries.
+const WINDOW_OPEN_FILES: usize = 80;
 const WRITER_MEMORY: usize = 128 * 1024 * 1024;
 const FINAL_FILE_BYTES: usize = 64 * 1024 * 1024;
 const FINAL_ROW_GROUPS: usize = 64;
 const FILE_SOURCES: usize = 128;
 const BUFFER_BYTES: usize = 1024 * 1024;
 const ROW_GROUP: usize = 8192;
+const MAX_UNRESERVED_ARTIFACTS: usize = 8192;
+// The previous count allowed up to 8,192 V3 descriptors at a 16 KiB
+// binary-envelope limit. Charge their hexadecimal representation instead.
+const CAPTURED_METADATA_BYTES: usize = MAX_UNRESERVED_ARTIFACTS * 32 * 1024;
 type Key = (Partition, ArtifactKind);
+struct ScopeCache {
+    date: String,
+    profile: irmind_app::PartitionProfile,
+    values: [String; 4],
+    scope: irmind_domain::ArtifactPartitionV2,
+}
+
+#[derive(Default)]
+pub(in crate::parquet_store) struct AllocationProof {
+    transitions: Vec<ScopeCache>,
+    retained_bytes: usize,
+}
+
+impl AllocationProof {
+    fn record(&mut self, step: &ScopeCache) -> bool {
+        let bytes = step.date.len() + step.values.iter().map(String::len).sum::<usize>();
+        self.retained_bytes = self.retained_bytes.saturating_add(bytes);
+        if self.transitions.len() == 8192 || self.retained_bytes > 1024 * 1024 {
+            return false;
+        }
+        self.transitions.push(ScopeCache {
+            date: step.date.clone(),
+            profile: step.profile,
+            values: step.values.clone(),
+            scope: step.scope.clone(),
+        });
+        true
+    }
+
+    pub(in crate::parquet_store) fn matches(
+        &self,
+        inventory: &Allocator,
+    ) -> Result<bool, AppError> {
+        let mut allocator = inventory.clone();
+        for step in &self.transitions {
+            let [account, region, host, cluster] = step.values.each_ref().map(String::as_str);
+            if allocator.assign_with_cluster(
+                &step.date,
+                step.profile,
+                [account, region, host],
+                cluster,
+            )? != step.scope
+            {
+                return Ok(false);
+            }
+        }
+        Ok(true)
+    }
+}
+
 struct Live {
     sink: ArtifactSink,
     sources: BTreeSet<EvidenceHash>,
@@ -32,11 +90,17 @@ pub(in crate::parquet_store) struct DirectWriting {
     open: BTreeMap<Key, Live>,
     segments: BTreeMap<Key, u32>,
     clock: u64,
+    last_scope: Option<ScopeCache>,
+
+    allocation_proof: Option<AllocationProof>,
+    in_window: bool,
     staged: Vec<StagedArtifact>,
+    staged_metadata_bytes: usize,
     hash: EvidenceHash,
     parser: (String, String),
     routes: BTreeMap<String, Option<irmind_domain::MappingIdentityV1>>,
     sources: BTreeMap<String, String>,
+    quota: Option<Arc<crate::parquet_store::mapped::CaptureQuota>>,
 }
 impl DirectWriting {
     pub(in crate::parquet_store) fn new(
@@ -53,13 +117,36 @@ impl DirectWriting {
             open: BTreeMap::new(),
             segments: BTreeMap::new(),
             clock: 0,
+            last_scope: None,
+
+            allocation_proof: None,
+            in_window: false,
             staged: Vec::new(),
+            staged_metadata_bytes: 0,
             hash,
             parser: (parser.name.into(), parser.version.into()),
             routes,
             sources: BTreeMap::new(),
+            quota: None,
         }
     }
+    pub(in crate::parquet_store) fn with_capture_quota(
+        mut self,
+        quota: Option<Arc<crate::parquet_store::mapped::CaptureQuota>>,
+    ) -> Self {
+        self.quota = quota;
+        self
+    }
+
+    pub(in crate::parquet_store) fn record_allocations(&mut self) {
+        self.allocation_proof = Some(AllocationProof::default());
+        self.in_window = true;
+    }
+
+    pub(in crate::parquet_store) fn take_allocation_proof(&mut self) -> Option<AllocationProof> {
+        self.allocation_proof.take()
+    }
+
     pub(in crate::parquet_store) fn register_source(
         &mut self,
         hash: &EvidenceHash,
@@ -96,12 +183,43 @@ impl DirectWriting {
             3 => irmind_app::PartitionProfile::KubernetesCluster,
             _ => return Err(invalid_source()),
         };
-        let scope = allocator.assign_with_cluster(
-            row.partition.utc_date(),
-            profile,
-            [&row.scope_account, &row.scope_region, &row.scope_host],
-            &row.scope_cluster,
-        )?;
+        let date = row.partition.utc_date();
+        let values = [
+            row.scope_account.as_str(),
+            row.scope_region.as_str(),
+            row.scope_host.as_str(),
+            row.scope_cluster.as_str(),
+        ];
+        // Repeating the immediately previous tuple cannot add a new key or
+        // consume a slot. The allocator still sees every distinct transition.
+        let scope = if let Some(previous) = &self.last_scope
+            && previous.date == date
+            && previous.profile == profile
+            && previous.values == values
+        {
+            previous.scope.clone()
+        } else {
+            let scope = allocator.assign_with_cluster(
+                date,
+                profile,
+                [values[0], values[1], values[2]],
+                values[3],
+            )?;
+            let step = ScopeCache {
+                date: date.to_owned(),
+                profile,
+                values: values.map(str::to_owned),
+                scope: scope.clone(),
+            };
+
+            if let Some(proof) = &mut self.allocation_proof
+                && !proof.record(&step)
+            {
+                self.allocation_proof = None;
+            }
+            self.last_scope = Some(step);
+            scope
+        };
         row.partition = row.partition.with_scope(scope, 0);
         self.buffered = self.buffered.saturating_add(row.estimated_bytes());
         self.grouped
@@ -250,6 +368,11 @@ impl DirectWriting {
         if self.open.contains_key(key) {
             return Ok(());
         }
+        if self.in_window && self.open.len() >= WINDOW_OPEN_FILES {
+            return Err(AppError::Storage(
+                "parallel Parquet descriptor budget exhausted".into(),
+            ));
+        }
         if self.open.len() >= OPEN_FILES {
             self.evict(cancel)?;
         }
@@ -257,6 +380,9 @@ impl DirectWriting {
         let mut partition = key.0.clone();
         partition.segment = *segment;
         *segment = segment.checked_add(1).ok_or_else(invalid_source)?;
+        // Recheck the private parent at file creation even when callers reuse
+        // the case path across many buffered rows.
+        irmind_fs::private_dir(dir).map_err(super::storage)?;
         let sink = ArtifactSink::new(
             dir,
             &self.hash,
@@ -264,6 +390,9 @@ impl DirectWriting {
             batch,
             key.1,
             self.profile.clone(),
+            self.quota
+                .as_ref()
+                .map(crate::parquet_store::mapped::CaptureQuota::lease),
         )?;
         self.open.insert(
             key.clone(),
@@ -338,12 +467,27 @@ impl DirectWriting {
     }
 
     fn record_finished(&mut self, output: Option<StagedArtifact>) -> Result<(), AppError> {
-        if let Some(output) = output {
-            self.staged.push(output);
-        }
-        if self.staged.len() > 8192 {
+        let Some(output) = output else {
+            return Ok(());
+        };
+        if self.quota.is_some() {
+            let bytes = captured_metadata_charge(&output.manifest)?;
+            let required = self.staged_metadata_bytes.saturating_add(bytes);
+            if required > CAPTURED_METADATA_BYTES {
+                return Err(
+                    irmind_app::FixedAppError::StorageCaseArtifactMetadataCapacity {
+                        required,
+                        available: CAPTURED_METADATA_BYTES,
+                    }
+                    .into(),
+                );
+            }
+            self.staged_metadata_bytes = required;
+        } else if self.staged.len() == MAX_UNRESERVED_ARTIFACTS {
             return Err(invalid_source());
         }
+        self.staged.try_reserve(1).map_err(super::storage)?;
+        self.staged.push(output);
         Ok(())
     }
 
@@ -365,5 +509,129 @@ impl DirectWriting {
             profile.record_partition_finalize(elapsed);
         }
         Ok(self.staged)
+    }
+}
+
+// The physical manifest already counts paths and source hashes. Include
+// space for V3 framing and the per-source signed mapping bindings as well.
+// All temporary Parquet writes remain charged to the separate extent ledger.
+fn captured_metadata_charge(
+    manifest: &irmind_domain::V3PhysicalManifest,
+) -> Result<usize, AppError> {
+    let physical = manifest.encode().map_err(|_| invalid_source())?.len();
+    Ok(physical
+        .saturating_add(2048)
+        .saturating_add(manifest.source_hashes.len().saturating_mul(2048))
+        .min(32 * 1024))
+}
+
+#[cfg(test)]
+mod allocation_tests {
+    use super::*;
+    use irmind_app::{PartitionLimits, PartitionProfile};
+
+    #[test]
+    fn captured_group_capacity_depends_on_descriptor_bytes() -> Result<(), AppError> {
+        use irmind_domain::{
+            ARTIFACT_V2_MAX_DATE_TUPLES, ARTIFACT_V2_PARTITION_POLICY, ARTIFACT_V2_SCOPE_KEYS,
+            ARTIFACT_V2_STABLE_ORDER, ARTIFACT_V2_TIME_SEMANTICS, ArtifactPartitionV2,
+            ArtifactSchemaV2,
+        };
+
+        let root = tempfile::tempdir().map_err(super::super::storage)?;
+        let hash = EvidenceHash::from_bytes([7; 32]);
+        let partition = ArtifactPartitionV2 {
+            date: "2026-01-02".into(),
+            key_set: ARTIFACT_V2_SCOPE_KEYS.into(),
+            policy: ARTIFACT_V2_PARTITION_POLICY.into(),
+            tuple_cap: ARTIFACT_V2_MAX_DATE_TUPLES,
+            all_scope_overflow: false,
+            scopes: Vec::new(),
+        };
+        let prefix = partition.path_prefix().map_err(|_| invalid_source())?;
+        let artifact = |ordinal| StagedArtifact {
+            rows: Some(1),
+            temporary: root.path().join(format!("{ordinal}.tmp")),
+            reservation: None,
+            manifest: irmind_domain::V3PhysicalManifest {
+                path: format!("{prefix}{ordinal}.parquet"),
+                size: 2_000,
+                sha256: hash.clone(),
+                parser_id: "parser-json".into(),
+                parser_version: "json-v1".into(),
+                schema: ArtifactSchemaV2::CommonEvents,
+                partition: partition.clone(),
+                source_hashes: vec![hash.clone()],
+                time_semantics: ARTIFACT_V2_TIME_SEMANTICS.into(),
+                stable_order: ARTIFACT_V2_STABLE_ORDER.into(),
+                builder_version: "test".into(),
+                superseded_hashes: Vec::new(),
+            },
+        };
+        let mut writer = DirectWriting::new(
+            hash.clone(),
+            irmind_app::ParserIdentity {
+                name: "parser-json",
+                version: "json-v1",
+            },
+            BTreeMap::new(),
+            None,
+        )
+        .with_capture_quota(Some(crate::parquet_store::mapped::CaptureQuota::new(
+            root.path().to_owned(),
+            1024,
+            0,
+        )));
+        for index in 0..=MAX_UNRESERVED_ARTIFACTS {
+            writer.record_finished(Some(artifact(index)))?;
+        }
+        assert_eq!(writer.staged.len(), MAX_UNRESERVED_ARTIFACTS + 1);
+        writer.staged_metadata_bytes = CAPTURED_METADATA_BYTES;
+        assert!(matches!(
+            writer.record_finished(Some(artifact(MAX_UNRESERVED_ARTIFACTS + 1))),
+            Err(AppError::Fixed(
+                irmind_app::FixedAppError::StorageCaseArtifactMetadataCapacity { .. }
+            ))
+        ));
+        assert_eq!(writer.staged.len(), MAX_UNRESERVED_ARTIFACTS + 1);
+        Ok(())
+    }
+
+    #[test]
+    fn rejects_a_tentative_partition_after_an_earlier_group_consumes_its_slot()
+    -> Result<(), AppError> {
+        let limits = PartitionLimits {
+            account: 1,
+            ..PartitionLimits::default()
+        };
+        let empty = Allocator::from_signed(&[], limits)?;
+        let mut tentative = empty.clone();
+        let date = "2026-01-01";
+        let profile = PartitionProfile::CloudAccountRegion;
+        let values = ["111122223333", "eu-west-1", "", ""];
+        let scope = tentative.assign_with_cluster(
+            date,
+            profile,
+            [values[0], values[1], values[2]],
+            values[3],
+        )?;
+        let mut proof = AllocationProof::default();
+        assert!(proof.record(&ScopeCache {
+            date: date.into(),
+            profile,
+            values: values.map(str::to_owned),
+            scope,
+        }));
+        assert!(proof.matches(&empty)?);
+
+        let mut preceding_inventory = empty;
+        preceding_inventory.assign_with_cluster(
+            date,
+            profile,
+            ["333322221111", "eu-west-1", ""],
+            "",
+        )?;
+        assert!(!proof.matches(&preceding_inventory)?);
+        Ok(())
     }
 }

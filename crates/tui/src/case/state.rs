@@ -145,7 +145,7 @@ pub(super) struct CaseState {
     pub keystore_profile: String,
     pub demo_guide: Option<DemoGuide>,
     pub demo_pending_event: Option<DemoEvent>,
-    pub audit_cursor: usize,
+    pub audit_cursor: u64,
     pub live_reply_cutoff_seq: Option<u64>,
     pub pending_final_reply: Option<String>,
     pub usage_cache_seq: u64,

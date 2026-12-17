@@ -96,6 +96,7 @@ fn sorted_run(
     store: &ParquetStore,
     case: &CaseId,
     mut rows: Vec<RecordRow>,
+    reservation: Option<crate::parquet_store::mapped::ExtentLease>,
     cancel: &CancellationToken,
 ) -> Result<Run, AppError> {
     let mut failed = false;
@@ -108,7 +109,7 @@ fn sorted_run(
     if failed {
         return Err(invalid_source());
     }
-    let mut writer = RunWriter::new(store, case)?;
+    let mut writer = RunWriter::new(store, case, reservation)?;
     for row in rows {
         if cancel.is_cancelled() {
             return Err(AppError::Cancelled);
@@ -159,6 +160,7 @@ fn sort_source(
         &final_run,
         source.spool.as_file_mut(),
         &mut source.disk,
+        source.reservation.as_mut(),
         cancel,
     )?;
     if let Some(profile) = &store.profile {
@@ -206,7 +208,16 @@ fn external_sort(
                 store,
                 case,
                 &mut levels,
-                sorted_run(store, case, std::mem::take(&mut rows), cancel)?,
+                sorted_run(
+                    store,
+                    case,
+                    std::mem::take(&mut rows),
+                    source
+                        .reservation
+                        .as_ref()
+                        .map(crate::parquet_store::mapped::ExtentLease::sibling),
+                    cancel,
+                )?,
                 cancel,
             )?;
             bytes = 0;
@@ -218,7 +229,16 @@ fn external_sort(
             store,
             case,
             &mut levels,
-            sorted_run(store, case, rows, cancel)?,
+            sorted_run(
+                store,
+                case,
+                rows,
+                source
+                    .reservation
+                    .as_ref()
+                    .map(crate::parquet_store::mapped::ExtentLease::sibling),
+                cancel,
+            )?,
             cancel,
         )?;
     }

@@ -35,6 +35,8 @@ pub use case_lifecycle::{
     PreparedCaseDeletion, VerifiedCaseDeletion,
 };
 pub mod catalog;
+mod citation_support;
+pub use citation_support::{AccountCreationClaim, CitationEvidence, CitationSupport};
 mod configuration;
 pub use case_budget::{CaseBudgetLimits, CaseBudgetStatus, CaseBudgetUsage, case_budget_usage};
 pub use engine::budget_status;
@@ -49,14 +51,18 @@ pub use common_event::{
     CommonGraphRecord, decode_common_event, encode_common_event, validate_common_record,
 };
 mod custody;
-pub use custody::check_case_prefix_entries;
+pub use custody::{
+    AuditReplayWitness, IngestionBatches, StreamedCaseViews, check_case_prefix_entries,
+};
 mod diagnostics;
 mod dispatch;
 pub use dispatch::{
-    AnalystToolOutcome, StructuredRecord, StructuredRecordError, split_raw_record_display,
+    AnalystToolOutcome, EvtxFieldResult, EvtxFields, EvtxQueryAnswer, EvtxQueryRow,
+    EvtxQueryStatus, StructuredRecord, StructuredRecordError, split_raw_record_display,
 };
 mod engine;
 pub mod engine_rpc;
+pub mod event_query;
 pub use adapter_storage_errors::AdapterStorageError;
 mod adapter_signature_errors;
 pub use adapter_signature_errors::AdapterSignatureError;
@@ -73,6 +79,8 @@ pub use logical_source::SourceParser;
 mod ingest_options;
 pub mod ingest_outcome;
 pub use ingest_options::{IngestOptions, command_cluster_context, command_time_context};
+pub mod case_email;
+pub mod case_head;
 mod keystore;
 mod large_case;
 pub mod mapped_ingest;
@@ -95,8 +103,8 @@ pub use fixed_errors::{EvtxSourceFormatError, FixedAppError};
 mod report;
 pub use report::{
     ReportDocument, ReportDocumentFormat, ReportDocumentLanguage, ReportLimitation, ReportLocator,
-    ReportPublicationPlan, ReportStatement, ResolvedReportCoverage, report_object_keys,
-    report_publication, verify_report_history,
+    ReportPublicationPlan, ReportReplay, ReportStatement, ResolvedReportCoverage,
+    report_object_keys, report_publication, verify_report_history, verify_streamed_reports,
 };
 mod skills;
 pub use skills::{
@@ -141,6 +149,7 @@ pub use report::{EntityDetails, Finding, FindingKind};
 mod tests;
 
 mod artifact_catalog;
+pub mod evtx_inactive;
 pub use artifact_catalog::{
     ArtifactCatalog, ArtifactCatalogBuilder, SealInventoryBuilder, artifact_catalog,
     seal_inventory, verify_seal_inventory_snapshot,

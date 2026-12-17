@@ -1,12 +1,10 @@
 //! Bounded parser workers. Only the coordinator assigns signed partitions.
-use super::super::super::local::{stream, verify_source_unchanged};
+use super::super::super::local::stream;
 use super::super::super::{
     AppError, BATCH_BYTES, BATCH_ROWS, CancellationToken, ParquetStore, ParseReport, RecordRow,
     SourceManifestV1, invalid_source,
 };
-use super::super::staging::{
-    Input, MAX_STAGED_ROW, no_space, normalized_source_limit, source_sample,
-};
+use super::super::staging::{Input, MAX_STAGED_ROW, no_space, normalized_source_limit};
 use irmind_app::MappedIngestRequest;
 use std::io::Write;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -62,7 +60,7 @@ impl ParquetStore {
             .map(|p| p.measure(super::super::super::PartitionPhase::Stage));
         let value = irmind_domain::EvidenceHash::parse(&irmind_app::hex(&hash))
             .map_err(|_| invalid_source())?;
-        let sample = source_sample(&mut input.file)?;
+        let sample = input.source_sample()?;
         let mut rows = RowBuffer::new(
             sender,
             input.budget,
@@ -73,10 +71,14 @@ impl ParquetStore {
         );
         let mut stopped_for_restart = false;
         let mut mapping = None;
+        let tuple_reservation = input.reserve_staging();
         let result = self
             .decode_mapped(
                 request.case_id,
                 &mut stream::VerifiedInput {
+                    private_capture: input.has_private_capture(),
+                    capture_expansion: None,
+                    tuple_reservation,
                     source: &mut input.file,
                     sample: &sample,
                     relative_path: &input.path,
@@ -101,7 +103,7 @@ impl ParquetStore {
                 {
                     return Err(invalid_source());
                 }
-                verify_source_unchanged(&input.file, &metadata, &value)?;
+                input.verify_after_decode(&metadata, &value)?;
                 Ok(report)
             });
         let report = completed_report(result, stopped_for_restart, cancel)?;

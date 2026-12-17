@@ -1,3 +1,7 @@
+mod error;
+mod event_query;
+mod evtx_fields;
+mod evtx_result;
 mod execution;
 pub(crate) mod listing;
 mod local;
@@ -7,6 +11,9 @@ mod raw_record_output;
 mod remote;
 mod result_source;
 
+pub(crate) use error::public_tool_error;
+pub use evtx_fields::{EvtxFieldResult, EvtxFields};
+pub use evtx_result::{EvtxQueryAnswer, EvtxQueryRow, EvtxQueryStatus};
 pub use raw_record_output::split_raw_record_display;
 mod structured_json;
 pub use structured_json::{StructuredRecord, StructuredRecordError};
@@ -17,16 +24,41 @@ use crate::{
     remote_tool_error, sha256,
 };
 
+fn invalid_structured_proposal(proposal: &ProposedCall) -> Option<&'static str> {
+    match proposal.tool {
+        Tool::SourceQuery
+            if crate::source_queries::SourceQueryV1::from_proposal(&proposal.args).is_err() =>
+        {
+            Some("source query arguments must match the bounded structured schema")
+        }
+        Tool::EventQuery if crate::event_query::EventQuery::parse(&proposal.args).is_err() => {
+            Some(concat!(
+                "Event query arguments must match the bounded typed schema. ",
+                "Use the declared common.* or source.* fields. ",
+                "Use the top-level type selector or common.event.type instead of common.event_type. ",
+                "For Linux authentication use parser-linux and source.sshd.user, source.sshd.method or source.sshd.verb.",
+            ))
+        }
+        _ => None,
+    }
+}
+
 /// A completed tool result or a policy response to an analyst request.
 pub enum AnalystToolOutcome {
     Result(String),
     PolicyNotice(String),
+    ReportPublished {
+        text: String,
+        snapshot: Box<crate::CaseWorkspaceSnapshot>,
+    },
 }
 
 impl AnalystToolOutcome {
     pub fn into_text(self) -> String {
         match self {
-            Self::Result(text) | Self::PolicyNotice(text) => text,
+            Self::Result(text) | Self::PolicyNotice(text) | Self::ReportPublished { text, .. } => {
+                text
+            }
         }
     }
 }
@@ -73,6 +105,7 @@ impl Engine<'_> {
         cancel: &CancellationToken,
     ) -> Result<String, AppError> {
         crate::run_async(self.request_tool_as_analyst_cancelable(id, proposal, cancel))
+            .map_err(public_tool_error)
     }
 
     pub fn request_tool_as_analyst_outcome(
@@ -82,6 +115,7 @@ impl Engine<'_> {
         cancel: &CancellationToken,
     ) -> Result<AnalystToolOutcome, AppError> {
         crate::run_async(self.request_tool_as_analyst_outcome_cancelable(id, proposal, cancel))
+            .map_err(public_tool_error)
     }
 
     pub async fn request_tool_as_analyst_cancelable(
@@ -93,6 +127,7 @@ impl Engine<'_> {
         self.request_tool_as_analyst_outcome_cancelable(id, proposal, cancel)
             .await
             .map(AnalystToolOutcome::into_text)
+            .map_err(public_tool_error)
     }
 
     async fn request_tool_as_analyst_outcome_cancelable(
@@ -152,6 +187,7 @@ impl Engine<'_> {
     ) -> Result<ToolFeedback, AppError> {
         self.execute_proposal_from_origin(case, proposal, crate::AuditOrigin::Model, cancel)
             .await
+            .map_err(public_tool_error)
     }
 
     async fn execute_proposal_from_origin(
@@ -278,13 +314,26 @@ impl Engine<'_> {
                 ));
             }
             Err(error) if origin == crate::AuditOrigin::Model => {
-                let Some(message) = local::recoverable_tool_failure(&error) else {
+                // Leave feedback for already recoverable failures unchanged.
+                if let Some(message) = local::recoverable_tool_failure(&error) {
+                    return Ok(ToolFeedback {
+                        outcome: crate::TurnToolOutcome::Failed(message),
+                        ..format!("Tool error: {message}").into()
+                    });
+                }
+                let Some(reason) = error::model_policy_refusal(&error) else {
                     return Err(error);
                 };
-                return Ok(ToolFeedback {
-                    outcome: crate::TurnToolOutcome::Failed(message),
-                    ..format!("Tool error: {message}").into()
-                });
+                let notice = format!("{} denied: {reason}.", call.tool().as_str());
+                self.audit_local(
+                    id,
+                    crate::AuditOrigin::Policy,
+                    AuditEventKind::Denied,
+                    &notice,
+                    None,
+                )
+                .await?;
+                return Ok(ToolFeedback::policy_notice(notice, reason));
             }
             other => other?,
         };
@@ -353,15 +402,8 @@ impl Engine<'_> {
             if current.sealed {
                 return Ok((Decision::Deny("case is sealed"), false));
             }
-            if proposal.tool == Tool::SourceQuery
-                && crate::source_queries::SourceQueryV1::from_proposal(&proposal.args).is_err()
-            {
-                return Ok((
-                    Decision::Deny(
-                        "source query arguments must match the bounded structured schema",
-                    ),
-                    false,
-                ));
+            if let Some(reason) = invalid_structured_proposal(&proposal) {
+                return Ok((Decision::Deny(reason), false));
             }
             let policy = local.policy_for_case_unlocked(id)?;
             if proposal.tool == Tool::McpCall && local.mcp_runtime.is_some() {
@@ -505,7 +547,7 @@ impl Engine<'_> {
         Ok(screened)
     }
 
-    fn audit_screening(
+    pub(crate) fn audit_screening(
         &self,
         id: &CaseId,
         source: &str,
@@ -569,16 +611,21 @@ impl Engine<'_> {
             preview_end -= 1;
         }
         let limit = self.policy.max_model_result_bytes;
-        let structured = if let Some((hash, _)) = pointer {
-            !prefix.is_empty()
-                && preview_end == text.len()
-                && !text.ends_with(" [truncated]")
-                && self.verified_json_record_origin(id, hash)?
-        } else {
-            false
+        let schema = match pointer {
+            Some((hash, _))
+                if preview_end == text.len()
+                    && raw_record_output::complete_structured_candidate(prefix, text) =>
+            {
+                raw_record_output::verified_record_schema(&self.audit_log.entries(id)?, hash)?
+            }
+            _ => None,
         };
-        let excerpt = if structured {
-            let screened = self.guard.screen_structured_record(text)?;
+        let excerpt = if let Some(schema) = schema {
+            let scoped = self.guard.case_evidence_guard(id);
+            let screened = scoped
+                .as_deref()
+                .unwrap_or(self.guard.as_ref())
+                .screen_evidence_record(text, schema)?;
             if screened.text.len() <= limit.saturating_sub(prefix.len()) {
                 self.audit_screening(id, source, evidence, &screened)?;
                 screened.text
@@ -607,26 +654,6 @@ impl Engine<'_> {
             visible.push_str(hint);
         }
         Ok(visible)
-    }
-
-    fn verified_json_record_origin(&self, id: &CaseId, hash: &str) -> Result<bool, AppError> {
-        use irmind_domain::SourceManifestV2;
-
-        // Only raw-record dispatch reaches this check, after a verified read
-        // and while the authenticated case operation still owns its lock.
-        for entry in self.audit_log.entries(id)? {
-            if entry.kind == AuditEventKind::SourceManifestV2 {
-                let manifest = SourceManifestV2::decode(&entry.payload)
-                    .map_err(|_| AppError::InvalidChain(entry.seq))?;
-                if manifest.source.sha256.as_str().eq_ignore_ascii_case(hash) {
-                    return Ok(matches!(
-                        manifest.parser_id.as_str(),
-                        "parser-evtx" | "parser-json"
-                    ));
-                }
-            }
-        }
-        Ok(false)
     }
 
     pub(crate) fn completed_calls_unlocked(&self, id: &CaseId) -> Result<usize, AppError> {

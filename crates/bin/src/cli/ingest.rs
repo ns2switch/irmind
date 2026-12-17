@@ -77,6 +77,9 @@ impl AutomationContext<'_, '_> {
                 let cluster_context = irmind_app::command_cluster_context(cluster.as_deref())
                     .map_err(invalid_argument)?;
                 engine.verify_cancelable(&id, cancel)?;
+                if let Some(notice) = engine.case_head_notice(&id) {
+                    eprintln!("{notice}");
+                }
                 if store.get_case(&id)?.sealed {
                     return Err(anyhow!("case is sealed"));
                 }

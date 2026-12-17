@@ -63,29 +63,144 @@ impl Engine<'_> {
     ) -> Result<ReportPublishedV1, AppError> {
         self.require_attended_analyst("publish signed report")?;
         let _lock = self.repo.lock_case(id)?;
+        if self.repo.get_case(id)?.sealed {
+            return Err(AppError::Sealed);
+        }
+        let mut verified = self.verified_case_unlocked(id, cancel)?;
+        self.publish_verified_report(id, plan, &mut verified, cancel)
+    }
+
+    /// Prepare, publish and return the updated UI snapshot under one case lock.
+    pub fn plan_and_publish_cited_report(
+        &self,
+        id: &CaseId,
+        cancel: &CancellationToken,
+        plan: impl Fn(&[SignedEntry], &[crate::Finding]) -> Result<ReportPublicationPlan, AppError>,
+    ) -> Result<(ReportPublishedV1, crate::CaseWorkspaceSnapshot), AppError> {
+        self.plan_and_publish_report_for_workspace(id, None, cancel, plan)
+    }
+
+    pub fn plan_and_publish_report_for_workspace(
+        &self,
+        id: &CaseId,
+        audit_base: Option<[u8; 32]>,
+        cancel: &CancellationToken,
+        plan: impl Fn(&[SignedEntry], &[crate::Finding]) -> Result<ReportPublicationPlan, AppError>,
+    ) -> Result<(ReportPublishedV1, crate::CaseWorkspaceSnapshot), AppError> {
+        self.require_attended_analyst("publish signed report")?;
+        let _lock = self.repo.lock_case(id)?;
         let case = self.repo.get_case(id)?;
         if case.sealed {
             return Err(AppError::Sealed);
         }
-        self.verify_unlocked_cancelable(id, cancel)?;
-        let entries = self.audit_log.entries(id)?;
-        let view = V10CheckpointView::resolve(&entries, &plan.checkpoint)?;
-        if plan.checkpoint.case_id != *id
-            || entries.last().map(|entry| entry.seq) != Some(plan.checkpoint.sequence)
+        let reuse_audit = audit_base.is_some()
+            && self.audit_log.last_entry(id)?.map(|entry| entry.hash) == audit_base;
+        let mut coverage = super::coverage::CoverageReplay::default();
+        let mut usage = crate::case_budget::UsageAccumulator::default();
+        if let Some(mut verified) =
+            self.verify_workspace_while(case, !reuse_audit, false, cancel, |entry| {
+                coverage.accept(entry, &mut |_, _| Err(AppError::InvalidChain(entry.seq)))?;
+                usage.push(entry)?;
+                Ok(())
+            })?
+            && !verified
+                .snapshot
+                .findings
+                .iter()
+                .any(|finding| finding.confirmed)
         {
-            return Err(AppError::Policy(
-                "Report preview is stale. Preview the case again before signing.".into(),
-            ));
+            self.remember_verified_checkpoint(id, Some(&verified.head))?;
+            let entries = std::slice::from_ref(&verified.head);
+            let plan = plan(entries, &verified.snapshot.findings)?;
+            if plan.citations.0.is_empty() {
+                require_report_head(Some(&verified.head), &plan.checkpoint)?;
+                let view = V10CheckpointView::independent_report(
+                    entries,
+                    &plan.checkpoint,
+                    std::collections::BTreeMap::new(),
+                )?;
+                let coverage = coverage.finish(verified.head.seq, None)?;
+                if reuse_audit {
+                    if Some(verified.head.hash) != audit_base {
+                        return Err(AppError::InvalidChain(verified.head.seq));
+                    }
+                    self.visit_verified_operations(id, cancel, |operation| {
+                        verified.snapshot.operations.push(operation);
+                    })?;
+                    verified.snapshot.audit_base = audit_base;
+                }
+                let (receipt, entry) = self.render_and_commit_report(
+                    &verified.snapshot.case,
+                    plan,
+                    view,
+                    &verified.snapshot.findings,
+                    (&coverage, usage.finish()),
+                    cancel,
+                )?;
+                verified.snapshot.audit.push(entry);
+                return Ok((receipt, verified.snapshot));
+            }
         }
+        let mut verified = self.verified_case_unlocked(id, cancel)?;
+        if verified.case.sealed {
+            return Err(AppError::Sealed);
+        }
+        let plan = plan(&verified.entries, &verified.findings)?;
+        let receipt = self.publish_verified_report(id, plan, &mut verified, cancel)?;
+        Ok((receipt, verified.into()))
+    }
+
+    fn publish_verified_report(
+        &self,
+        id: &CaseId,
+        plan: ReportPublicationPlan,
+        verified: &mut crate::custody::VerifiedCase,
+        cancel: &CancellationToken,
+    ) -> Result<ReportPublishedV1, AppError> {
+        if verified.case.sealed {
+            return Err(AppError::Sealed);
+        }
+        require_report_head(verified.entries.last(), &plan.checkpoint)?;
+        let view = V10CheckpointView::resolve_report_catalog(
+            &verified.entries,
+            &plan.checkpoint,
+            &mut verified.report_catalog,
+        )?;
         let coverage = self.resolve_cited_report_coverage(id, view.entries(), cancel)?;
-        let findings = self.findings_unlocked(id, view.entries())?;
+        let usage = crate::case_budget_usage(view.entries())?;
+        let (receipt, entry) = self.render_and_commit_report(
+            &verified.case,
+            plan,
+            view,
+            &verified.findings,
+            (&coverage, usage),
+            cancel,
+        )?;
+        verified.entries.push(entry);
+        Ok(receipt)
+    }
+
+    fn render_and_commit_report(
+        &self,
+        case: &crate::Case,
+        plan: ReportPublicationPlan,
+        view: V10CheckpointView<'_>,
+        findings: &[crate::Finding],
+        (coverage, usage): (
+            &super::coverage::ResolvedReportCoverage,
+            crate::CaseBudgetUsage,
+        ),
+        cancel: &CancellationToken,
+    ) -> Result<(ReportPublishedV1, SignedEntry), AppError> {
+        let id = &case.id;
         let store = self.large_case_store.as_ref().ok_or_else(unavailable)?;
         let material = CitedReportMaterial {
             title: &case.title,
             checkpoint: &plan.checkpoint,
             view,
-            findings: &findings,
-            coverage: &coverage,
+            findings,
+            coverage,
+            usage,
         };
         let rendered = material.render(
             &plan.citations,
@@ -128,8 +243,11 @@ impl Engine<'_> {
             rendered_sha256: descriptors.last().ok_or_else(unavailable)?.hash(),
             proof_set: v10_proof_commitment(FAMILY, &descriptors).map_err(|_| unavailable())?,
         };
-        let entry = self.signed_entry(
+        let latest = self.audit_log.last_entry(id)?;
+        require_report_head(latest.as_ref(), &receipt.checkpoint)?;
+        let entry = self.signed_entry_after(
             id,
+            latest.as_ref(),
             AuditOrigin::Analyst,
             AuditEventKind::ReportPublishedV1,
             &receipt.encode().map_err(|_| unavailable())?,
@@ -140,7 +258,7 @@ impl Engine<'_> {
             .zip(objects.iter().map(|(_, body)| body.as_slice()))
             .collect::<Vec<_>>();
         store.commit_report_proofs(id, &bodies, &entry, cancel)?;
-        Ok(receipt)
+        Ok((receipt, entry))
     }
 
     pub(crate) fn verify_report_publications(
@@ -149,14 +267,14 @@ impl Engine<'_> {
         entries: &[SignedEntry],
         skills: &SkillReceiptVerifier,
         cancel: &CancellationToken,
-    ) -> Result<(), AppError> {
+    ) -> Result<crate::v10_proofs::ReportCheckpointCatalog, AppError> {
         let store = self.large_case_store.as_ref().ok_or_else(unavailable)?;
         let copied = self
             .evidence_store
             .evidence_hashes(&case.id)?
             .into_iter()
             .collect::<BTreeSet<_>>();
-        verify_report_history(
+        verify_report_history_with_catalog(
             &case.title,
             entries,
             &copied,
@@ -170,7 +288,24 @@ impl Engine<'_> {
             |artifact, row| store.verify_report_row(&case.id, artifact, row, cancel),
             cancel,
         )
-        .map(|_| ())
+        .map(|(_, catalog)| catalog)
+    }
+}
+
+fn require_report_head(
+    entry: Option<&SignedEntry>,
+    expected: &CaseCheckpointV1,
+) -> Result<(), AppError> {
+    if entry.is_some_and(|entry| {
+        entry.case_id == expected.case_id.as_str()
+            && entry.seq == expected.sequence
+            && entry.hash == expected.entry_hash
+    }) {
+        Ok(())
+    } else {
+        Err(AppError::Policy(
+            "Report preview is stale. Preview the case again before signing.".into(),
+        ))
     }
 }
 
@@ -181,14 +316,44 @@ pub fn verify_report_history(
     entries: &[SignedEntry],
     copied_evidence: &BTreeSet<String>,
     skills: Option<(&SkillReceiptVerifier, &dyn SkillCompiler)>,
+    readers: (
+        impl FnMut(u8, [u8; 32]) -> Result<Vec<u8>, AppError>,
+        impl FnMut(u8, [u8; 32]) -> Result<SigmaProofRead, AppError>,
+    ),
+    verify_row: impl FnMut(&ParquetArtifact, V10RowReference) -> Result<(), AppError>,
+    cancel: &CancellationToken,
+) -> Result<BTreeSet<(u8, [u8; 32])>, AppError> {
+    verify_report_history_with_catalog(
+        title,
+        entries,
+        copied_evidence,
+        skills,
+        readers,
+        verify_row,
+        cancel,
+    )
+    .map(|(referenced, _)| referenced)
+}
+
+type ReportHistory = (
+    BTreeSet<(u8, [u8; 32])>,
+    crate::v10_proofs::ReportCheckpointCatalog,
+);
+
+fn verify_report_history_with_catalog(
+    title: &str,
+    entries: &[SignedEntry],
+    copied_evidence: &BTreeSet<String>,
+    skills: Option<(&SkillReceiptVerifier, &dyn SkillCompiler)>,
     (mut read, mut read_sigma): (
         impl FnMut(u8, [u8; 32]) -> Result<Vec<u8>, AppError>,
         impl FnMut(u8, [u8; 32]) -> Result<SigmaProofRead, AppError>,
     ),
     mut verify_row: impl FnMut(&ParquetArtifact, V10RowReference) -> Result<(), AppError>,
     cancel: &CancellationToken,
-) -> Result<BTreeSet<(u8, [u8; 32])>, AppError> {
+) -> Result<ReportHistory, AppError> {
     let mut referenced = BTreeSet::new();
+    let mut catalog = crate::v10_proofs::ReportCheckpointCatalog::default();
     for entry in entries
         .iter()
         .filter(|entry| entry.kind == AuditEventKind::ReportPublishedV1)
@@ -197,7 +362,8 @@ pub fn verify_report_history(
             return Err(AppError::Cancelled);
         }
         let receipt = report_publication(entry)?;
-        let view = V10CheckpointView::resolve(entries, &receipt.checkpoint)?;
+        let view =
+            V10CheckpointView::resolve_report_catalog(entries, &receipt.checkpoint, &mut catalog)?;
         let coverage = ResolvedReportCoverage::resolve(view.entries(), skills, &mut read_sigma)?;
         let mut known = copied_evidence.clone();
         for evidence in view.entries() {
@@ -209,12 +375,14 @@ pub fn verify_report_history(
             }
         }
         let findings = super::replay_findings(view.entries(), &known)?;
+        let usage = crate::case_budget_usage(view.entries())?;
         let material = CitedReportMaterial {
             title,
             checkpoint: &receipt.checkpoint,
             view,
             findings: &findings,
             coverage: &coverage,
+            usage,
         };
         verify_one_report(
             &material,
@@ -224,7 +392,7 @@ pub fn verify_report_history(
             &mut referenced,
         )?;
     }
-    Ok(referenced)
+    Ok((referenced, catalog))
 }
 
 fn verify_one_report(
@@ -234,55 +402,87 @@ fn verify_one_report(
     verify_row: &mut impl FnMut(&ParquetArtifact, V10RowReference) -> Result<(), AppError>,
     referenced: &mut BTreeSet<(u8, [u8; 32])>,
 ) -> Result<(), AppError> {
-    let invalid = || AppError::InvalidChain(receipt.checkpoint.sequence);
-    let mut proofs = Vec::new();
-    let mut object = |kind, hash| {
-        let body = read(kind, hash)?;
-        let descriptor =
-            V10ProofDescriptor::from_body(FAMILY, kind, &body).map_err(|_| invalid())?;
-        if descriptor.hash() != hash {
-            return Err(invalid());
-        }
-        proofs.push(descriptor);
-        referenced.insert((kind, hash));
-        Ok(body)
-    };
-    let citations =
-        ReportCitationsV1::decode(&object(0, receipt.citations)?).map_err(|_| invalid())?;
-    let analyst = receipt
-        .analyst_sections
-        .map(|hash| ReportAnalystSectionsV1::decode(&object(1, hash)?).map_err(|_| invalid()))
-        .transpose()?;
-    let coverage =
-        ReportCoverageV2::decode(&object(2, receipt.coverage)?).map_err(|_| invalid())?;
-    if coverage != material.coverage.proof {
-        return Err(invalid());
-    }
-    let body = object(3, receipt.rendered_sha256)?;
-    if body.len() as u64 != receipt.rendered_length
-        || v10_proof_commitment(FAMILY, &proofs).map_err(|_| invalid())? != receipt.proof_set
-    {
-        return Err(invalid());
-    }
-    let rendered = material.render(
-        &citations,
-        analyst.as_ref(),
-        match receipt.language {
-            ReportLanguageV1::English => ReportDocumentLanguage::English,
-            ReportLanguageV1::Spanish => ReportDocumentLanguage::Spanish,
-        },
-        match receipt.media {
-            ReportMediaV1::Markdown => ReportDocumentFormat::Markdown,
-            ReportMediaV1::Pdf => ReportDocumentFormat::Pdf,
-        },
-        verify_row,
-    )?;
-    if rendered != body {
-        return Err(invalid());
-    }
-    Ok(())
+    ReportObjects::read(receipt, read, referenced)?.verify(material, receipt, verify_row)
 }
 
-fn unavailable() -> AppError {
+pub(super) struct ReportObjects {
+    pub(super) citations: ReportCitationsV1,
+    analyst: Option<ReportAnalystSectionsV1>,
+    coverage: ReportCoverageV2,
+    body: Vec<u8>,
+}
+
+impl ReportObjects {
+    pub(super) fn read(
+        receipt: &ReportPublishedV1,
+        read: &mut impl FnMut(u8, [u8; 32]) -> Result<Vec<u8>, AppError>,
+        referenced: &mut BTreeSet<(u8, [u8; 32])>,
+    ) -> Result<Self, AppError> {
+        let invalid = || AppError::InvalidChain(receipt.checkpoint.sequence);
+        let mut proofs = Vec::new();
+        let mut object = |kind, hash| {
+            let body = read(kind, hash)?;
+            let descriptor =
+                V10ProofDescriptor::from_body(FAMILY, kind, &body).map_err(|_| invalid())?;
+            if descriptor.hash() != hash {
+                return Err(invalid());
+            }
+            proofs.push(descriptor);
+            referenced.insert((kind, hash));
+            Ok(body)
+        };
+        let citations =
+            ReportCitationsV1::decode(&object(0, receipt.citations)?).map_err(|_| invalid())?;
+        let analyst = receipt
+            .analyst_sections
+            .map(|hash| ReportAnalystSectionsV1::decode(&object(1, hash)?).map_err(|_| invalid()))
+            .transpose()?;
+        let coverage =
+            ReportCoverageV2::decode(&object(2, receipt.coverage)?).map_err(|_| invalid())?;
+        let body = object(3, receipt.rendered_sha256)?;
+        if body.len() as u64 != receipt.rendered_length
+            || v10_proof_commitment(FAMILY, &proofs).map_err(|_| invalid())? != receipt.proof_set
+        {
+            return Err(invalid());
+        }
+        Ok(Self {
+            citations,
+            analyst,
+            coverage,
+            body,
+        })
+    }
+
+    pub(super) fn verify(
+        &self,
+        material: &CitedReportMaterial<'_>,
+        receipt: &ReportPublishedV1,
+        verify_row: impl FnMut(&ParquetArtifact, V10RowReference) -> Result<(), AppError>,
+    ) -> Result<(), AppError> {
+        let invalid = || AppError::InvalidChain(receipt.checkpoint.sequence);
+        if self.coverage != material.coverage.proof {
+            return Err(invalid());
+        }
+        let rendered = material.render(
+            &self.citations,
+            self.analyst.as_ref(),
+            match receipt.language {
+                ReportLanguageV1::English => ReportDocumentLanguage::English,
+                ReportLanguageV1::Spanish => ReportDocumentLanguage::Spanish,
+            },
+            match receipt.media {
+                ReportMediaV1::Markdown => ReportDocumentFormat::Markdown,
+                ReportMediaV1::Pdf => ReportDocumentFormat::Pdf,
+            },
+            verify_row,
+        )?;
+        if rendered != self.body {
+            return Err(invalid());
+        }
+        Ok(())
+    }
+}
+
+pub(super) fn unavailable() -> AppError {
     AppError::Policy("Signed report proofs are unavailable or exceed their limits".into())
 }

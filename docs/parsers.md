@@ -37,7 +37,7 @@ The parser chooser shows the formats covered by each candidate. If the sample ha
 | GCP VPC Flow Logs | Cloud Logging JSON/NDJSON and entries envelopes | VPC flow logName, connection fields and timestamp: 98 | Endpoint roles, project, observer VM, bytes/packets; missing disposition remains unknown | experimental |
 | Windows EVTX | Binary EVTX: Security, System, PowerShell, Sysmon | EVTX file magic; 95 | UTC time at 100 ns precision, host, user, process, IP/port and real record offsets | available; experimental |
 | Linux | auth.log/secure, auditd, journald JSON, HTTP common/combined | Authentication tags, audit headers, journal fields or HTTP header; 95 | UTC time, host, user, process, command, IP/port, action/result; bounded audit correlation | experimental |
-| Syslog | RFC 5424 / RFC 3164, plain or gzip | PRI and timestamp/header shape; 95 / 90 | UTC time, host, application, PID, facility, severity, message and raw data | experimental |
+| Syslog | RFC 5424, RFC 3164 and `RSYSLOG_FileFormat`, plain or gzip | Timestamp and validated header, with PRI for the RFC formats | UTC time, host, application, PID, facility and severity when present, message and raw data | experimental |
 | GCP Cloud Audit Logs | JSON/NDJSON LogEntry; GKE audit exports | Original protoPayload method/service and timestamp | UTC nanoseconds, explicit status, principal/resource/endpoint roles; confirmed GKE cluster | experimental |
 | Microsoft Entra ID | Azure Monitor JSON/NDJSON and Log Analytics object rows | Documented category or Type and original time | Sign-ins and audit, explicit outcome, tenant, actor, target and IP | experimental |
 | JSON and exported cloud logs (`parser-json`) | CloudTrail `Records` deliveries, JSON and NDJSON, plain or gzip | Bounded content sample, inflated for gzip; recognized CloudTrail record fields | Time, identities, accounts, resources and IPs | experimental |
@@ -114,11 +114,20 @@ All mapped records retain taint and source/parser/offset provenance. The guard s
 
 ### Legacy syslog time
 
+`RSYSLOG_FileFormat` supplies the year and UTC offset. IRMind keeps the
+timestamp precision and accepts tags with or without a PID. Facility and
+severity remain absent because this file format has no priority field.
+
 RFC 3164 opens a time-context form before ingestion. Confirm the first record’s year and fixed UTC offset, whether December → January advances the year, and whether to apply the choice to one file or the whole ingestion. Fields start empty. Verified sources from the same host may suggest a year and offset; you must confirm them. IRMind never uses the machine clock or file modification time. Other backward month transitions count as invalid records. The choice is signed with the source. See the [syslog contract and limits](development/syslog-parser.md).
 
 ### Linux exports
 
 Classic auth.log/secure uses the same per-ingestion time form as syslog. Journald keeps the original microsecond timestamp. Auditd groups bounded records with the same node, timestamp and serial; unfinished groups stay marked partial. Standard HTTP access formats provide no server-host field, so IRMind leaves it unknown. For custom log formats, adapt the [declarative HTTP export example](examples/parsers/nginx-apache-custom.toml). The [Linux contract](development/linux-parser.md) lists limits and mapping details.
+
+For `auditd` ENRICHED logs, the ASCII group separator marks the start of
+the translated fields. IRMind retains the translation as untrusted text
+alongside the original kernel fields used by the mapper.
+[Audit event enrichment specification](https://github.com/linux-audit/audit-documentation/wiki/SPEC-Audit-Event-Enrichment).
 
 ### Windows EVTX
 

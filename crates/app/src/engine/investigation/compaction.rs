@@ -53,7 +53,7 @@ impl Engine<'_> {
                             .notice("remaining model budget cannot cover history compaction"))
                     })
                     .await?;
-                self.finish_answer(id, &format!("{summary}\n\n{notice}"))
+                self.finish_answer(id, &format!("{summary}\n\n{notice}"), cancel)
                     .await
                     .map(Some)
             }

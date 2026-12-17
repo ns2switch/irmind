@@ -145,7 +145,11 @@ impl CaseRuntime<'_, '_, '_> {
     }
 
     fn sync_conversation(&mut self) -> Result<()> {
-        for entry in self.state.entries.iter().skip(self.state.audit_cursor) {
+        let start = self
+            .state
+            .entries
+            .partition_point(|entry| entry.seq <= self.state.audit_cursor);
+        for entry in &self.state.entries[start..] {
             if matches!(
                 entry.kind,
                 AuditEventKind::Prompt
@@ -177,7 +181,7 @@ impl CaseRuntime<'_, '_, '_> {
                 }
             }
         }
-        self.state.audit_cursor = self.state.entries.len();
+        self.state.audit_cursor = self.state.entries.last().map_or(0, |entry| entry.seq);
         if self.active.is_none() {
             self.state.live_reply_cutoff_seq = None;
         }

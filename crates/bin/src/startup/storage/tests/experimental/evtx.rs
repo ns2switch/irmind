@@ -1,4 +1,6 @@
 use super::*;
+#[path = "evtx_query.rs"]
+mod evtx_query;
 #[path = "raw_ordinals.rs"]
 mod raw_ordinals;
 use irmind_app::{EvidenceGraph, GraphQueryFilter};

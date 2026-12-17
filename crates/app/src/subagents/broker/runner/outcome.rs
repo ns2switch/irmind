@@ -49,6 +49,7 @@ impl Engine<'_> {
                     .ok_or_else(invalid)?;
                 outcome.terminal.usage.tokens = tokens;
                 outcome.report = Some(UsageEvent {
+                    unconfirmed_request: None,
                     cache: report.cache,
                     input_tokens: report.input_tokens,
                     output_tokens: report.output_tokens,

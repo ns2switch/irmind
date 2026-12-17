@@ -186,7 +186,7 @@ impl V10PreparedObjects {
     }
 
     /// Append the signed receipt after publishing and syncing the immutable
-    /// objects. A failed append rolls back only objects created by this stage.
+    /// objects. Keep the objects if `SQLite` may have committed the receipt.
     pub fn append_with<T>(
         mut self,
         cancel: &CancellationToken,
@@ -194,9 +194,9 @@ impl V10PreparedObjects {
     ) -> Result<T, AppError> {
         self.publish(cancel)?;
         check_cancel(cancel)?;
-        let result = append()?;
-        self.retained = true;
-        Ok(result)
+        let result = append();
+        self.retained = matches!(result, Ok(_) | Err(AppError::CaseHeadCommitPending));
+        result
     }
 }
 
@@ -357,5 +357,25 @@ mod tests {
         let collision = staged(root.path(), object, b"replacement").append_with(&cancel, || Ok(()));
         assert!(collision.is_err());
         assert_eq!(fs::read(&path).unwrap(), body);
+    }
+
+    #[test]
+    fn pending_case_head_retains_objects_for_report_and_sigma_receipts() {
+        let root = tempfile::tempdir().unwrap();
+        let cancel = CancellationToken::new();
+        for (family, kind, body) in [
+            (V10ProofFamily::Report, 3, &b"Synthetic report"[..]),
+            (V10ProofFamily::Sigma, 0, &b"Synthetic Sigma proof"[..]),
+        ] {
+            let descriptor = V10ProofDescriptor::from_body(family, kind, body).unwrap();
+            let result = staged(root.path(), descriptor, body)
+                .append_with(&cancel, || Err::<(), _>(AppError::CaseHeadCommitPending));
+            assert!(matches!(result, Err(AppError::CaseHeadCommitPending)));
+            assert_eq!(
+                fs::read(root.path().join(filename(descriptor))).unwrap(),
+                body
+            );
+            assert!(open_object(root.path(), descriptor, &cancel).is_ok());
+        }
     }
 }

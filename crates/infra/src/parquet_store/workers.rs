@@ -26,6 +26,18 @@ impl WorkerSettings {
         worker_count(available, configured, OPERATION_BUDGET_MIB)
     }
 
+    pub(super) fn window_count(&self) -> usize {
+        let available = std::thread::available_parallelism().map_or(1, usize::from);
+        let configured = NonZeroU16::new(self.0.load(Ordering::Relaxed));
+        // These lanes each decode and write one group. The coordinator joins
+        // them before it begins publication, so it needs no concurrent writer.
+        worker_count(
+            available,
+            configured,
+            OPERATION_BUDGET_MIB + COORDINATOR_MIB,
+        )
+    }
+
     fn verification_count(&self) -> usize {
         let available = std::thread::available_parallelism().map_or(1, usize::from);
         let configured = NonZeroU16::new(self.0.load(Ordering::Relaxed));

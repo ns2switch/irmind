@@ -4,6 +4,67 @@ This file records user-visible changes. IRMind remains a pre-release for evaluat
 
 ## Unreleased
 
+## 0.8.10
+
+- Authenticate the last verified case head in local storage and detect
+  rollback of enrolled cases whose current witness survives.
+- Verify witness transfer before selecting a new secrets backend.
+
+## 0.8.9
+
+- Write CloudTrail Parquet partitions from multiple source groups in parallel
+  when originals stay in place, and publish each group in source order.
+- Use existing `entity_value` Bloom filters to prune exact entity queries
+  after authenticating the signed Parquet artifacts.
+
+## 0.8.8
+
+- Acquire CloudTrail gzip files once into a private capture and verify its
+  SHA-256 and gzip CRC while processing it. Source workers process captures
+  concurrently and retain deterministic source order during publication.
+
+## 0.8.7
+
+- Verify large case workspaces in streaming and keep bounded projections for
+  approvals, findings and budgets.
+- Stream signed report checkpoints during case verification and compatible
+  V12 export verification, including reports published after large ingests.
+- Document what first-open verification can establish for unsealed cases.
+
+## 0.8.6
+
+- Explain empty category filters with counts from a fully verified scan and
+  preserve useful SSH fields in limited query results.
+- Query first and last observations of an exact account or IP with citations.
+  A partial scan reports candidate observations and its limits.
+- Check cited Windows task, Defender and logon events and Linux SSH
+  authentication against their authenticated records.
+- Present isolated evidence email as stable case-specific pseudonyms.
+
+## 0.8.5
+
+- Query authenticated indexed records by typed fields, time, source and
+  classification, with exact citations and explicit partial coverage.
+- Preserve unaffected fields in supported Task Scheduler and Defender records
+  and check cited Windows audit-policy changes against the original rows.
+- Preserve validated identifiers in final model answers while continuing to
+  screen instructions and secrets.
+- Reuse already presented tool results within a turn and assemble valid
+  parallel tool calls with sparse or out-of-order provider indices.
+
+## 0.8.4
+
+- Query indexed Windows events by channel, provider, event ID, time and bounded
+  fields. Results carry exact source and record citations.
+- Check whether citations support account-creation claims using the cited records.
+- Apply field-level ContentGuard screening to authenticated CLI record output.
+  Tool diagnostics use fixed messages that omit internal filesystem locations.
+- Accept ISO 8601 rsyslog file headers without PRI and auditd enrichment.
+- Reuse the authenticated case snapshot when signing and refreshing reports.
+- Explain encrypted keystore contention and update two yanked dependencies.
+
+## 0.8.3 — 2026-12-09
+
 - Open and recover large CloudTrail cases independently of the timeline scan.
   Verify and consolidate the existing layout with `case reindex`, then resume
   folder ingestion from the signed source inventory.

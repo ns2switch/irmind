@@ -10,8 +10,26 @@ pub struct CaseWorkspaceSnapshot {
     pub approvals: Vec<crate::ApprovalRequest>,
     pub findings: Vec<crate::Finding>,
     pub hashes: Vec<String>,
+    /// Verified presentation entries. Bulk mapping records are loaded by
+    /// the purpose-specific custody readers rather than retained in the UI.
     pub audit: Vec<crate::SignedEntry>,
+    /// When present, apply these entries only to a presentation at this head.
+    pub audit_base: Option<[u8; 32]>,
     pub operations: Vec<crate::SignedOperation>,
+}
+
+impl From<crate::custody::VerifiedCase> for CaseWorkspaceSnapshot {
+    fn from(verified: crate::custody::VerifiedCase) -> Self {
+        Self {
+            case: verified.case,
+            approvals: verified.approvals,
+            findings: verified.findings,
+            hashes: verified.evidence_hashes,
+            audit: verified.entries,
+            audit_base: None,
+            operations: verified.operations,
+        }
+    }
 }
 
 impl<'a> Engine<'a> {
@@ -37,6 +55,9 @@ impl<'a> Engine<'a> {
         cancel: &crate::CancellationToken,
     ) -> Result<Case, AppError> {
         let _case_lock = self.repo.lock_case(id)?;
+        if let Some(snapshot) = self.try_open_case_batched(id, cancel, false)? {
+            return Ok(snapshot.case);
+        }
         Ok(self.open_case_unlocked(id, cancel)?.case)
     }
 
@@ -46,18 +67,53 @@ impl<'a> Engine<'a> {
         cancel: &crate::CancellationToken,
     ) -> Result<CaseWorkspaceSnapshot, AppError> {
         let _case_lock = self.repo.lock_case(id)?;
+        if let Some(snapshot) = self.try_open_case_batched(id, cancel, true)? {
+            return Ok(snapshot);
+        }
         let snapshot = self.open_case_unlocked(id, cancel)?;
         if cancel.is_cancelled() {
             return Err(AppError::Cancelled);
         }
-        Ok(CaseWorkspaceSnapshot {
-            case: snapshot.case,
-            approvals: snapshot.approvals,
-            findings: snapshot.findings,
-            hashes: snapshot.evidence_hashes,
-            audit: snapshot.entries,
-            operations: snapshot.operations,
-        })
+        Ok(snapshot.into())
+    }
+
+    /// Refresh the authenticated view without repeating session-open side effects.
+    pub fn refresh_case_workspace(
+        &self,
+        id: &CaseId,
+        cancel: &crate::CancellationToken,
+    ) -> Result<CaseWorkspaceSnapshot, AppError> {
+        let _lock = self.repo.lock_case(id)?;
+        if let Some(verified) = self.verify_bounded_case_unlocked(id, true, false, cancel)? {
+            return Ok(verified.snapshot);
+        }
+        Ok(self.verified_case_unlocked(id, cancel)?.into())
+    }
+
+    fn try_open_case_batched(
+        &self,
+        id: &CaseId,
+        cancel: &crate::CancellationToken,
+        with_history: bool,
+    ) -> Result<Option<CaseWorkspaceSnapshot>, AppError> {
+        self.clear_verified_checkpoint(id)?;
+        let case = self.repo.get_case(id)?;
+        if !case.sealed && !self.source_scopes.is_empty() {
+            return Ok(None);
+        }
+        let Some(verified) = self.verify_workspace_batched(case, with_history, false, cancel)?
+        else {
+            return Ok(None);
+        };
+        self.remember_verified_checkpoint(id, Some(&verified.head))?;
+        self.finish_case_open(&verified.snapshot.case, cancel)?;
+        if self.audit_log.last_entry(id)?.map(|entry| entry.hash) != Some(verified.head.hash) {
+            return Ok(None);
+        }
+        if cancel.is_cancelled() {
+            return Err(AppError::Cancelled);
+        }
+        Ok(Some(verified.snapshot))
     }
 
     fn open_case_unlocked(
@@ -66,10 +122,25 @@ impl<'a> Engine<'a> {
         cancel: &crate::CancellationToken,
     ) -> Result<crate::custody::VerifiedCase, AppError> {
         let mut snapshot = self.verified_case_unlocked(id, cancel)?;
+        self.finish_case_open(&snapshot.case, cancel)?;
+        if self.audit_log.last_entry(id)?.map(|entry| entry.hash)
+            != snapshot.entries.last().map(|entry| entry.hash)
+        {
+            snapshot = self.verified_case_unlocked(id, cancel)?;
+        }
+        Ok(snapshot)
+    }
+
+    fn finish_case_open(
+        &self,
+        case: &Case,
+        cancel: &crate::CancellationToken,
+    ) -> Result<(), AppError> {
+        let id = &case.id;
         if cancel.is_cancelled() {
             return Err(AppError::Cancelled);
         }
-        if !snapshot.case.sealed
+        if !case.sealed
             && let Some(store) = &self.large_case_store
         {
             let removed = store.clean_orphan_spools(id)?;
@@ -84,13 +155,40 @@ impl<'a> Engine<'a> {
             }
         }
         self.select_original_case(id)?;
-        self.record_source_scopes_unlocked(&snapshot.case)?;
-        if self.audit_log.last_entry(id)?.map(|entry| entry.hash)
-            != snapshot.entries.last().map(|entry| entry.hash)
-        {
-            snapshot = self.verified_case_unlocked(id, cancel)?;
-        }
-        Ok(snapshot)
+        self.record_source_scopes_unlocked(case)?;
+        Ok(())
+    }
+
+    /// Local custody notice about the latest verified head.
+    pub fn case_head_notice(&self, id: &CaseId) -> Option<&'static str> {
+        self.case_head_notices
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .remove(id)
+    }
+
+    pub(crate) fn record_case_head_notice(
+        &self,
+        id: &CaseId,
+        observation: crate::case_head::CaseHeadObservation,
+    ) {
+        use crate::case_head::CaseHeadObservation::{Current, First, Recovered, Unavailable};
+        let message = match observation {
+            Current => return,
+            First => {
+                "First local observation of this verified case head. This witness cannot detect truncation that occurred before this observation."
+            }
+            Recovered => {
+                "The verified case head matches the interrupted write. The local witness has been restored."
+            }
+            Unavailable => {
+                "Local case head witness unavailable. Chain and seal verification still apply. Restore keystore access before writing."
+            }
+        };
+        self.case_head_notices
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .insert(id.clone(), message);
     }
 
     /// Local diagnostic for this session, never part of the signed case.
@@ -150,6 +248,7 @@ impl<'a> Engine<'a> {
             parser_catalog: None,
             pricing: None,
             verified_cases: Arc::new(std::sync::Mutex::new(std::collections::HashMap::new())),
+            case_head_notices: Arc::default(),
             object_progress: Arc::new(std::sync::Mutex::new(std::collections::HashMap::new())),
             orphan_cleanup: Arc::default(),
         };
@@ -241,6 +340,9 @@ impl<'a> Engine<'a> {
         )?;
         self.audit_log
             .transact(&entry, CaseMutation::Create(case.clone()))?;
+        if self.guard.provision_new_case(&case.id).is_err() {
+            tracing::warn!("case email key unavailable; evidence uses opaque email masking");
+        }
         self.select_original_case(&case.id)?;
         Ok(case)
     }

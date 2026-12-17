@@ -19,6 +19,11 @@ impl Engine<'_> {
         self.require_no_active_subagents(id_owned)?;
         let budget = self.case_budget_unlocked(id_owned)?.require_effective()?;
         let entries = self.audit_log.entries(id_owned)?;
+        let has_indexed_evtx = entries.iter().any(|entry| {
+            entry.kind == AuditEventKind::EvtxIngestSummaryV1
+                && irmind_domain::EvtxIngestSummaryV1::decode(&entry.payload)
+                    .is_ok_and(|receipt| receipt.retained_records != 0)
+        });
         let (prior_summary, history) = self.conversation_history(&entries)?;
         let copied_sources = crate::large_case::read_manifest_index(&entries)?
             .sources
@@ -48,22 +53,14 @@ impl Engine<'_> {
             self.screen_and_audit(id_owned, alert_owned, AuditEventKind::Prompt.as_str(), None)?;
         let title = self.screen_and_audit(id_owned, &case.title, "CaseTitle", None)?;
         let scope = self.screen_and_audit(id_owned, &case.scope, "CaseScope", None)?;
-        let timeline_text = match self.graph.timeline(id_owned, 20) {
-            Ok(events) => events
-                .iter()
-                .map(|event| {
-                    format!(
-                        "{} {} [{}#{}]",
-                        event.at, event.event, event.evidence_hash, event.record_index
-                    )
-                })
-                .collect::<Vec<_>>()
-                .join("\n"),
-            Err(AppError::Fixed(crate::FixedAppError::AdapterPolicy(
-                crate::AdapterPolicyError::GraphQueryDeadline,
-            ))) => "The initial timeline was not available within its time limit.".into(),
-            Err(error) => return Err(error),
-        };
+        let timeline_limit = if has_indexed_evtx { 6 } else { 20 };
+        let mut timeline_text = self.initial_timeline_text(id_owned, timeline_limit)?;
+        if entries.iter().any(|entry| {
+            entry.kind == AuditEventKind::EvtxIngestSummaryV1
+                && crate::evtx_inactive::EvtxInactiveBatch::is_extension(&entry.payload)
+        }) {
+            timeline_text.push_str("\nEVTX coverage is partial. One or more sources include nonzero slots outside the active range. The queries cover indexed records only.");
+        }
         let timeline = self.screen_and_audit(id_owned, &timeline_text, "Timeline", None)?;
         Ok(PreparedInvestigation {
             case,
@@ -77,7 +74,32 @@ impl Engine<'_> {
             history,
             budget,
             copied_sources,
+            has_indexed_evtx,
         })
+    }
+
+    fn initial_timeline_text(&self, id: &CaseId, limit: usize) -> Result<String, AppError> {
+        let timeline = match self.graph.initial_timeline(id, limit) {
+            Ok(Some(events)) => events
+                .iter()
+                .map(|event| {
+                    format!(
+                        "{} {} [{}#{}]",
+                        event.at, event.event, event.evidence_hash, event.record_index
+                    )
+                })
+                .collect::<Vec<_>>()
+                .join("\n"),
+            Ok(None) => format!(
+                "Initial timeline is unavailable within the startup scan allowance. {}",
+                self.graph.initial_graph_summary(id)?
+            ),
+            Err(AppError::Fixed(crate::FixedAppError::AdapterPolicy(
+                crate::AdapterPolicyError::GraphQueryDeadline,
+            ))) => "The initial timeline was not available within its time limit.".into(),
+            Err(error) => return Err(error),
+        };
+        Ok(timeline)
     }
 
     fn audit_investigation_start(

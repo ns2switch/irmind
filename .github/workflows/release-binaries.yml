@@ -5,6 +5,9 @@ on:
       signing_rehearsal:
         type: boolean
         default: false
+      mapping_replay_base:
+        type: string
+        default: ''
 
     outputs:
       portable_sigma_verified:
@@ -115,6 +118,19 @@ jobs:
           RUNNER_LABEL: ${{ matrix.runner }}
           COMPARE_WINDOWS_MAPPINGS: ${{ inputs.signing_rehearsal }}
         run: ./.github/scripts/build_release_windows.ps1
+      - name: Compare native mapping vectors with the reference commit
+        if: inputs.signing_rehearsal && inputs.mapping_replay_base != ''
+        env:
+          BASELINE: ${{ inputs.mapping_replay_base }}
+          DESTINATION: ${{ matrix.destination }}
+        run: python .github/scripts/compare_native_mapping_vectors.py "$BASELINE" "$DESTINATION" mapping-vector-replay.json
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        if: inputs.signing_rehearsal && inputs.mapping_replay_base != ''
+        with:
+          name: mapping-vector-replay-${{ matrix.destination }}
+          path: mapping-vector-replay.json
+          if-no-files-found: error
+          retention-days: 30
       - name: Verify native ARM64 containment and inherited-file decoding
         if: matrix.destination == 'linux-aarch64'
         run: python .github/scripts/check_evtx_linux.py dist/irmind-evtx native-only

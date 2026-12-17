@@ -101,6 +101,51 @@ fn sigma_match_stays_out_of_cited_reports_until_analyst_confirms_the_exact_row()
     verify_signed_reports(engine, &store, &case.id, root.path(), &cancel);
 }
 
+fn verify_current_snapshot_publication(
+    engine: &Engine<'_>,
+    store: &LocalStore,
+    case: &CaseId,
+    cancel: &CancellationToken,
+) {
+    let stale = store
+        .plan_cited_report(
+            engine,
+            case,
+            ReportDocumentLanguage::English,
+            ReportDocumentFormat::Markdown,
+            cancel,
+        )
+        .unwrap();
+    let head_before = (stale.checkpoint.sequence, stale.checkpoint.entry_hash);
+    let (published, snapshot) = store
+        .publish_report_from_current_case(
+            engine,
+            case,
+            ReportDocumentLanguage::English,
+            ReportDocumentFormat::Markdown,
+            cancel,
+        )
+        .unwrap();
+    let head_after = snapshot.audit.last().unwrap();
+    assert_eq!(snapshot.case.id, *case);
+    assert_eq!(head_after.seq, head_before.0 + 1);
+    assert_eq!(
+        head_after.kind,
+        irmind_app::AuditEventKind::ReportPublishedV1
+    );
+    assert_eq!(published.checkpoint.sequence, head_before.0);
+    assert_eq!(published.checkpoint.entry_hash, head_before.1);
+    assert_eq!(published.encode().unwrap(), head_after.payload);
+    let failure = engine.publish_cited_report(case, stale, cancel);
+    assert!(
+        matches!(failure, Err(irmind_app::AppError::Policy(message)) if message.contains("stale"))
+    );
+    assert_eq!(
+        store.entries(case).unwrap().last().unwrap().hash,
+        head_after.hash
+    );
+}
+
 fn verify_signed_reports(
     engine: Engine<'_>,
     store: &Arc<LocalStore>,
@@ -110,6 +155,7 @@ fn verify_signed_reports(
 ) {
     use irmind_app::v10_proofs::{ReportAnalystSectionsV1, ReportCoverageV2};
     let engine = engine.with_large_case_pipeline(store.clone(), Arc::new(json_source_parser()));
+    verify_current_snapshot_publication(&engine, store, case, cancel);
     for (language, format) in [
         (
             ReportDocumentLanguage::English,

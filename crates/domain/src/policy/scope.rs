@@ -31,13 +31,13 @@ fn is_filtered_graph(tool: &Tool) -> bool {
 }
 
 pub(super) fn scope_gate(case: &Case, proposal: &ProposedCall) -> Gate {
-    if is_filtered_graph(&proposal.tool) {
+    if is_filtered_graph(&proposal.tool)
+        || matches!(proposal.tool, Tool::EvtxQuery | Tool::EventQuery)
+    {
         let Ok(scope) = CaseScope::parse(&case.scope) else {
             return Gate::Deny("invalid case scope");
         };
-        return if GraphQueryFilter::from_args(&proposal.args)
-            .is_ok_and(|filter| filter.within_scope(&scope))
-        {
+        return if in_scope(&scope, proposal) {
             Gate::Continue
         } else {
             Gate::Deny("graph filter outside case scope")
@@ -61,6 +61,14 @@ pub(super) fn scope_gate(case: &Case, proposal: &ProposedCall) -> Gate {
 }
 
 pub(super) fn in_scope(scope: &CaseScope, proposal: &ProposedCall) -> bool {
+    if proposal.tool == Tool::EvtxQuery {
+        return super::EvtxQuery::parse(&proposal.args)
+            .is_ok_and(|query| query.time.within_scope(scope));
+    }
+    if proposal.tool == Tool::EventQuery {
+        return event_query_interval(&proposal.args)
+            .is_ok_and(|interval| interval.within_scope(scope));
+    }
     if is_filtered_graph(&proposal.tool) {
         return GraphQueryFilter::from_args(&proposal.args)
             .is_ok_and(|filter| filter.within_scope(scope));
@@ -155,4 +163,25 @@ fn scoped_edr(scope: &CaseScope, proposal: &ProposedCall) -> bool {
                 scope.allows_host(source, host)
             }
         })
+}
+
+/// Mandatory time scope for the structured local read. The application validates
+/// the source-specific argument schema before evaluating or accessing evidence.
+pub fn event_query_interval(
+    args: &crate::BTreeMap<String, String>,
+) -> Result<GraphQueryFilter, crate::DomainError> {
+    let invalid = crate::DomainError::InvalidScope;
+    let from = args.get("from").ok_or(invalid)?;
+    let to = args.get("to").ok_or(crate::DomainError::InvalidScope)?;
+    let utc = |value: &str| {
+        if value.len() > 30 || !value.ends_with('Z') {
+            return Err(crate::DomainError::InvalidScope);
+        }
+        let instant = crate::IndexedTime::from_rfc3339(value, false)?.instant();
+        Ok(i128::from(instant.unix_micros()) * 1_000 + i128::from(instant.submicro_nanos()))
+    };
+    if !(1..=7 * 24 * 60 * 60 * 1_000_000_000).contains(&(utc(to)? - utc(from)?)) {
+        return Err(crate::DomainError::InvalidScope);
+    }
+    GraphQueryFilter::parse(Some(from), Some(to), None, None, None)
 }

@@ -38,6 +38,34 @@ timeline, graph and indexed records, and 30 for text search. All accept
 1 to 30 seconds. Chain verification and original record replay have separate
 controls. The options preserve the row, file and memory limits.
 
+## Local witness for the case head
+
+At the first complete verification on this installation, IRMind records the
+signed head in a local witness authenticated with a dedicated keystore key. An
+existing case can be opened as usual and the first-observation notice explains
+when this protection starts. The witness stays outside the case and its export.
+
+If the case alone loses valid signed entries after that observation, reopening
+reports that the head requires reconciliation. Preserve the case and its
+witness while you recover the expected suffix. If the keystore is unavailable,
+chain and seal verification can still report what their trusted keys prove.
+Restore keystore access before writing. A case transferred without its witness
+establishes a new first observation on the receiving installation.
+
+To change the secrets backend, choose **Migrate secrets backend** in
+`/settings keystore` and restart. Close other IRMind sessions first. IRMind
+keeps the original keystore and verifies the local witnesses in the
+destination before selecting it. If the transfer is interrupted, reopen
+with the original backend and retry the migration.
+
+Close other IRMind sessions before running `irmind case rotate-witness-key`.
+If rotation is interrupted, run the same command to finish it. Verification
+is still available while rotation is pending. Writes wait for completion.
+
+A mutually consistent older copy of both the case and its witness can still
+verify. Seal the finished case and keep an independently verified export on
+separate storage for stronger protection.
+
 ## Check the evidence in a case
 
 Run `/evidence` or ask “What have we ingested?” to see the signed source list,
@@ -54,6 +82,13 @@ Without a supporting record, an answer should state what remains unverified.
 `raw_records` uses indexed fields by default. A request for a local original
 without session authorization returns an explicitly labeled indexed view.
 Use `/verify <root>` to authorize verified originals for this session.
+
+ContentGuard identifies a redaction by field, rule and UTF-8 byte range. To
+inspect a complete indexed field before redaction on the local analyst console,
+run `irmind raw-records <case-id> <hash> <index> --analyst-field Event.EventData.TaskContent`.
+IRMind verifies the citation and prints the value as escaped text for this
+explicit command. If the field is unavailable in the index, verify the original
+at its authorised root and inspect it locally.
 
 The record index must identify a row within the authenticated source’s signed
 record count. Both views and delegated reads use this bound. Replaying a large

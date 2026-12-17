@@ -299,8 +299,9 @@ pub trait WorkspaceIo: Send + Sync {
         _id: &irmind_app::CaseId,
         _language: irmind_app::ReportDocumentLanguage,
         _format: irmind_app::ReportDocumentFormat,
+        _audit_base: Option<[u8; 32]>,
         _cancel: &irmind_app::CancellationToken,
-    ) -> Result<String, irmind_app::AppError> {
+    ) -> Result<irmind_app::AnalystToolOutcome, irmind_app::AppError> {
         Err(irmind_app::AppError::Policy(
             "Signed report publication is unavailable in this workspace".into(),
         ))

@@ -125,6 +125,7 @@ fn initial_state(
         findings,
         hashes,
         audit: entries,
+        audit_base: _,
         operations,
     } = snapshot;
     let (mut conversation, keystore_profile) =
@@ -331,12 +332,17 @@ pub(crate) fn run_case(
 ) -> Result<CaseExit> {
     let _session = engine.open_case_session(id)?;
     let snapshot = match verify_case_before_open(terminal, engine, id, shutdown)? {
-        CaseOpening::Verified(snapshot) => snapshot,
+        CaseOpening::Verified(snapshot) => *snapshot,
         CaseOpening::SignedHistory(reason) => {
             return run_signed_history_only(terminal, engine, id, shutdown, &reason);
         }
     };
     let mut state = initial_state(engine, snapshot, model, io_ops, presentation.resumed)?;
+    if let Some(notice) = engine.case_head_notice(id) {
+        state
+            .conversation
+            .push(Card::new(CardKind::Notice, "", notice, false));
+    }
     if let Some(notice) = engine.orphan_cleanup_notice(id) {
         state
             .conversation
@@ -398,7 +404,7 @@ pub(crate) fn run_case(
 }
 
 enum CaseOpening {
-    Verified(CaseWorkspaceSnapshot),
+    Verified(Box<CaseWorkspaceSnapshot>),
     SignedHistory(String),
 }
 
@@ -446,7 +452,7 @@ fn verify_case_before_open(
             return Err(irmind_app::AppError::Cancelled.into());
         }
         match verified {
-            Ok(snapshot) => Ok(CaseOpening::Verified(snapshot)),
+            Ok(snapshot) => Ok(CaseOpening::Verified(Box::new(snapshot))),
             Err(error) => {
                 engine.inspect_signed_chain_only(id, &cancel)?;
                 Ok(CaseOpening::SignedHistory(
@@ -530,10 +536,7 @@ fn load_approval_sources(
     id: &CaseId,
     approvals: &[irmind_app::ApprovalRequest],
 ) -> Result<BTreeMap<String, irmind_app::ApprovalSource>> {
-    approvals
-        .iter()
-        .map(|request| Ok((request.id.clone(), engine.approval_source(id, request)?)))
-        .collect()
+    Ok(engine.approval_sources(id, approvals)?)
 }
 
 #[cfg(test)]

@@ -9,6 +9,7 @@ pub(super) struct CommitContext<'a> {
     pub(super) id: &'a crate::CaseId,
     pub(super) selections: &'a std::collections::BTreeMap<String, crate::ParserSelection>,
     pub(super) known_artifacts: &'a std::collections::BTreeMap<String, ParquetArtifact>,
+    pub(super) staged_artifacts: &'a [ParquetArtifact],
     pub(super) empty_evtx_sources: &'a std::collections::BTreeSet<EvidenceHash>,
     pub(super) cancel: &'a crate::CancellationToken,
 }
@@ -33,24 +34,12 @@ impl LargeCaseUseCases<'_, '_> {
         if request.cancel.is_cancelled() {
             return Err(AppError::Cancelled);
         }
-        self.engine.audit_batch(request.id, &events)?;
-        prepared.retain_committed();
-        let pairs = outputs
-            .into_iter()
-            .map(|a| (a.path().to_owned(), a))
-            .collect::<Vec<_>>();
-        Ok(sources
-            .into_iter()
-            .enumerate()
-            .map(|(i, source)| {
-                (
-                    source.source.source,
-                    source.source.sha256,
-                    source.source.size,
-                    if i == 0 { pairs.clone() } else { vec![] },
-                )
-            })
-            .collect())
+        let commit = self.engine.audit_batch(request.id, &events);
+        if matches!(commit, Ok(()) | Err(AppError::CaseHeadCommitPending)) {
+            prepared.retain_committed();
+        }
+        commit?;
+        Ok(accepted_sources(sources, outputs))
     }
     pub(super) fn direct_events(
         &self,
@@ -86,24 +75,33 @@ impl LargeCaseUseCases<'_, '_> {
             let (kind, payload) =
                 self.source_event(source, request.selections.get(&source.manifest.source))?;
             let manifest = SourceManifestV2::decode(&payload).map_err(|_| invalid_manifest())?;
-            if let Some(summary) = source.report.evtx {
+            if let Some(summary) = &source.report.evtx {
                 let receipt = EvtxIngestSummaryV1::from_manifest(
                     &manifest,
-                    summary,
+                    summary.counts,
                     source.report.accepted as u64,
                 )
                 .map_err(|_| invalid_manifest())?;
-                receipts.push(receipt);
+                receipts.push((receipt, &summary.inactive[..]));
             }
             sources.push(manifest);
             events.push((AuditOrigin::System, kind, payload));
         }
-        for receipt in &receipts {
+        for (receipt, inactive) in &receipts {
             events.push((
                 AuditOrigin::System,
                 AuditEventKind::EvtxIngestSummaryV1,
                 receipt.encode().map_err(|_| invalid_manifest())?,
             ));
+            for payload in
+                crate::evtx_inactive::EvtxInactiveBatch::encode(&receipt.manifest, inactive)?
+            {
+                events.push((
+                    AuditOrigin::System,
+                    AuditEventKind::EvtxIngestSummaryV1,
+                    payload,
+                ));
+            }
         }
         let nonempty = metadata
             .sources
@@ -136,11 +134,14 @@ impl LargeCaseUseCases<'_, '_> {
         &self,
         request: &CommitContext<'_>,
         sources: &[SourceManifestV2],
-        receipts: &[EvtxIngestSummaryV1],
+        receipts: &[(
+            EvtxIngestSummaryV1,
+            &[crate::evtx_inactive::EvtxInactiveRange],
+        )],
         bound: crate::mapped_ingest::BoundMappedGroup,
         events: &mut Vec<(AuditOrigin, AuditEventKind, String)>,
     ) -> Result<Vec<ParquetArtifact>, AppError> {
-        for receipt in receipts {
+        for (receipt, _) in receipts {
             let mut manifest = None;
             for source in sources {
                 if source.identity().map_err(|_| invalid_manifest())? == receipt.manifest {
@@ -168,7 +169,7 @@ impl LargeCaseUseCases<'_, '_> {
             ));
         }
         let catalog = bound.profile.catalog_identity();
-        if !request.known_artifacts.values().any(|a| matches!(a, ParquetArtifact::V3(v) if v.bindings().iter().any(|b| b.catalog() == &catalog))) {
+        if !request.known_artifacts.values().chain(request.staged_artifacts).any(|a| matches!(a, ParquetArtifact::V3(v) if v.bindings().iter().any(|b| b.catalog() == &catalog))) {
             for snapshot in &bound.snapshots { events.push((AuditOrigin::System, AuditEventKind::MappingProfileV1,
                 MappingProfileRecordV1::Snapshot(snapshot.clone()).encode().map_err(|_| invalid_manifest())?)); }
         }
@@ -187,7 +188,12 @@ impl LargeCaseUseCases<'_, '_> {
         let mut outputs = Vec::new();
         for artifact in bound.artifacts {
             let artifact = ParquetArtifact::V3(artifact);
-            if request.known_artifacts.contains_key(artifact.path()) {
+            if request.known_artifacts.contains_key(artifact.path())
+                || request
+                    .staged_artifacts
+                    .iter()
+                    .any(|staged| staged.path() == artifact.path())
+            {
                 return Err(invalid_manifest());
             }
             events.push((
@@ -204,6 +210,27 @@ impl LargeCaseUseCases<'_, '_> {
         ));
         Ok(outputs)
     }
+}
+
+pub(super) fn accepted_sources(
+    sources: Vec<SourceManifestV2>,
+    outputs: Vec<ParquetArtifact>,
+) -> Vec<Accepted> {
+    let mut artifacts = outputs
+        .into_iter()
+        .map(|artifact| (artifact.path().to_owned(), artifact))
+        .collect::<Vec<_>>();
+    sources
+        .into_iter()
+        .map(|source| {
+            (
+                source.source.source,
+                source.source.sha256,
+                source.source.size,
+                std::mem::take(&mut artifacts),
+            )
+        })
+        .collect()
 }
 
 /// Duplicate empty logs have independent path receipts. A hash that already
@@ -223,6 +250,7 @@ fn reject_conflicting_source_hashes(
                 && request
                     .known_artifacts
                     .values()
+                    .chain(request.staged_artifacts)
                     .any(|artifact| artifact.source_hashes().contains(hash)))
             || (!empty && request.empty_evtx_sources.contains(hash))
         {

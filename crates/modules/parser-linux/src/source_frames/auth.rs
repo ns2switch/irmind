@@ -41,19 +41,7 @@ pub(super) fn decode(
             None,
         )
     };
-    let fields = object(vec![
-        (
-            "syslog",
-            object(vec![
-                ("timestamp", text(header.time)),
-                ("hostname", text(header.host)),
-                ("appname", text(header.app)),
-                ("procid", header.pid.map_or(SourceValue::Null, text)),
-                ("msg", text(header.message)),
-            ])?,
-        ),
-        (header.app, tokens(header.app, header.message)?),
-    ])?;
+    let fields = project(&header)?;
     if let Some(next) = next {
         *calendar = Some(next);
     }
@@ -67,6 +55,22 @@ pub(super) fn decode(
         raw: Some(line.into()),
     })
 }
+pub(crate) fn project(header: &crate::auth::Header<'_>) -> Result<SourceValue, AppError> {
+    object(vec![
+        (
+            "syslog",
+            object(vec![
+                ("timestamp", text(header.time)),
+                ("hostname", text(header.host)),
+                ("appname", text(header.app)),
+                ("procid", header.pid.map_or(SourceValue::Null, text)),
+                ("msg", text(header.message)),
+            ])?,
+        ),
+        (header.app, tokens(header.app, header.message)?),
+    ])
+}
+
 fn tokens(app: &str, message: &str) -> Result<SourceValue, AppError> {
     let mut fields = Vec::new();
     if app == "sshd" {

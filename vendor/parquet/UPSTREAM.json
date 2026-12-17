@@ -3,6 +3,7 @@
     "Cargo.toml",
     "src/bin/parquet-fromcsv-help.txt",
     "src/file/metadata/thrift/mod.rs",
+    "src/file/serialized_reader.rs",
     "src/parquet_thrift.rs",
     "src/record/api.rs",
     "src/schema/types.rs"
@@ -138,7 +139,7 @@
     "src/file/page_index/offset_index.rs": "262c11c7a13fda8e30341132872dfae3a30fe191c20ab2608bf0ccd3d9f33364",
     "src/file/properties.rs": "658a755243aa7cedf297765c31e721c3a15058cae6e012448fa51030b45eaf7a",
     "src/file/reader.rs": "5b921cb5c800ae6158200ffaafeb7e97f52528a606385ce8772c9cd4dd68836b",
-    "src/file/serialized_reader.rs": "ec64f581c0e20353e7f2854fa50f1a688097ad4e4ff0ab82627295f6d802244f",
+    "src/file/serialized_reader.rs": "39dcebe83555f409d80dfe98f014ba4f2d3dff3cecd8147f0e7b412d26e5763e",
     "src/file/statistics.rs": "9e22a3c8e10cc3058b41b3262dfbfa2213899e09f52faec13991429957dd2c7b",
     "src/file/writer.rs": "6b89a5f8128c98344ad150ac38947ec6851f835fed8695c568f7edbe673f7bad",
     "src/geospatial/accumulator.rs": "3abcb6ac5d7beacd888d88254f912ad1aa31dff0c88a399979470f0e5784ea66",
