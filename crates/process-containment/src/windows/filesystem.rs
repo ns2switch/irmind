@@ -13,10 +13,10 @@ use windows_sys::Win32::Security::Authorization::{
     GetNamedSecurityInfoW, SDDL_REVISION_1, SE_FILE_OBJECT, SetNamedSecurityInfoW,
 };
 use windows_sys::Win32::Security::{
-    ACCESS_ALLOWED_ACE, ACL, CONTAINER_INHERIT_ACE, DACL_SECURITY_INFORMATION, EqualSid, GetAce,
-    GetLengthSid, GetSecurityDescriptorControl, GetSecurityDescriptorDacl, GetTokenInformation,
-    IsValidSid, OBJECT_INHERIT_ACE, PROTECTED_DACL_SECURITY_INFORMATION, SE_DACL_PROTECTED,
-    TOKEN_QUERY, TOKEN_USER, TokenUser,
+    ACCESS_ALLOWED_ACE, ACE_HEADER, ACL, CONTAINER_INHERIT_ACE, DACL_SECURITY_INFORMATION,
+    EqualSid, GetAce, GetLengthSid, GetSecurityDescriptorControl, GetSecurityDescriptorDacl,
+    GetTokenInformation, IsValidSid, OBJECT_INHERIT_ACE, PROTECTED_DACL_SECURITY_INFORMATION,
+    SE_DACL_PROTECTED, TOKEN_QUERY, TOKEN_USER, TokenUser,
 };
 use windows_sys::Win32::Storage::FileSystem::{
     BY_HANDLE_FILE_INFORMATION, FILE_ALL_ACCESS, FILE_ATTRIBUTE_DIRECTORY,
@@ -300,13 +300,21 @@ fn verify_acl(acl: *mut ACL, descriptor: *mut c_void, sid: &[u8], is_dir: bool) 
     if unsafe { GetAce(acl, 0, &raw mut raw_ace) } == 0 || raw_ace.is_null() {
         return Err(denied("Windows DACL has no user ACE"));
     }
+    // SAFETY: the ACL is part of the live descriptor returned by Windows.
+    let acl_size = usize::from(unsafe { (*acl).AclSize });
+    let ace_bytes = raw_ace
+        .addr()
+        .checked_sub(acl.addr())
+        .filter(|offset| *offset >= std::mem::size_of::<ACL>())
+        .and_then(|offset| acl_size.checked_sub(offset))
+        .filter(|remaining| *remaining >= std::mem::size_of::<ACE_HEADER>())
+        .ok_or_else(|| denied("Windows DACL ACE header exceeds ACL bounds"))?;
+    // SAFETY: GetAce returned a live pointer with room for an ACE_HEADER inside the ACL.
+    let header = unsafe { raw_ace.cast::<ACE_HEADER>().read_unaligned() };
+    validate_allowed_ace_header(header, ace_bytes)?;
     let ace = raw_ace.cast::<ACCESS_ALLOWED_ACE>();
-    // SAFETY: GetAce returned a live ACE; check the header size before reading later fields.
-    let header = unsafe { (*ace).Header };
-    if header.AceType != 0
-        || usize::from(header.AceSize) < std::mem::size_of::<ACCESS_ALLOWED_ACE>()
-    {
-        return Err(denied("Windows DACL ACE has an invalid type or size"));
+    if !ace.is_aligned() {
+        return Err(denied("Windows DACL ACE is misaligned"));
     }
     let expected_flags = if is_dir {
         u8::try_from(OBJECT_INHERIT_ACE | CONTAINER_INHERIT_ACE)
@@ -337,6 +345,14 @@ fn verify_acl(acl: *mut ACL, descriptor: *mut c_void, sid: &[u8], is_dir: bool) 
     // SAFETY: both SIDs are validated and live for the duration of the call.
     if unsafe { EqualSid(ace_sid, sid.as_ptr().cast_mut().cast()) } == 0 {
         return Err(denied("Windows DACL belongs to another user"));
+    }
+    Ok(())
+}
+
+fn validate_allowed_ace_header(header: ACE_HEADER, ace_bytes: usize) -> io::Result<()> {
+    let size = usize::from(header.AceSize);
+    if header.AceType != 0 || size < std::mem::size_of::<ACCESS_ALLOWED_ACE>() || size > ace_bytes {
+        return Err(denied("Windows DACL ACE has an invalid type or size"));
     }
     Ok(())
 }
@@ -443,7 +459,24 @@ fn grant(path: &Path, sandbox_sid: &[u8], rights: &'static str) -> io::Result<()
 
 #[cfg(test)]
 mod tests {
-    use super::{sid_fits_ace, sid_size};
+    use super::{
+        ACCESS_ALLOWED_ACE, ACE_HEADER, sid_fits_ace, sid_size, validate_allowed_ace_header,
+    };
+
+    #[test]
+    fn only_a_complete_access_allowed_ace_can_be_read() -> Result<(), std::num::TryFromIntError> {
+        let size = u16::try_from(std::mem::size_of::<ACCESS_ALLOWED_ACE>())?;
+        let header = |ace_type, ace_size| ACE_HEADER {
+            AceType: ace_type,
+            AceFlags: 0,
+            AceSize: ace_size,
+        };
+        assert!(validate_allowed_ace_header(header(0, size), usize::from(size)).is_ok());
+        assert!(validate_allowed_ace_header(header(1, size), usize::from(size)).is_err());
+        assert!(validate_allowed_ace_header(header(0, size - 1), usize::from(size)).is_err());
+        assert!(validate_allowed_ace_header(header(0, size), usize::from(size - 1)).is_err());
+        Ok(())
+    }
 
     #[test]
     fn ace_sid_length_is_bounded_before_win32_reads_it() {
