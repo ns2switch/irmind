@@ -295,7 +295,9 @@ fn verify_acl(acl: *mut ACL, descriptor: *mut c_void, sid: &[u8], is_dir: bool) 
     if unsafe { (*acl).AceCount } != 1 {
         return Err(denied("Windows DACL has unexpected ACEs"));
     }
-    let mut raw_ace: *mut c_void = ptr::null_mut();
+    // If the out parameter is left untouched, the bounds check below rejects
+    // the ACL header because it precedes the ACE payload.
+    let mut raw_ace = acl.cast::<c_void>();
     // SAFETY: acl is live and index zero exists because AceCount is one.
     if unsafe { GetAce(acl, 0, &raw mut raw_ace) } == 0 || raw_ace.is_null() {
         return Err(denied("Windows DACL has no user ACE"));
