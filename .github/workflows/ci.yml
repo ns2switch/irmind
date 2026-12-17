@@ -108,6 +108,8 @@ jobs:
     permissions:
       contents: read
       actions: read
+      packages: read
+      attestations: read
     needs: dco
     if: ${{ !cancelled() && needs.dco.result == 'success' && needs.dco.outputs.run_ci == 'true' && (github.event_name != 'workflow_dispatch' || (!inputs.release_profile_benchmark && !inputs.release_profile_reproducibility && !inputs.release_binary_reproducibility)) }}
     runs-on: ubuntu-22.04
@@ -199,6 +201,19 @@ jobs:
         run: |
           python3 -B .github/scripts/test_release_platforms.py
           python3 -B .github/scripts/test_release_build_environment.py
+      - name: Verify the changed release toolchain on Linux
+        if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && needs.dco.outputs.docs_only != 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR_BASE: ${{ github.event.pull_request.base.sha }}
+          PR_HEAD: ${{ github.event.pull_request.head.sha }}
+        run: |
+          if git diff --quiet "$PR_BASE...$PR_HEAD" -- .github/release-environment; then
+            exit 0
+          fi
+          trap 'docker logout ghcr.io >/dev/null' EXIT
+          bash .github/scripts/verify_release_toolchain.sh
+          python3 .github/scripts/run_pinned_linux_release.py linux-x86_64 toolchain ubuntu-22.04
       - name: Test release-note policy links and retry behavior
         if: needs.dco.outputs.docs_only != 'true'
         run: |
@@ -580,10 +595,11 @@ jobs:
         run: python -c "from pathlib import Path; from shutil import rmtree; [rmtree(p) for p in map(Path, ('bin', 'foreign-export')) if p.is_dir()]"
   release_binaries:
     needs: dco
-    if: ${{ needs.dco.outputs.release_build == 'true' || (github.event_name == 'workflow_dispatch' && inputs.release_binary_reproducibility && startsWith(github.ref, 'refs/heads/')) }}
+    if: ${{ needs.dco.outputs.release_build == 'true' || (github.event_name == 'workflow_dispatch' && !inputs.build_release_toolchain && inputs.release_binary_reproducibility && startsWith(github.ref, 'refs/heads/')) }}
     permissions:
       contents: read
       packages: read
+      attestations: read
     uses: ./.github/workflows/release-binaries.yml
     with:
       signing_rehearsal: ${{ github.event_name == 'workflow_dispatch' && inputs.release_dry_run == true }}
@@ -900,7 +916,7 @@ jobs:
         run: gh workflow run update.yml --repo ns2switch/homebrew-irmind --ref main -f tag="$GITHUB_REF_NAME"
 
   release_profile:
-    if: ${{ github.event_name == 'workflow_dispatch' && (inputs.release_profile_benchmark || inputs.release_profile_reproducibility) && !inputs.release_dry_run && !inputs.profile_linux && startsWith(github.ref, 'refs/heads/') }}
+    if: ${{ github.event_name == 'workflow_dispatch' && !inputs.build_release_toolchain && (inputs.release_profile_benchmark || inputs.release_profile_reproducibility) && !inputs.release_dry_run && !inputs.profile_linux && startsWith(github.ref, 'refs/heads/') }}
     permissions:
       contents: read
       attestations: read

@@ -1,0 +1,4 @@
+{
+  "image": "ghcr.io/ns2switch/irmind-release-toolchain@sha256:21b22764b83a5bf958cc4627fcd8620dd904f543bd7d057c5a983139a59874ac",
+  "toolchain_lock_sha256": "1c52ee8610926421d733c16e56dc4ef5de017ba0db1381a781739d5581da7159"
+}

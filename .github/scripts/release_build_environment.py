@@ -9,7 +9,7 @@ import platform
 import subprocess
 
 from build_release_binaries import PLATFORMS
-from run_pinned_linux_release import LOCK, read_lock
+from run_pinned_linux_release import LOCK, PREBUILT, read_lock, read_prebuilt
 
 FILENAME = "BUILD-ENVIRONMENT.json"
 NATIVE_FIELDS = {
@@ -80,17 +80,18 @@ def validate(report, destination, commit):
         raise ValueError(f"Build environment for {destination} is missing required tool versions")
 
 
-def assemble(artifacts, commit):
+def assemble(artifacts, commit, image_path=PREBUILT):
     targets = {}
     contents = LOCK.read_bytes()
     lock = read_lock(contents)
+    image = read_prebuilt(contents, image_path.read_bytes())
     for destination in PLATFORMS:
         path = artifacts / destination / FILENAME
         report = json.loads(path.read_text(encoding="utf-8"))
         validate(report, destination, commit)
         if destination in lock["targets"]:
             expected = {
-                "container_image": lock["targets"][destination]["image"],
+                "container_image": image,
                 "toolchain_lock_sha256": hashlib.sha256(contents).hexdigest(),
                 "ubuntu_snapshot": lock["ubuntu_snapshot"],
             }
