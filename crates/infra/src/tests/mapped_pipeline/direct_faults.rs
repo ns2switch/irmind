@@ -353,3 +353,96 @@ fn a_short_disordered_prefix_spills_without_redecoding_the_source() {
         2
     );
 }
+
+struct StagingCapacityOnce(std::sync::atomic::AtomicBool);
+
+impl irmind_app::SourceDecoder for StagingCapacityOnce {
+    fn identity(&self) -> ParserIdentity<'_> {
+        JsonSourceDecoder.identity()
+    }
+
+    fn decode_reader(
+        &self,
+        input: SourceInput<'_>,
+        emit: &mut dyn FnMut(Tainted<SourceRecordV1>) -> Result<(), AppError>,
+    ) -> Result<ParseReport, AppError> {
+        let interrupt = input.metadata.source.reference() == "retry.json"
+            && self.0.swap(false, std::sync::atomic::Ordering::SeqCst);
+        JsonSourceDecoder.decode_reader(input, &mut |record| {
+            emit(record)?;
+            if interrupt {
+                return Err(irmind_app::FixedAppError::StorageCaseStagingCapacity {
+                    required: 2,
+                    available: 1,
+                }
+                .into());
+            }
+            Ok(())
+        })
+    }
+}
+
+#[test]
+fn a_staging_capacity_stop_preserves_previous_sources_and_allows_resume() {
+    let root = tempfile::tempdir().unwrap();
+    let decoder = Arc::new(StagingCapacityOnce(std::sync::atomic::AtomicBool::new(
+        true,
+    )));
+    let (store, engine, catalog) = fixture_decoder(root.path(), decoder);
+    let case = engine
+        .create_case("Staging capacity", "local only")
+        .unwrap();
+    let sources = ["accepted.json".to_owned(), "retry.json".to_owned()];
+    fs::write(
+        root.path().join(&sources[0]),
+        r#"{"eventTime":"2026-01-02T03:04:05Z","eventName":"BeforeCapacityStop"}"#,
+    )
+    .unwrap();
+    fs::write(
+        root.path().join(&sources[1]),
+        r#"{"eventTime":"2026-01-02T03:04:06Z","eventName":"AfterCapacityStop"}"#,
+    )
+    .unwrap();
+    let parser = catalog
+        .decoder_selection("parser-json", "json-source-v1")
+        .unwrap();
+    let large = LargeCaseUseCases {
+        engine: &engine,
+        store: store.as_ref(),
+        parser: &parser,
+    };
+    let token = CancellationToken::new();
+    let mapping_runs = || {
+        store
+            .entries(&case.id)
+            .unwrap()
+            .iter()
+            .filter(|entry| entry.kind == irmind_domain::AuditEventKind::MappingRunV1)
+            .count()
+    };
+    let accepted = large
+        .ingest_local_batch(&case.id, root.path(), &sources[..1], false, &token)
+        .unwrap();
+    assert_eq!(accepted.len(), 1);
+    assert_eq!(mapping_runs(), 1);
+    let err = large.ingest_local_batch(&case.id, root.path(), &sources[1..], false, &token);
+    assert!(matches!(
+        err,
+        Err(AppError::Fixed(
+            irmind_app::FixedAppError::StorageCaseStagingCapacity {
+                required: 2,
+                available: 1,
+            }
+        ))
+    ));
+    engine.verify(&case.id).unwrap();
+    assert_eq!(mapping_runs(), 1);
+    let resumed = large
+        .ingest_local_batch(&case.id, root.path(), &sources, false, &token)
+        .unwrap();
+    assert_eq!(resumed.len(), 2);
+    assert_eq!(resumed[0], accepted[0]);
+    assert_eq!(resumed[1].0, "retry.json");
+    assert_eq!(mapping_runs(), 2);
+    engine.verify(&case.id).unwrap();
+}
