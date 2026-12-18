@@ -503,6 +503,11 @@ impl Engine<'_> {
             let share = self.child_query_share(&task, cancel)?;
             let kind = SubagentTypeSnapshotV1::new(case, &task.type_id).map_err(|_| invalid())?;
             let skill_snapshot_sha256 = if let Some(skill) = task.skill {
+                if !self.forensic_methods_enabled {
+                    return Err(AppError::Policy(
+                        crate::skills::runtime::METHODS_DISABLED.into(),
+                    ));
+                }
                 if !kind
                     .definition()
                     .skills()

@@ -2,6 +2,7 @@
 
 import argparse
 from contextlib import contextmanager
+from filecmp import cmp
 import hashlib
 import os
 from pathlib import Path, PurePosixPath
@@ -234,8 +235,10 @@ def checksums(directory):
 
 def verify_rebuild(destination, first, second):
     expected, reproduced = checksums(first), checksums(second)
+    if expected.keys() != reproduced.keys():
+        raise SystemExit(f"{destination}: clean builds produced different files")
     for filename, digest in expected.items():
-        if reproduced.get(filename) != digest:
+        if reproduced[filename] != digest or not cmp(first / filename, second / filename, shallow=False):
             raise SystemExit(f"{destination} {filename} differs: "
                              f"{digest} vs {reproduced.get(filename)}")
         print(f"{destination} {filename}: reproduced SHA-256 {digest}")

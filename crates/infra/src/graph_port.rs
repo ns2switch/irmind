@@ -40,6 +40,42 @@ impl EvidenceGraph for LocalStore {
             .summary_native(id, &artifacts, &CancellationToken::new())
     }
 
+    fn initial_graph_summary(&self, id: &CaseId) -> Result<String, AppError> {
+        let artifacts = self.query_artifacts(id, &GraphQueryFilter::default())?;
+        let inventory = InitialEventInventory::read(&artifacts);
+        Ok(inventory.catalog_summary())
+    }
+
+    fn initial_timeline(
+        &self,
+        id: &CaseId,
+        limit: usize,
+    ) -> Result<(Option<Vec<TimelineEvent>>, Option<String>), AppError> {
+        let filter = GraphQueryFilter::default();
+        let mut artifacts = self.query_artifacts(id, &filter)?;
+        let inventory = InitialEventInventory::read(&artifacts);
+        if inventory.use_catalog_preview() {
+            if inventory.evtx_files == 0 {
+                return Ok((None, None));
+            }
+            let notice = format!(
+                "Initial timeline is limited to indexed EVTX. {}",
+                inventory.catalog_summary()
+            );
+            artifacts.artifacts.retain(is_evtx_event_artifact);
+            let timeline = self
+                .parquet
+                .queries(&artifacts.source_names)
+                .timeline_native(id, &artifacts, &filter, limit, &CancellationToken::new())?;
+            return Ok((Some(timeline), Some(notice)));
+        }
+        let timeline = self
+            .parquet
+            .queries(&artifacts.source_names)
+            .timeline_native(id, &artifacts, &filter, limit, &CancellationToken::new())?;
+        Ok((Some(timeline), None))
+    }
+
     fn timeline_filtered(
         &self,
         id: &CaseId,
@@ -417,9 +453,103 @@ impl LocalStore {
     }
 }
 
+#[derive(Default)]
+struct InitialEventInventory<'a> {
+    files: usize,
+    bytes: u64,
+    rows: u64,
+    evtx_files: usize,
+    partition_days: Option<(&'a str, &'a str)>,
+}
+
+impl<'a> InitialEventInventory<'a> {
+    fn read(artifacts: &'a [ParquetArtifact]) -> Self {
+        let mut inventory = Self::default();
+        for artifact in artifacts {
+            let ParquetArtifact::V3(signed) = artifact;
+            if signed.core().schema == irmind_domain::ArtifactSchemaV2::CommonEvents {
+                inventory.files += 1;
+                inventory.evtx_files += usize::from(is_evtx_event_artifact(artifact));
+                inventory.bytes = inventory.bytes.saturating_add(artifact.size());
+                inventory.rows = inventory.rows.saturating_add(signed.pipeline().rows());
+                let date = artifact.partition_date();
+                if date != "unknown" {
+                    let (first, last) = inventory.partition_days.unwrap_or((date, date));
+                    inventory.partition_days = Some((date.min(first), date.max(last)));
+                }
+            }
+        }
+        inventory
+    }
+
+    fn use_catalog_preview(&self) -> bool {
+        // Preserve the full startup scan for EVTX-only cases and cases below
+        // the existing ordered scan file limit.
+        self.files != self.evtx_files && self.files > crate::parquet_store::MAX_QUERY_FILES
+    }
+
+    fn catalog_summary(&self) -> String {
+        let dates = self.partition_days.map_or_else(
+            || " Signed partition dates are unavailable.".to_owned(),
+            |(first, last)| {
+                format!(" Signed UTC partition days run from {first} through {last}, inclusive.")
+            },
+        );
+        let Self {
+            files, bytes, rows, ..
+        } = self;
+        format!(
+            "Partial graph summary from the signed catalog: {rows} indexed rows in {files} event artifacts, \
+             {bytes} bytes.{dates} Event rows were not scanned for this summary. Narrow the time \
+             window and use a source or event selector where available. The summary cannot establish absence."
+        )
+    }
+}
+
+fn is_evtx_event_artifact(artifact: &ParquetArtifact) -> bool {
+    let ParquetArtifact::V3(signed) = artifact;
+    signed.core().schema == irmind_domain::ArtifactSchemaV2::CommonEvents
+        && signed.core().parser_id == "parser-evtx"
+}
+
 fn with_coverage(filter: &GraphQueryFilter, output: String) -> String {
     match filter.coverage_notice() {
         Some(notice) => format!("{notice}\n{output}"),
         None => output,
+    }
+}
+
+#[cfg(test)]
+mod initial_inventory_tests {
+    use super::InitialEventInventory;
+
+    #[test]
+    fn large_mixed_cases_use_the_partial_preview_and_keep_evtx() {
+        let at_limit = InitialEventInventory {
+            files: crate::parquet_store::MAX_QUERY_FILES,
+            rows: 1_000_000,
+            bytes: 48 * 1024 * 1024,
+            ..InitialEventInventory::default()
+        };
+        assert!(!at_limit.use_catalog_preview());
+        let above_limit = InitialEventInventory {
+            files: crate::parquet_store::MAX_QUERY_FILES + 1,
+            ..at_limit
+        };
+        assert!(above_limit.use_catalog_preview());
+        assert!(
+            InitialEventInventory {
+                evtx_files: 1,
+                ..above_limit
+            }
+            .use_catalog_preview()
+        );
+        assert!(
+            !InitialEventInventory {
+                evtx_files: above_limit.files,
+                ..above_limit
+            }
+            .use_catalog_preview()
+        );
     }
 }

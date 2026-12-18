@@ -314,13 +314,26 @@ impl Engine<'_> {
                 ));
             }
             Err(error) if origin == crate::AuditOrigin::Model => {
-                let Some(message) = local::recoverable_tool_failure(&error) else {
+                // Leave feedback for already recoverable failures unchanged.
+                if let Some(message) = local::recoverable_tool_failure(&error) {
+                    return Ok(ToolFeedback {
+                        outcome: crate::TurnToolOutcome::Failed(message),
+                        ..format!("Tool error: {message}").into()
+                    });
+                }
+                let Some(reason) = error::model_policy_refusal(&error) else {
                     return Err(error);
                 };
-                return Ok(ToolFeedback {
-                    outcome: crate::TurnToolOutcome::Failed(message),
-                    ..format!("Tool error: {message}").into()
-                });
+                let notice = format!("{} denied: {reason}.", call.tool().as_str());
+                self.audit_local(
+                    id,
+                    crate::AuditOrigin::Policy,
+                    AuditEventKind::Denied,
+                    &notice,
+                    None,
+                )
+                .await?;
+                return Ok(ToolFeedback::policy_notice(notice, reason));
             }
             other => other?,
         };

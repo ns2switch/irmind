@@ -8,7 +8,7 @@ use parquet::arrow::arrow_reader::{ArrowPredicateFn, ParquetRecordBatchReaderBui
 use std::sync::mpsc::{SyncSender, sync_channel};
 use std::time::Instant;
 
-pub(super) const MAX_QUERY_FILES: usize = 8192;
+pub(crate) const MAX_QUERY_FILES: usize = 8192;
 mod bloom;
 mod common;
 mod event_query;
@@ -71,9 +71,10 @@ impl ParquetStore {
             })
             .collect::<Vec<_>>();
         if selected.len() > MAX_QUERY_FILES {
-            return Err(AppError::Policy(
-                "too many Parquet partitions; narrow the query".into(),
-            ));
+            return Err(irmind_app::FixedAppError::AdapterPolicy(
+                irmind_app::AdapterPolicyError::GraphQueryFileLimit,
+            )
+            .into());
         }
         let case_dir = self.case_dir(spec.id)?;
         let mut source_units = std::collections::BTreeMap::new();

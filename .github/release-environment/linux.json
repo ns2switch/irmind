@@ -1,0 +1,31 @@
+{
+  "ubuntu_snapshot": "20261216T000000Z",
+  "rust_version": "1.97.1",
+  "rust_archive_date": "2026-07-16",
+  "mold_version": "2.42.1",
+  "targets": {
+    "linux-x86_64": {
+      "image": "ubuntu@sha256:9040fa528ca1bf83869d9572c53fa2047335e980ac5606774b369d3363d97591",
+      "platform": "linux/amd64",
+      "suite": "jammy",
+      "triplet": "x86_64-unknown-linux-gnu",
+      "python": "python3.11",
+      "python_version": "3.11.18",
+      "python_sha256": "9120e0a653868f6e3698d36cdd99e5a58903ec9469e448f21d98f7b16d8fa290",
+      "rustc": "9819d0a32d56bd339585319c80260e332779f5541fd66838ab7e016d6c814819",
+      "cargo": "e1be5f5ff7f7f80ca506fb65770b759edbdc6d303781ed71c5de8ec8a8394779",
+      "rust-std": "1c1e704ae80126b7de34f72ea2825f7fd01736dec20732faed47374b95282fba",
+      "mold": "6ff270c9bf07d2bec5c98aa324eb7c4daf6a1a4d815c05ff1708049616047855"
+    },
+    "linux-aarch64": {
+      "image": "ubuntu@sha256:90aa95dc2dc1c90f4757324b71c82f19bcafc69e46b22ac44fa3aeef7541a563",
+      "platform": "linux/arm64",
+      "suite": "noble",
+      "triplet": "aarch64-unknown-linux-gnu",
+      "python": "python3",
+      "rustc": "b344b81f0cd4c2246c7da8b197fe7a339d7dd02bb15cb69b2524115d9c75224c",
+      "cargo": "8f70bcaccea5ba4db187c3fd4d64e24592b4e16af513497201f5909d61691dbe",
+      "rust-std": "46aed8e63186350004d8ec6afca798811e6530b514352e5a8a26f3dc4939b3be"
+    }
+  }
+}

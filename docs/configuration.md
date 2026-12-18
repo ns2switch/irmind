@@ -2,6 +2,14 @@
 
 This page is for operators setting up a controlled evaluation. It explains case scope, policy, non-secret settings, and keystore selection. For connector permissions, see [modules](modules.md).
 
+## Forensic methods
+
+For a session without forensic methods, pass `--no-forensic-methods` before
+the command or set `IRMIND_NO_FORENSIC_METHODS=true`. The catalog is hidden
+and the investigation cannot load methods with `skill_read` or a method
+shortcut. The option also applies to methods used by delegated tasks.
+Existing signed method receipts remain verifiable.
+
 ## Model output
 
 Case requests reserve input and output tokens before the main model, subagents,

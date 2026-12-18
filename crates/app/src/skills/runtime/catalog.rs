@@ -132,6 +132,9 @@ impl Engine<'_> {
             .collect())
     }
     pub fn skill_invocable(&self, name: &str) -> bool {
+        if !self.forensic_methods_enabled {
+            return false;
+        }
         let Ok(name) = SkillName::parse(name) else {
             return false;
         };

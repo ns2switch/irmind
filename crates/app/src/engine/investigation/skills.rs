@@ -12,7 +12,7 @@ impl Engine<'_> {
         input: &str,
         cancel: &crate::CancellationToken,
     ) -> Result<(), AppError> {
-        if self.skills.is_none() {
+        if !self.forensic_methods_enabled || self.skills.is_none() {
             return Ok(());
         }
         let catalog = self
@@ -81,6 +81,18 @@ impl Engine<'_> {
         call: &ModelToolCall,
         cancel: &crate::CancellationToken,
     ) -> Result<String, AppError> {
+        if !self.forensic_methods_enabled {
+            let notice = crate::skills::runtime::METHODS_DISABLED;
+            self.audit_local(
+                &case.id,
+                AuditOrigin::Policy,
+                AuditEventKind::Denied,
+                notice,
+                None,
+            )
+            .await?;
+            return Ok(notice.into());
+        }
         let decision = self
             .evaluate_proposal(case, call.proposal().clone(), AuditOrigin::Model)
             .await?;

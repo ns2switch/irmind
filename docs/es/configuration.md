@@ -4,6 +4,14 @@ Traducción de docs/configuration.md en el commit f47845c5b47a86bf6f838b7fd67fdd
 
 Esta página es para quienes preparan una evaluación controlada. Explica el alcance de los casos, la política, los ajustes no secretos y la selección del backend. Los permisos de los conectores están en [módulos](modules.md).
 
+## Métodos forenses
+
+Para una sesión sin métodos forenses, pasa `--no-forensic-methods` antes del
+comando o configura `IRMIND_NO_FORENSIC_METHODS=true`. El catálogo queda oculto
+y la investigación no puede cargar métodos con `skill_read` ni mediante un
+atajo. La opción también se aplica a los métodos de las tareas delegadas.
+Los recibos firmados existentes siguen siendo verificables.
+
 ## Salida del modelo
 
 Las peticiones del caso reservan entrada y salida antes de enviar una llamada

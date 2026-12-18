@@ -66,9 +66,10 @@ impl ParquetStore {
             })
             .collect::<Vec<_>>();
         if selected.len() > MAX_QUERY_FILES {
-            return Err(AppError::Policy(
-                "too many Parquet partitions; narrow the query".into(),
-            ));
+            return Err(irmind_app::FixedAppError::AdapterPolicy(
+                irmind_app::AdapterPolicyError::GraphQueryFileLimit,
+            )
+            .into());
         }
         let dir = self.case_dir(spec.id)?;
         let mut ordered = Vec::with_capacity(selected.len());

@@ -785,3 +785,61 @@ fn parallel_cloudtrail_reassigns_overflow_and_keeps_canonical_artifacts() {
         );
     }
 }
+
+#[test]
+fn capture_preflight_counts_the_capture_rows_and_pending_parquet() {
+    let compressed = 1024;
+    assert_eq!(
+        super::estimate_capture_bytes(compressed).ok(),
+        Some(compressed + 2 * compressed * 16),
+    );
+    assert!(super::estimate_capture_bytes(u64::MAX).is_err());
+}
+
+#[test]
+fn too_little_space_refuses_a_gzip_group_before_capture_and_allows_retry() {
+    let root = tempfile::tempdir().unwrap();
+    let store = crate::parquet_store::fixtures::store(root.path());
+    let name = "cloudtrail.json.gz";
+    let bytes =
+        include_bytes!("../../../../../testkit/fixtures/common/cloudtrail-delivery.json.gz");
+    std::fs::write(root.path().join(name), bytes).unwrap();
+    let case = irmind_domain::CaseId::parse("11111111-1111-1111-1111-111111111111").unwrap();
+    let request = MappedIngestRequest {
+        case_id: &case,
+        source_root: root.path(),
+        relative_paths: &[name.into()],
+        copy_original: false,
+        parser: &irmind_mod_parser_json::JsonParser,
+        committed_artifacts: CommittedArtifacts::Slice(&[]),
+        limits: irmind_app::PartitionLimits::default(),
+    };
+    let cancel = CancellationToken::new();
+    let required = 64 * 1024 * 1024 + super::estimate_capture_bytes(bytes.len() as u64).unwrap();
+    for available in [required - 1, required] {
+        let result = ParquetStore::check_capture_preflight_with_space(
+            &request,
+            request.relative_paths.iter(),
+            &cancel,
+            || Ok(available),
+        );
+        if available < required {
+            assert!(matches!(
+                result,
+                Err(AppError::Fixed(irmind_app::FixedAppError::StorageCaseStagingCapacity {
+                    required: reported,
+                    available: checked,
+                })) if reported == required && checked == available
+            ));
+        } else {
+            result.unwrap();
+        }
+        assert_eq!(
+            std::fs::read_dir(store.spool_dir(&case).unwrap())
+                .unwrap()
+                .count(),
+            0
+        );
+    }
+    assert_eq!(std::fs::read(root.path().join(name)).unwrap(), bytes);
+}
