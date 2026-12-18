@@ -30,6 +30,9 @@ impl Engine<'_> {
         invocation: (uuid::Uuid, &str),
         cancel: &crate::CancellationToken,
     ) -> Result<PreparedSkillRead, AppError> {
+        if !self.forensic_methods_enabled {
+            return Err(AppError::Policy(super::METHODS_DISABLED.into()));
+        }
         let (nonce, call) = invocation;
         let resolved = self.resolve_skill_cancelable(name, cancel)?;
         SkillResourcePath::parse(resource)?;

@@ -527,6 +527,7 @@ impl PreparedStartup {
             Engine::new(ports, ExecutionMode::Attended, clock)?
                 .with_case_lifecycle(self.store.clone())
                 .with_skills(services)?
+                .with_forensic_methods_enabled(!self.cli.no_forensic_methods)
                 .with_large_case_pipeline(self.store.clone(), Arc::new(JsonParser))
                 .with_parser_catalog(catalog),
         )?;
