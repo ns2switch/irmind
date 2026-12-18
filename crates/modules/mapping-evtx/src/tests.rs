@@ -618,3 +618,66 @@ fn operations_keep_classification_when_optional_identifiers_are_unavailable() {
         );
     }
 }
+
+#[test]
+fn known_userdata_only_events_are_outside_native_evtx_selectors() {
+    let mut mappers: Vec<Box<dyn SourceMapper>> = vec![
+        Box::new(SystemMapping::new().unwrap()),
+        Box::new(SysmonMapping::new().unwrap()),
+        Box::new(DnsAnalyticalMapping::new().unwrap()),
+        Box::new(OperationsMapping::new().unwrap()),
+        Box::new(PowerShellMapping::new().unwrap()),
+    ];
+    mappers.extend(
+        SecurityMapping::EVENT_IDS
+            .iter()
+            .map(|&id| Box::new(SecurityMapping::new(id).unwrap()) as Box<dyn SourceMapper>),
+    );
+    for (channel, provider, id, container) in [
+        (
+            "Security",
+            "Microsoft-Windows-Eventlog",
+            1102,
+            "LogFileCleared",
+        ),
+        (
+            "System",
+            "Microsoft-Windows-Eventlog",
+            104,
+            "LogFileCleared",
+        ),
+        (
+            "Microsoft-Windows-WMI-Activity/Operational",
+            "Microsoft-Windows-WMI-Activity",
+            5858,
+            "Operation_ClientFailure",
+        ),
+        (
+            "Microsoft-Windows-TerminalServices-RemoteConnectionManager/Operational",
+            "Microsoft-Windows-TerminalServices-RemoteConnectionManager",
+            1149,
+            "EventXML",
+        ),
+        (
+            "Microsoft-Windows-TerminalServices-RemoteConnectionManager/Operational",
+            "Microsoft-Windows-TerminalServices-RemoteConnectionManager",
+            261,
+            "EventXML",
+        ),
+    ] {
+        let event = source(
+            0,
+            &json!({"Event": {
+                "System": {"Provider": {"#attributes": {"Name": provider}}, "Channel": channel, "EventID": id},
+                "UserData": {(container): {"Param1": "sample"}}
+            }}),
+        );
+        assert!(mappers.iter().all(|mapper| {
+            !mapper
+                .manifest()
+                .selectors()
+                .iter()
+                .any(|selector| selector.matches(&event))
+        }));
+    }
+}
