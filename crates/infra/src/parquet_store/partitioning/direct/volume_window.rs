@@ -31,6 +31,11 @@ impl ParquetStore {
             return Ok(VecDeque::new());
         }
 
+        self.check_capture_preflight(
+            request,
+            groups.iter().flat_map(|paths| paths.iter()),
+            cancel,
+        )?;
         let quota = self.direct_capture_quota(request.case_id)?;
         let staged = std::thread::scope(|scope| {
             let jobs = groups

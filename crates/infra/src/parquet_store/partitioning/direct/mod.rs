@@ -52,6 +52,14 @@ impl ParquetStore {
         }
         let catalog = catalog.for_decoder(identity);
         let paths = Self::direct_group_paths(request, cancel)?;
+        if shared_quota.is_none()
+            && matches!(
+                (identity.name, identity.version),
+                ("parser-json", "json-source-v1")
+            )
+        {
+            self.check_capture_preflight(request, paths.iter(), cancel)?;
+        }
         let request = &MappedIngestRequest {
             relative_paths: &paths,
             ..*request
@@ -315,6 +323,54 @@ impl ParquetStore {
         }
     }
 
+    /// Estimate capacity before creating private captures. The shared writer
+    /// quota still enforces the real allocation, including unexpected expansion.
+    fn check_capture_preflight<'a>(
+        &self,
+        request: &MappedIngestRequest<'_>,
+        paths: impl IntoIterator<Item = &'a String>,
+        cancel: &CancellationToken,
+    ) -> Result<(), AppError> {
+        Self::check_capture_preflight_with_space(request, paths, cancel, || {
+            fs4::available_space(self.spool_dir(request.case_id)?)
+                .map_err(crate::parquet_store::storage)
+        })
+    }
+
+    fn check_capture_preflight_with_space<'a>(
+        request: &MappedIngestRequest<'_>,
+        paths: impl IntoIterator<Item = &'a String>,
+        cancel: &CancellationToken,
+        available: impl FnOnce() -> Result<u64, AppError>,
+    ) -> Result<(), AppError> {
+        let mut estimated = 0_u64;
+        for path in paths {
+            if cancel.is_cancelled() {
+                return Err(AppError::Cancelled);
+            }
+            if !std::path::Path::new(path)
+                .extension()
+                .is_some_and(|ext| ext.eq_ignore_ascii_case("gz"))
+            {
+                continue;
+            }
+            let physical = open_group_source(request.source_root, path)?
+                .metadata()
+                .map_err(crate::parquet_store::storage)?
+                .len();
+            estimated = estimated
+                .checked_add(estimate_capture_bytes(physical)?)
+                .ok_or_else(invalid_source)?;
+        }
+        if estimated == 0 {
+            return Ok(());
+        }
+        let required = estimated
+            .checked_add(64 * 1024 * 1024)
+            .ok_or_else(invalid_source)?;
+        super::staging::check_space(available()?, required)
+    }
+
     fn preflight_direct_group(
         &self,
         request: &MappedIngestRequest<'_>,
@@ -496,6 +552,18 @@ impl ParquetStore {
         }
         Ok(paths)
     }
+}
+
+fn estimate_capture_bytes(compressed: u64) -> Result<u64, AppError> {
+    let expanded = super::staging::standard_allowance(compressed)?
+        .checked_sub(super::staging::MAX_STAGED_ROW)
+        .ok_or_else(invalid_source)?;
+    // The compressed capture, normalized rows and pending Parquet may coexist.
+    // Use the existing staging expansion factor for each of the latter two.
+    expanded
+        .checked_mul(2)
+        .and_then(|bytes| bytes.checked_add(compressed))
+        .ok_or_else(invalid_source)
 }
 
 fn open_group_source(root: &std::path::Path, source: &str) -> Result<std::fs::File, AppError> {
