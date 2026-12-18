@@ -1,0 +1,51 @@
+name: Native mapping projection parity
+
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - 'crates/domain/src/policy/evtx_query.rs'
+      - '.github/scripts/compare_native_mapping_vectors.py'
+      - '.github/workflows/native-mapping-pr.yml'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: native-mapping-pr-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  replay:
+    name: Mapping replay (${{ matrix.destination }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {destination: linux-x86_64, runner: ubuntu-24.04}
+          - {destination: linux-aarch64, runner: ubuntu-24.04-arm}
+          - {destination: macos-x86_64, runner: macos-15-intel}
+          - {destination: macos-aarch64, runner: macos-26}
+          - {destination: windows-x86_64, runner: windows-2025-vs2026}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 45
+    env:
+      # v0.8.11 is the published reference for the v0.8.12 EVTX policy change.
+      BASELINE: d2bc5ef9ed93a755ff9d6a5788248e6b6f018333
+      DESTINATION: ${{ matrix.destination }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+      - uses: actions/setup-python@a309ff8b426b58ec0e2a45f0f869d46889d02405 # v6.2.0
+        with: {python-version: '3.11'}
+      - uses: dtolnay/rust-toolchain@766a42937d994bd78bb4591385445c188ccb3f09 # 1.97.1
+      - name: Compare projections from the native synthetic fixtures
+        shell: bash
+        run: python .github/scripts/compare_native_mapping_vectors.py "$BASELINE" "$DESTINATION" mapping-vector-replay.json
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: mapping-vector-replay-${{ matrix.destination }}
+          path: mapping-vector-replay.json
+          if-no-files-found: error
