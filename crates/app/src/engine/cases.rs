@@ -236,6 +236,7 @@ impl<'a> Engine<'a> {
             module_fingerprint: "none".into(),
             source_scopes: crate::BTreeMap::new(),
             skills: None,
+            forensic_methods_enabled: true,
             threat_intel: None,
             siems: Vec::new(),
             result_decoders: crate::BTreeMap::new(),

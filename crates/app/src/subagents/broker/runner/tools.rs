@@ -123,6 +123,12 @@ impl Engine<'_> {
                 return Ok(false);
             }
             let case = CaseId::parse(&started.plan.case_id).map_err(|_| invalid())?;
+            if call.tool == Tool::SkillRead.as_str() && !self.forensic_methods_enabled {
+                state
+                    .coverage
+                    .insert(crate::skills::runtime::METHODS_DISABLED.into());
+                return Ok(false);
+            }
             if call.tool == Tool::SourceQuery.as_str()
                 && !started
                     .plan

@@ -173,6 +173,7 @@ pub struct Engine<'a> {
     pub(crate) object_progress: ObjectProgressMap,
     orphan_cleanup: Arc<std::sync::Mutex<std::collections::HashMap<CaseId, usize>>>,
     pub(crate) skills: Option<Arc<crate::SkillServices>>,
+    pub(crate) forensic_methods_enabled: bool,
     pub(crate) subagents: Option<Arc<crate::subagents::SubagentPorts>>,
     pub(crate) source_queries: Option<Arc<crate::source_queries::SourceQueryPorts>>,
     pub(crate) mcp_runtime: Option<Arc<crate::mcp::McpRuntime>>,
@@ -284,6 +285,7 @@ impl<'a> Engine<'a> {
             object_progress: Arc::clone(&self.object_progress),
             orphan_cleanup: Arc::clone(&self.orphan_cleanup),
             skills: self.skills.clone(),
+            forensic_methods_enabled: self.forensic_methods_enabled,
             subagents: self.subagents.clone(),
             source_queries: self.source_queries.clone(),
             mcp_runtime: self.mcp_runtime.clone(),
@@ -464,7 +466,7 @@ impl Engine<'_> {
                     .any(|port| port.supports(&Tool::EdrDetections)),
                 "ti_lookup_internal" => !self.internal_intel.is_empty(),
                 "ti_lookup_external" => self.threat_intel.is_some(),
-                "skill_read" => self.skills.is_some(),
+                "skill_read" => self.forensic_methods_enabled && self.skills.is_some(),
                 "delegate_task" => {
                     self.skills.is_some()
                         && self.subagents.is_some()

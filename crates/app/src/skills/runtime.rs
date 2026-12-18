@@ -99,6 +99,8 @@ pub(crate) struct ResolvedSkill {
     snapshot: SkillSnapshotV2,
     catalog: Option<crate::catalog::VerifiedCatalogIndex>,
 }
+pub(crate) const METHODS_DISABLED: &str = "Forensic methods are disabled for this session.";
+
 impl Engine<'_> {
     pub fn with_skills(mut self, services: SkillServices) -> Result<Self, AppError> {
         let trusted = self.verifier.trusted_public_key(&services.agent.actor())?;
@@ -108,6 +110,13 @@ impl Engine<'_> {
         self.skills = Some(Arc::new(services));
         Ok(self)
     }
+    /// Keep the service for receipt verification when method use is disabled.
+    #[must_use]
+    pub fn with_forensic_methods_enabled(mut self, enabled: bool) -> Self {
+        self.forensic_methods_enabled = enabled;
+        self
+    }
+
     pub fn skill_services(&self) -> Option<&SkillServices> {
         self.skills.as_deref()
     }
