@@ -49,7 +49,7 @@ fn evtx_query() -> ToolSpec {
                 "system_op":{"type":"string","enum":["eq","contains"]}, "system_value":{"type":"string"},
                 "data_field":{"type":"string"},
                 "data_op":{"type":"string","enum":["eq","contains"]}, "data_value":{"type":"string"},
-                "fields":{"type":"string","maxLength":512,"description":"Comma-separated literal fields to display, at most eight, such as System.EventID,EventData.TaskName or UserData.EventXML.Param1. Use the actual path in the source; UserData paths select scalar leaves. Null denotes an unavailable field."},
+                "fields":{"type":"string","maxLength":512,"description":"Comma-separated literal fields to display, at most eight, such as System.EventID,EventData.TaskName,EventData.TaskContent. Null denotes an unavailable field."},
                 "order":{"type":"string","enum":["asc","desc"]}, "limit":{"type":"integer","minimum":1,"maximum":50}
             },
             "required":["from","to"],"additionalProperties":false
