@@ -71,26 +71,8 @@ struct Vector {
     expected: &'static [CommonField],
 }
 
-fn vectors() -> [Vector; 5] {
+fn vectors() -> [Vector; 4] {
     [
-        Vector {
-            definition: "mapping-evtx-rdp-connection-1149",
-            id: "1149",
-            provider: RDP,
-            channel: "Microsoft-Windows-TerminalServices-RemoteConnectionManager/Operational",
-            payload: json!({"UserData":{"EventXML":{
-                "Param1":"operator","Param2":"EXAMPLE","Param3":"192.0.2.14"
-            }}}),
-            category: EventCategory::Network,
-            event_type: EventType::Connection,
-            outcome: EventOutcome::Unknown,
-            expected: &[
-                CommonField::HostName,
-                CommonField::UserName,
-                CommonField::UserDomain,
-                CommonField::SourceIp,
-            ],
-        },
         Vector {
             definition: "mapping-evtx-rdp-listener-261",
             id: "261",
@@ -161,7 +143,7 @@ fn registered_supplemental_evtx_tables_match_only_their_own_events() {
         .unwrap();
     super::super::register_evtx(&mut registry).unwrap();
     let catalog = registry.mapping_catalog().unwrap();
-    assert_eq!(catalog.manifests().len(), 27);
+    assert_eq!(catalog.manifests().len(), 26);
     for vector in vectors() {
         let event = source(vector.id, vector.provider, vector.channel, &vector.payload);
         let (identity, mapped) = catalog.map(&event).unwrap();

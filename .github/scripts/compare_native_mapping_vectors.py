@@ -10,7 +10,6 @@ import json
 import os
 from pathlib import Path
 import re
-import shutil
 import subprocess
 import tempfile
 
@@ -126,12 +125,10 @@ def main():
         source = area / "source"
         subprocess.run([*git, "worktree", "add", "--detach", source, args.baseline], check=True)
         try:
-            baseline_target = area / "baseline-target"
-            baseline = run_tests(source, baseline_target)
-            shutil.rmtree(baseline_target)
+            baseline = run_tests(source, area / "target")
             subprocess.run([*git, "restore", "--", PROBE_FILE], cwd=source, check=True)
             subprocess.run([*git, "checkout", "--detach", candidate], cwd=source, check=True)
-            actual = run_tests(source, area / "candidate-target")
+            actual = run_tests(source, area / "target")
         finally:
             subprocess.run([*git, "worktree", "remove", "--force", source], check=True)
 
