@@ -200,6 +200,8 @@ jobs:
           python3 -B scripts/skills_inventory.py
           python3 -B scripts/sync_core_skills.py
           python3 -B scripts/test_sync_core_skills.py
+      - uses: actions/setup-python@a309ff8b426b58ec0e2a45f0f869d46889d02405 # v6.2.0
+        with: {python-version: '3.11'}
       - name: Test native release coverage
         if: needs.dco.outputs.docs_only != 'true'
         run: |
