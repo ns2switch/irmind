@@ -80,8 +80,19 @@ const CLOUDTRAIL: &[&str] = &[
     "userIdentity.accountId",
     "userIdentity.type",
     "userIdentity.principalId",
+    "userIdentity.accessKeyId",
+    "userIdentity.sessionContext.sessionIssuer.type",
+    "userIdentity.sessionContext.sessionIssuer.arn",
+    "userIdentity.sessionContext.sessionIssuer.principalId",
+    "userIdentity.sessionContext.sessionIssuer.accountId",
+    "userIdentity.sessionContext.sessionIssuer.userName",
+    "requestParameters.bucketName",
+    "requestParameters.key",
+    "requestParameters.userName",
     "requestParameters.roleArn",
+    "requestParameters.policyArn",
     "responseElements.ConsoleLogin",
+    "responseElements.accessKey.accessKeyId",
 ];
 const ENTRA: &[&str] = &[
     "Type",
@@ -209,6 +220,8 @@ pub(super) fn lookup<'a>(parser: &str, name: &'a str) -> Option<Descriptor<'a>> 
         }
         "parser-linux" if LINUX.contains(&field) => Kind::Text,
         "parser-syslog" if field.starts_with("syslog.") && LINUX.contains(&field) => Kind::Text,
+        "parser-json" if field == "readOnly" => Kind::Boolean,
+        "parser-json" if field == "additionalEventData.bytesTransferredOut" => Kind::Unsigned,
         "parser-json" if CLOUDTRAIL.contains(&field) => Kind::Text,
         "parser-entra" if ENTRA.contains(&field) => {
             if field == "properties.status.errorCode" {
@@ -294,4 +307,58 @@ pub(super) fn order(kind: Kind, value: &Value, other: &Value) -> Option<Ordering
         }
         _ => None,
     }
+}
+
+/// Reduce a screened record without copying unapproved nested objects.
+/// Keep the original paths so the subsequent guard pass sees the same field types.
+pub(crate) fn cloudtrail_excerpt(screened: &str, limit: usize) -> Option<String> {
+    let source: Value = serde_json::from_str(screened).ok()?;
+    let payload = source
+        .get("source")
+        .filter(|source| source.is_object())
+        .unwrap_or(&source);
+    let mut fields = serde_json::Map::new();
+    let mut omitted_fields = 0;
+    for field in CLOUDTRAIL
+        .iter()
+        .copied()
+        .chain(["readOnly", "additionalEventData.bytesTransferredOut"])
+    {
+        let value = field
+            .split('.')
+            .try_fold(payload, |parent, key| parent.get(key));
+        let Some(value) = value.filter(|value| !value.is_array() && !value.is_object()) else {
+            continue;
+        };
+        let mut candidate = fields.clone();
+        let mut parent = &mut candidate;
+        let mut path = field.split('.').peekable();
+        while let Some(component) = path.next() {
+            if path.peek().is_some() {
+                parent = parent
+                    .entry(component)
+                    .or_insert_with(|| json!({}))
+                    .as_object_mut()?;
+            } else {
+                parent.insert(component.into(), value.clone());
+            }
+        }
+        candidate.insert(
+            "cloudtrail_projection_omitted_fields".into(),
+            json!(CLOUDTRAIL.len() + 2),
+        );
+        if serde_json::to_string(&candidate).ok()?.len() <= limit {
+            fields = candidate;
+        } else {
+            omitted_fields += 1;
+        }
+    }
+    if fields.is_empty() {
+        return None;
+    }
+    fields.insert(
+        "cloudtrail_projection_omitted_fields".into(),
+        json!(omitted_fields),
+    );
+    serde_json::to_string(&fields).ok()
 }

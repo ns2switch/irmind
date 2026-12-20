@@ -210,3 +210,85 @@ fn approved_event_query_vectors() {
         assert_eq!(json!(coordinates), vector["coordinates"], "{id}");
     }
 }
+
+#[test]
+fn cloudtrail_investigation_paths_keep_types_and_stay_scoped_to_json() {
+    let source = json!({"source": {
+        "readOnly": true,
+        "additionalEventData": {"bytesTransferredOut": 4096},
+        "userIdentity": {"sessionContext": {"sessionIssuer": {"type": "Role"}}},
+        "requestParameters": {"bucketName": "synthetic-bucket", "key": "object"},
+        "responseElements": {"accessKey": {"accessKeyId": "synthetic-id"}}
+    }});
+    for (field, expected) in [
+        ("source.readOnly", json!(true)),
+        (
+            "source.additionalEventData.bytesTransferredOut",
+            json!(4096),
+        ),
+        (
+            "source.userIdentity.sessionContext.sessionIssuer.type",
+            json!("Role"),
+        ),
+        (
+            "source.requestParameters.bucketName",
+            json!("synthetic-bucket"),
+        ),
+        ("source.requestParameters.key", json!("object")),
+        (
+            "source.responseElements.accessKey.accessKeyId",
+            json!("synthetic-id"),
+        ),
+    ] {
+        let field_spec = fields::lookup("parser-json", field).unwrap();
+        assert_eq!(field_spec.get(&source), Some(&expected), "{field}");
+        assert!(fields::lookup("parser-evtx", field).is_none());
+    }
+    assert!(matches!(
+        fields::lookup("parser-json", "source.readOnly")
+            .unwrap()
+            .kind,
+        fields::Kind::Boolean
+    ));
+    assert!(matches!(
+        fields::lookup(
+            "parser-json",
+            "source.additionalEventData.bytesTransferredOut"
+        )
+        .unwrap()
+        .kind,
+        fields::Kind::Unsigned
+    ));
+    assert!(
+        fields::lookup(
+            "parser-json",
+            "source.responseElements.accessKey.secretAccessKey"
+        )
+        .is_none()
+    );
+}
+
+#[test]
+fn cloudtrail_screened_excerpt_preserves_approved_fields_at_small_budgets() {
+    let source = json!({
+        "eventName": "GetObject",
+        "sourceIPAddress": "192.0.2.1",
+        "userAgent": "x".repeat(4_000),
+        "readOnly": true,
+        "userIdentity": {"accessKeyId":"[MASKED]"},
+        "requestParameters": {"bucketName":"synthetic-bucket","unlisted":"never projected"}
+    });
+    let text = fields::cloudtrail_excerpt(&source.to_string(), 300).unwrap();
+    let displayed: Value = serde_json::from_str(&text).unwrap();
+    assert_eq!(displayed["eventName"], "GetObject");
+    assert_eq!(displayed["sourceIPAddress"], "192.0.2.1");
+    assert_eq!(displayed["readOnly"], true);
+    assert_eq!(displayed["userIdentity"]["accessKeyId"], "[MASKED]");
+    assert_eq!(
+        displayed["requestParameters"]["bucketName"],
+        "synthetic-bucket"
+    );
+    assert_eq!(displayed["cloudtrail_projection_omitted_fields"], 1);
+    assert!(!text.contains("never projected"));
+    assert!(fields::cloudtrail_excerpt(&source.to_string(), 10).is_none());
+}

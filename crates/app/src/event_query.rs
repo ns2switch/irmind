@@ -1,6 +1,7 @@
 //! Bounded, typed queries over a verified event projection. Source fields are
 //! selected from a decoder-specific table. No query can execute expressions.
 mod fields;
+pub(crate) use fields::cloudtrail_excerpt;
 pub use fields::common_values;
 
 use crate::{AppError, FixedAppError, IndexedTime};
