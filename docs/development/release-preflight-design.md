@@ -5,7 +5,7 @@ Status: proposed workflow changes, pending review.
 ## Qualify the exact range before cutting a tag
 
 1. Open a release qualification PR against current protected `main`. Keep the candidate branch up to date using a fresh push or PR event. Rerunning the workflow preserves the event's old base and merge ref.
-2. Run `.github/scripts/release_preflight.py` from the exact clean candidate. Pass the full base and head commits, PR number and intended release tag. Use `--before-rehearsal` before dispatch to validate the shipping manifests and lockfiles against the tag. Run again after the rehearsal with the rehearsal and intended build environment records for that head. Use a GitHub credential with read access to Checks, Actions, pull requests, and Code Scanning alerts. If the Code Scanning API is unavailable, the preflight cannot establish that the range is clear.
+2. Run `.github/scripts/release_preflight.py` from the exact clean candidate. Pass the full base and head commits, PR number and intended release tag. Run the early check shown below before dispatch to validate the shipping manifests and lockfiles against the tag. Run again after the rehearsal with the rehearsal and intended build environment records for that head. Use a GitHub credential with read access to Checks, Actions, pull requests, and Code Scanning alerts. If the Code Scanning API is unavailable, the preflight cannot establish that the range is clear.
 3. Require the current PR's successful `ci-matrix-gate`, CodeQL check and alert list, author DCO (including remediations from the base), RustSec checks, and matching build environments. The signed rehearsal uses the same script. Integrate qualified work into protected `main` through the PR before tagging. Reconcile the exact candidate SHA after integration.
 4. Invoke the signed rehearsal with the original qualified PR range retained as explicit evidence. If mechanically integrating the PR changes the SHA to tag, qualify that new SHA before the tag.
 
@@ -25,6 +25,13 @@ Before expensive jobs, distinguish a new candidate head or a deliberately reques
 
 ## Verify release binary versions
 
+Before dispatch, run the early preflight from the exact clean candidate.
+Use the intended tag and the current base and head of the qualification PR.
+
+```sh
+python3 -B .github/scripts/release_preflight.py --repo ns2switch/irmind --pr "$PR" --base "$BASE" --head "$HEAD" --tag "$TAG" --before-rehearsal
+```
+
 Dispatch a signing rehearsal with `release_tag` set to the intended tag.
 On each release target, the build runs `irmind --version` and captures
 Cargo's JSON messages from building `irmind-evtx`. The build takes the
@@ -36,8 +43,13 @@ list before signing and requires version evidence from all five targets.
 The workflow retains `EVTX-CARGO-BUILD.jsonl` and `BINARY-VERSIONS.json`
 in each native build artifact. Verify the signed rehearsal checksum list
 with the rehearsal workflow identity, then unpack those five platform
-artifacts by destination and pass that directory as `--platform-artifacts`.
-Pass the verified signed payload directory as `--verified-release`.
+artifacts by destination. Pass the artifact directory and the verified
+signed payload to the full preflight.
+
+```sh
+python3 -B .github/scripts/release_preflight.py --repo ns2switch/irmind --pr "$PR" --base "$BASE" --head "$HEAD" --tag "$TAG" --rehearsal-environment "$REHEARSAL_ENV" --intended-environment "$INTENDED_ENV" --platform-artifacts "$ARTIFACTS" --verified-release "$VERIFIED_RELEASE"
+```
+
 The preflight prints the SHA-256 of each Cargo log. Keep the two Linux
 container inventories and replace the rehearsal reference if a native
 macOS or Windows environment changes. The tag job checks the actual

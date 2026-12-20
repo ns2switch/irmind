@@ -51,6 +51,14 @@ class LaunchCommandOwners(unittest.TestCase):
         ))
         self.assertIn("--archive", check_docs.irmind_flag_citations("irmind --archive"))
 
+    def test_release_qualification_tools_own_their_flags(self):
+        for command in (
+            "python3 -B .github/scripts/release_preflight.py --before-rehearsal",
+            "python3 -B .github/scripts/qualify_seal_memory.py peaks.jsonl --series default",
+        ):
+            self.assertFalse(check_docs.irmind_flag_citations(command))
+            self.assertIn("--made-up", check_docs.irmind_flag_citations(command + " && irmind --made-up"))
+
     def test_external_lab_and_benchmark_flags_have_their_own_owner(self):
         text = "docker compose --env-file lab.env up\ncurl --cacert ca.crt https://localhost:9200\npython3 scripts/hunteval_benchmark.py --models local.json --execute\npython3 tools/real-validation/lab.py load --windows-utc-offset +00:00\n"
         self.assertEqual(check_docs.irmind_flag_citations(text), set())
