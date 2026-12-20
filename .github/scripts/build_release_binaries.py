@@ -14,6 +14,7 @@ import tarfile
 import tempfile
 from time import monotonic
 
+from check_release_binary_versions import LOG, PROOF, bind_built_helper, check_native
 from reproduce_release_profile import mapping_identities
 from native_mapping.build_inputs import prepare as prepare_mapping_inputs, write_json
 from native_mapping.observe import canonical_json as canonical_observation, cargo_metadata, normalize
@@ -148,7 +149,8 @@ def observed_main(checkout, commit, source, target_dir, env, destination, name):
 
 
 def build_binaries(checkout, commit, destination, output, check_features, compare_windows,
-                   observe_only=False, expected_observation=None, manifest_directory=None):
+                   observe_only=False, expected_observation=None, manifest_directory=None,
+                   expected_tag=None, evidence=None):
     system, _, target = PLATFORMS[destination]
     env = build_env(destination)
     if check_features:
@@ -216,10 +218,28 @@ def build_binaries(checkout, commit, destination, output, check_features, compar
 
     if not observe_only:
         with staged_tree(checkout, commit, "irmind-evtx-release-v1") as source:
-            binary = cargo_build(source, source.parent / "target", env, target, helper_name, [
-                "--manifest-path", "helpers/evtx/Cargo.toml", "--bin", "irmind-evtx",
-            ])
+            manifest = Path("helpers/evtx/Cargo.toml")
+            build_dir = source.parent / "target"
+            flags = ["--manifest-path", str(manifest), "--bin", "irmind-evtx"]
+            if expected_tag:
+                log = evidence / LOG
+                with log.open("wb") as stream:
+                    subprocess.run(
+                        ["cargo", "build", "--release", "--locked", "--message-format=json", *flags],
+                        cwd=source, env=env | {"CARGO_TARGET_DIR": str(build_dir)},
+                        stdout=stream, check=True,
+                    )
+                binary = build_dir / target / "release" / helper_name
+                helper_sha = bind_built_helper(log, binary, source / manifest)
+            else:
+                binary = cargo_build(source, build_dir, env, target, helper_name, flags)
             shutil.copy2(binary, output / helper_name)
+            if expected_tag:
+                shutil.copy2(log, output / LOG)
+                check_native(output, destination, expected_tag, helper_sha)
+                # Build logs contain absolute paths. Compare only the binary payload.
+                shutil.move(output / PROOF, evidence / PROOF)
+                (output / LOG).unlink()
 
 
 def checksums(directory):
@@ -254,6 +274,7 @@ def main():
                         help="record production mapping inputs for this native target")
     parser.add_argument("--mapping-inputs", type=Path,
                         help="verified shared observations for the five release targets")
+    parser.add_argument("--expected-tag", default=os.environ.get("IRMIND_RELEASE_EXPECTED_TAG"))
     args = parser.parse_args()
     if args.observe_only and (args.verify or args.mapping_inputs or args.compare_windows_mappings):
         parser.error("observation is a separate preflight build")
@@ -282,16 +303,21 @@ def main():
             checkout = directory / name
             binaries = first if index == 0 else directory / "second"
             binaries.mkdir()
+            evidence = directory / f"version-evidence-{index}"
+            evidence.mkdir()
             subprocess.run([*worktree, "add", "--detach", checkout, commit], cwd=repo, check=True)
             try:
                 build_binaries(checkout, commit, args.destination, binaries, index == 0,
                                index == 0 and args.compare_windows_mappings,
-                               args.observe_only, observation, manifest_directory)
+                               args.observe_only, observation, manifest_directory, args.expected_tag, evidence)
             finally:
                 subprocess.run([*worktree, "remove", "--force", checkout], cwd=repo, check=True)
             if index != 0:
                 verify_rebuild(args.destination, first, binaries)
         shutil.copytree(first, output)
+        if args.expected_tag and not args.observe_only:
+            for name in (LOG, PROOF):
+                shutil.copy2(directory / "version-evidence-0" / name, output / name)
 
 
 if __name__ == "__main__":

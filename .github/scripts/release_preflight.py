@@ -7,6 +7,11 @@ from pathlib import Path
 import re
 import subprocess
 import sys
+import tomllib
+
+from check_release_binary_versions import check_staged
+from release_build_environment import compare_native_hosts
+from release_version import release_kind
 
 SHA = re.compile(r"[0-9a-f]{40}")
 REPO = re.compile(r"[\w.-]+/[\w.-]+")
@@ -51,16 +56,44 @@ def matches_pr(data, number, base, head):
     )
 
 
+SHIPPING_MANIFESTS = {
+    "irmind": Path("crates/bin/Cargo.toml"),
+    "irmind-tui": Path("crates/tui/Cargo.toml"),
+    "irmind-evtx": Path("helpers/evtx/Cargo.toml"),
+}
+SHIPPING_LOCKS = {
+    Path("Cargo.lock"): {"irmind", "irmind-tui"},
+    Path("helpers/evtx/Cargo.lock"): {"irmind-evtx"},
+    Path("helpers/evtx/fuzz/Cargo.lock"): {"irmind-evtx"},
+}
+
+
+def check_release_source_version(tag, root=Path(".")):
+    release_kind(tag)
+    expected = tag.removeprefix("v")
+    for package, manifest in SHIPPING_MANIFESTS.items():
+        fields = tomllib.loads((root / manifest).read_text(encoding="utf-8"))["package"]
+        require(fields["name"] == package and fields["version"] == expected,
+                f"{manifest}: {package} must declare {expected}, found {fields['version']}")
+    for lock, names in SHIPPING_LOCKS.items():
+        records = tomllib.loads((root / lock).read_text(encoding="utf-8"))["package"]
+        for name in sorted(names):
+            local = [record["version"] for record in records
+                     if record["name"] == name and "source" not in record]
+            require(local == [expected],
+                    f"{lock}: expected local {name} {expected}, found {local}")
+
+
 def compare_environments(rehearsal, intended, head):
     require(rehearsal.get("source_commit") == head and intended.get("source_commit") == head,
             "Both build environment records must refer to the exact candidate SHA")
     for record in (rehearsal, intended):
         require(isinstance(record.get("targets"), dict) and record["targets"].keys() == RELEASE_TARGETS,
                 "Build environment record must cover all five release targets")
-    changed = [target for target in sorted(RELEASE_TARGETS)
-               if rehearsal["targets"][target] != intended["targets"][target]]
-    require(not changed, "Build environment differs for: " + ", ".join(changed))
-    require(rehearsal == intended, "Build environment records differ outside the target entries")
+    compare_native_hosts(rehearsal, intended, strict_native=True)
+    require({k: v for k, v in rehearsal.items() if k != "targets"}
+            == {k: v for k, v in intended.items() if k != "targets"},
+            "Build environment records differ outside the target entries")
 
 
 def check_exact_pr(repo, number, base, head):
@@ -125,16 +158,37 @@ def check_dependencies():
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
+    if sys.argv[1:2] == ["--check-source-tag"]:
+        parser.add_argument("--check-source-tag", required=True)
+        args = parser.parse_args()
+        try:
+            check_release_source_version(args.check_source_tag)
+        except (RuntimeError, ValueError, OSError, KeyError) as error:
+            parser.exit(1, f"FAIL source package version: {error}\n")
+        print(f"OK source package version {args.check_source_tag}")
+        return 0
     parser.add_argument("--repo", required=True)
     parser.add_argument("--pr", required=True, type=int)
     parser.add_argument("--base", required=True)
     parser.add_argument("--head", required=True)
-    parser.add_argument("--rehearsal-environment", required=True, type=Path)
-    parser.add_argument("--intended-environment", required=True, type=Path)
+    parser.add_argument("--tag", required=True)
+    parser.add_argument("--before-rehearsal", action="store_true")
+    parser.add_argument("--rehearsal-environment", type=Path)
+    parser.add_argument("--intended-environment", type=Path)
+    parser.add_argument("--platform-artifacts", type=Path)
+    parser.add_argument("--verified-release", type=Path)
     args = parser.parse_args()
     if not (SHA.fullmatch(args.base) and SHA.fullmatch(args.head)
             and REPO.fullmatch(args.repo) and args.pr > 0):
         parser.error("Use a repository owner/name, a positive PR number and full commit SHAs")
+
+    rehearsal_inputs = (args.rehearsal_environment, args.intended_environment,
+                        args.platform_artifacts, args.verified_release)
+    if args.before_rehearsal:
+        if any(rehearsal_inputs):
+            parser.error("--before-rehearsal does not take rehearsal artifacts")
+    elif not all(rehearsal_inputs):
+        parser.error("Provide the two environment records, platform artifacts and verified release")
 
     try:
         require(run("git", "rev-parse", "HEAD") == args.head, "Check out the exact candidate")
@@ -151,12 +205,17 @@ def main():
         intended = json.loads(args.intended_environment.read_text())
         compare_environments(rehearsal, intended, args.head)
 
+    def check_versions():
+        check_staged(args.platform_artifacts, args.verified_release, args.tag)
+
     checks = (
+        ("source package version", lambda: check_release_source_version(args.tag)),
         ("DCO", lambda: check_dco(args.base, args.head)),
         ("ci-matrix-gate", lambda: check_matrix(args.repo, args.pr, args.base, args.head)),
         ("CodeQL", lambda: check_codeql(args.repo, args.pr, args.head)),
         ("RustSec", check_dependencies),
-        ("build environment", check_build),
+        *((("build environment", check_build), ("native binary versions", check_versions))
+          if not args.before_rehearsal else ()),
         ("candidate range still current", lambda: check_exact_pr(args.repo, args.pr, args.base, args.head)),
     )
     failed = False

@@ -69,3 +69,33 @@ open. For an unsealed case opened for the first time, an intact earlier
 prefix cannot be distinguished from the current chain without an independent
 head commitment. This change introduces no new commitment into case 8 or
 export V12.
+
+## Release qualification for case sealing
+
+The maintainer decision for v0.8.12 adopted the paired F3 gate in
+[#514](https://github.com/ns2switch/irmind/issues/514). Run at least eight
+pairs at each of 20,000, 40,000 and 80,000 sources. Use the signed binary of
+the previous published release (A) and the signed rehearsal binary for the
+exact candidate (B). Alternate A/B and B/A blocks. Use the same host, test
+window and fixture, with resident pages and an idle machine. Record the
+binary digests and their verification, the page warmup and the individual
+peak `RssAnon` and `VmRSS` readings from `/proc/<pid>/status`.
+
+The official F3 scorer is
+[`qualify_seal_memory.py`](../../.github/scripts/qualify_seal_memory.py).
+Give it a JSONL file with one observation per invocation in execution order.
+Each row has `sources`, `pair` (numbered from 1 at each size), `binary` (A or B),
+`series` and both peak readings in integer KiB.
+
+```sh
+python3 -B .github/scripts/qualify_seal_memory.py peaks.jsonl --series default
+```
+
+For each metric and size, F3 reports the median of the paired differences
+B − A and the 95% percentile bootstrap interval (10,000 resamples of whole
+pairs, fixed seed). The two-sided exact sign-permutation p-value for the
+paired median is informational. All six upper interval endpoints must be
+at most 3% of the corresponding median for A. Record any fixed-allocator
+measurements in a separate `fixed-allocator` series for diagnosis. Export and
+`verify-export` retain the eight-pair time gate of at most 5% increase in
+median wall time.

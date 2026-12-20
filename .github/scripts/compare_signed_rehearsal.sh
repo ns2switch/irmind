@@ -22,13 +22,15 @@ while IFS=$'\t' read -r run branch; do
     --certificate-identity "https://github.com/$GITHUB_REPOSITORY/.github/workflows/ci.yml@refs/heads/$branch" \
     --certificate-oidc-issuer https://token.actions.githubusercontent.com
   (cd "$scratch" && sha256sum --strict -c SHA256SUMS)
-  python3 .github/scripts/release_build_environment.py compare "$scratch/BUILD-ENVIRONMENT.json" "$1/BUILD-ENVIRONMENT.json"
-  for platform in linux-x86_64 linux-aarch64; do
+  python3 .github/scripts/release_build_environment.py compare "$scratch/BUILD-ENVIRONMENT.json" "$1/BUILD-ENVIRONMENT.json" --strict-native
+  for platform in linux-x86_64 linux-aarch64 macos-aarch64 macos-x86_64 windows-x86_64; do
+    extension=
+    if [[ "$platform" == windows-* ]]; then extension=.exe; fi
     for component in irmind irmind-evtx; do
-      cmp -- "$scratch/$component-$platform" "$1/$component-$platform"
+      cmp -- "$scratch/$component-$platform$extension" "$1/$component-$platform$extension"
     done
   done
-  printf 'Compared Linux release bytes with signed rehearsal %s\n' "$run"
+  printf 'Compared all five release targets with signed rehearsal %s\n' "$run"
   selected=true
   break
 done < <(jq -r --arg sha "$GITHUB_SHA" '
