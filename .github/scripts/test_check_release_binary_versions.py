@@ -5,7 +5,7 @@ import unittest
 from unittest.mock import patch
 
 from check_release_binary_versions import (
-    LOG, PROOF, TARGETS, bind_built_helper, check_native, check_staged, names, sha256,
+    LOG, PROOF, TARGETS, bind_built_helper, check_native, check_staged, helper_artifact, names, sha256,
 )
 
 
@@ -75,6 +75,19 @@ class VersionEvidenceTest(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "expected irmind 0.8.12"):
                 check_native(directory, target, "v0.8.12", sha256(helper))
         self.assertFalse((directory / PROOF).exists())
+
+    def test_parse_windows_cargo_record_on_the_signing_runner(self):
+        target = "windows-x86_64"
+        directory, _ = self.prepare(target)
+        log = directory / LOG
+        artifact = json.loads(log.read_text(encoding="utf-8"))
+        artifact.update(
+            package_id="path+file:///C:/workspace/helpers/evtx#irmind-evtx@0.8.12",
+            manifest_path=r"C:\workspace\helpers\evtx\Cargo.toml",
+            executable=r"C:\target\x86_64-pc-windows-msvc\release\irmind-evtx.exe",
+        )
+        log.write_text(json.dumps(artifact) + "\n", encoding="utf-8")
+        self.assertEqual(helper_artifact(log), (artifact, "0.8.12"))
 
     def test_reject_cargo_artifact_from_other_executable(self):
         directory, helper = self.prepare(TARGETS[0])

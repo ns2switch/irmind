@@ -3,7 +3,7 @@
 import argparse
 import hashlib
 import json
-from pathlib import Path
+from pathlib import Path, PureWindowsPath
 import re
 import subprocess
 import sys
@@ -37,7 +37,8 @@ def helper_artifact(log):
     prefix, _, package = package_id.rpartition("#")
     name, separator, version = package.partition("@")
     if (not prefix.startswith("path+file:") or name != "irmind-evtx" or not separator
-            or Path(artifact["manifest_path"]).parts[-3:] != ("helpers", "evtx", "Cargo.toml")):
+            or PureWindowsPath(artifact["manifest_path"]).parts[-3:]
+                != ("helpers", "evtx", "Cargo.toml")):
         raise ValueError(f"{log}: expected the local irmind-evtx package")
     return artifact, version
 
