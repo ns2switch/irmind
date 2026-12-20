@@ -46,6 +46,50 @@ mod tests {
     }
 
     #[test]
+    fn published_bundled_receipts_verify_only_with_their_exact_inventory() {
+        use irmind_app::{SignedEntry, SkillOrigin, SkillReceiptVerifier, SkillSnapshotV2};
+        use irmind_domain::{Actor, AuditEventKind};
+
+        fn check(skill: &CompiledSkill, inventory: &str) -> bool {
+            let hash: [u8; 32] = hex::decode(inventory).unwrap().try_into().unwrap();
+            let snapshot = SkillSnapshotV2::new(skill, SkillOrigin::Bundled, hash);
+            let receipt = SignedEntry {
+                seq: 1,
+                case_id: "synthetic".into(),
+                at: 0,
+                actor: Actor::Analyst,
+                origin: "system".into(),
+                kind: AuditEventKind::SkillSnapshotV2,
+                payload: snapshot.encode().unwrap(),
+                evidence: None,
+                prev: [0; 32],
+                hash: [0; 32],
+                sig: Vec::new(),
+                public_key: Vec::new(),
+            };
+            let mut verified = SkillReceiptVerifier::default();
+            verified.accept(&receipt, &TomlSkillCompiler).unwrap();
+            // The currently loaded inventory differs, as it will after an update.
+            verified.verify_bundled(&[], &TomlSkillCompiler).is_ok()
+        }
+
+        let inventory_15 = "e17107fb3cf931b47b9bc78aaed66c2e11ee9bd377d209747fecf97b7512610e";
+        let inventory_23 = "84096d15801b99b1926ced6856e861fb5f03b86a4b003a00bb66a222ca274a52";
+        let unknown = "1111111111111111111111111111111111111111111111111111111111111111";
+        let packages = bundled_skill_candidates().unwrap();
+        let package = |name| {
+            packages
+                .iter()
+                .find(|method| method.metadata().name().as_str() == name)
+                .unwrap()
+        };
+        assert!(check(package("windows-triage"), inventory_15));
+        assert!(check(package("aws-credential-compromise"), inventory_23));
+        assert!(!check(package("aws-credential-compromise"), inventory_15));
+        assert!(!check(package("windows-triage"), unknown));
+    }
+
+    #[test]
     fn bundled_methods_use_the_shared_compiler_guard_and_immutable_package_contract() {
         let methods = bundled_skill_candidates().unwrap();
         assert_eq!(methods.len(), 23);
