@@ -122,21 +122,13 @@ el caso. Para incluir los bytes originales en el paquete, sella el caso y usa
 `irmind export <id-del-caso> <paquete> --include-originals --source-root <raíz>`.
 El comando equivalente en la TUI es `/export --with-originals <raíz>`.
 
-### Citas de claves de acceso de CloudTrail en V12
+### Citas de agregados de CloudTrail en V12
 
-El keystore del caso vincula el seudónimo de una clave de acceso con su
-identificador. El `verify` local, el sellado y la verificación local de informes
-firmados comprueban ese vínculo.
-
-Para verificar de forma independiente un agregado citado para una clave, el
-verificador de V12 exige al menos una coordenada de fila firmada. Abre esa fila
-en los Parquet del export y usa el identificador para recalcular el recuento y
-la cobertura. El export no incluye una tabla de correspondencias entre
-seudónimos y claves.
-
-Una afirmación firmada de ausencia para un seudónimo sin fila testigo se
-marca como **verificable solo en el caso local**. La verificación independiente
-conserva esa marca y no acredita la ausencia.
+El caso local verifica el agregado y el vínculo del seudónimo con el
+keystore. El informe firmado y la verificación independiente de V12 marcan
+las citas de agregados como **verificable solo en el caso local**. V12 sigue
+verificando las citas de filas concretas. El recálculo independiente de
+agregados desde el export se sigue en [#539](https://github.com/ns2switch/irmind/issues/539).
 
 ## Casos y exportaciones de una versión anterior
 

@@ -62,11 +62,12 @@ impl AccessKeyClaim {
                 Ok(KeyExportCheck::RecomputeFromWitness(row))
             }
             (None, 0)
-                if self.coverage.gaps()?.is_empty()
-                    && !self.coverage.sources.values().any(|source| {
-                        source
-                            .known_limitations
-                            .contains(&super::SourceLimitation::RecordsRejected)
+                if self.coverage.unavailable_files == 0
+                    && self.coverage.sources.values().all(|source| {
+                        source.rejected_records == 0
+                            && !source
+                                .known_limitations
+                                .contains(&super::SourceLimitation::RecordsRejected)
                     }) =>
             {
                 Ok(KeyExportCheck::LocalCaseOnly)

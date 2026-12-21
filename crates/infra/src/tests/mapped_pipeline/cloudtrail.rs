@@ -300,6 +300,7 @@ fn signed_case_nine_cloudtrail_derivative_is_recalculated_before_sealing() {
             .unwrap(),
         descriptor
     );
+    engine.open_case_workspace(&case.id, &cancel).unwrap();
     engine.verify(&case.id).unwrap();
 
     let content = store
@@ -309,6 +310,10 @@ fn signed_case_nine_cloudtrail_derivative_is_recalculated_before_sealing() {
         .join(format!("{}.json", descriptor.content_sha256));
     let intact = fs::read(&content).unwrap();
     fs::write(&content, b"tampered").unwrap();
+    assert!(matches!(
+        engine.open_case_workspace(&case.id, &cancel),
+        Err(AppError::EvidenceMismatch(_))
+    ));
     assert!(matches!(
         engine.verify(&case.id),
         Err(AppError::EvidenceMismatch(_))

@@ -27,7 +27,7 @@ const PIVOTS: [Dimension; 3] = [
     Dimension::SourceIp,
 ];
 
-pub const SPECIFICATION: &str = "irmind-cloudtrail-hourly-v1";
+pub const SPECIFICATION: &str = "irmind-cloudtrail-hourly-v2";
 const SECONDS_PER_HOUR: i64 = 3_600;
 const MAX_DESCRIPTOR_BYTES: usize = 4 * 1024 * 1024;
 
@@ -108,12 +108,14 @@ pub struct SourceCoverage {
     /// Certified capture coverage for this source, independently of event times.
     pub windows: Vec<Interval>,
     pub known_limitations: BTreeSet<SourceLimitation>,
+    pub rejected_records: u64,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Coverage {
     pub requested: Interval,
+    pub unavailable_files: u64,
     pub sources: BTreeMap<String, SourceCoverage>,
 }
 
@@ -173,6 +175,50 @@ impl Coverage {
     }
 }
 
+/// Timestamp extrema describe observed events in authenticated inputs.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ObservedRecords {
+    pub records: u64,
+    pub first: Option<(i64, u32)>,
+    pub last: Option<(i64, u32)>,
+}
+
+impl ObservedRecords {
+    fn record(&mut self, time: (i64, u32)) -> Result<(), AggregateError> {
+        self.records = self.records.checked_add(1).ok_or(AggregateError::Limit)?;
+        self.first = Some(self.first.map_or(time, |first| first.min(time)));
+        self.last = Some(self.last.map_or(time, |last| last.max(time)));
+        Ok(())
+    }
+
+    fn valid(self) -> bool {
+        match (self.records, self.first, self.last) {
+            (0, None, None) => true,
+            (1.., Some(first), Some(last)) => {
+                first <= last
+                    && first.1 < 1_000_000_000
+                    && last.1 < 1_000_000_000
+                    && (self.records > 1 || first == last)
+            }
+            _ => false,
+        }
+    }
+
+    pub fn outside(self, interval: Interval) -> ObservedIntervalLimits {
+        ObservedIntervalLimits {
+            before_first: self.first.filter(|first| (interval.start, 0) < *first),
+            after_last: self.last.filter(|last| (interval.end, 0) > *last),
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
+pub struct ObservedIntervalLimits {
+    pub before_first: Option<(i64, u32)>,
+    pub after_last: Option<(i64, u32)>,
+}
+
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Descriptor {
@@ -181,6 +227,7 @@ pub struct Descriptor {
     pub parquet_sha256: BTreeSet<String>,
     pub dimensions: BTreeSet<Dimension>,
     pub coverage: Coverage,
+    pub observed: ObservedRecords,
     pub gaps: BTreeMap<String, Vec<Interval>>,
     pub content_sha256: String,
 }
@@ -219,7 +266,7 @@ impl Descriptor {
         for hash in &self.parquet_sha256 {
             check_hash(hash)?;
         }
-        if self.coverage.gaps()? != self.gaps {
+        if self.coverage.gaps()? != self.gaps || !self.observed.valid() {
             return Err(AggregateError::Coverage);
         }
         Ok(())
@@ -373,6 +420,7 @@ impl HourlyAggregate {
             parquet_sha256,
             dimensions,
             coverage,
+            observed: ObservedRecords::default(),
             gaps,
             content_sha256: crate::hex(&crate::sha256(&[])),
         };
@@ -420,12 +468,30 @@ impl HourlyAggregate {
         })
     }
 
-    pub fn add_row(
+    #[cfg(test)]
+    fn add_row(
         &mut self,
         coordinate: Coordinate,
         seconds_utc: i64,
         subsecond_nanos: u32,
         fields: &BTreeMap<Dimension, String>,
+    ) -> Result<(), AggregateError> {
+        self.add_row_with_absent(
+            coordinate,
+            seconds_utc,
+            subsecond_nanos,
+            fields,
+            &BTreeSet::new(),
+        )
+    }
+
+    fn add_row_with_absent(
+        &mut self,
+        coordinate: Coordinate,
+        seconds_utc: i64,
+        subsecond_nanos: u32,
+        fields: &BTreeMap<Dimension, String>,
+        absent: &BTreeSet<Dimension>,
     ) -> Result<(), AggregateError> {
         let position = (coordinate.parquet_sha256.clone(), coordinate.row);
         if !self
@@ -447,7 +513,8 @@ impl HourlyAggregate {
         {
             return Err(AggregateError::Input);
         }
-        let row_groups = self.row_groups(seconds_utc.div_euclid(SECONDS_PER_HOUR), fields)?;
+        let row_groups =
+            self.row_groups(seconds_utc.div_euclid(SECONDS_PER_HOUR), fields, absent)?;
         let new_groups = row_groups
             .iter()
             .filter(|group| !self.groups.contains_key(*group))
@@ -461,6 +528,9 @@ impl HourlyAggregate {
         {
             return Err(AggregateError::Limit);
         }
+        self.descriptor
+            .observed
+            .record((seconds_utc, subsecond_nanos))?;
         self.previous = Some(position);
         let witness = Witness {
             seconds_utc,
@@ -488,9 +558,19 @@ impl HourlyAggregate {
         &self,
         hour_utc: i64,
         fields: &BTreeMap<Dimension, String>,
+        absent: &BTreeSet<Dimension>,
     ) -> Result<Vec<Group>, AggregateError> {
+        if absent
+            .iter()
+            .any(|dimension| fields.contains_key(dimension))
+        {
+            return Err(AggregateError::Input);
+        }
         let mut row_groups = Vec::with_capacity(self.descriptor.dimensions.len());
         for dimension in &self.descriptor.dimensions {
+            if absent.contains(dimension) {
+                continue;
+            }
             let value = fields.get(dimension);
             if value.is_some_and(|value| !valid_value(*dimension, value)) {
                 return Err(AggregateError::Input);

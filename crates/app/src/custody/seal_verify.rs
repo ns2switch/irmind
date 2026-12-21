@@ -15,6 +15,12 @@ pub(crate) struct VerifiedCase {
     pub(crate) report_catalog: crate::v10_proofs::ReportCheckpointCatalog,
 }
 
+#[derive(Clone, Copy)]
+enum AggregateVerification {
+    AuthenticatedContent,
+    Recalculate,
+}
+
 struct SealState {
     head: SignedEntry,
     manifest: String,
@@ -579,6 +585,37 @@ impl Engine<'_> {
         id: &CaseId,
         cancel: &CancellationToken,
     ) -> Result<VerifiedCase, AppError> {
+        self.verified_case_with_aggregates(id, cancel, AggregateVerification::Recalculate)
+    }
+
+    pub(crate) fn verified_open_case_unlocked(
+        &self,
+        id: &CaseId,
+        cancel: &CancellationToken,
+    ) -> Result<VerifiedCase, AppError> {
+        self.verified_case_with_aggregates(id, cancel, AggregateVerification::AuthenticatedContent)
+    }
+
+    pub(crate) fn verify_investigation_unlocked(
+        &self,
+        id: &CaseId,
+        cancel: &CancellationToken,
+    ) -> Result<(), AppError> {
+        if self
+            .verify_bounded_case_unlocked(id, false, false, cancel)?
+            .is_none()
+        {
+            self.verified_open_case_unlocked(id, cancel)?;
+        }
+        Ok(())
+    }
+
+    fn verified_case_with_aggregates(
+        &self,
+        id: &CaseId,
+        cancel: &CancellationToken,
+        aggregate_verification: AggregateVerification,
+    ) -> Result<VerifiedCase, AppError> {
         self.clear_verified_checkpoint(id)?;
         let case = self.repo.get_case(id)?;
         let entries = self.checked_case_entries(id, cancel)?;
@@ -625,14 +662,19 @@ impl Engine<'_> {
         };
         summarize_usage(&entries)?;
         let operations = self.verify_operations_unlocked(id, cancel)?;
-        self.verify_cloudtrail_aggregates(
-            &crate::VerifiedIndexedCase {
-                id,
-                entries: &entries,
-                operations: &operations,
-            },
-            cancel,
-        )?;
+        match aggregate_verification {
+            AggregateVerification::AuthenticatedContent => {
+                self.check_cloudtrail_aggregates(id, &entries)?;
+            }
+            AggregateVerification::Recalculate => self.verify_cloudtrail_aggregates(
+                &crate::VerifiedIndexedCase {
+                    id,
+                    entries: &entries,
+                    operations: &operations,
+                },
+                cancel,
+            )?,
+        }
         self.remember_verified_checkpoint(id, entries.last())?;
         Ok(VerifiedCase {
             case,

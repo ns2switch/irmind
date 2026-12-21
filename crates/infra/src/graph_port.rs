@@ -47,6 +47,14 @@ impl EvidenceGraph for LocalStore {
         self.read_registered_cloudtrail_aggregate(id, descriptor)
     }
 
+    fn check_cloudtrail_aggregate(
+        &self,
+        id: &CaseId,
+        descriptor: &irmind_app::cloudtrail_aggregate::Descriptor,
+    ) -> Result<(), AppError> {
+        self.check_cloudtrail_aggregate_file(id, descriptor)
+    }
+
     fn verify_cloudtrail_aggregate(
         &self,
         case: &VerifiedIndexedCase<'_>,

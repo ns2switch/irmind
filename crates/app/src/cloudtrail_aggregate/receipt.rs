@@ -63,6 +63,18 @@ fn head_before(entries: &[SignedEntry], seq: u64) -> Option<String> {
 }
 
 impl Engine<'_> {
+    pub(crate) fn check_cloudtrail_aggregates(
+        &self,
+        id: &CaseId,
+        entries: &[SignedEntry],
+    ) -> Result<(), AppError> {
+        for descriptor in registered_descriptors(entries)? {
+            let checked = self.graph.check_cloudtrail_aggregate(id, &descriptor);
+            self.finish_cloudtrail_aggregate_check(id, &descriptor, checked)?;
+        }
+        Ok(())
+    }
+
     pub(crate) fn verify_cloudtrail_aggregates(
         &self,
         case: &VerifiedIndexedCase<'_>,
@@ -78,18 +90,27 @@ impl Engine<'_> {
             let checked = self
                 .graph
                 .verify_cloudtrail_aggregate(case, &descriptor, guard, cancel);
-            if matches!(checked, Err(AppError::EvidenceMismatch(_))) {
-                self.record_operational_event_unlocked(
-                    case.id(),
-                    &format!(
-                        "cloudtrail-aggregate-discrepancy-v1 {}",
-                        descriptor.content_sha256
-                    ),
-                )?;
-            }
-            checked?;
+            self.finish_cloudtrail_aggregate_check(case.id(), &descriptor, checked)?;
         }
         Ok(())
+    }
+
+    fn finish_cloudtrail_aggregate_check(
+        &self,
+        id: &CaseId,
+        descriptor: &Descriptor,
+        checked: Result<(), AppError>,
+    ) -> Result<(), AppError> {
+        if matches!(checked, Err(AppError::EvidenceMismatch(_))) {
+            self.record_operational_event_unlocked(
+                id,
+                &format!(
+                    "cloudtrail-aggregate-discrepancy-v1 {}",
+                    descriptor.content_sha256
+                ),
+            )?;
+        }
+        checked
     }
 
     /// Materialize a signed derivative of the acquired evidence.

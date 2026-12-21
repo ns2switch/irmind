@@ -80,6 +80,9 @@ pub struct AggregateAnswer<'a> {
     pub coverage: Coverage,
     pub gaps: BTreeMap<String, Vec<Interval>>,
     pub status: CoverageStatus,
+    pub rejected_records: u64,
+    pub uninterpretable: BTreeMap<Dimension, u64>,
+    pub matches_in_acquired_sources: Option<u64>,
     pub rows: Vec<AggregateRow>,
     /// A zero may be attested only relative to the covered acquisition.
     pub absence_in_acquired_sources: bool,
@@ -113,29 +116,30 @@ impl HourlyAggregate {
         let gaps = coverage.gaps()?;
         let mut rows = BTreeMap::new();
         let by_hour = matches!(query, InvestigationQuery::AccessDenied {});
-        let mut incomplete = !gaps.is_empty()
-            || coverage.sources.values().any(|source| {
-                source
-                    .known_limitations
-                    .contains(&SourceLimitation::RecordsRejected)
-            });
+        let rejected_records = coverage.sources.values().try_fold(0u64, |sum, source| {
+            sum.checked_add(source.rejected_records)
+                .ok_or(AggregateError::Limit)
+        })?;
+        let mut uninterpretable = BTreeMap::<Dimension, u64>::new();
         let mut omitted_rows = false;
-        let mut matches = false;
+        let mut matched_records = 0u64;
         let first_hour = interval.start.div_euclid(3_600);
         let last_hour = (interval.end - 1).div_euclid(3_600);
         for (group, statistics) in &self.groups {
             if !(first_hour..=last_hour).contains(&group.hour_utc) {
                 continue;
             }
-            if group.is_missing_pivot(query) {
-                incomplete = true;
+            let applies = group.matches_query(query);
+            if group.is_missing_pivot(query) || (applies && group.value.is_none()) {
+                let count = uninterpretable.entry(group.dimension).or_default();
+                *count = count
+                    .checked_add(statistics.count)
+                    .ok_or(AggregateError::Limit)?;
             }
-            if !group.matches_query(query) {
+            if !applies {
                 continue;
             }
             let Some(value) = &group.value else {
-                // A missing value cannot demonstrate a negative result.
-                incomplete = true;
                 continue;
             };
             if matches!(query, InvestigationQuery::AccessDenied {}) && value != "AccessDenied"
@@ -143,7 +147,11 @@ impl HourlyAggregate {
             {
                 continue;
             }
-            matches = true;
+            if matches!(query, InvestigationQuery::Absence { .. }) {
+                matched_records = matched_records
+                    .checked_add(statistics.count)
+                    .ok_or(AggregateError::Limit)?;
+            }
             let key = VisibleKey {
                 hour: by_hour.then_some(group.hour_utc),
                 pivot: group.pivot.as_ref(),
@@ -152,11 +160,21 @@ impl HourlyAggregate {
             };
             retain(&mut rows, key, statistics, visible_rows, &mut omitted_rows)?;
         }
-        let status = if incomplete || omitted_rows {
+        let status = if coverage.unavailable_files > 0
+            || rejected_records > 0
+            || coverage.sources.values().any(|source| {
+                source
+                    .known_limitations
+                    .contains(&SourceLimitation::RecordsRejected)
+            }) {
             CoverageStatus::Partial
         } else {
             CoverageStatus::CompleteAcquiredSources
         };
+        let matches_in_acquired_sources = (matches!(query, InvestigationQuery::Absence { .. })
+            && status == CoverageStatus::CompleteAcquiredSources
+            && uninterpretable.is_empty())
+        .then_some(matched_records);
         Ok(AggregateAnswer {
             query: query.clone(),
             descriptor: &self.descriptor,
@@ -164,9 +182,10 @@ impl HourlyAggregate {
             gaps,
             status,
             rows: rows.into_values().collect(),
-            absence_in_acquired_sources: matches!(query, InvestigationQuery::Absence { .. })
-                && !matches
-                && status == CoverageStatus::CompleteAcquiredSources,
+            rejected_records,
+            uninterpretable,
+            matches_in_acquired_sources,
+            absence_in_acquired_sources: matches_in_acquired_sources == Some(0),
             omitted_rows,
         })
     }
