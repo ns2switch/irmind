@@ -5,10 +5,24 @@ use super::{
 use super::{SourceLimitation, Statistics};
 use std::collections::BTreeMap;
 
+const MAX_RESULT_ROWS: usize = 50;
+const MAX_REQUEST_BYTES: usize = 4_096;
+
+#[derive(Debug, serde::Deserialize)]
+#[serde(tag = "operation", rename_all = "snake_case", deny_unknown_fields)]
 pub enum InvestigationQuery {
     Activity { pivot: Dimension, value: String },
-    AccessDenied,
+    AccessDenied {},
     Absence { dimension: Dimension, value: String },
+}
+
+impl InvestigationQuery {
+    pub fn from_arguments(args: &str) -> Result<Self, AggregateError> {
+        if args.len() > MAX_REQUEST_BYTES {
+            return Err(AggregateError::Limit);
+        }
+        serde_json::from_str(args).map_err(|_| AggregateError::Input)
+    }
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -55,8 +69,10 @@ impl HourlyAggregate {
         visible_rows: usize,
     ) -> Result<AggregateAnswer<'_>, AggregateError> {
         let captured = self.descriptor.coverage.requested;
-        if visible_rows == 0
-            || !interval.valid()
+        if !(1..=MAX_RESULT_ROWS).contains(&visible_rows) {
+            return Err(AggregateError::Limit);
+        }
+        if !interval.valid()
             || interval.start < captured.start
             || interval.end > captured.end
             || (interval.start != captured.start && interval.start.rem_euclid(3_600) != 0)
@@ -69,7 +85,7 @@ impl HourlyAggregate {
         coverage.requested = interval;
         let gaps = coverage.gaps()?;
         let mut rows = BTreeMap::new();
-        let by_hour = matches!(query, InvestigationQuery::AccessDenied);
+        let by_hour = matches!(query, InvestigationQuery::AccessDenied {});
         let mut incomplete = !gaps.is_empty()
             || coverage.sources.values().any(|source| {
                 source
@@ -95,7 +111,7 @@ impl HourlyAggregate {
                 incomplete = true;
                 continue;
             };
-            if matches!(query, InvestigationQuery::AccessDenied) && value != "AccessDenied"
+            if matches!(query, InvestigationQuery::AccessDenied {}) && value != "AccessDenied"
                 || matches!(query, InvestigationQuery::Absence { value: sought, .. } if value != sought)
             {
                 continue;
@@ -139,7 +155,7 @@ impl HourlyAggregate {
                 Some((*pivot, value.as_str()))
             }
             InvestigationQuery::Absence { dimension, value } => Some((*dimension, value.as_str())),
-            InvestigationQuery::AccessDenied => None,
+            InvestigationQuery::AccessDenied {} => None,
         };
         if let Some((dimension, value)) = selector {
             if !self.descriptor.dimensions.contains(&dimension)
@@ -238,7 +254,7 @@ impl Group {
     fn is_missing_pivot(&self, query: &InvestigationQuery) -> bool {
         let dimension = match query {
             InvestigationQuery::Activity { pivot, .. } => *pivot,
-            InvestigationQuery::AccessDenied => Dimension::PrincipalArn,
+            InvestigationQuery::AccessDenied {} => Dimension::PrincipalArn,
             InvestigationQuery::Absence { .. } => return false,
         };
         self.pivot.is_none() && self.dimension == dimension && self.value.is_none()
@@ -250,7 +266,7 @@ impl Group {
                 .pivot
                 .as_ref()
                 .is_some_and(|(dimension, key)| dimension == pivot && key == value),
-            InvestigationQuery::AccessDenied => {
+            InvestigationQuery::AccessDenied {} => {
                 self.pivot
                     .as_ref()
                     .is_some_and(|(dimension, _)| *dimension == Dimension::PrincipalArn)

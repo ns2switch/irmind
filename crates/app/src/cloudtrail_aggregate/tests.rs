@@ -60,6 +60,19 @@ fn same_authenticated_rows_reproduce_bytes_counts_and_canonical_witnesses() {
     descriptor
         .verify_recalculation(&content, Ok(completed()))
         .unwrap();
+    let encoded = descriptor.encode().unwrap();
+    let independent_citation = Descriptor::decode(&encoded).unwrap();
+    let (fresh, _) = completed();
+    independent_citation
+        .verify_recalculated_descriptor(&fresh)
+        .unwrap();
+    let mut invalid_citation = independent_citation;
+    invalid_citation.content_sha256 = hash('e');
+    assert_eq!(
+        invalid_citation.verify_recalculated_descriptor(&fresh),
+        Err(AggregateError::Discrepancy)
+    );
+
     let rows: Vec<serde_json::Value> = serde_json::from_slice(&content).unwrap();
     assert_eq!(rows.len(), 2);
     for group in rows {
@@ -356,7 +369,7 @@ fn access_denied_and_ip_activity_keep_intersections_and_coverage_separate() {
     other.remove(&Dimension::PrincipalArn);
     run.add_row(row(3), 3_600, 0, &other).unwrap();
     let denied = run
-        .investigate(capture, &InvestigationQuery::AccessDenied, 8)
+        .investigate(capture, &InvestigationQuery::AccessDenied {}, 8)
         .unwrap();
     assert_eq!(denied.status, CoverageStatus::Partial);
     assert_eq!(
@@ -476,4 +489,36 @@ fn exact_scan_cannot_publish_after_skipping_rows_or_files() {
         .unwrap();
     assert_eq!(answer.rows[0].count, 1);
     assert_eq!(answer.rows[0].first, row(1));
+}
+
+#[test]
+fn aggregate_query_arguments_are_typed_and_bounded() {
+    assert!(matches!(
+        InvestigationQuery::from_arguments(
+            r#"{"operation":"activity","pivot":"source_ip","value":"192.0.2.1"}"#
+        ),
+        Ok(InvestigationQuery::Activity {
+            pivot: Dimension::SourceIp,
+            ..
+        }),
+    ));
+    assert!(matches!(
+        InvestigationQuery::from_arguments(
+            r#"{"operation":"access_denied","skip_authentication":true}"#
+        ),
+        Err(AggregateError::Input),
+    ));
+    assert!(matches!(
+        InvestigationQuery::from_arguments(&" ".repeat(4_097)),
+        Err(AggregateError::Limit),
+    ));
+    let capture = Interval {
+        start: 0,
+        end: 7_200,
+    };
+    let run = fixture(vec![capture], 8);
+    assert!(matches!(
+        run.investigate(capture, &InvestigationQuery::AccessDenied {}, 51),
+        Err(AggregateError::Limit)
+    ));
 }

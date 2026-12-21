@@ -253,7 +253,18 @@ impl Descriptor {
         recalculated: Result<(Self, Vec<u8>), AggregateError>,
     ) -> Result<(), AggregateError> {
         let (descriptor, content) = recalculated?;
-        if self != &descriptor || stored != content {
+        self.verify_recalculated_descriptor(&descriptor)?;
+        if stored != content {
+            return Err(AggregateError::Discrepancy);
+        }
+        Ok(())
+    }
+
+    /// Compare a cited descriptor to the result of an independent scan. The
+    /// export does not have to carry the persisted aggregate content.
+    pub fn verify_recalculated_descriptor(&self, computed: &Self) -> Result<(), AggregateError> {
+        self.validate_shape()?;
+        if self != computed {
             return Err(AggregateError::Discrepancy);
         }
         Ok(())
