@@ -32,12 +32,30 @@ impl ExactAggregateScan {
         })
     }
 
-    pub fn observe(
+    #[cfg(test)]
+    pub(crate) fn observe(
         &mut self,
         coordinate: Coordinate,
         seconds_utc: i64,
         subsecond_nanos: u32,
         fields: &BTreeMap<Dimension, String>,
+    ) -> Result<(), AggregateError> {
+        self.observe_with_absent(
+            coordinate,
+            seconds_utc,
+            subsecond_nanos,
+            fields,
+            &BTreeSet::new(),
+        )
+    }
+
+    pub fn observe_with_absent(
+        &mut self,
+        coordinate: Coordinate,
+        seconds_utc: i64,
+        subsecond_nanos: u32,
+        fields: &BTreeMap<Dimension, String>,
+        absent: &BTreeSet<Dimension>,
     ) -> Result<(), AggregateError> {
         let Some((hash, rows)) = &self.current else {
             return Err(AggregateError::Input);
@@ -51,8 +69,18 @@ impl ExactAggregateScan {
             return Err(AggregateError::Input);
         }
         if (coverage.requested.start..coverage.requested.end).contains(&seconds_utc) {
+            self.aggregate.add_row_with_absent(
+                coordinate,
+                seconds_utc,
+                subsecond_nanos,
+                fields,
+                absent,
+            )?;
+        } else {
             self.aggregate
-                .add_row(coordinate, seconds_utc, subsecond_nanos, fields)?;
+                .descriptor
+                .observed
+                .record((seconds_utc, subsecond_nanos))?;
         }
         self.visited += 1;
         if self.visited == *rows {

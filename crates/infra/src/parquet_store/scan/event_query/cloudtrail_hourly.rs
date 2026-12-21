@@ -50,6 +50,7 @@ impl LocalStore {
                     hash.as_str().into(),
                     SourceCoverage {
                         windows: Vec::new(),
+                        rejected_records: 0,
                         known_limitations: BTreeSet::from([
                             SourceLimitation::DataEventSelectorsUnknown,
                             SourceLimitation::TrailStartUnknown,
@@ -61,6 +62,7 @@ impl LocalStore {
             .collect();
         let coverage = Coverage {
             requested: interval,
+            unavailable_files: 0,
             sources,
         };
         let request = CloudTrailAggregateRequest {
@@ -240,7 +242,7 @@ impl CloudTrailScan<'_> {
             }
             let batch = batch.map_err(storage)?;
             for row in 0..batch.num_rows() {
-                let (coordinate, seconds, nanos, fields) = load_row(
+                let (coordinate, seconds, nanos, fields, absent) = load_row(
                     &batch,
                     row,
                     self.catalog,
@@ -249,7 +251,7 @@ impl CloudTrailScan<'_> {
                     self.dimensions,
                     self.guard,
                 )?;
-                scan.observe(coordinate, seconds, nanos, &fields)
+                scan.observe_with_absent(coordinate, seconds, nanos, &fields, &absent)
                     .map_err(storage)?;
                 ordinal += 1;
             }
@@ -275,20 +277,46 @@ fn checked_coverage<'a>(
     {
         return Err(incomplete());
     }
-    for entry in entries
-        .iter()
-        .filter(|entry| entry.kind == AuditEventKind::SourceManifestV2)
-    {
-        let manifest = irmind_domain::SourceManifestV2::decode(&entry.payload)
-            .map_err(|_| AppError::InvalidChain(entry.seq))?;
-        if manifest.rejected_records > 0
-            && let Some(source) = coverage.sources.get_mut(manifest.source.sha256.as_str())
-        {
-            source
-                .known_limitations
-                .insert(SourceLimitation::RecordsRejected);
+    for source in coverage.sources.values_mut() {
+        source.rejected_records = 0;
+        source
+            .known_limitations
+            .remove(&SourceLimitation::RecordsRejected);
+    }
+    use irmind_app::ingest_outcome::{FileReason, IngestFileOutcome};
+    let mut unresolved = BTreeSet::new();
+    for entry in entries {
+        match entry.kind {
+            AuditEventKind::SourceManifestV2 => {
+                let manifest = irmind_domain::SourceManifestV2::decode(&entry.payload)
+                    .map_err(|_| AppError::InvalidChain(entry.seq))?;
+                unresolved.remove(&manifest.source.source);
+                if manifest.rejected_records > 0
+                    && let Some(source) = coverage.sources.get_mut(manifest.source.sha256.as_str())
+                {
+                    source.rejected_records = source
+                        .rejected_records
+                        .checked_add(manifest.rejected_records)
+                        .ok_or_else(invalid_source)?;
+                    source
+                        .known_limitations
+                        .insert(SourceLimitation::RecordsRejected);
+                }
+            }
+            AuditEventKind::IngestFileOutcomeV1 => {
+                if let IngestFileOutcome::Disposition { path, reason, .. } =
+                    IngestFileOutcome::decode(&entry.payload)?
+                    && (reason.failed() || reason == FileReason::NoParserSelected)
+                {
+                    // A failed input has no admitted mapping. It may belong to
+                    // the CloudTrail scope, and its record count is unknown.
+                    unresolved.insert(path);
+                }
+            }
+            _ => {}
         }
     }
+    coverage.unavailable_files = u64::try_from(unresolved.len()).map_err(|_| invalid_source())?;
     Ok(coverage)
 }
 
@@ -318,6 +346,14 @@ fn cloudtrail_inputs(
     Ok(artifacts)
 }
 
+type LoadedRow = (
+    Coordinate,
+    i64,
+    u32,
+    BTreeMap<Dimension, String>,
+    BTreeSet<Dimension>,
+);
+
 fn load_row(
     batch: &arrow_array::RecordBatch,
     row: usize,
@@ -326,7 +362,7 @@ fn load_row(
     ordinal: u64,
     selected: &BTreeSet<Dimension>,
     guard: &dyn ContentGuard,
-) -> Result<(Coordinate, i64, u32, BTreeMap<Dimension, String>), AppError> {
+) -> Result<LoadedRow, AppError> {
     let hash = EvidenceHash::parse(query::text(batch, "source_hash", row)?)
         .map_err(|_| invalid_source())?;
     let record = query::number(batch, "record_index", row)?;
@@ -365,11 +401,23 @@ fn load_row(
         .text
         .split_once("\nContentGuard: ")
         .map_or(screened.text.as_str(), |(text, _)| text);
-    let visible = serde_json::from_str::<Value>(guarded_body).map_err(|_| incomplete())?;
+    let visible = serde_json::from_str::<Value>(guarded_body).ok();
     let mut fields = BTreeMap::new();
+    let mut absent = BTreeSet::new();
     for dimension in selected {
-        if let Some(value) = dimension_value(&source, &visible, *dimension) {
-            fields.insert(*dimension, value);
+        match source_at(&source, dimension_pointer(*dimension)) {
+            OriginalField::Absent => {
+                absent.insert(*dimension);
+            }
+            OriginalField::Present(value) => {
+                if let Some(shown) = visible
+                    .as_ref()
+                    .and_then(|visible| dimension_value(value, visible, *dimension))
+                {
+                    fields.insert(*dimension, shown);
+                }
+            }
+            OriginalField::Uninterpretable => {}
         }
     }
     let instant = time.instant();
@@ -386,11 +434,12 @@ fn load_row(
         micros.div_euclid(1_000_000),
         nanos,
         fields,
+        absent,
     ))
 }
 
-fn dimension_value(event: &Value, guarded: &Value, dimension: Dimension) -> Option<String> {
-    let pointer = match dimension {
+fn dimension_pointer(dimension: Dimension) -> &'static str {
+    match dimension {
         Dimension::PrincipalArn => "/userIdentity/arn",
         Dimension::PrincipalType => "/userIdentity/type",
         Dimension::AccessKey => "/userIdentity/accessKeyId",
@@ -399,9 +448,32 @@ fn dimension_value(event: &Value, guarded: &Value, dimension: Dimension) -> Opti
         Dimension::EventSource => "/eventSource",
         Dimension::ErrorCode => "/errorCode",
         Dimension::Region => "/awsRegion",
-    };
-    let value = event.pointer(pointer)?.as_str()?;
-    let shown = guarded.pointer(pointer)?.as_str()?;
+    }
+}
+
+enum OriginalField<'a> {
+    Absent,
+    Present(&'a str),
+    Uninterpretable,
+}
+
+fn source_at<'a>(mut value: &'a Value, pointer: &str) -> OriginalField<'a> {
+    for component in pointer.trim_start_matches('/').split('/') {
+        let Some(object) = value.as_object() else {
+            return OriginalField::Uninterpretable;
+        };
+        let Some(next) = object.get(component) else {
+            return OriginalField::Absent;
+        };
+        value = next;
+    }
+    value
+        .as_str()
+        .map_or(OriginalField::Uninterpretable, OriginalField::Present)
+}
+
+fn dimension_value(value: &str, guarded: &Value, dimension: Dimension) -> Option<String> {
+    let shown = guarded.pointer(dimension_pointer(dimension))?.as_str()?;
     if dimension == Dimension::AccessKey {
         return (value != shown && shown.starts_with("[AWSKEY_V1_")).then(|| shown.to_owned());
     }
@@ -419,4 +491,36 @@ fn dimension_value(event: &Value, guarded: &Value, dimension: Dimension) -> Opti
 
 fn incomplete() -> AppError {
     AppError::Policy("CloudTrail aggregate scan did not cover all authenticated inputs".into())
+}
+
+#[cfg(test)]
+mod coverage_fields_tests {
+    use super::*;
+
+    #[test]
+    fn original_path_distinguishes_absence_from_an_uninterpretable_value() {
+        let without_key = serde_json::json!({"userIdentity": {"type": "AWSService"}});
+        let malformed = serde_json::json!({"userIdentity": null});
+        let incompatible = serde_json::json!({"userIdentity": {"accessKeyId": 3}});
+        let original = serde_json::json!({"userIdentity": {"accessKeyId": "synthetic"}});
+        let pointer = dimension_pointer(Dimension::AccessKey);
+
+        assert!(matches!(
+            source_at(&without_key, pointer),
+            OriginalField::Absent
+        ));
+        assert!(matches!(
+            source_at(&malformed, pointer),
+            OriginalField::Uninterpretable
+        ));
+        assert!(matches!(
+            source_at(&incompatible, pointer),
+            OriginalField::Uninterpretable
+        ));
+        assert!(matches!(
+            source_at(&original, pointer),
+            OriginalField::Present("synthetic")
+        ));
+        assert!(dimension_value("synthetic", &without_key, Dimension::AccessKey).is_none());
+    }
 }

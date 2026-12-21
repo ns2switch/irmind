@@ -178,11 +178,13 @@ mod tests {
             BTreeSet::from(["b".repeat(64)]),
             BTreeSet::from([Dimension::EventName]),
             Coverage {
+                unavailable_files: 0,
                 requested: interval,
                 sources: BTreeMap::from([(
                     "c".repeat(64),
                     SourceCoverage {
                         windows: vec![interval],
+                        rejected_records: 0,
                         known_limitations: BTreeSet::new(),
                     },
                 )]),

@@ -10,6 +10,7 @@ fn fixture(windows: Vec<Interval>, limit: usize) -> HourlyAggregate {
         BTreeSet::from([hash('b')]),
         BTreeSet::from([Dimension::EventName, Dimension::AccessKey]),
         Coverage {
+            unavailable_files: 0,
             requested: Interval {
                 start: 0,
                 end: 7_200,
@@ -18,6 +19,7 @@ fn fixture(windows: Vec<Interval>, limit: usize) -> HourlyAggregate {
                 hash('c'),
                 SourceCoverage {
                     windows,
+                    rejected_records: 0,
                     known_limitations: BTreeSet::from([SourceLimitation::ManagementEventsOnly]),
                 },
             )]),
@@ -235,8 +237,13 @@ fn absence_is_limited_to_acquired_coverage_and_requires_a_known_field() {
     );
     with_gap.add_row(row(1), 1, 0, &fields).unwrap();
     let answer = with_gap.investigate(interval, &query, 8).unwrap();
-    assert!(!answer.absence_in_acquired_sources);
+    assert!(answer.absence_in_acquired_sources);
     assert_eq!(answer.gaps[&hash('c')], [Interval { start: 0, end: 1 }]);
+    assert_eq!(answer.descriptor.observed.records, 1);
+    assert_eq!(
+        answer.descriptor.observed.outside(interval).before_first,
+        Some((1, 0))
+    );
 }
 
 #[test]
@@ -371,7 +378,8 @@ fn access_denied_and_ip_activity_keep_intersections_and_coverage_separate() {
     let denied = run
         .investigate(capture, &InvestigationQuery::AccessDenied {}, 8)
         .unwrap();
-    assert_eq!(denied.status, CoverageStatus::Partial);
+    assert_eq!(denied.status, CoverageStatus::CompleteAcquiredSources);
+    assert_eq!(denied.uninterpretable[&Dimension::PrincipalArn], 1);
     assert_eq!(
         denied
             .rows
@@ -396,7 +404,7 @@ fn access_denied_and_ip_activity_keep_intersections_and_coverage_separate() {
     assert!(activity.rows.iter().all(|record| record.first != row(3)));
     let capped = run.investigate(capture, &ip, 1).unwrap();
     assert!(capped.omitted_rows);
-    assert_eq!(capped.status, CoverageStatus::Partial);
+    assert_eq!(capped.status, CoverageStatus::CompleteAcquiredSources);
 }
 
 #[test]
@@ -547,4 +555,37 @@ fn export_key_claim_requires_a_witness_to_credit_a_positive_count() {
         claim.export_check(&descriptor),
         Ok(KeyExportCheck::LocalCaseOnly)
     );
+}
+
+#[test]
+fn acquired_absence_distinguishes_an_absent_original_field_from_an_unreadable_value() {
+    let mut run = fixture(Vec::new(), 8);
+    let query = InvestigationQuery::Absence {
+        dimension: Dimension::EventName,
+        value: "DeleteObject".into(),
+    };
+    let interval = run.descriptor.coverage.requested;
+    run.add_row_with_absent(
+        row(1),
+        30,
+        125,
+        &BTreeMap::new(),
+        &BTreeSet::from([Dimension::EventName, Dimension::AccessKey]),
+    )
+    .unwrap();
+    let answer = run.investigate(interval, &query, 8).unwrap();
+    assert_eq!(answer.status, CoverageStatus::CompleteAcquiredSources);
+    assert_eq!(answer.matches_in_acquired_sources, Some(0));
+    assert_eq!(answer.descriptor.observed.first, Some((30, 125)));
+    assert_eq!(
+        answer.descriptor.observed.outside(interval).after_last,
+        Some((30, 125))
+    );
+    assert_eq!(answer.gaps[&hash('c')], [interval]);
+
+    run.add_row(row(2), 31, 0, &BTreeMap::new()).unwrap();
+    let answer = run.investigate(interval, &query, 8).unwrap();
+    assert_eq!(answer.status, CoverageStatus::CompleteAcquiredSources);
+    assert_eq!(answer.matches_in_acquired_sources, None);
+    assert_eq!(answer.uninterpretable[&Dimension::EventName], 1);
 }
