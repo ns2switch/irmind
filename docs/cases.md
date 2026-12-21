@@ -128,11 +128,13 @@ label and does not attest that absence.
 
 ## Cases and exports from an earlier version
 
-Version 0.8 uses case marker 8, mapped V3 Parquet artifacts and export V12. Use
-the creating version of IRMind to open, verify or export earlier cases. To use
-the current version, verify the originals with the creating version and ingest
-them into a new case. The original case retains its approvals, confirmed
-findings and seal.
+Starting with v0.8.13, new cases use case format 9. IRMind v0.8.13 can
+open and verify cases in format 8. It recalculates CloudTrail aggregates for
+those cases on demand and records the operation without rewriting earlier
+signed evidence. IRMind v0.8.12 rejects cases in format 9. The export envelope
+remains V12. For a case older than format 8, verify the originals with its
+creating version and ingest them into a new case to work with the current
+version.
 
 ## Run a signed Sigma scan
 
