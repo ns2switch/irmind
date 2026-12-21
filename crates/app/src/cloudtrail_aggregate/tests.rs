@@ -18,7 +18,7 @@ fn fixture(windows: Vec<Interval>, limit: usize) -> HourlyAggregate {
                 hash('c'),
                 SourceCoverage {
                     windows,
-                    known_limitations: BTreeSet::from(["management events only".into()]),
+                    known_limitations: BTreeSet::from([SourceLimitation::ManagementEventsOnly]),
                 },
             )]),
         },
@@ -197,6 +197,21 @@ fn absence_is_limited_to_acquired_coverage_and_requires_a_known_field() {
             .unwrap()
             .absence_in_acquired_sources
     );
+
+    let mut rejected = fixture(vec![interval], 8);
+    rejected
+        .descriptor
+        .coverage
+        .sources
+        .get_mut(&hash('c'))
+        .unwrap()
+        .known_limitations
+        .insert(SourceLimitation::RecordsRejected);
+    rejected.add_row(row(1), 1, 0, &fields).unwrap();
+    let answer = rejected.investigate(interval, &query, 8).unwrap();
+    assert!(answer.gaps.is_empty());
+    assert_eq!(answer.status, CoverageStatus::Partial);
+    assert!(!answer.absence_in_acquired_sources);
 
     let mut with_gap = fixture(
         vec![Interval {
@@ -408,4 +423,57 @@ fn failed_streaming_write_cannot_return_a_publishable_descriptor() {
         run.finish_into(&mut FailsWrite(64)),
         Err(AggregateError::Storage)
     );
+}
+
+#[test]
+fn exact_scan_cannot_publish_after_skipping_rows_or_files() {
+    let capture = Interval {
+        start: 0,
+        end: 7_200,
+    };
+    let aggregate = || fixture(vec![capture], 8);
+    let mut output = Vec::new();
+    let mut scan = ExactAggregateScan::new(aggregate(), BTreeMap::from([(hash('b'), 2)])).unwrap();
+    let fields = BTreeMap::from([(Dimension::EventName, "GetCallerIdentity".into())]);
+    assert_eq!(
+        scan.observe(row(1), 0, 0, &fields),
+        Err(AggregateError::Input)
+    );
+    scan.observe(row(0), -1, 0, &fields).unwrap();
+    assert_eq!(
+        scan.finish_into(&mut output),
+        Err(AggregateError::Incomplete)
+    );
+    assert!(output.is_empty());
+
+    assert!(matches!(
+        ExactAggregateScan::new(aggregate(), BTreeMap::from([(hash('d'), 2)])),
+        Err(AggregateError::StaleInputs)
+    ));
+
+    let mut scan = ExactAggregateScan::new(aggregate(), BTreeMap::from([(hash('b'), 2)])).unwrap();
+    scan.observe(row(0), -1, 0, &fields).unwrap();
+    scan.observe(row(1), 0, 0, &fields).unwrap();
+    let descriptor = scan.finish_into(&mut output).unwrap();
+    let stored = HourlyAggregate::reopen(
+        descriptor,
+        &hash('a'),
+        &BTreeSet::from([hash('b')]),
+        &output,
+        output.len(),
+        8,
+    )
+    .unwrap();
+    let answer = stored
+        .investigate(
+            capture,
+            &InvestigationQuery::Absence {
+                dimension: Dimension::EventName,
+                value: "GetCallerIdentity".into(),
+            },
+            8,
+        )
+        .unwrap();
+    assert_eq!(answer.rows[0].count, 1);
+    assert_eq!(answer.rows[0].first, row(1));
 }

@@ -1,8 +1,8 @@
-use super::Statistics;
 use super::{
     AggregateError, Coordinate, Coverage, Descriptor, Dimension, Group, HourlyAggregate, Interval,
     aws_key_alias,
 };
+use super::{SourceLimitation, Statistics};
 use std::collections::BTreeMap;
 
 pub enum InvestigationQuery {
@@ -70,7 +70,12 @@ impl HourlyAggregate {
         let gaps = coverage.gaps()?;
         let mut rows = BTreeMap::new();
         let by_hour = matches!(query, InvestigationQuery::AccessDenied);
-        let mut incomplete = !gaps.is_empty();
+        let mut incomplete = !gaps.is_empty()
+            || coverage.sources.values().any(|source| {
+                source
+                    .known_limitations
+                    .contains(&SourceLimitation::RecordsRejected)
+            });
         let mut omitted_rows = false;
         let mut matches = false;
         let first_hour = interval.start.div_euclid(3_600);

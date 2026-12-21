@@ -13,7 +13,9 @@ use std::{
 };
 
 mod query;
+mod scan;
 pub use query::{AggregateAnswer, AggregateRow, CoverageStatus, InvestigationQuery};
+pub use scan::ExactAggregateScan;
 
 const PIVOTS: [Dimension; 3] = [
     Dimension::PrincipalArn,
@@ -60,12 +62,25 @@ impl Interval {
     }
 }
 
+#[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SourceLimitation {
+    ManagementEventsOnly,
+    DataEventSelectorsUnknown,
+    RegionsNotCollected,
+    AccountsNotCollected,
+    TrailStartUnknown,
+    TrailStartsAfterRequestedStart,
+    RecordsRejected,
+    TrailContinuityUnverified,
+}
+
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct SourceCoverage {
     /// Certified capture coverage for this source, independently of event times.
     pub windows: Vec<Interval>,
-    pub known_limitations: BTreeSet<String>,
+    pub known_limitations: BTreeSet<SourceLimitation>,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
@@ -286,6 +301,8 @@ pub enum AggregateError {
     Limit,
     #[error("aggregate storage operation failed")]
     Storage,
+    #[error("aggregate scan did not cover all authenticated rows")]
+    Incomplete,
 }
 
 fn check_hash(hash: &str) -> Result<(), AggregateError> {
