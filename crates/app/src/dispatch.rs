@@ -47,6 +47,7 @@ fn invalid_structured_proposal(proposal: &ProposedCall) -> Option<&'static str> 
 pub enum AnalystToolOutcome {
     Result(String),
     PolicyNotice(String),
+    LocalCloudTrailKey(crate::case_aws_key::AnalystCloudTrailKey),
     ReportPublished {
         text: String,
         snapshot: Box<crate::CaseWorkspaceSnapshot>,
@@ -56,6 +57,7 @@ pub enum AnalystToolOutcome {
 impl AnalystToolOutcome {
     pub fn into_text(self) -> String {
         match self {
+            Self::LocalCloudTrailKey(_) => "The key is available in the local analyst view.".into(),
             Self::Result(text) | Self::PolicyNotice(text) | Self::ReportPublished { text, .. } => {
                 text
             }

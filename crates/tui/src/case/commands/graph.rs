@@ -102,11 +102,13 @@ impl CaseRuntime<'_, '_, '_> {
         };
         let (engine, id) = (self.engine, self.id);
         let (hash, alias) = ((*hash).to_owned(), alias.to_owned());
-        self.start_task("Local CloudTrail key", move |cancel| {
+        self.start_tool_task("Local CloudTrail key", move |cancel| {
             if cancel.is_cancelled() {
                 return Err(AppError::Cancelled);
             }
-            engine.analyst_cloudtrail_key(id, &hash, index, &alias)
+            engine
+                .analyst_cloudtrail_key(id, &hash, index, &alias)
+                .map(irmind_app::AnalystToolOutcome::LocalCloudTrailKey)
         });
         true
     }

@@ -88,6 +88,41 @@ pub(crate) fn is_aws_key_alias(value: &str) -> bool {
         })
 }
 
+/// A verified identifier for explicit local analyst display. This value has no
+/// debug, serialization, or ordinary tool-result representation.
+pub struct AnalystCloudTrailKey {
+    source: irmind_domain::EvidenceHash,
+    index: usize,
+    field: &'static str,
+    identifier: SecretString,
+}
+
+impl AnalystCloudTrailKey {
+    pub(crate) fn new(
+        source: irmind_domain::EvidenceHash,
+        index: usize,
+        field: &'static str,
+        identifier: &str,
+    ) -> Self {
+        Self {
+            source,
+            index,
+            field,
+            identifier: SecretString::from(identifier.to_owned()),
+        }
+    }
+
+    pub fn display_to_local_analyst(&self) -> String {
+        format!(
+            "source={}#{} field={} value={}",
+            self.source.as_str(),
+            self.index,
+            self.field,
+            self.identifier.expose_secret()
+        )
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

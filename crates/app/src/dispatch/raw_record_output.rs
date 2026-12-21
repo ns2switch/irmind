@@ -40,7 +40,7 @@ impl Engine<'_> {
         ))
     }
 
-    /// Resolve a CloudTrail key at a verified coordinate for a local analyst.
+    /// Resolve a `CloudTrail` key at a verified coordinate for a local analyst.
     /// The caller must display this only in the local UI. There is no receipt.
     pub fn analyst_cloudtrail_key(
         &self,
@@ -48,8 +48,8 @@ impl Engine<'_> {
         hash: &str,
         index: usize,
         alias: &str,
-    ) -> Result<String, AppError> {
-        use crate::case_aws_key::{is_aws_access_key, is_aws_key_alias};
+    ) -> Result<crate::case_aws_key::AnalystCloudTrailKey, AppError> {
+        use crate::case_aws_key::{AnalystCloudTrailKey, is_aws_access_key, is_aws_key_alias};
         let invalid = || {
             crate::FixedAppError::AdapterPolicy(crate::AdapterPolicyError::InvalidRawRecordPointer)
         };
@@ -83,10 +83,7 @@ impl Engine<'_> {
                 .and_then(serde_json::Value::as_str)
                 .filter(|value| is_aws_access_key(value))
             {
-                return Ok(format!(
-                    "source={}#{index} field={path} value={value}",
-                    hash.as_str()
-                ));
+                return Ok(AnalystCloudTrailKey::new(hash, index, path, value));
             }
         }
         Err(invalid().into())
