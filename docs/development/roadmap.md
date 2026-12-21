@@ -183,6 +183,10 @@ Phase 0 consolidates [case format 7 and export V11](case-7-export-v11-contract.m
   publication and uses existing authenticated Bloom filters in entity queries.
 - **v0.8.10** adds the case-head witness once
   its durability and write overhead are qualified.
+- **v0.8.13** plans to persist signed CloudTrail hourly aggregates in case
+  format 9. Export V12 retains the signed Parquet sources for recomputing
+  cited aggregates. A v0.8.12 executable cannot open a format 9 case.
+  Batch acquisition moves to case format 10 and retains its reserved export V13.
 - A later patch adds offline PCAP and PCAPNG ingestion under case 8 and
   export V12 after qualification. [PCAP #479](https://github.com/ns2switch/irmind/pull/479).
 - The derived Tantivy text index is deferred. Its prototype and comparison

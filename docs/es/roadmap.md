@@ -193,6 +193,11 @@ La fase 0 consolida el [formato de caso 7 y la exportación V11](development/cas
   consultas de entidades.
 - **v0.8.10** añade el testigo de la cabeza del caso
   tras cualificar su durabilidad y su coste de escritura.
+- **v0.8.13** prevé guardar los agregados horarios firmados de CloudTrail en
+  el formato de caso 9. El export V12 conserva los Parquet firmados para
+  recalcular los agregados citados. Un ejecutable v0.8.12 no puede abrir un
+  caso de formato 9. La adquisición por lotes pasa al formato de caso 10 y
+  conserva su export V13 reservado.
 - Un parche posterior añade la ingesta de PCAP y PCAPNG desde fichero con el
   formato de caso 8 y la exportación V12 tras completar la cualificación.
   [PCAP #479](https://github.com/ns2switch/irmind/pull/479).
