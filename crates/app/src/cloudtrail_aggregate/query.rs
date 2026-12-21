@@ -1,3 +1,4 @@
+use super::Statistics;
 use super::{
     AggregateError, Coordinate, Coverage, Descriptor, Dimension, Group, HourlyAggregate, Interval,
     aws_key_alias,
@@ -18,7 +19,7 @@ pub enum CoverageStatus {
 
 #[derive(Debug, Eq, PartialEq)]
 pub struct AggregateRow {
-    pub hour_utc: i64,
+    pub hour_utc: Option<i64>,
     pub pivot: Option<(Dimension, String)>,
     pub dimension: Dimension,
     pub value: String,
@@ -67,7 +68,8 @@ impl HourlyAggregate {
         let mut coverage = self.descriptor.coverage.clone();
         coverage.requested = interval;
         let gaps = coverage.gaps()?;
-        let mut rows = Vec::new();
+        let mut rows = BTreeMap::new();
+        let by_hour = matches!(query, InvestigationQuery::AccessDenied);
         let mut incomplete = !gaps.is_empty();
         let mut omitted_rows = false;
         let mut matches = false;
@@ -94,23 +96,13 @@ impl HourlyAggregate {
                 continue;
             }
             matches = true;
-            if rows.len() == visible_rows {
-                omitted_rows = true;
-                continue;
-            }
-            rows.push(AggregateRow {
-                hour_utc: group.hour_utc,
-                pivot: group.pivot.clone(),
+            let key = VisibleKey {
+                hour: by_hour.then_some(group.hour_utc),
+                pivot: group.pivot.as_ref(),
                 dimension: group.dimension,
-                value: value.clone(),
-                count: statistics.count,
-                first_seconds_utc: statistics.first.seconds_utc,
-                last_seconds_utc: statistics.last.seconds_utc,
-                first_subsecond_nanos: statistics.first.subsecond_nanos,
-                last_subsecond_nanos: statistics.last.subsecond_nanos,
-                first: statistics.first.coordinate.clone(),
-                last: statistics.last.coordinate.clone(),
-            });
+                value,
+            };
+            retain(&mut rows, key, statistics, visible_rows, &mut omitted_rows)?;
         }
         let status = if incomplete || omitted_rows {
             CoverageStatus::Partial
@@ -122,7 +114,7 @@ impl HourlyAggregate {
             coverage,
             gaps,
             status,
-            rows,
+            rows: rows.into_values().collect(),
             absence_in_acquired_sources: matches!(query, InvestigationQuery::Absence { .. })
                 && !matches
                 && status == CoverageStatus::CompleteAcquiredSources,
@@ -165,6 +157,76 @@ impl HourlyAggregate {
         }
         Ok(())
     }
+}
+
+#[derive(Clone, Copy, Eq, Ord, PartialEq, PartialOrd)]
+struct VisibleKey<'a> {
+    hour: Option<i64>,
+    pivot: Option<&'a (Dimension, String)>,
+    dimension: Dimension,
+    value: &'a str,
+}
+
+fn retain<'a>(
+    rows: &mut BTreeMap<VisibleKey<'a>, AggregateRow>,
+    key: VisibleKey<'a>,
+    stats: &Statistics,
+    limit: usize,
+    omitted: &mut bool,
+) -> Result<(), AggregateError> {
+    if let Some(row) = rows.get_mut(&key) {
+        row.count = row
+            .count
+            .checked_add(stats.count)
+            .ok_or(AggregateError::Limit)?;
+        let first = (row.first_seconds_utc, row.first_subsecond_nanos, &row.first);
+        let last = (row.last_seconds_utc, row.last_subsecond_nanos, &row.last);
+        if (
+            stats.first.seconds_utc,
+            stats.first.subsecond_nanos,
+            &stats.first.coordinate,
+        ) < first
+        {
+            row.first_seconds_utc = stats.first.seconds_utc;
+            row.first_subsecond_nanos = stats.first.subsecond_nanos;
+            row.first = stats.first.coordinate.clone();
+        }
+        if (
+            stats.last.seconds_utc,
+            stats.last.subsecond_nanos,
+            &stats.last.coordinate,
+        ) > last
+        {
+            row.last_seconds_utc = stats.last.seconds_utc;
+            row.last_subsecond_nanos = stats.last.subsecond_nanos;
+            row.last = stats.last.coordinate.clone();
+        }
+        return Ok(());
+    }
+    if rows.len() == limit {
+        *omitted = true;
+        if rows.last_key_value().is_some_and(|(last, _)| *last <= key) {
+            return Ok(());
+        }
+        rows.pop_last();
+    }
+    rows.insert(
+        key,
+        AggregateRow {
+            hour_utc: key.hour,
+            pivot: key.pivot.cloned(),
+            dimension: key.dimension,
+            value: key.value.into(),
+            count: stats.count,
+            first_seconds_utc: stats.first.seconds_utc,
+            last_seconds_utc: stats.last.seconds_utc,
+            first_subsecond_nanos: stats.first.subsecond_nanos,
+            last_subsecond_nanos: stats.last.subsecond_nanos,
+            first: stats.first.coordinate.clone(),
+            last: stats.last.coordinate.clone(),
+        },
+    );
+    Ok(())
 }
 
 impl Group {

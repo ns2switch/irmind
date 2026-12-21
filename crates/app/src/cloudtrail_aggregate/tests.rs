@@ -358,7 +358,13 @@ fn access_denied_and_ip_activity_keep_intersections_and_coverage_separate() {
     };
     let activity = run.investigate(capture, &ip, 8).unwrap();
     assert_eq!(activity.status, CoverageStatus::CompleteAcquiredSources);
-    assert_eq!(activity.rows.len(), 4);
+    assert_eq!(activity.rows.len(), 2);
+    assert!(
+        activity
+            .rows
+            .iter()
+            .all(|record| record.count == 2 && record.hour_utc.is_none())
+    );
     assert!(activity.rows.iter().all(|record| record.first != row(3)));
     let capped = run.investigate(capture, &ip, 1).unwrap();
     assert!(capped.omitted_rows);
