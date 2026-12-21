@@ -1,0 +1,311 @@
+use super::*;
+
+fn hash(byte: char) -> String {
+    std::iter::repeat_n(byte, 64).collect()
+}
+
+fn fixture(windows: Vec<Interval>, limit: usize) -> HourlyAggregate {
+    HourlyAggregate::new(
+        hash('a'),
+        BTreeSet::from([hash('b')]),
+        BTreeSet::from([Dimension::EventName, Dimension::AccessKey]),
+        Coverage {
+            requested: Interval {
+                start: 0,
+                end: 7_200,
+            },
+            sources: BTreeMap::from([(
+                hash('c'),
+                SourceCoverage {
+                    windows,
+                    known_limitations: BTreeSet::from(["management events only".into()]),
+                },
+            )]),
+        },
+        limit,
+    )
+    .unwrap()
+}
+
+fn row(row: u64) -> Coordinate {
+    Coordinate {
+        parquet_sha256: hash('b'),
+        row,
+        original_sha256: hash('c'),
+        record: row,
+    }
+}
+
+fn completed() -> (Descriptor, Vec<u8>) {
+    let mut run = fixture(
+        vec![Interval {
+            start: 0,
+            end: 7_200,
+        }],
+        8,
+    );
+    let dimensions = BTreeMap::from([(Dimension::EventName, "DescribeInstances".into())]);
+    run.add_row(row(1), 16, 100, &dimensions).unwrap();
+    run.add_row(row(2), 16, 100, &dimensions).unwrap();
+    run.add_row(row(3), 15, 100, &dimensions).unwrap();
+    run.finish().unwrap()
+}
+
+#[test]
+fn same_authenticated_rows_reproduce_bytes_counts_and_canonical_witnesses() {
+    let (descriptor, content) = completed();
+    descriptor
+        .validate(&hash('a'), &BTreeSet::from([hash('b')]), &content)
+        .unwrap();
+    descriptor
+        .verify_recalculation(&content, Ok(completed()))
+        .unwrap();
+    let rows: Vec<serde_json::Value> = serde_json::from_slice(&content).unwrap();
+    assert_eq!(rows.len(), 2);
+    for group in rows {
+        assert_eq!(group[1]["count"], 3);
+        assert_eq!(group[1]["first"]["coordinate"]["record"], 3);
+        assert_eq!(group[1]["last"]["coordinate"]["record"], 2);
+    }
+    let mut damaged = content.clone();
+    damaged.push(b' ');
+    assert_eq!(
+        descriptor.validate(&hash('a'), &BTreeSet::from([hash('b')]), &damaged),
+        Err(AggregateError::Discrepancy)
+    );
+    assert_eq!(
+        descriptor.verify_recalculation(&damaged, Ok(completed())),
+        Err(AggregateError::Discrepancy)
+    );
+    assert_eq!(
+        descriptor.validate(&hash('d'), &BTreeSet::from([hash('b')]), &content),
+        Err(AggregateError::StaleInputs)
+    );
+    assert_eq!(
+        descriptor.validate(&hash('a'), &BTreeSet::from([hash('d')]), &content),
+        Err(AggregateError::StaleInputs)
+    );
+}
+
+#[test]
+fn coverage_explicitly_finds_gaps_and_rejects_intersections() {
+    let run = fixture(
+        vec![
+            Interval {
+                start: 10,
+                end: 3_600,
+            },
+            Interval {
+                start: 3_601,
+                end: 7_200,
+            },
+        ],
+        8,
+    );
+    assert_eq!(
+        run.descriptor.coverage.gaps().unwrap(),
+        BTreeMap::from([(
+            hash('c'),
+            vec![
+                Interval { start: 0, end: 10 },
+                Interval {
+                    start: 3_600,
+                    end: 3_601
+                }
+            ]
+        )])
+    );
+    let mut coverage = run.descriptor.coverage;
+    coverage.sources.get_mut(&hash('c')).unwrap().windows[1].start = 3_599;
+    assert_eq!(coverage.gaps(), Err(AggregateError::Coverage));
+    coverage
+        .sources
+        .get_mut(&hash('c'))
+        .unwrap()
+        .windows
+        .clear();
+    assert_eq!(coverage.gaps().unwrap()[&hash('c')], [coverage.requested]);
+}
+
+#[test]
+fn limits_and_duplicate_coordinates_reject_before_changing_counts() {
+    let mut run = fixture(
+        vec![Interval {
+            start: 0,
+            end: 7_200,
+        }],
+        2,
+    );
+    let first = BTreeMap::from([(Dimension::EventName, "GetCallerIdentity".into())]);
+    let second = BTreeMap::from([(Dimension::EventName, "GetObject".into())]);
+    run.add_row(row(1), 0, 0, &first).unwrap();
+    assert_eq!(
+        run.add_row(row(1), 0, 0, &first),
+        Err(AggregateError::Input)
+    );
+    assert_eq!(
+        run.add_row(row(2), 0, 0, &second),
+        Err(AggregateError::Limit)
+    );
+    run.add_row(row(2), 0, 0, &first).unwrap();
+    assert!(run.groups.values().all(|stats| stats.count == 2));
+}
+
+#[test]
+fn access_key_groups_admit_only_scoped_selectors() {
+    let mut run = fixture(
+        vec![Interval {
+            start: 0,
+            end: 7_200,
+        }],
+        8,
+    );
+    let raw = BTreeMap::from([(Dimension::AccessKey, "AKIA0000000000000000".into())]);
+    assert_eq!(run.add_row(row(1), 0, 0, &raw), Err(AggregateError::Input));
+    let alias = BTreeMap::from([(
+        Dimension::AccessKey,
+        "[AWSKEY_V1_00000000000000000000000000000000]".into(),
+    )]);
+    run.add_row(row(1), 0, 0, &alias).unwrap();
+}
+
+#[test]
+fn absence_is_limited_to_acquired_coverage_and_requires_a_known_field() {
+    let query = InvestigationQuery::Absence {
+        dimension: Dimension::EventName,
+        value: "DeleteObject".into(),
+    };
+    let interval = Interval {
+        start: 0,
+        end: 7_200,
+    };
+    let fields = BTreeMap::from([(Dimension::EventName, "GetObject".into())]);
+    let mut complete = fixture(vec![interval], 8);
+    complete.add_row(row(1), 0, 0, &fields).unwrap();
+    let answer = complete.investigate(interval, &query, 8).unwrap();
+    assert!(answer.absence_in_acquired_sources);
+    assert_eq!(answer.status, CoverageStatus::CompleteAcquiredSources);
+    assert!(
+        !answer.coverage.sources[&hash('c')]
+            .known_limitations
+            .is_empty()
+    );
+    complete.add_row(row(2), 1, 0, &BTreeMap::new()).unwrap();
+    assert!(
+        !complete
+            .investigate(interval, &query, 8)
+            .unwrap()
+            .absence_in_acquired_sources
+    );
+
+    let mut with_gap = fixture(
+        vec![Interval {
+            start: 1,
+            end: 7_200,
+        }],
+        8,
+    );
+    with_gap.add_row(row(1), 1, 0, &fields).unwrap();
+    let answer = with_gap.investigate(interval, &query, 8).unwrap();
+    assert!(!answer.absence_in_acquired_sources);
+    assert_eq!(answer.gaps[&hash('c')], [Interval { start: 0, end: 1 }]);
+}
+
+#[test]
+fn activity_uses_joint_counts_and_forged_selectors_are_rejected() {
+    let interval = Interval {
+        start: 0,
+        end: 7_200,
+    };
+    let mut run = fixture(vec![interval], 12);
+    let known = "[AWSKEY_V1_00000000000000000000000000000001]";
+    let fields = BTreeMap::from([
+        (Dimension::AccessKey, known.into()),
+        (Dimension::EventName, "GetObject".into()),
+    ]);
+    run.add_row(row(0), 0, 0, &fields).unwrap();
+    run.add_row(
+        row(1),
+        1,
+        0,
+        &BTreeMap::from([(Dimension::EventName, "GetObject".into())]),
+    )
+    .unwrap();
+    let answer = run
+        .investigate(
+            interval,
+            &InvestigationQuery::Activity {
+                pivot: Dimension::AccessKey,
+                value: known.into(),
+            },
+            3,
+        )
+        .unwrap();
+    assert_eq!(answer.rows.len(), 1);
+    assert_eq!(answer.rows[0].count, 1);
+    assert_eq!(answer.rows[0].first, row(0));
+    let forged = InvestigationQuery::Activity {
+        pivot: Dimension::AccessKey,
+        value: "[AWSKEY_V1_00000000000000000000000000000002]".into(),
+    };
+    assert!(matches!(
+        run.investigate(interval, &forged, 3),
+        Err(AggregateError::Input)
+    ));
+}
+
+#[test]
+fn descriptor_codec_rejects_noncanonical_data_and_false_coverage() {
+    let (descriptor, _) = completed();
+    let mut bytes = descriptor.encode().unwrap();
+    assert_eq!(Descriptor::decode(&bytes).unwrap(), descriptor);
+    bytes.push(b'\n');
+    assert_eq!(Descriptor::decode(&bytes), Err(AggregateError::Input));
+    let mut changed = descriptor;
+    changed
+        .coverage
+        .sources
+        .get_mut(&hash('c'))
+        .unwrap()
+        .windows
+        .clear();
+    assert_eq!(changed.encode(), Err(AggregateError::Coverage));
+}
+
+#[test]
+fn reopen_checks_known_inputs_content_and_canonical_witnesses() {
+    let (descriptor, content) = completed();
+    let inputs = BTreeSet::from([hash('b')]);
+    let open = |descriptor, content: &[u8], limit| {
+        HourlyAggregate::reopen(descriptor, &hash('a'), &inputs, content, limit, 8)
+    };
+    let aggregate = open(descriptor.clone(), &content, content.len()).unwrap();
+    let answer = aggregate
+        .investigate(
+            Interval {
+                start: 0,
+                end: 7_200,
+            },
+            &InvestigationQuery::Absence {
+                dimension: Dimension::EventName,
+                value: "GetObject".into(),
+            },
+            8,
+        )
+        .unwrap();
+    assert!(answer.absence_in_acquired_sources);
+    assert_eq!(
+        open(descriptor.clone(), &content, content.len() - 1).err(),
+        Some(AggregateError::Limit)
+    );
+
+    let mut records: Vec<serde_json::Value> = serde_json::from_slice(&content).unwrap();
+    records[0][1]["first"]["coordinate"]["parquet_sha256"] = hash('e').into();
+    let invalid = serde_json::to_vec(&records).unwrap();
+    let mut descriptor = descriptor;
+    descriptor.content_sha256 = crate::hex(&crate::sha256(&invalid));
+    assert_eq!(
+        open(descriptor, &invalid, invalid.len()).err(),
+        Some(AggregateError::Discrepancy)
+    );
+}

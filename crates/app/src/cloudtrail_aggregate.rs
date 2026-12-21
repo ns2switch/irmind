@@ -1,0 +1,490 @@
+//! Deterministic aggregation over records supplied by the authenticated
+//! `CloudTrail` reader. The caller must commit and verify the binding to the
+//! signed artifact catalog before using a descriptor as evidence.
+use irmind_domain::EvidenceHash;
+use serde::{Deserialize, Serialize};
+use std::collections::{BTreeMap, BTreeSet};
+
+mod query;
+pub use query::{AggregateAnswer, AggregateRow, CoverageStatus, InvestigationQuery};
+
+const PIVOTS: [Dimension; 3] = [
+    Dimension::PrincipalArn,
+    Dimension::AccessKey,
+    Dimension::SourceIp,
+];
+
+pub const SPECIFICATION: &str = "irmind-cloudtrail-hourly-v1";
+const SECONDS_PER_HOUR: i64 = 3_600;
+const MAX_DESCRIPTOR_BYTES: usize = 4 * 1024 * 1024;
+
+#[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Dimension {
+    PrincipalArn,
+    PrincipalType,
+    AccessKey,
+    SourceIp,
+    EventName,
+    EventSource,
+    ErrorCode,
+    Region,
+}
+
+#[derive(Clone, Debug, Eq, Ord, PartialEq, PartialOrd, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Coordinate {
+    pub parquet_sha256: String,
+    pub row: u64,
+    pub original_sha256: String,
+    pub record: u64,
+}
+
+#[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Interval {
+    pub start: i64,
+    pub end: i64,
+}
+
+impl Interval {
+    fn valid(self) -> bool {
+        self.start < self.end
+    }
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SourceCoverage {
+    /// Certified capture coverage for this source, independently of event times.
+    pub windows: Vec<Interval>,
+    pub known_limitations: BTreeSet<String>,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Coverage {
+    pub requested: Interval,
+    pub sources: BTreeMap<String, SourceCoverage>,
+}
+
+impl Coverage {
+    fn validate(&self) -> Result<(), AggregateError> {
+        if !self.requested.valid() || self.sources.is_empty() {
+            return Err(AggregateError::Coverage);
+        }
+        for (hash, source) in &self.sources {
+            check_hash(hash)?;
+            if source.windows.iter().any(|window| !window.valid())
+                || source
+                    .windows
+                    .windows(2)
+                    .any(|pair| pair[0].end > pair[1].start)
+            {
+                return Err(AggregateError::Coverage);
+            }
+        }
+        Ok(())
+    }
+
+    /// Missing windows are never inferred from the first/last observed row.
+    pub fn gaps(&self) -> Result<BTreeMap<String, Vec<Interval>>, AggregateError> {
+        self.validate()?;
+        let mut result = BTreeMap::new();
+        for (source, coverage) in &self.sources {
+            let mut gaps = Vec::new();
+            let mut position = self.requested.start;
+            for window in &coverage.windows {
+                if window.end <= position {
+                    continue;
+                }
+                let boundary = window.start.min(self.requested.end);
+                if position < boundary {
+                    gaps.push(Interval {
+                        start: position,
+                        end: boundary,
+                    });
+                }
+                position = window.end.min(self.requested.end).max(position);
+                if position == self.requested.end {
+                    break;
+                }
+            }
+            if position < self.requested.end {
+                gaps.push(Interval {
+                    start: position,
+                    end: self.requested.end,
+                });
+            }
+            if !gaps.is_empty() {
+                result.insert(source.clone(), gaps);
+            }
+        }
+        Ok(result)
+    }
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Descriptor {
+    pub specification: String,
+    pub evidence_head: String,
+    pub parquet_sha256: BTreeSet<String>,
+    pub dimensions: BTreeSet<Dimension>,
+    pub coverage: Coverage,
+    pub gaps: BTreeMap<String, Vec<Interval>>,
+    pub content_sha256: String,
+}
+
+impl Descriptor {
+    /// Canonical descriptor bytes intended for an authenticated audit entry.
+    pub fn encode(&self) -> Result<Vec<u8>, AggregateError> {
+        self.validate_shape()?;
+        let bytes = serde_json::to_vec(self).map_err(|_| AggregateError::Input)?;
+        if bytes.len() > MAX_DESCRIPTOR_BYTES {
+            return Err(AggregateError::Limit);
+        }
+        Ok(bytes)
+    }
+
+    pub fn decode(bytes: &[u8]) -> Result<Self, AggregateError> {
+        if bytes.len() > MAX_DESCRIPTOR_BYTES {
+            return Err(AggregateError::Limit);
+        }
+        let descriptor: Self = serde_json::from_slice(bytes).map_err(|_| AggregateError::Input)?;
+        if descriptor.encode()? != bytes {
+            return Err(AggregateError::Input);
+        }
+        Ok(descriptor)
+    }
+
+    fn validate_shape(&self) -> Result<(), AggregateError> {
+        if self.specification != SPECIFICATION || self.dimensions.is_empty() {
+            return Err(AggregateError::Specification);
+        }
+        check_hash(&self.evidence_head)?;
+        check_hash(&self.content_sha256)?;
+        if self.parquet_sha256.is_empty() {
+            return Err(AggregateError::StaleInputs);
+        }
+        for hash in &self.parquet_sha256 {
+            check_hash(hash)?;
+        }
+        if self.coverage.gaps()? != self.gaps {
+            return Err(AggregateError::Coverage);
+        }
+        Ok(())
+    }
+
+    pub fn validate(
+        &self,
+        expected_head: &str,
+        expected_inputs: &BTreeSet<String>,
+        content: &[u8],
+    ) -> Result<(), AggregateError> {
+        self.validate_shape()?;
+        if self.evidence_head != expected_head || &self.parquet_sha256 != expected_inputs {
+            return Err(AggregateError::StaleInputs);
+        }
+        if self.content_sha256 != crate::hex(&crate::sha256(content)) {
+            return Err(AggregateError::Discrepancy);
+        }
+        Ok(())
+    }
+
+    fn valid_statistics(&self, group: &Group, stats: &Statistics) -> bool {
+        let captured = self.coverage.requested;
+        let witness_is_bound = |witness: &Witness| {
+            witness.seconds_utc.div_euclid(SECONDS_PER_HOUR) == group.hour_utc
+                && witness.seconds_utc >= captured.start
+                && witness.seconds_utc < captured.end
+                && witness.subsecond_nanos < 1_000_000_000
+                && self
+                    .parquet_sha256
+                    .contains(&witness.coordinate.parquet_sha256)
+                && self
+                    .coverage
+                    .sources
+                    .contains_key(&witness.coordinate.original_sha256)
+        };
+        stats.count > 0
+            && stats.first <= stats.last
+            && (stats.count != 1 || stats.first == stats.last)
+            && self.dimensions.contains(&group.dimension)
+            && group
+                .value
+                .as_ref()
+                .is_none_or(|value| valid_value(group.dimension, value))
+            && group.pivot.as_ref().is_none_or(|(dimension, value)| {
+                *dimension != group.dimension
+                    && self.dimensions.contains(dimension)
+                    && PIVOTS.contains(dimension)
+                    && valid_value(*dimension, value)
+            })
+            && witness_is_bound(&stats.first)
+            && witness_is_bound(&stats.last)
+    }
+
+    pub fn verify_recalculation(
+        &self,
+        stored: &[u8],
+        recalculated: Result<(Self, Vec<u8>), AggregateError>,
+    ) -> Result<(), AggregateError> {
+        let (descriptor, content) = recalculated?;
+        if self != &descriptor || stored != content {
+            return Err(AggregateError::Discrepancy);
+        }
+        Ok(())
+    }
+}
+
+#[derive(Clone, Debug, Eq, Ord, PartialEq, PartialOrd, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Group {
+    hour_utc: i64,
+    pivot: Option<(Dimension, String)>,
+    dimension: Dimension,
+    value: Option<String>,
+}
+
+#[derive(Clone, Debug, Eq, Ord, PartialEq, PartialOrd, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Witness {
+    seconds_utc: i64,
+    subsecond_nanos: u32,
+    coordinate: Coordinate,
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Statistics {
+    count: u64,
+    first: Witness,
+    last: Witness,
+}
+
+#[derive(Debug, thiserror::Error, Eq, PartialEq)]
+pub enum AggregateError {
+    #[error("unsupported aggregate specification")]
+    Specification,
+    #[error("aggregate input is invalid")]
+    Input,
+    #[error("aggregate coverage is invalid")]
+    Coverage,
+    #[error("aggregate evidence head or input set changed")]
+    StaleInputs,
+    #[error("aggregate does not match authenticated inputs")]
+    Discrepancy,
+    #[error("aggregate work limit exceeded")]
+    Limit,
+}
+
+fn check_hash(hash: &str) -> Result<(), AggregateError> {
+    EvidenceHash::parse(hash)
+        .map(|_| ())
+        .map_err(|_| AggregateError::Input)
+}
+
+/// Receives coordinates in signed artifact order. Bounded by total groups
+/// including missing values; it never silently drops a group or a witness.
+pub struct HourlyAggregate {
+    descriptor: Descriptor,
+    groups: BTreeMap<Group, Statistics>,
+    previous: Option<(String, u64)>,
+    max_groups: usize,
+}
+
+impl HourlyAggregate {
+    pub fn new(
+        evidence_head: String,
+        parquet_sha256: BTreeSet<String>,
+        dimensions: BTreeSet<Dimension>,
+        coverage: Coverage,
+        max_groups: usize,
+    ) -> Result<Self, AggregateError> {
+        let gaps = coverage.gaps()?;
+        let descriptor = Descriptor {
+            specification: SPECIFICATION.into(),
+            evidence_head,
+            parquet_sha256,
+            dimensions,
+            coverage,
+            gaps,
+            content_sha256: crate::hex(&crate::sha256(&[])),
+        };
+        descriptor.validate(&descriptor.evidence_head, &descriptor.parquet_sha256, &[])?;
+        Ok(Self {
+            descriptor,
+            groups: BTreeMap::new(),
+            previous: None,
+            max_groups,
+        })
+    }
+
+    /// Reopen a persisted aggregate after the caller has verified the signed
+    /// descriptor. Full verification separately recomputes from the Parquet.
+    pub fn reopen(
+        descriptor: Descriptor,
+        expected_head: &str,
+        expected_inputs: &BTreeSet<String>,
+        content: &[u8],
+        max_content_bytes: usize,
+        max_groups: usize,
+    ) -> Result<Self, AggregateError> {
+        if content.len() > max_content_bytes {
+            return Err(AggregateError::Limit);
+        }
+        descriptor.validate(expected_head, expected_inputs, content)?;
+        let records: Vec<(Group, Statistics)> =
+            serde_json::from_slice(content).map_err(|_| AggregateError::Discrepancy)?;
+        if records.len() > max_groups {
+            return Err(AggregateError::Limit);
+        }
+        if records.windows(2).any(|pair| pair[0].0 >= pair[1].0)
+            || records
+                .iter()
+                .any(|(group, stats)| !descriptor.valid_statistics(group, stats))
+            || serde_json::to_vec(&records).map_err(|_| AggregateError::Discrepancy)? != content
+        {
+            return Err(AggregateError::Discrepancy);
+        }
+        Ok(Self {
+            descriptor,
+            groups: records.into_iter().collect(),
+            previous: None,
+            max_groups: 0,
+        })
+    }
+
+    pub fn add_row(
+        &mut self,
+        coordinate: Coordinate,
+        seconds_utc: i64,
+        subsecond_nanos: u32,
+        fields: &BTreeMap<Dimension, String>,
+    ) -> Result<(), AggregateError> {
+        let position = (coordinate.parquet_sha256.clone(), coordinate.row);
+        if !self
+            .descriptor
+            .parquet_sha256
+            .contains(&coordinate.parquet_sha256)
+            || !self
+                .descriptor
+                .coverage
+                .sources
+                .contains_key(&coordinate.original_sha256)
+            || self
+                .previous
+                .as_ref()
+                .is_some_and(|previous| previous >= &position)
+            || subsecond_nanos >= 1_000_000_000
+            || seconds_utc < self.descriptor.coverage.requested.start
+            || seconds_utc >= self.descriptor.coverage.requested.end
+        {
+            return Err(AggregateError::Input);
+        }
+        let row_groups = self.row_groups(seconds_utc.div_euclid(SECONDS_PER_HOUR), fields)?;
+        let new_groups = row_groups
+            .iter()
+            .filter(|group| !self.groups.contains_key(*group))
+            .count();
+        if self.groups.len().saturating_add(new_groups) > self.max_groups
+            || row_groups.iter().any(|group| {
+                self.groups
+                    .get(group)
+                    .is_some_and(|stats| stats.count == u64::MAX)
+            })
+        {
+            return Err(AggregateError::Limit);
+        }
+        self.previous = Some(position);
+        let witness = Witness {
+            seconds_utc,
+            subsecond_nanos,
+            coordinate,
+        };
+        for group in row_groups {
+            let stats = self.groups.entry(group).or_insert_with(|| Statistics {
+                count: 0,
+                first: witness.clone(),
+                last: witness.clone(),
+            });
+            stats.count += 1;
+            if witness < stats.first {
+                stats.first = witness.clone();
+            }
+            if witness > stats.last {
+                stats.last = witness.clone();
+            }
+        }
+        Ok(())
+    }
+
+    fn row_groups(
+        &self,
+        hour_utc: i64,
+        fields: &BTreeMap<Dimension, String>,
+    ) -> Result<Vec<Group>, AggregateError> {
+        let mut row_groups = Vec::with_capacity(self.descriptor.dimensions.len());
+        for dimension in &self.descriptor.dimensions {
+            let value = fields.get(dimension);
+            if value.is_some_and(|value| !valid_value(*dimension, value)) {
+                return Err(AggregateError::Input);
+            }
+            row_groups.push(Group {
+                hour_utc,
+                pivot: None,
+                dimension: *dimension,
+                value: value.cloned(),
+            });
+        }
+        // A single primary pivot can be selected in one call. Retain its
+        // cross-counts with the other dimensions rather than taking an
+        // unsupported intersection of two marginal summaries.
+        let additional: Vec<_> = PIVOTS
+            .into_iter()
+            .filter(|pivot| self.descriptor.dimensions.contains(pivot))
+            .filter_map(|pivot| Some((pivot, fields.get(&pivot)?)))
+            .flat_map(|(pivot, value)| {
+                row_groups
+                    .iter()
+                    .filter(move |group| group.dimension != pivot)
+                    .map(move |group| Group {
+                        pivot: Some((pivot, value.clone())),
+                        ..group.clone()
+                    })
+            })
+            .collect();
+        row_groups.extend(additional);
+        Ok(row_groups)
+    }
+
+    pub fn finish(mut self) -> Result<(Descriptor, Vec<u8>), AggregateError> {
+        let records = self.groups.into_iter().collect::<Vec<_>>();
+        let content = serde_json::to_vec(&records).map_err(|_| AggregateError::Input)?;
+        self.descriptor.content_sha256 = crate::hex(&crate::sha256(&content));
+        Ok((self.descriptor, content))
+    }
+}
+
+fn valid_value(dimension: Dimension, value: &str) -> bool {
+    !value.is_empty()
+        && value.len() <= 512
+        && !value.chars().any(char::is_control)
+        && (dimension != Dimension::AccessKey || aws_key_alias(value))
+}
+
+fn aws_key_alias(value: &str) -> bool {
+    value
+        .strip_prefix("[AWSKEY_V1_")
+        .and_then(|tag| tag.strip_suffix(']'))
+        .is_some_and(|tag| {
+            tag.len() == 32
+                && tag
+                    .bytes()
+                    .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
+        })
+}
+
+#[cfg(test)]
+mod tests;
