@@ -1,4 +1,4 @@
-use super::PreparedInvestigation;
+use super::{InvestigationKeyScope, PreparedInvestigation};
 use crate::{
     Actor, AppError, AuditEventKind, AuditOrigin, CaseId, CompletionMessage, Engine, Finding,
     MessageRole, SignedEntry,
@@ -48,8 +48,12 @@ impl Engine<'_> {
         let findings = self
             .screen_and_audit(id_owned, &findings, "ConfirmedFindings", None)?
             .text;
-        let cloudtrail = Self::case_has_cloudtrail(&entries);
-        let prompt = self.protected_investigation_prompt(id_owned, alert_owned, cloudtrail);
+        let key_scope = if Self::case_has_cloudtrail(&entries) {
+            InvestigationKeyScope::CloudTrail
+        } else {
+            InvestigationKeyScope::Default
+        };
+        let prompt = self.protected_investigation_prompt(id_owned, alert_owned, key_scope);
         self.audit_investigation_start(id_owned, &prompt, descriptor)?;
         let screened =
             self.screen_and_audit(id_owned, &prompt, AuditEventKind::Prompt.as_str(), None)?;
@@ -77,7 +81,7 @@ impl Engine<'_> {
             budget,
             copied_sources,
             has_indexed_evtx,
-            cloudtrail,
+            key_scope,
         })
     }
 
@@ -100,9 +104,9 @@ impl Engine<'_> {
         &self,
         id: &CaseId,
         alert: &'a str,
-        cloudtrail: bool,
+        key_scope: InvestigationKeyScope,
     ) -> std::borrow::Cow<'a, str> {
-        if !cloudtrail {
+        if key_scope == InvestigationKeyScope::Default {
             return std::borrow::Cow::Borrowed(alert);
         }
         let guard = self.guard.case_evidence_guard(id);

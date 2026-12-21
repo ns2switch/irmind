@@ -16,6 +16,12 @@ use crate::{
 const UNKNOWN_TOOL_FEEDBACK: &str = "The previous response requested an unavailable tool. No proposed tool was executed. Use an offered tool or answer with the evidence already available.";
 const UNKNOWN_TOOL_WITHOUT_USAGE: &str = "The provider requested an unavailable tool and did not report final usage. No proposed tool was executed. Review /budget for the recorded charge.";
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum InvestigationKeyScope {
+    CloudTrail,
+    Default,
+}
+
 struct PreparedInvestigation {
     case: Case,
     screened: Screened,
@@ -29,7 +35,7 @@ struct PreparedInvestigation {
     budget: crate::CaseBudgetLimits,
     copied_sources: Vec<String>,
     has_indexed_evtx: bool,
-    cloudtrail: bool,
+    key_scope: InvestigationKeyScope,
 }
 
 struct TurnContext {
@@ -41,7 +47,7 @@ struct TurnContext {
     messages: Vec<CompletionMessage>,
     catalog: Vec<crate::tool_catalog::ToolSpec>,
     has_readable_sources: bool,
-    cloudtrail: bool,
+    key_scope: InvestigationKeyScope,
     nonce: uuid::Uuid,
     previous: std::collections::HashMap<String, crate::dispatch::ToolFeedback>,
     skills: std::sync::Arc<std::sync::Mutex<crate::skills::runtime::SkillTurn>>,
@@ -315,7 +321,7 @@ impl Engine<'_> {
             budget,
             copied_sources,
             has_indexed_evtx,
-            cloudtrail,
+            key_scope,
         } = prepared;
         let nonce = uuid::Uuid::new_v4();
         let has_readable_sources = !copied_sources.is_empty();
@@ -356,17 +362,13 @@ impl Engine<'_> {
             };
             untrusted_user_message(&format!("{label}: {}", message.content), &nonce)
         }));
-        let mut catalog = if is_greeting_only(&screened.text) {
-            Vec::new()
-        } else {
-            self.available_tools()
-        };
+        let catalog = self.investigation_tool_catalog(
+            &screened.text,
+            allow_delegation,
+            has_readable_sources,
+            has_indexed_evtx,
+        );
         messages.push(CompletionMessage::text(MessageRole::User, screened.text));
-        catalog.retain(|tool| {
-            (allow_delegation || tool.name != "delegate_task")
-                && (has_readable_sources || tool.name != "evidence_read")
-                && (has_indexed_evtx || tool.name != "evtx_query")
-        });
         let turn = TurnContext {
             allow_delegation,
             cloud_limit_reached: false,
@@ -376,7 +378,7 @@ impl Engine<'_> {
             messages,
             catalog,
             has_readable_sources,
-            cloudtrail,
+            key_scope,
             nonce,
             previous: std::collections::HashMap::new(),
             skills: std::sync::Arc::new(std::sync::Mutex::new(
@@ -384,6 +386,25 @@ impl Engine<'_> {
             )),
         };
         (case, turn)
+    }
+
+    fn investigation_tool_catalog(
+        &self,
+        analyst_prompt: &str,
+        allow_delegation: bool,
+        has_readable_sources: bool,
+        has_indexed_evtx: bool,
+    ) -> Vec<crate::tool_catalog::ToolSpec> {
+        if is_greeting_only(analyst_prompt) {
+            return Vec::new();
+        }
+        let mut catalog = self.available_tools();
+        catalog.retain(|tool| {
+            (allow_delegation || tool.name != "delegate_task")
+                && (has_readable_sources || tool.name != "evidence_read")
+                && (has_indexed_evtx || tool.name != "evtx_query")
+        });
+        catalog
     }
 
     async fn investigation_round(
@@ -506,7 +527,7 @@ impl Engine<'_> {
     ) -> Result<Option<String>, AppError> {
         let id = &case.id;
         let (mut answer, quota_exhausted) = response;
-        if turn.cloudtrail {
+        if turn.key_scope == InvestigationKeyScope::CloudTrail {
             for call in &mut answer.calls {
                 call.redact_cloudtrail_key_arguments(self.guard.as_ref())?;
             }

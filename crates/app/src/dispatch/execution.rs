@@ -218,20 +218,13 @@ impl Engine<'_> {
         let stored = self
             .blocking_local(move |local| {
                 let record_pointer = raw_record_pointer(&call_owned);
-                if let Some((source, index)) = record_pointer {
-                    if super::raw_record_output::verified_record_schema(
+                if let Some((source, index)) = record_pointer
+                    && super::raw_record_output::verified_record_schema(
                         &local.audit_log.entries(&id)?,
                         source,
                     )? == Some(crate::GuardRecordSchema::CloudTrail)
-                    {
-                        return local.persist_cloudtrail_record(
-                            &id,
-                            &call_owned,
-                            &raw,
-                            source,
-                            index,
-                        );
-                    }
+                {
+                    return local.persist_cloudtrail_record(&id, &call_owned, &raw, source, index);
                 }
                 let hash = hex(&sha256(&raw));
                 local.evidence_store.put_evidence(&id, &hash, &raw)?;
