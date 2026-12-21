@@ -1,0 +1,127 @@
+use super::{AppError, Descriptor, LocalStore, storage};
+use irmind_app::{CaseId, Repository as _, VerifiedIndexedCase};
+use irmind_domain::EvidenceHash;
+use sha2::{Digest as _, Sha256};
+use std::io::{self, Read};
+use std::path::{Path, PathBuf};
+
+const DIRECTORY: &str = "cloudtrail-hourly-v1";
+
+/// Case-private staging under the case write lock. The descriptor must be
+/// signed before the resulting content is admitted as evidence.
+pub struct PreparedCloudTrailAggregate {
+    root: PathBuf,
+    file: tempfile::NamedTempFile,
+    descriptor: Descriptor,
+}
+
+impl PreparedCloudTrailAggregate {
+    pub fn descriptor(&self) -> &Descriptor {
+        &self.descriptor
+    }
+
+    /// The caller records admission only after this succeeds. Existing
+    /// content is verified in place and never replaced.
+    pub fn publish(self) -> Result<Descriptor, AppError> {
+        let filename = file_name(&self.descriptor)?;
+        match self.file.persist_noclobber(self.root.join(&filename)) {
+            Ok(file) => {
+                file.sync_all().map_err(storage)?;
+                irmind_fs::sync_directory(&self.root).map_err(storage)?;
+            }
+            Err(error) if error.error.kind() == io::ErrorKind::AlreadyExists => {}
+            Err(error) => return Err(storage(error.error)),
+        }
+        authenticate(&self.root, Path::new(&filename), &self.descriptor)?;
+        Ok(self.descriptor)
+    }
+}
+
+impl LocalStore {
+    /// Stage a new case aggregate. Format 8 cases can recompute into a
+    /// caller-owned temporary sink without publishing a sidecar.
+    pub fn prepare_cloudtrail_aggregate_v9(
+        &self,
+        case: &VerifiedIndexedCase<'_>,
+        request: super::CloudTrailAggregateRequest<'_>,
+    ) -> Result<PreparedCloudTrailAggregate, AppError> {
+        let first = case.entries().first().ok_or(AppError::InvalidChain(0))?;
+        let root_marker: serde_json::Value =
+            serde_json::from_str(&first.payload).map_err(|_| AppError::InvalidChain(first.seq))?;
+        if first.kind != irmind_domain::AuditEventKind::CaseCreated
+            || root_marker
+                .get("version")
+                .and_then(serde_json::Value::as_u64)
+                != Some(9)
+        {
+            return Err(AppError::Policy(
+                "CloudTrail aggregate persistence requires case format 9".into(),
+            ));
+        }
+        if self.get_case(case.id())?.sealed {
+            return Err(AppError::Sealed);
+        }
+        let case_root = self.parquet.case_dir(case.id())?;
+        let root = case_root.join(DIRECTORY);
+        match std::fs::create_dir(&root) {
+            Ok(()) => irmind_fs::sync_directory(&case_root).map_err(storage)?,
+            Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {}
+            Err(error) => return Err(storage(error)),
+        }
+        irmind_fs::private_dir(&root).map_err(storage)?;
+        let mut file = tempfile::Builder::new()
+            .prefix(".aggregate-")
+            .tempfile_in(&root)
+            .map_err(storage)?;
+        irmind_fs::private_file(file.path()).map_err(storage)?;
+        let descriptor =
+            self.recompute_verified_cloudtrail_aggregate(case, request, file.as_file_mut())?;
+        file.as_file().sync_all().map_err(storage)?;
+        Ok(PreparedCloudTrailAggregate {
+            root,
+            file,
+            descriptor,
+        })
+    }
+
+    /// Check the private file without decoding or recalculating it. The
+    /// caller checks the descriptor's signature and evidence binding.
+    pub fn check_cloudtrail_aggregate_file(
+        &self,
+        case: &CaseId,
+        descriptor: &Descriptor,
+    ) -> Result<(), AppError> {
+        let case_root = self.parquet.owned_case_path(case);
+        let metadata = std::fs::symlink_metadata(&case_root).map_err(storage)?;
+        if !metadata.is_dir() || irmind_fs::is_source_link(&metadata) {
+            return Err(crate::parquet_store::invalid_source());
+        }
+        let name = file_name(descriptor)?;
+        authenticate(&case_root.join(DIRECTORY), Path::new(&name), descriptor)
+    }
+}
+
+fn file_name(descriptor: &Descriptor) -> Result<String, AppError> {
+    let digest = EvidenceHash::parse(&descriptor.content_sha256)
+        .map_err(|_| crate::parquet_store::invalid_source())?;
+    Ok(format!("{}.json", digest.as_str()))
+}
+
+fn authenticate(root: &Path, path: &Path, descriptor: &Descriptor) -> Result<(), AppError> {
+    let mut file = irmind_fs::open_regular_no_follow(root, path).map_err(storage)?;
+    let mut hasher = Sha256::new();
+    let mut buffer = vec![0; 64 * 1024];
+    loop {
+        let count = file.read(&mut buffer).map_err(storage)?;
+        if count == 0 {
+            break;
+        }
+        hasher.update(&buffer[..count]);
+    }
+    if irmind_app::hex(&hasher.finalize()) != descriptor.content_sha256 {
+        return Err(AppError::EvidenceMismatch(
+            descriptor.content_sha256.clone(),
+        ));
+    }
+    Ok(())
+}

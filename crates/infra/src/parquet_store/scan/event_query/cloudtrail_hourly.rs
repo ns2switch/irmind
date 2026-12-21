@@ -1,3 +1,6 @@
+mod files;
+pub use files::PreparedCloudTrailAggregate;
+
 use super::{
     AppError, BATCH_ROWS, BTreeMap, BTreeSet, COLUMNS, EvidenceHash, GuardRecordSchema, Instant,
     MAX_SOURCE_BYTES, ParquetRecordBatchReaderBuilder, ScanSpec, Value, format, guard_schema,
