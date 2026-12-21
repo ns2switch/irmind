@@ -84,13 +84,13 @@ impl ModelToolCall {
         &mut self,
         guard: &dyn ContentGuard,
     ) -> Result<(), AppError> {
-        let redacted = |text| guard.protect_cloudtrail_prompt(text);
-        if matches!(redacted(self.id()), std::borrow::Cow::Owned(_))
+        use std::borrow::Cow;
+        if matches!(guard.protect_cloudtrail_prompt(self.id()), Cow::Owned(_))
             || self
                 .proposal
                 .args
                 .keys()
-                .any(|name| matches!(redacted(name), std::borrow::Cow::Owned(_)))
+                .any(|name| matches!(guard.protect_cloudtrail_prompt(name), Cow::Owned(_)))
         {
             return Err(AppError::Fixed(crate::FixedAppError::AdapterPolicy(
                 crate::AdapterPolicyError::ToolArgumentMustBeStringOrNumber,
@@ -99,7 +99,7 @@ impl ModelToolCall {
         let mut proposal = self.proposal.clone();
         let mut changed = false;
         for value in proposal.args.values_mut() {
-            if let std::borrow::Cow::Owned(safe) = redacted(value) {
+            if let Cow::Owned(safe) = guard.protect_cloudtrail_prompt(value) {
                 *value = safe;
                 changed = true;
             }
