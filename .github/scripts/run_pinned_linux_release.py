@@ -59,6 +59,7 @@ def command(destination, mode, runner, baseline, workspace, contents, image_cont
         "DESTINATION": destination,
         "RUNNER_LABEL": runner,
         "BASELINE": baseline,
+        "IRMIND_RELEASE_EXPECTED_TAG": os.environ.get("IRMIND_RELEASE_EXPECTED_TAG", ""),
         "ImageOS": os.environ.get("ImageOS", "local"),
         "ImageVersion": os.environ.get("ImageVersion", "local"),
         "OCI_IMAGE": image,

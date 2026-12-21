@@ -188,7 +188,7 @@ def irmind_flag_citations(text: str) -> set[str]:
         # is not an invocation of the irmind executable.
         external = re.match(
             r"^\s*(?:\$ )?(?:cargo(?:\s+\+[A-Za-z0-9_.-]+)?\s+(?:test|build|clippy|nextest\s+run)\s|rustc\s|ollama\s+(?:pull|create|show)\s|gcloud\s|gh\s+(?:secret\s+set|attestation\s+verify)\s|docker\s+compose\s|curl\s|codesign\s|spctl\s|xcrun\s+stapler\s|log\s+show\s|git\s+(?:checkout|fetch)\s|"
-            r"python3\s+(?:scripts/hunteval_benchmark\.py|tools/real-validation/lab\.py)\s|python(?:3)?\s+\.github/scripts/build_release_binaries\.py\s)",
+            r"python3\s+(?:scripts/hunteval_benchmark\.py|tools/real-validation/lab\.py)\s|python(?:3)?\s+(?:-B\s+)?\.github/scripts/(?:build_release_binaries|release_preflight|qualify_seal_memory)\.py\s)",
             line,
         )
         ownership_line = re.sub(r"--repo\s+[A-Za-z0-9_.-]+/irmind(?=\s|$)", "--repo REPOSITORY", line)

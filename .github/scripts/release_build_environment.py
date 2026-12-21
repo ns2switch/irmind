@@ -121,7 +121,7 @@ def annotate_sbom(environment, path):
     write_json(path, doc)
 
 
-def compare_native_hosts(rehearsal, build):
+def compare_native_hosts(rehearsal, build, *, strict_native=False):
     if rehearsal["source_commit"] != build["source_commit"]:
         raise ValueError("The signed rehearsal does not match the release commit")
     if set(rehearsal["targets"]) != set(build["targets"]) or set(build["targets"]) != set(PLATFORMS):
@@ -134,7 +134,10 @@ def compare_native_hosts(rehearsal, build):
                     or any(actual["native"][key] != expected["native"][key] for key in ("compiler", "linker"))):
                 raise ValueError(f"{target}: Linux build inputs differ from the signed rehearsal")
         elif actual != expected:
-            print(f"::warning::{target}: native runner image or toolchain differs from the signed rehearsal")
+            message = f"{target}: native runner image or toolchain differs from the signed rehearsal"
+            if strict_native:
+                raise ValueError(message)
+            print(f"::warning::{message}")
 
 
 def main():
@@ -153,6 +156,7 @@ def main():
     compare = modes.add_parser("compare")
     compare.add_argument("rehearsal", type=Path)
     compare.add_argument("environment", type=Path)
+    compare.add_argument("--strict-native", action="store_true")
     args = parser.parse_args()
     if args.mode == "annotate-sbom":
         environment = json.loads(args.environment.read_bytes())
@@ -161,7 +165,7 @@ def main():
         return
     if args.mode == "compare":
         compare_native_hosts(json.loads(args.rehearsal.read_bytes()),
-                             json.loads(args.environment.read_bytes()))
+                             json.loads(args.environment.read_bytes()), strict_native=args.strict_native)
         return
     commit = version("git", "rev-parse", "HEAD")
     if args.mode == "record":

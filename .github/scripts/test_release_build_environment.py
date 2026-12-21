@@ -108,6 +108,8 @@ class BuildEnvironmentTests(unittest.TestCase):
         with contextlib.redirect_stdout(io.StringIO()) as output:
             compare_native_hosts(rehearsal, tag)
         self.assertIn("::warning::macos-x86_64", output.getvalue())
+        with self.assertRaisesRegex(ValueError, "macos-x86_64"):
+            compare_native_hosts(rehearsal, tag, strict_native=True)
         self.assertNotIn("linux-x86_64", output.getvalue())
         tag["targets"]["linux-x86_64"]["native"]["compiler"] = "different"
         with self.assertRaisesRegex(ValueError, "Linux build inputs differ"):
