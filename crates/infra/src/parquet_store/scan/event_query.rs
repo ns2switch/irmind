@@ -781,7 +781,7 @@ impl<'case> Scan<'case> {
                 return Ok(None);
             }
         }
-        let fields = self.project_fields(event, parser, &visible, source.is_some());
+        let fields = self.project_fields(event, parser, &visible, source.is_some(), schema);
         let hints = if ssh_context {
             ssh_hints(&visible, event)
         } else {
@@ -801,9 +801,10 @@ impl<'case> Scan<'case> {
         parser: &str,
         visible: &Value,
         has_source: bool,
+        schema: GuardRecordSchema,
     ) -> Fields {
         if self.query.has_projection() {
-            let (projection, unavailable) = self.query.projection(parser, visible);
+            let (projection, unavailable) = self.query.projection(parser, visible, schema);
             if unavailable || (self.query.requests_source_fields() && !has_source) {
                 self.limit(EventQueryLimit::FieldUnavailable);
             }

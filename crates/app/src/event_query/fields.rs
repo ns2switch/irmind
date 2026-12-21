@@ -80,6 +80,10 @@ const CLOUDTRAIL: &[&str] = &[
     "userIdentity.accountId",
     "userIdentity.type",
     "userIdentity.principalId",
+    "requestParameters.roleArn",
+    "responseElements.ConsoleLogin",
+];
+const CLOUDTRAIL_ADDITIONAL: &[&str] = &[
     "userIdentity.accessKeyId",
     "userIdentity.sessionContext.sessionIssuer.type",
     "userIdentity.sessionContext.sessionIssuer.arn",
@@ -89,11 +93,28 @@ const CLOUDTRAIL: &[&str] = &[
     "requestParameters.bucketName",
     "requestParameters.key",
     "requestParameters.userName",
-    "requestParameters.roleArn",
     "requestParameters.policyArn",
-    "responseElements.ConsoleLogin",
     "responseElements.accessKey.accessKeyId",
 ];
+const TYPED_CLOUDTRAIL_ADDITIONAL: &[&str] =
+    &["readOnly", "additionalEventData.bytesTransferredOut"];
+
+pub(super) fn lookup_for_row<'a>(
+    parser: &str,
+    name: &'a str,
+    schema: crate::GuardRecordSchema,
+) -> Option<Descriptor<'a>> {
+    if parser == "parser-json"
+        && schema != crate::GuardRecordSchema::CloudTrail
+        && name.strip_prefix("source.").is_some_and(|field| {
+            CLOUDTRAIL_ADDITIONAL.contains(&field) || TYPED_CLOUDTRAIL_ADDITIONAL.contains(&field)
+        })
+    {
+        return None;
+    }
+    lookup(parser, name)
+}
+
 const ENTRA: &[&str] = &[
     "Type",
     "ResultType",
@@ -222,7 +243,9 @@ pub(super) fn lookup<'a>(parser: &str, name: &'a str) -> Option<Descriptor<'a>> 
         "parser-syslog" if field.starts_with("syslog.") && LINUX.contains(&field) => Kind::Text,
         "parser-json" if field == "readOnly" => Kind::Boolean,
         "parser-json" if field == "additionalEventData.bytesTransferredOut" => Kind::Unsigned,
-        "parser-json" if CLOUDTRAIL.contains(&field) => Kind::Text,
+        "parser-json" if CLOUDTRAIL.contains(&field) || CLOUDTRAIL_ADDITIONAL.contains(&field) => {
+            Kind::Text
+        }
         "parser-entra" if ENTRA.contains(&field) => {
             if field == "properties.status.errorCode" {
                 Kind::Unsigned
@@ -325,7 +348,8 @@ pub(crate) fn cloudtrail_excerpt(screened: &str, limit: usize) -> Option<String>
     for field in CLOUDTRAIL
         .iter()
         .copied()
-        .chain(["readOnly", "additionalEventData.bytesTransferredOut"])
+        .chain(CLOUDTRAIL_ADDITIONAL.iter().copied())
+        .chain(TYPED_CLOUDTRAIL_ADDITIONAL.iter().copied())
     {
         let value = field
             .split('.')
@@ -348,7 +372,9 @@ pub(crate) fn cloudtrail_excerpt(screened: &str, limit: usize) -> Option<String>
         }
         candidate.insert(
             "cloudtrail_projection_omitted_fields".into(),
-            json!(CLOUDTRAIL.len() + 2),
+            json!(
+                CLOUDTRAIL.len() + CLOUDTRAIL_ADDITIONAL.len() + TYPED_CLOUDTRAIL_ADDITIONAL.len()
+            ),
         );
         if serde_json::to_string(&candidate).ok()?.len() <= limit {
             fields = candidate;
@@ -364,4 +390,26 @@ pub(crate) fn cloudtrail_excerpt(screened: &str, limit: usize) -> Option<String>
         json!(omitted_fields),
     );
     serde_json::to_string(&fields).ok()
+}
+
+#[cfg(test)]
+mod cloudtrail_scope_tests {
+    use super::*;
+    use crate::GuardRecordSchema;
+
+    #[test]
+    fn new_cloudtrail_fields_require_the_authenticated_cloudtrail_schema() {
+        let field = "source.requestParameters.bucketName";
+        assert!(lookup_for_row("parser-json", field, GuardRecordSchema::CloudTrail).is_some());
+        assert!(lookup_for_row("parser-json", field, GuardRecordSchema::Generic).is_none());
+        assert!(lookup_for_row("parser-evtx", field, GuardRecordSchema::Evtx).is_none());
+        assert!(
+            lookup_for_row(
+                "parser-json",
+                "source.eventName",
+                GuardRecordSchema::Generic
+            )
+            .is_some()
+        );
+    }
 }

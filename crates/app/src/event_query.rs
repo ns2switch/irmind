@@ -260,7 +260,7 @@ impl EventQuery {
     ) -> EventMatch {
         let mut unavailable = false;
         for predicate in &self.predicates {
-            let Some(descriptor) = fields::lookup(parser, predicate.field()) else {
+            let Some(descriptor) = fields::lookup_for_row(parser, predicate.field(), schema) else {
                 unavailable = true;
                 continue;
             };
@@ -298,11 +298,16 @@ impl EventQuery {
         }
     }
 
-    pub fn projection(&self, parser: &str, visible: &Value) -> (Map<String, Value>, bool) {
+    pub fn projection(
+        &self,
+        parser: &str,
+        visible: &Value,
+        schema: crate::GuardRecordSchema,
+    ) -> (Map<String, Value>, bool) {
         let mut output = Map::new();
         let mut unavailable = false;
         for field in &self.fields {
-            let value = if let Some(descriptor) = fields::lookup(parser, &field.0) {
+            let value = if let Some(descriptor) = fields::lookup_for_row(parser, &field.0, schema) {
                 descriptor.get(visible).cloned().unwrap_or(Value::Null)
             } else {
                 unavailable = true;
