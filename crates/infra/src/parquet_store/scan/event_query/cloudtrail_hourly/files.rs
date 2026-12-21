@@ -125,3 +125,63 @@ fn authenticate(root: &Path, path: &Path, descriptor: &Descriptor) -> Result<(),
     }
     Ok(())
 }
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used)]
+mod tests {
+    use super::*;
+    use irmind_app::cloudtrail_aggregate::{
+        Coverage, Dimension, HourlyAggregate, Interval, SourceCoverage,
+    };
+    use std::{
+        collections::{BTreeMap, BTreeSet},
+        io::Write as _,
+    };
+
+    #[test]
+    fn published_file_is_checked_and_a_mismatch_is_never_overwritten() {
+        let scratch = tempfile::tempdir().unwrap();
+        let interval = Interval {
+            start: 0,
+            end: 3_600,
+        };
+        let aggregate = HourlyAggregate::new(
+            "a".repeat(64),
+            BTreeSet::from(["b".repeat(64)]),
+            BTreeSet::from([Dimension::EventName]),
+            Coverage {
+                requested: interval,
+                sources: BTreeMap::from([(
+                    "c".repeat(64),
+                    SourceCoverage {
+                        windows: vec![interval],
+                        known_limitations: BTreeSet::new(),
+                    },
+                )]),
+            },
+            16,
+        )
+        .unwrap();
+        let (descriptor, content) = aggregate.finish().unwrap();
+        let prepare = || {
+            let mut file = tempfile::NamedTempFile::new_in(scratch.path()).unwrap();
+            file.write_all(&content).unwrap();
+            PreparedCloudTrailAggregate {
+                root: scratch.path().to_path_buf(),
+                file,
+                descriptor: descriptor.clone(),
+            }
+        };
+        let filename = file_name(&descriptor).unwrap();
+        assert_eq!(prepare().publish().unwrap(), descriptor);
+        assert!(authenticate(scratch.path(), Path::new(&filename), &descriptor).is_ok());
+        assert_eq!(prepare().publish().unwrap(), descriptor);
+        let destination = scratch.path().join(filename);
+        std::fs::write(&destination, b"synthetic corruption").unwrap();
+        assert!(matches!(
+            prepare().publish(),
+            Err(AppError::EvidenceMismatch(_))
+        ));
+        assert_eq!(std::fs::read(destination).unwrap(), b"synthetic corruption");
+    }
+}
