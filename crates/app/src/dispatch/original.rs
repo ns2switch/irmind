@@ -93,21 +93,9 @@ impl Engine<'_> {
                 source.as_str(),
             )? == Some(crate::GuardRecordSchema::CloudTrail)
         {
-            let guard = self.guard.case_evidence_guard(id);
-            let screened = guard
-                .as_deref()
-                .unwrap_or(self.guard.as_ref())
-                .screen_evidence_record(&fields, crate::GuardRecordSchema::CloudTrail)?;
-            self.audit_screening(
-                id,
-                "cloudtrail original record",
-                Some(source.as_str()),
-                &screened,
-            )?;
-            return Ok(
-                crate::event_query::cloudtrail_excerpt(&screened.text, 2_000)
-                    .unwrap_or_else(|| "[STRUCTURED_RECORD_LIMIT]".into()),
-            );
+            // The dispatch boundary guards the complete structure before it
+            // stores or presents the result, with its authenticated schema.
+            return Ok(fields);
         }
         let Some((end, _)) = fields.char_indices().nth(2_000) else {
             return Ok(fields);

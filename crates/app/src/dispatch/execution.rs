@@ -217,6 +217,22 @@ impl Engine<'_> {
         let cancel = cancel.clone();
         let stored = self
             .blocking_local(move |local| {
+                let record_pointer = raw_record_pointer(&call_owned);
+                if let Some((source, index)) = record_pointer {
+                    if super::raw_record_output::verified_record_schema(
+                        &local.audit_log.entries(&id)?,
+                        source,
+                    )? == Some(crate::GuardRecordSchema::CloudTrail)
+                    {
+                        return local.persist_cloudtrail_record(
+                            &id,
+                            &call_owned,
+                            &raw,
+                            source,
+                            index,
+                        );
+                    }
+                }
                 let hash = hex(&sha256(&raw));
                 local.evidence_store.put_evidence(&id, &hash, &raw)?;
                 local.audit(
@@ -235,15 +251,6 @@ impl Engine<'_> {
                     let screened = local.screen_event_query(&id, &call_owned, &raw, &hash)?;
                     return Ok((screened, hash));
                 }
-                let record_pointer = if call_owned.tool() == &Tool::RawRecords {
-                    call_owned.arg("hash").zip(
-                        call_owned
-                            .arg("index")
-                            .and_then(|index| index.parse::<u64>().ok()),
-                    )
-                } else {
-                    None
-                };
                 let screened = local.screen_model_result_with_record_pointer(
                     &id,
                     &raw,
@@ -265,6 +272,34 @@ impl Engine<'_> {
             .await?;
         }
         stored
+    }
+
+    fn persist_cloudtrail_record(
+        &self,
+        id: &CaseId,
+        call: &AuthorizedCall,
+        raw: &[u8],
+        source: &str,
+        index: u64,
+    ) -> Result<(String, String), AppError> {
+        let presented = self.screen_model_result_with_record_pointer(
+            id,
+            raw,
+            AuditEventKind::ToolResult.as_str(),
+            Some(source),
+            Some((source, index)),
+        )?;
+        let hash = hex(&sha256(presented.as_bytes()));
+        self.evidence_store
+            .put_evidence(id, &hash, presented.as_bytes())?;
+        self.audit(
+            id,
+            crate::AuditOrigin::System,
+            AuditEventKind::ToolResult,
+            &format!("{} bytes from {}", presented.len(), call.tool().as_str()),
+            Some(&hash),
+        )?;
+        Ok((presented, hash))
     }
 
     pub(crate) async fn run_authorized_tool(
@@ -309,4 +344,14 @@ impl Engine<'_> {
             }
         }
     }
+}
+
+fn raw_record_pointer(call: &AuthorizedCall) -> Option<(&str, u64)> {
+    if call.tool() != &Tool::RawRecords {
+        return None;
+    }
+    call.arg("hash").zip(
+        call.arg("index")
+            .and_then(|index| index.parse::<u64>().ok()),
+    )
 }
