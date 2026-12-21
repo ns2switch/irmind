@@ -577,3 +577,81 @@ fn check_signed_settlement(
             .is_err()
     );
 }
+
+#[test]
+fn historical_method_snapshots_keep_signed_cases_and_exports_verifiable() {
+    use irmind_app::{SkillOrigin, SkillServices, SkillSnapshotV2};
+
+    let root = tempfile::tempdir().unwrap();
+    let store = Arc::new(LocalStore::open_mapped(root.path(), mapping_catalog()).unwrap());
+    let analyst = Arc::new(LocalSigner {
+        key: SigningKey::from_bytes(&[88; 32]),
+        actor: Actor::Analyst,
+    });
+    let agent = Arc::new(LocalSigner {
+        key: SigningKey::from_bytes(&[89; 32]),
+        actor: Actor::Agent(irmind_domain::AgentId::parse("historical-skill-fixture").unwrap()),
+    });
+    let verifier = LocalVerifier::from_signer(analyst.as_ref())
+        .with_trusted_key(&agent.actor(), &agent.public_key())
+        .unwrap();
+    let engine = Engine::new(
+        EnginePorts::new(
+            store.clone(),
+            store.clone(),
+            store.clone(),
+            store.clone(),
+            CryptoPorts::new(analyst.clone(), Arc::new(verifier)),
+            Arc::new(MandatoryGuard::new().unwrap()),
+        ),
+        ExecutionMode::Attended,
+        Arc::new(SystemClock),
+    )
+    .unwrap()
+    .with_skills(
+        SkillServices::new(
+            Arc::new(crate::FileSkillPackageStore::new(root.path())),
+            Arc::new(crate::TomlSkillCompiler),
+            agent,
+            Vec::new(),
+        )
+        .unwrap(),
+    )
+    .unwrap();
+    let skills = crate::bundled_skill_candidates().unwrap();
+    for (name, inventory) in [
+        (
+            "windows-triage",
+            "e17107fb3cf931b47b9bc78aaed66c2e11ee9bd377d209747fecf97b7512610e",
+        ),
+        (
+            "aws-credential-compromise",
+            "84096d15801b99b1926ced6856e861fb5f03b86a4b003a00bb66a222ca274a52",
+        ),
+    ] {
+        let case = engine
+            .create_case("Synthetic historical receipt", "local")
+            .unwrap();
+        let method = skills
+            .iter()
+            .find(|skill| skill.metadata().name().as_str() == name)
+            .unwrap();
+        let inventory = hex::decode(inventory).unwrap().try_into().unwrap();
+        let snapshot = SkillSnapshotV2::new(method, SkillOrigin::Bundled, inventory);
+        append(
+            &store,
+            &analyst,
+            &case.id,
+            AuditEventKind::SkillSnapshotV2,
+            snapshot.encode().unwrap(),
+        );
+
+        engine.verify(&case.id).unwrap();
+        engine.seal(&case.id).unwrap();
+        let export = root.path().join(format!("{name}.irmind"));
+        let key =
+            CaseExporter::export_case(store.as_ref(), &case.id, &export, &CancellationToken::new())
+                .unwrap();
+        assert_eq!(verify_export_expected(&export, Some(&key)).unwrap().0, key);
+    }
+}
