@@ -312,7 +312,10 @@ pub(super) fn order(kind: Kind, value: &Value, other: &Value) -> Option<Ordering
 /// Reduce a screened record without copying unapproved nested objects.
 /// Keep the original paths so the subsequent guard pass sees the same field types.
 pub(crate) fn cloudtrail_excerpt(screened: &str, limit: usize) -> Option<String> {
-    let source: Value = serde_json::from_str(screened).ok()?;
+    let body = screened
+        .split_once("\nContentGuard: ")
+        .map_or(screened, |(body, _)| body);
+    let source: Value = serde_json::from_str(body).ok()?;
     let payload = source
         .get("source")
         .filter(|source| source.is_object())

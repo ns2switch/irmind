@@ -176,7 +176,12 @@ fn approved_event_query_vectors() {
             if query.matches_entity(&event, &visible) != EventMatch::Match {
                 continue;
             }
-            match query.matches_fields(origin.parser(), &raw, &visible) {
+            match query.matches_fields(
+                origin.parser(),
+                &raw,
+                &visible,
+                crate::GuardRecordSchema::Generic,
+            ) {
                 EventMatch::Match => {
                     matches.push((time, origin.source().as_str().to_owned(), origin.record()));
                 }
@@ -291,4 +296,42 @@ fn cloudtrail_screened_excerpt_preserves_approved_fields_at_small_budgets() {
     assert_eq!(displayed["cloudtrail_projection_omitted_fields"], 1);
     assert!(!text.contains("never projected"));
     assert!(fields::cloudtrail_excerpt(&source.to_string(), 10).is_none());
+}
+
+#[test]
+fn cloudtrail_key_selectors_only_compare_guarded_authenticated_witnesses() {
+    let literal = "AKIA0000000000000000";
+    let issued = "[AWSKEY_V1_11111111111111111111111111111111]";
+    let forged = "[AWSKEY_V1_22222222222222222222222222222222]";
+    let field = "source.userIdentity.accessKeyId";
+    let predicate = |value: &str| Predicate::Eq {
+        field: field.into(),
+        value: json!(value),
+    };
+    let raw = json!(literal);
+    let visible = json!(issued);
+    let schema = crate::GuardRecordSchema::CloudTrail;
+
+    assert!(predicate(literal).validate(Some("parser-json")).is_err());
+    assert!(predicate(issued).validate(Some("parser-json")).is_ok());
+    assert_eq!(
+        predicate(issued).matches_aws_witness(Some(&raw), Some(&visible), schema),
+        EventMatch::Match
+    );
+    assert_eq!(
+        predicate(forged).matches_aws_witness(Some(&raw), Some(&visible), schema),
+        EventMatch::Different
+    );
+    assert_eq!(
+        predicate(issued).matches_aws_witness(Some(&visible), Some(&visible), schema),
+        EventMatch::Unavailable
+    );
+    assert_eq!(
+        predicate(issued).matches_aws_witness(
+            Some(&raw),
+            Some(&visible),
+            crate::GuardRecordSchema::Generic
+        ),
+        EventMatch::Unavailable
+    );
 }

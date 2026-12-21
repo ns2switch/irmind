@@ -56,28 +56,40 @@ impl CaseEmailPseudonyms {
         }
         let domain = domain.to_ascii_lowercase();
         let size = u16::try_from(address.len()).ok()?.to_be_bytes();
-        let mut ipad = Zeroizing::new([0x36; 64]);
-        let mut opad = Zeroizing::new([0x5c; 64]);
-        for ((i, o), key) in ipad.iter_mut().zip(opad.iter_mut()).zip(self.key.iter()) {
-            *i ^= *key;
-            *o ^= *key;
-        }
-        let mut inner = Sha256::new();
-        inner.update(ipad.as_ref());
-        inner.update(b"irmind-case-email-pseudonym-v1\0");
-        inner.update(self.case.as_bytes());
-        inner.update(size);
-        inner.update(local.as_bytes());
-        inner.update(b"@");
-        inner.update(domain.as_bytes());
-        let mut outer = Sha256::new();
-        outer.update(opad.as_ref());
-        let digest: [u8; 32] = inner.finalize().into();
-        let digest = Zeroizing::new(digest);
-        outer.update(digest.as_ref());
-        let tag = outer.finalize();
+        let tag = case_hmac_sha256(
+            &self.key,
+            &[
+                b"irmind-case-email-pseudonym-v1\0",
+                self.case.as_bytes(),
+                &size,
+                local.as_bytes(),
+                b"@",
+                domain.as_bytes(),
+            ],
+        );
         Some(format!("[EMAIL_V1_{}]", hex::encode(&tag[..10])))
     }
+}
+
+/// Reuse the `EMAIL_V1` HMAC construction without sharing keys or domains.
+pub(crate) fn case_hmac_sha256(key: &[u8; 32], parts: &[&[u8]]) -> [u8; 32] {
+    let mut ipad = Zeroizing::new([0x36; 64]);
+    let mut opad = Zeroizing::new([0x5c; 64]);
+    for ((i, o), key) in ipad.iter_mut().zip(opad.iter_mut()).zip(key) {
+        *i ^= *key;
+        *o ^= *key;
+    }
+    let mut inner = Sha256::new();
+    inner.update(ipad.as_ref());
+    for bytes in parts {
+        inner.update(bytes);
+    }
+    let digest: [u8; 32] = inner.finalize().into();
+    let digest = Zeroizing::new(digest);
+    let mut outer = Sha256::new();
+    outer.update(opad.as_ref());
+    outer.update(digest.as_ref());
+    outer.finalize().into()
 }
 
 fn valid_address(local: &str, domain: &str) -> bool {

@@ -7,6 +7,7 @@ use std::ops::Range;
 pub(super) struct Scope<'a> {
     pub(super) guard: &'a MandatoryGuard,
     pub(super) tags: Option<CaseEmailPseudonyms>,
+    pub(super) aws_keys: Option<irmind_app::case_aws_key::CaseAwsKeyPseudonyms>,
 }
 
 impl ContentGuard for Scope<'_> {
@@ -19,6 +20,17 @@ impl ContentGuard for Scope<'_> {
     fn screen(&self, input: &str) -> Result<Screened, AppError> {
         self.guard.screen(input)
     }
+    fn protect_cloudtrail_prompt<'a>(&self, input: &'a str) -> std::borrow::Cow<'a, str> {
+        self.guard
+            .aws_access_key
+            .replace_all(input, |capture: &regex::Captures<'_>| {
+                self.aws_keys
+                    .as_ref()
+                    .and_then(|keys| keys.marker(&capture[0]))
+                    .unwrap_or_else(|| "[AWS_ACCESS_KEY_REDACTED]".into())
+            })
+    }
+
     fn screen_model_response(&self, input: &str) -> Result<Screened, AppError> {
         self.guard.screen_model_response(input)
     }
@@ -30,11 +42,15 @@ impl ContentGuard for Scope<'_> {
         input: &str,
         schema: GuardRecordSchema,
     ) -> Result<Screened, AppError> {
+        let aws_marker = |identifier: &str| self.aws_keys.as_ref()?.marker(identifier);
         Ok(structured_v2::screen_case(
             self.guard,
             input,
             schema,
             &|address| self.tags.as_ref()?.marker(address),
+            self.aws_keys
+                .as_ref()
+                .map(|_| &aws_marker as &dyn Fn(&str) -> Option<String>),
         ))
     }
 }
@@ -94,6 +110,43 @@ mod tests {
     use serde_json::json;
 
     #[test]
+    fn cloudtrail_material_never_mints_an_alias_from_an_untrusted_literal() {
+        let guard = MandatoryGuard::new().unwrap();
+        let credential = "AKIAX7C6Q4NWZB2V6J5K";
+        let alias = "[AWSKEY_V1_0123456789abcdef0123456789abcdef]";
+        let evaluate = |payload: serde_json::Value, schema| {
+            structured_v2::screen_case(
+                &guard,
+                &payload.to_string(),
+                schema,
+                &|_| None,
+                Some(&|value| (value == credential).then(|| alias.to_owned())),
+            )
+        };
+        let approved = json!({
+            "source": {"userIdentity":{"accessKeyId":credential}, "userAgent":alias}
+        });
+        let result = evaluate(approved.clone(), GuardRecordSchema::CloudTrail);
+        assert!(!result.text.contains(credential));
+        let body = result.text.split_once("\nContentGuard: ").unwrap().0;
+        let json: serde_json::Value = serde_json::from_str(body).unwrap();
+        assert_eq!(json["source"]["userIdentity"]["accessKeyId"], alias);
+        assert_ne!(json["source"]["userAgent"], alias);
+        let generic = evaluate(
+            json!({"userIdentity":{"accessKeyId":credential}}),
+            GuardRecordSchema::Generic,
+        );
+        assert!(!generic.text.contains(alias));
+        assert!(!generic.text.contains(credential));
+        let improper = evaluate(
+            json!({"userIdentity":{"accessKeyId":format!("prefix {credential}")}}),
+            GuardRecordSchema::CloudTrail,
+        );
+        assert!(!improper.text.contains(alias));
+        assert!(!improper.text.contains(credential));
+    }
+
+    #[test]
     fn only_isolated_email_matches_receive_case_markers() {
         let guard = MandatoryGuard::new().unwrap();
         let marker = "[EMAIL_V1_0123456789abcdef0123]";
@@ -104,6 +157,7 @@ mod tests {
                 &input.to_string(),
                 GuardRecordSchema::Evtx,
                 &|address| (address == "analyst@example.invalid").then(|| marker.to_owned()),
+                None,
             )
         };
         let legit = evaluate("--notify analyst@example.invalid");
@@ -130,6 +184,7 @@ mod tests {
             r#"{"field":"--notify analyst@example.invalid"}"#,
             GuardRecordSchema::Generic,
             &|_| None,
+            None,
         );
         assert!(!no_key.text.contains("[EMAIL_V1_"));
         assert!(!no_key.text.contains("analyst@example.invalid"));

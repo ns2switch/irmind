@@ -249,9 +249,15 @@ impl EventQuery {
                 .all(|field| fields::lookup(parser, &field.0).is_some())
     }
 
-    /// Both views come from one authenticated record. Any field changed by the
-    /// guard cannot be compared, even to a user-supplied redaction placeholder.
-    pub fn matches_fields(&self, parser: &str, raw: &Value, visible: &Value) -> EventMatch {
+    /// Both views come from one authenticated record. Guarded fields are not
+    /// comparable except for case-scoped key selectors issued by the guard.
+    pub fn matches_fields(
+        &self,
+        parser: &str,
+        raw: &Value,
+        visible: &Value,
+        schema: crate::GuardRecordSchema,
+    ) -> EventMatch {
         let mut unavailable = false;
         for predicate in &self.predicates {
             let Some(descriptor) = fields::lookup(parser, predicate.field()) else {
@@ -260,6 +266,16 @@ impl EventQuery {
             };
             let value = descriptor.get(raw);
             let screened = descriptor.get(visible);
+            if predicate.is_aws_key_filter() {
+                match predicate.matches_aws_witness(value, screened, schema) {
+                    EventMatch::Match => continue,
+                    EventMatch::Different => return EventMatch::Different,
+                    EventMatch::Unavailable => {
+                        unavailable = true;
+                        continue;
+                    }
+                }
+            }
             match (value, screened) {
                 (None | Some(Value::Null), _) => return EventMatch::Different,
                 (Some(value), Some(screened)) if value == screened => {
@@ -411,8 +427,56 @@ impl Predicate {
             }
         }
     }
+    fn is_aws_key_filter(&self) -> bool {
+        matches!(
+            self.field(),
+            "source.userIdentity.accessKeyId" | "source.responseElements.accessKey.accessKeyId"
+        )
+    }
+
+    fn matches_aws_witness(
+        &self,
+        raw: Option<&Value>,
+        visible: Option<&Value>,
+        schema: crate::GuardRecordSchema,
+    ) -> EventMatch {
+        use crate::case_aws_key::{is_aws_access_key, is_aws_key_alias};
+        if schema != crate::GuardRecordSchema::CloudTrail {
+            return EventMatch::Unavailable;
+        }
+        let Self::Eq { value, .. } = self else {
+            return EventMatch::Unavailable;
+        };
+        let Some(raw) = raw.and_then(Value::as_str) else {
+            return EventMatch::Different;
+        };
+        let Some(alias) = visible.and_then(Value::as_str) else {
+            return EventMatch::Unavailable;
+        };
+        if !is_aws_access_key(raw) || !is_aws_key_alias(alias) {
+            return EventMatch::Unavailable;
+        }
+        if value.as_str() == Some(alias) {
+            EventMatch::Match
+        } else {
+            EventMatch::Different
+        }
+    }
+
     fn validate(&self, parser: Option<&str>) -> Result<(), AppError> {
         Field::parse(self.field().into())?;
+        if self.is_aws_key_filter() {
+            return match self {
+                Self::Eq { value, .. }
+                    if value
+                        .as_str()
+                        .is_some_and(crate::case_aws_key::is_aws_key_alias) =>
+                {
+                    Ok(())
+                }
+                _ => Err(invalid()),
+            };
+        }
         let field = fields::lookup(parser.unwrap_or_default(), self.field())
             .or_else(|| fields::known_field(self.field()));
         let kind = field.map(|field| field.kind);

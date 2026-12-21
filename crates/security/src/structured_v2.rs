@@ -8,7 +8,13 @@ use irmind_app::{GuardRecordSchema, Screened, StructuredRecord};
 use serde_json::Value;
 use std::{collections::BTreeSet, fmt::Write as _, ops::Range};
 
-type EmailMarker<'a> = &'a dyn Fn(&str) -> Option<String>;
+type PseudonymMarker<'a> = &'a dyn Fn(&str) -> Option<String>;
+
+#[derive(Clone, Copy, Default)]
+struct Markers<'a> {
+    email: Option<PseudonymMarker<'a>>,
+    aws: Option<PseudonymMarker<'a>>,
+}
 
 const MAX_INSPECTED: usize = 32 * 1024;
 const MAX_SCALAR: usize = 8 * 1024;
@@ -66,6 +72,7 @@ struct Inspection<'a> {
     field_kind: &'a dyn Fn(&str) -> Kind,
     schema: GuardRecordSchema,
     escape_email_markers: bool,
+    escape_aws_markers: bool,
     scalars: Vec<Scalar>,
     views: Vec<Piece>,
     bytes: usize,
@@ -83,7 +90,7 @@ pub(super) fn screen(guard: &MandatoryGuard, input: &str, schema: GuardRecordSch
         input,
         schema,
         &|field| field_kind(schema, field),
-        None,
+        Markers::default(),
     )
 }
 
@@ -91,14 +98,18 @@ pub(super) fn screen_case(
     guard: &MandatoryGuard,
     input: &str,
     schema: GuardRecordSchema,
-    marker: &dyn Fn(&str) -> Option<String>,
+    marker: PseudonymMarker<'_>,
+    aws: Option<PseudonymMarker<'_>>,
 ) -> Screened {
     screen_with_schema(
         guard,
         input,
         schema,
         &|field| field_kind(schema, field),
-        Some(marker),
+        Markers {
+            email: Some(marker),
+            aws,
+        },
     )
 }
 
@@ -108,7 +119,13 @@ fn screen_with_types(
     input: &str,
     field_kind: &dyn Fn(&str) -> Kind,
 ) -> Screened {
-    screen_with_schema(guard, input, GuardRecordSchema::Generic, field_kind, None)
+    screen_with_schema(
+        guard,
+        input,
+        GuardRecordSchema::Generic,
+        field_kind,
+        Markers::default(),
+    )
 }
 
 fn screen_with_schema(
@@ -116,25 +133,25 @@ fn screen_with_schema(
     input: &str,
     schema: GuardRecordSchema,
     field_kind: &dyn Fn(&str) -> Kind,
-    email_marker: Option<EmailMarker<'_>>,
+    markers: Markers<'_>,
 ) -> Screened {
     let Ok(body) = StructuredRecord::parse_guard_v2(input) else {
         return diagnostic(FORMAT, "structured-format");
     };
-    let mut inspection = Inspection::new(guard, schema, field_kind, email_marker.is_some());
+    let mut inspection = Inspection::new(guard, schema, field_kind, markers);
     let Some(node) = inspection.visit_row(body) else {
         return diagnostic(BLOCKED, "instruction-in-json");
     };
     if !inspection.compositions() {
         return diagnostic(BLOCKED, "instruction-in-json");
     }
-    let Some((json, notices, detections)) = inspection.render(&node, email_marker) else {
+    let Some((json, notices, detections)) = inspection.render(&node, markers) else {
         return diagnostic(BLOCKED, "instruction-in-json");
     };
 
     // Re-inspect emitted data in both structural orders. Marker text is fixed;
     // any remaining cue or unparseable structure denies this presentation.
-    let mut check = Inspection::new(guard, schema, field_kind, false);
+    let mut check = Inspection::new(guard, schema, field_kind, Markers::default());
     let safe = StructuredRecord::parse_guard_v2(&json)
         .ok()
         .and_then(|row| check.visit_row(row))
@@ -167,13 +184,14 @@ impl<'a> Inspection<'a> {
         guard: &'a MandatoryGuard,
         schema: GuardRecordSchema,
         field_kind: &'a dyn Fn(&str) -> Kind,
-        escape_email_markers: bool,
+        markers: Markers<'_>,
     ) -> Self {
         Self {
             guard,
             field_kind,
             schema,
-            escape_email_markers,
+            escape_email_markers: markers.email.is_some(),
+            escape_aws_markers: markers.aws.is_some() && schema == GuardRecordSchema::CloudTrail,
             scalars: Vec::new(),
             views: Vec::new(),
             bytes: 0,
@@ -352,6 +370,7 @@ impl<'a> Inspection<'a> {
             &normalized,
             schema,
             self.escape_email_markers,
+            self.escape_aws_markers,
         )?;
         for (at, ch) in text.char_indices() {
             // JSON serialization escapes CR. In XML margins and proven
@@ -464,7 +483,7 @@ impl<'a> Inspection<'a> {
     fn render(
         &mut self,
         tree: &Node,
-        email_marker: Option<EmailMarker<'_>>,
+        markers: Markers<'_>,
     ) -> Option<(String, String, Vec<String>)> {
         let mut replacements = Vec::new();
         let mut notices = Vec::new();
@@ -499,13 +518,14 @@ impl<'a> Inspection<'a> {
                 let end = hit.bytes.end;
                 output.push_str(s.raw.get(cursor..start)?);
                 let alias = (hit.rule == "email" && !overlap)
-                    .then_some(email_marker)
+                    .then_some(markers.email)
                     .flatten()
                     .and_then(|marker| {
                         let address =
                             super::email_scope::isolated_address(&s.raw, start..end, &s.path)?;
                         marker(address)
-                    });
+                    })
+                    .or_else(|| cloudtrail_key_alias(self.schema, s, &hit, overlap, markers.aws));
                 if let Some(alias) = alias {
                     output.push_str(&alias);
                 } else {
@@ -526,12 +546,35 @@ impl<'a> Inspection<'a> {
     }
 }
 
+fn cloudtrail_key_alias(
+    schema: GuardRecordSchema,
+    scalar: &Scalar,
+    span: &Span,
+    overlap: bool,
+    marker: Option<PseudonymMarker<'_>>,
+) -> Option<String> {
+    let path = scalar.path.strip_prefix("source.").unwrap_or(&scalar.path);
+    if schema != GuardRecordSchema::CloudTrail
+        || overlap
+        || span.rule != "secret"
+        || span.bytes != (0..scalar.raw.len())
+        || !matches!(
+            path,
+            "userIdentity.accessKeyId" | "responseElements.accessKey.accessKeyId"
+        )
+    {
+        return None;
+    }
+    marker?(&scalar.raw)
+}
+
 fn regex_spans(
     guard: &MandatoryGuard,
     scalar: &Scalar,
     normalized: &xml::View,
     schema: bool,
     escape_email_markers: bool,
+    escape_aws_markers: bool,
 ) -> Option<Vec<Span>> {
     let typed = identifier(scalar.kind, &scalar.raw);
     let text = &normalized.0;
@@ -549,6 +592,11 @@ fn regex_spans(
             &guard.literal_email_marker,
             "literal-email-marker",
             escape_email_markers,
+        ),
+        (
+            &guard.literal_aws_key_marker,
+            "literal-aws-key-marker",
+            escape_aws_markers,
         ),
         (
             &guard.phone,

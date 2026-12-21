@@ -771,7 +771,7 @@ impl<'case> Scan<'case> {
                 return Ok(None);
             }
         }
-        match self.query.matches_fields(parser, &raw, &visible) {
+        match self.query.matches_fields(parser, &raw, &visible, schema) {
             EventMatch::Match => {}
             EventMatch::Different if source.is_some() || !self.query.requests_source_fields() => {
                 return Ok(None);

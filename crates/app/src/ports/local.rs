@@ -686,6 +686,12 @@ pub trait ContentGuard: Send + Sync {
         Ok(())
     }
 
+    /// Protect identifiers before signing an investigation prompt for a case
+    /// with authenticated `CloudTrail` sources.
+    fn protect_cloudtrail_prompt<'a>(&self, input: &'a str) -> std::borrow::Cow<'a, str> {
+        std::borrow::Cow::Borrowed(input)
+    }
+
     /// Scope a presentation to an authenticated case after admission.
     fn case_evidence_guard(&self, _case: &CaseId) -> Option<Box<dyn ContentGuard + '_>> {
         None
