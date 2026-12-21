@@ -32,7 +32,7 @@ pub(crate) use profile::ParquetProfile;
 use profile::PartitionPhase;
 mod query;
 pub(crate) use query::QueryStore;
-mod scan;
+pub(crate) mod scan;
 pub(crate) use scan::MAX_QUERY_FILES;
 mod spool;
 mod store_bridge;

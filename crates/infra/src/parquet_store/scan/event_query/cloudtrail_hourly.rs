@@ -1,0 +1,325 @@
+use super::{
+    AppError, BATCH_ROWS, BTreeMap, BTreeSet, COLUMNS, EvidenceHash, GuardRecordSchema, Instant,
+    MAX_SOURCE_BYTES, ParquetRecordBatchReaderBuilder, ScanSpec, Value, format, guard_schema,
+    invalid_source, projection, query, read_bound_event, source_fields, storage, time_cell,
+};
+use crate::{LocalStore, graph_port::QueryCatalog, parquet_store::scan::evtx};
+use irmind_app::{
+    CancellationToken, ContentGuard, VerifiedIndexedCase,
+    cloudtrail_aggregate::{
+        Coordinate, Coverage, Descriptor, Dimension, ExactAggregateScan, HourlyAggregate,
+    },
+};
+use irmind_domain::{ArtifactSchemaV2, AuditEventKind, GraphQueryFilter, ParquetArtifact};
+use std::io::Write;
+
+const GROUP_READ_LIMIT: usize = 32 * 1024 * 1024;
+
+pub struct CloudTrailAggregateRequest<'a> {
+    /// Coverage established by custody, independently of observed timestamps.
+    pub coverage: Coverage,
+    pub dimensions: BTreeSet<Dimension>,
+    pub max_groups: usize,
+    pub deadline: Instant,
+    pub cancel: &'a CancellationToken,
+    pub guard: &'a dyn ContentGuard,
+}
+
+impl LocalStore {
+    /// Recompute an aggregate from the exact authenticated catalogue. The
+    /// output is staging data until a caller commits its signed descriptor.
+    pub fn recompute_verified_cloudtrail_aggregate(
+        &self,
+        case: &VerifiedIndexedCase<'_>,
+        request: CloudTrailAggregateRequest<'_>,
+        output: &mut impl Write,
+    ) -> Result<Descriptor, AppError> {
+        let catalog = self.query_catalog_from_verified_case(case)?;
+        let root = self.parquet.case_dir(case.id())?;
+        let artifacts = cloudtrail_inputs(&catalog)?;
+        let expected = artifacts
+            .iter()
+            .map(|(hash, artifact)| {
+                let ParquetArtifact::V3(signed) = artifact;
+                (hash.clone(), signed.pipeline().rows())
+            })
+            .collect::<BTreeMap<_, _>>();
+        let coverage = checked_coverage(case, artifacts.values().copied(), request.coverage)?;
+        let evidence_head = case
+            .entries()
+            .iter()
+            .rfind(|entry| {
+                matches!(
+                    entry.kind,
+                    AuditEventKind::SourceManifestV2
+                        | AuditEventKind::SourceRecordSetV1
+                        | AuditEventKind::MappingRunV1
+                        | AuditEventKind::ParquetArtifactV3
+                        | AuditEventKind::IngestFileOutcomeV1
+                        | AuditEventKind::CaseScopeChanged
+                )
+            })
+            .ok_or_else(invalid_source)?;
+        let filter = GraphQueryFilter::default();
+        let spec = ScanSpec {
+            id: case.id(),
+            artifacts: &catalog,
+            filter: &filter,
+            schema: ArtifactSchemaV2::CommonEvents.as_str(),
+            columns: COLUMNS,
+            predicates: &[],
+            deadline: request.deadline,
+            cancel: request.cancel,
+        };
+        let selected = request.dimensions;
+        let aggregate = HourlyAggregate::new(
+            irmind_app::hex(&evidence_head.hash),
+            expected.keys().cloned().collect(),
+            selected.clone(),
+            coverage,
+            request.max_groups,
+        )
+        .map_err(storage)?;
+        let mut scan = ExactAggregateScan::new(aggregate, expected).map_err(storage)?;
+        let reader = CloudTrailScan {
+            spec,
+            catalog: &catalog,
+            dimensions: &selected,
+            guard: request.guard,
+        };
+        for artifact in artifacts.values() {
+            reader.read_file(&self.parquet, &root, artifact, &mut scan)?;
+        }
+        // Confirm that collection and mapping custody stayed unchanged.
+        self.query_catalog_from_verified_case(case)?;
+        scan.finish_into(output).map_err(storage)
+    }
+}
+
+struct CloudTrailScan<'a> {
+    spec: ScanSpec<'a>,
+    catalog: &'a QueryCatalog,
+    dimensions: &'a BTreeSet<Dimension>,
+    guard: &'a dyn ContentGuard,
+}
+
+impl CloudTrailScan<'_> {
+    fn read_file(
+        &self,
+        store: &crate::ParquetStore,
+        root: &std::path::Path,
+        artifact: &ParquetArtifact,
+        scan: &mut ExactAggregateScan,
+    ) -> Result<(), AppError> {
+        let Some(mut file) = store.verify_for_scan(root, artifact, &self.spec)? else {
+            return Err(incomplete());
+        };
+        if !evtx::bounded_footer(&mut file)? {
+            return Err(incomplete());
+        }
+        let reader = ParquetRecordBatchReaderBuilder::try_new(file).map_err(storage)?;
+        format::validate_schema(artifact, reader.schema())?;
+        format::validate_row_count(artifact, reader.metadata().file_metadata().num_rows())?;
+        let mask = projection(&reader, self.spec.columns)?;
+        for group in reader.metadata().row_groups() {
+            if evtx::projected_group_bytes(group, &mask)? > GROUP_READ_LIMIT {
+                return Err(incomplete());
+            }
+        }
+        let reader = reader
+            .with_projection(mask)
+            .with_batch_size(BATCH_ROWS)
+            .build()
+            .map_err(storage)?;
+        let mut ordinal = 0u64;
+        for batch in reader {
+            if self.spec.cancel.is_cancelled() {
+                return Err(AppError::Cancelled);
+            }
+            if Instant::now() >= self.spec.deadline {
+                return Err(incomplete());
+            }
+            let batch = batch.map_err(storage)?;
+            for row in 0..batch.num_rows() {
+                let (coordinate, seconds, nanos, fields) = load_row(
+                    &batch,
+                    row,
+                    self.catalog,
+                    artifact,
+                    ordinal,
+                    self.dimensions,
+                    self.guard,
+                )?;
+                scan.observe(coordinate, seconds, nanos, &fields)
+                    .map_err(storage)?;
+                ordinal += 1;
+            }
+        }
+        Ok(())
+    }
+}
+
+fn checked_coverage<'a>(
+    case: &VerifiedIndexedCase<'_>,
+    artifacts: impl Iterator<Item = &'a ParquetArtifact>,
+    mut coverage: Coverage,
+) -> Result<Coverage, AppError> {
+    use irmind_app::cloudtrail_aggregate::SourceLimitation;
+    let sources: BTreeSet<_> = artifacts
+        .flat_map(ParquetArtifact::source_hashes)
+        .map(EvidenceHash::as_str)
+        .collect();
+    if !coverage
+        .sources
+        .keys()
+        .map(String::as_str)
+        .eq(sources.iter().copied())
+    {
+        return Err(incomplete());
+    }
+    for entry in case
+        .entries()
+        .iter()
+        .filter(|entry| entry.kind == AuditEventKind::SourceManifestV2)
+    {
+        let manifest = irmind_domain::SourceManifestV2::decode(&entry.payload)
+            .map_err(|_| AppError::InvalidChain(entry.seq))?;
+        if manifest.rejected_records > 0
+            && let Some(source) = coverage.sources.get_mut(manifest.source.sha256.as_str())
+        {
+            source
+                .known_limitations
+                .insert(SourceLimitation::RecordsRejected);
+        }
+    }
+    Ok(coverage)
+}
+
+fn cloudtrail_inputs(
+    catalog: &QueryCatalog,
+) -> Result<BTreeMap<String, &ParquetArtifact>, AppError> {
+    let mut artifacts = BTreeMap::new();
+    for artifact in &catalog.artifacts {
+        let ParquetArtifact::V3(signed) = artifact;
+        if signed.core().schema != ArtifactSchemaV2::CommonEvents {
+            continue;
+        }
+        let cloudtrail = |binding| {
+            guard_schema(signed.core().parser_id.as_str(), binding) == GuardRecordSchema::CloudTrail
+        };
+        if !signed.bindings().iter().any(cloudtrail) {
+            continue;
+        }
+        if !signed.bindings().iter().all(cloudtrail) {
+            return Err(incomplete());
+        }
+        let digest = artifact.sha256().as_str().to_owned();
+        if artifacts.insert(digest, artifact).is_some() {
+            return Err(invalid_source());
+        }
+    }
+    Ok(artifacts)
+}
+
+fn load_row(
+    batch: &arrow_array::RecordBatch,
+    row: usize,
+    catalog: &QueryCatalog,
+    artifact: &ParquetArtifact,
+    ordinal: u64,
+    selected: &BTreeSet<Dimension>,
+    guard: &dyn ContentGuard,
+) -> Result<(Coordinate, i64, u32, BTreeMap<Dimension, String>), AppError> {
+    let hash = EvidenceHash::parse(query::text(batch, "source_hash", row)?)
+        .map_err(|_| invalid_source())?;
+    let record = query::number(batch, "record_index", row)?;
+    let ParquetArtifact::V3(signed) = artifact;
+    if !catalog.contains_record_ordinal(&hash, record)
+        || signed
+            .bindings()
+            .binary_search_by(|binding| binding.input().source().cmp(&hash))
+            .is_err()
+    {
+        return Err(invalid_source());
+    }
+    let time = time_cell::read_time(batch, row)?.ok_or_else(incomplete)?;
+    let common = query::text(batch, "common_payload", row)?;
+    read_bound_event(
+        common,
+        &hash,
+        record,
+        &signed.core().parser_id,
+        artifact.parser_version(),
+        Some(time),
+    )?;
+    let raw = query::text(batch, "text", row)?;
+    if raw.len() > MAX_SOURCE_BYTES {
+        return Err(incomplete());
+    }
+    let source = source_fields(
+        raw,
+        &signed.core().parser_id,
+        artifact.parser_version(),
+        None,
+    )
+    .ok_or_else(invalid_source)?;
+    let screened = guard.screen_evidence_record(raw, GuardRecordSchema::CloudTrail)?;
+    let guarded_body = screened
+        .text
+        .split_once("\nContentGuard: ")
+        .map_or(screened.text.as_str(), |(text, _)| text);
+    let visible = serde_json::from_str::<Value>(guarded_body).map_err(|_| incomplete())?;
+    let mut fields = BTreeMap::new();
+    for dimension in selected {
+        if let Some(value) = dimension_value(&source, &visible, *dimension) {
+            fields.insert(*dimension, value);
+        }
+    }
+    let instant = time.instant();
+    let micros = instant.unix_micros();
+    let nanos = u32::try_from(micros.rem_euclid(1_000_000)).map_err(|_| invalid_source())? * 1_000
+        + u32::from(instant.submicro_nanos());
+    Ok((
+        Coordinate {
+            parquet_sha256: artifact.sha256().as_str().into(),
+            row: ordinal,
+            original_sha256: hash.as_str().into(),
+            record,
+        },
+        micros.div_euclid(1_000_000),
+        nanos,
+        fields,
+    ))
+}
+
+fn dimension_value(event: &Value, guarded: &Value, dimension: Dimension) -> Option<String> {
+    let pointer = match dimension {
+        Dimension::PrincipalArn => "/userIdentity/arn",
+        Dimension::PrincipalType => "/userIdentity/type",
+        Dimension::AccessKey => "/userIdentity/accessKeyId",
+        Dimension::SourceIp => "/sourceIPAddress",
+        Dimension::EventName => "/eventName",
+        Dimension::EventSource => "/eventSource",
+        Dimension::ErrorCode => "/errorCode",
+        Dimension::Region => "/awsRegion",
+    };
+    let value = event.pointer(pointer)?.as_str()?;
+    let shown = guarded.pointer(pointer)?.as_str()?;
+    if dimension == Dimension::AccessKey {
+        return (value != shown && shown.starts_with("[AWSKEY_V1_")).then(|| shown.to_owned());
+    }
+    if value != shown {
+        return None;
+    }
+    match dimension {
+        Dimension::SourceIp => value
+            .parse::<std::net::IpAddr>()
+            .ok()
+            .map(|ip| ip.to_string()),
+        _ => Some(value.to_owned()),
+    }
+}
+
+fn incomplete() -> AppError {
+    AppError::Policy("CloudTrail aggregate scan did not cover all authenticated inputs".into())
+}

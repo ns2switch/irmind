@@ -11,7 +11,7 @@ use std::time::Instant;
 pub(crate) const MAX_QUERY_FILES: usize = 8192;
 mod bloom;
 mod common;
-mod event_query;
+pub(crate) mod event_query;
 mod evtx;
 mod selection;
 pub(super) use selection::partition_matches;

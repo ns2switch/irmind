@@ -1,3 +1,4 @@
+pub(crate) mod cloudtrail_hourly;
 mod pages;
 
 use super::{AppError, CaseId, ParquetStore, ScanSpec, partition_matches, projection, storage};
