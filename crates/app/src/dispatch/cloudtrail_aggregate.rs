@@ -72,17 +72,27 @@ impl Engine<'_> {
 }
 
 fn render(answer: AggregateAnswer<'_>, claims_key_absence: bool) -> Result<Vec<u8>, AppError> {
-    use crate::cloudtrail_aggregate::{AggregateRow, SourceLimitation};
+    use crate::cloudtrail_aggregate::{
+        AggregateRow, ObservedIntervalLimits, ObservedRecords, SourceLimitation,
+    };
     use std::collections::BTreeSet;
     #[derive(Serialize)]
     struct Presentation<'a> {
         specification: &'a str,
         evidence_head: &'a str,
         content_sha256: &'a str,
-        coverage: &'static str,
+        acquired_coverage: &'static str,
+        account_coverage: &'static str,
         interval: Interval,
+        observed: ObservedRecords,
+        outside_observed: ObservedIntervalLimits,
+        rejected_records: u64,
+        unavailable_files: u64,
+        uninterpretable: std::collections::BTreeMap<Dimension, u64>,
+        matches_in_acquired_sources: Option<u64>,
+        absence_statement: Option<String>,
         source_count: usize,
-        sources_with_gaps: usize,
+        sources_without_certified_account_interval: usize,
         known_limitations: BTreeSet<SourceLimitation>,
         absence_in_acquired_sources: bool,
         export_limitation: Option<&'static str>,
@@ -97,10 +107,23 @@ fn render(answer: AggregateAnswer<'_>, claims_key_absence: bool) -> Result<Vec<u
         specification: &answer.descriptor.specification,
         evidence_head: &answer.descriptor.evidence_head,
         content_sha256: &answer.descriptor.content_sha256,
-        coverage,
+        acquired_coverage: coverage,
+        account_coverage: "unattested",
         interval: answer.coverage.requested,
+        observed: answer.descriptor.observed,
+        outside_observed: answer.descriptor.observed.outside(answer.coverage.requested),
+        rejected_records: answer.rejected_records,
+        unavailable_files: answer.coverage.unavailable_files,
+        uninterpretable: answer.uninterpretable,
+        matches_in_acquired_sources: answer.matches_in_acquired_sources,
+        absence_statement: answer.absence_in_acquired_sources.then(|| {
+            format!(
+                "0 matches in the requested interval across {} acquired records. The observed endpoints are event timestamps. This does not establish absence in the account.",
+                answer.descriptor.observed.records
+            )
+        }),
         source_count: answer.coverage.sources.len(),
-        sources_with_gaps: answer.gaps.len(),
+        sources_without_certified_account_interval: answer.gaps.len(),
         known_limitations: answer
             .coverage
             .sources

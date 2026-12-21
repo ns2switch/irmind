@@ -105,7 +105,7 @@ fn ingest(large: &LargeCaseUseCases<'_, '_>, id: &CaseId, root: &Path, cancel: &
 
 #[test]
 #[allow(clippy::too_many_lines)]
-fn investigation_captures_authenticated_cloudtrail_tools_and_partial_coverage() {
+fn investigation_captures_absence_in_acquired_cloudtrail_without_account_coverage() {
     use irmind_app::{CompletionRequest, LlmPort, ModelResponse, ModelStream, ModelToolCall};
     use std::sync::atomic::{AtomicUsize, Ordering};
 
@@ -156,15 +156,16 @@ fn investigation_captures_authenticated_cloudtrail_tools_and_partial_coverage() 
                         .unwrap();
                     assert!(result.content.contains("<UNTRUSTED_"), "{}", result.content);
                     assert!(
-                        result.content.contains(r#""coverage":"partial""#),
-                        "{}",
-                        result.content
+                        result
+                            .content
+                            .contains(r#""acquired_coverage":"complete_acquired_sources""#)
                     );
                     assert!(
                         result
                             .content
-                            .contains(r#""absence_in_acquired_sources":false"#)
+                            .contains(r#""account_coverage":"unattested""#)
                     );
+                    assert!(result.content.contains(r#""records":3"#));
                     if id == "activity" {
                         assert!(
                             result
@@ -174,6 +175,16 @@ fn investigation_captures_authenticated_cloudtrail_tools_and_partial_coverage() 
                         assert!(result.content.contains("parquet_sha256"));
                     } else {
                         assert!(result.content.contains(r#""rows":[]"#));
+                        assert!(
+                            result
+                                .content
+                                .contains(r#""matches_in_acquired_sources":0"#)
+                        );
+                        assert!(
+                            result
+                                .content
+                                .contains("does not establish absence in the account")
+                        );
                     }
                 }
             }
