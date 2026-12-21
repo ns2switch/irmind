@@ -102,3 +102,89 @@ fn ingest(large: &LargeCaseUseCases<'_, '_>, id: &CaseId, root: &Path, cancel: &
             .unwrap();
     }
 }
+
+#[test]
+fn signed_case_nine_cloudtrail_derivative_is_recalculated_before_sealing() {
+    let root = tempfile::tempdir().unwrap();
+    let catalog = Arc::new(
+        MappingCatalog::freeze(
+            vec![Arc::new(JsonSourceDecoder)],
+            vec![Arc::new(
+                irmind_mod_mapping_cloudtrail::CloudTrailMapping::new().unwrap(),
+            )],
+        )
+        .unwrap(),
+    );
+    let (store, engine, catalog) = fixture_catalog(root.path(), catalog);
+    let cancel = CancellationToken::new();
+    let case = engine
+        .create_case("Synthetic derivative custody", "local only")
+        .unwrap();
+    let root_entry = store.entries(&case.id).unwrap().remove(0);
+    assert_eq!(
+        irmind_app::case_format::case_root_version(&root_entry).unwrap(),
+        9
+    );
+    let parser = catalog
+        .decoder_selection("parser-json", "json-source-v1")
+        .unwrap();
+    let large = LargeCaseUseCases {
+        engine: &engine,
+        store: store.as_ref(),
+        parser: &parser,
+    };
+    ingest(&large, &case.id, root.path(), &cancel);
+    let interval = irmind_app::cloudtrail_aggregate::Interval::from_utc(
+        "2026-01-01T00:00:00Z",
+        "2027-01-01T00:00:00Z",
+    )
+    .unwrap();
+    let descriptor = engine
+        .materialize_cloudtrail_aggregate(&case.id, interval, &cancel)
+        .unwrap();
+    let count = store
+        .entries(&case.id)
+        .unwrap()
+        .iter()
+        .filter(|entry| entry.kind == AuditEventKind::CloudTrailAggregateV1)
+        .count();
+    assert_eq!(count, 1);
+    assert_eq!(
+        engine
+            .materialize_cloudtrail_aggregate(&case.id, interval, &cancel)
+            .unwrap(),
+        descriptor
+    );
+    engine.verify(&case.id).unwrap();
+
+    let content = store
+        .parquet
+        .owned_case_path(&case.id)
+        .join("cloudtrail-hourly-v1")
+        .join(format!("{}.json", descriptor.content_sha256));
+    let intact = fs::read(&content).unwrap();
+    fs::write(&content, b"tampered").unwrap();
+    assert!(matches!(
+        engine.verify(&case.id),
+        Err(AppError::EvidenceMismatch(_))
+    ));
+    assert!(engine.seal(&case.id).is_err());
+    assert!(store.operations(&case.id).unwrap().iter().any(|entry| {
+        entry
+            .operation
+            .starts_with("cloudtrail-aggregate-discrepancy-v1 ")
+    }));
+    assert_eq!(fs::read(&content).unwrap(), b"tampered");
+
+    fs::write(content, intact).unwrap();
+    engine.seal(&case.id).unwrap();
+    let export = root.path().join("aggregate-case.irmind");
+    let key = irmind_app::export_case(&engine, store.as_ref(), &case.id, &export, &cancel).unwrap();
+    assert_eq!(
+        LocalExportVerifier
+            .verify_export_details(&export, Some(&key))
+            .unwrap()
+            .format_version,
+        12
+    );
+}
