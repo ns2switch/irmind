@@ -12,8 +12,12 @@ use std::{
     io::{self, Write as _},
 };
 
+mod citation;
 mod query;
+mod receipt;
+pub use receipt::{is_evidence_checkpoint, registered_descriptors};
 mod scan;
+pub use citation::{AccessKeyClaim, KeyExportCheck};
 pub use query::{AggregateAnswer, AggregateRow, CoverageStatus, InvestigationQuery};
 pub use scan::ExactAggregateScan;
 
@@ -57,6 +61,29 @@ pub struct Interval {
 }
 
 impl Interval {
+    pub fn from_utc(from: &str, to: &str) -> Result<Self, AggregateError> {
+        let seconds = |value: &str| {
+            if !value.ends_with('Z') {
+                return Err(AggregateError::Input);
+            }
+            let instant = irmind_domain::IndexedTime::from_rfc3339(value, false)
+                .map_err(|_| AggregateError::Input)?
+                .instant();
+            if instant.unix_micros().rem_euclid(1_000_000) != 0 || instant.submicro_nanos() != 0 {
+                return Err(AggregateError::Input);
+            }
+            Ok(instant.unix_micros().div_euclid(1_000_000))
+        };
+        let interval = Self {
+            start: seconds(from)?,
+            end: seconds(to)?,
+        };
+        interval
+            .valid()
+            .then_some(interval)
+            .ok_or(AggregateError::Coverage)
+    }
+
     fn valid(self) -> bool {
         self.start < self.end
     }

@@ -625,6 +625,14 @@ impl Engine<'_> {
         };
         summarize_usage(&entries)?;
         let operations = self.verify_operations_unlocked(id, cancel)?;
+        self.verify_cloudtrail_aggregates(
+            &crate::VerifiedIndexedCase {
+                id,
+                entries: &entries,
+                operations: &operations,
+            },
+            cancel,
+        )?;
         self.remember_verified_checkpoint(id, entries.last())?;
         Ok(VerifiedCase {
             case,

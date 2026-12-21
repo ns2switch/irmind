@@ -10,17 +10,21 @@ use crate::{LocalStore, graph_port::QueryCatalog, parquet_store::scan::evtx};
 use irmind_app::{
     CancellationToken, ContentGuard, VerifiedIndexedCase,
     cloudtrail_aggregate::{
-        Coordinate, Coverage, Descriptor, Dimension, ExactAggregateScan, HourlyAggregate,
+        Coordinate, Coverage, Descriptor, Dimension, ExactAggregateScan, HourlyAggregate, Interval,
+        SourceCoverage, SourceLimitation, is_evidence_checkpoint,
     },
 };
 use irmind_domain::{ArtifactSchemaV2, AuditEventKind, GraphQueryFilter, ParquetArtifact};
 use std::io::Write;
 
 const GROUP_READ_LIMIT: usize = 32 * 1024 * 1024;
+const MAX_GROUPS: usize = 32_768;
+const DERIVATION_TIMEOUT: std::time::Duration = std::time::Duration::from_mins(5);
 
 pub struct CloudTrailAggregateRequest<'a> {
     /// Coverage established by custody, independently of observed timestamps.
     pub coverage: Coverage,
+    pub evidence_head: Option<&'a str>,
     pub dimensions: BTreeSet<Dimension>,
     pub max_groups: usize,
     pub deadline: Instant,
@@ -29,6 +33,91 @@ pub struct CloudTrailAggregateRequest<'a> {
 }
 
 impl LocalStore {
+    pub(crate) fn materialize_cloudtrail_for_engine(
+        &self,
+        case: &VerifiedIndexedCase<'_>,
+        interval: Interval,
+        guard: &dyn ContentGuard,
+        cancel: &CancellationToken,
+    ) -> Result<Descriptor, AppError> {
+        let catalog = self.query_catalog_from_verified_case(case)?;
+        let artifacts = cloudtrail_inputs(&catalog)?;
+        let sources = artifacts
+            .values()
+            .flat_map(|artifact| artifact.source_hashes())
+            .map(|hash| {
+                (
+                    hash.as_str().into(),
+                    SourceCoverage {
+                        windows: Vec::new(),
+                        known_limitations: BTreeSet::from([
+                            SourceLimitation::DataEventSelectorsUnknown,
+                            SourceLimitation::TrailStartUnknown,
+                            SourceLimitation::TrailContinuityUnverified,
+                        ]),
+                    },
+                )
+            })
+            .collect();
+        let coverage = Coverage {
+            requested: interval,
+            sources,
+        };
+        let request = CloudTrailAggregateRequest {
+            coverage,
+            evidence_head: None,
+            dimensions: BTreeSet::from([
+                Dimension::PrincipalArn,
+                Dimension::PrincipalType,
+                Dimension::AccessKey,
+                Dimension::SourceIp,
+                Dimension::EventName,
+                Dimension::EventSource,
+                Dimension::ErrorCode,
+                Dimension::Region,
+            ]),
+            max_groups: MAX_GROUPS,
+            deadline: Instant::now() + DERIVATION_TIMEOUT,
+            cancel,
+            guard,
+        };
+        let first = case.entries().first().ok_or(AppError::InvalidChain(0))?;
+        if irmind_app::case_format::case_root_version(first)?
+            == irmind_app::case_format::CLOUDTRAIL_AGGREGATE_CASE_VERSION
+        {
+            self.prepare_cloudtrail_aggregate_v9(case, request)?
+                .publish()
+        } else {
+            self.recompute_verified_cloudtrail_aggregate(case, request, &mut std::io::sink())
+        }
+    }
+
+    pub(crate) fn verify_cloudtrail_for_engine(
+        &self,
+        case: &VerifiedIndexedCase<'_>,
+        descriptor: &Descriptor,
+        guard: &dyn ContentGuard,
+        cancel: &CancellationToken,
+    ) -> Result<(), AppError> {
+        self.check_cloudtrail_aggregate_file(case.id(), descriptor)?;
+        let actual = self.recompute_verified_cloudtrail_aggregate(
+            case,
+            CloudTrailAggregateRequest {
+                coverage: descriptor.coverage.clone(),
+                evidence_head: Some(&descriptor.evidence_head),
+                dimensions: descriptor.dimensions.clone(),
+                max_groups: MAX_GROUPS,
+                deadline: Instant::now() + DERIVATION_TIMEOUT,
+                cancel,
+                guard,
+            },
+            &mut std::io::sink(),
+        )?;
+        descriptor
+            .verify_recalculated_descriptor(&actual)
+            .map_err(|_| AppError::EvidenceMismatch(descriptor.content_sha256.clone()))
+    }
+
     /// Recompute an aggregate from the exact authenticated catalogue. The
     /// output is staging data until a caller commits its signed descriptor.
     pub fn recompute_verified_cloudtrail_aggregate(
@@ -37,7 +126,22 @@ impl LocalStore {
         request: CloudTrailAggregateRequest<'_>,
         output: &mut impl Write,
     ) -> Result<Descriptor, AppError> {
-        let catalog = self.query_catalog_from_verified_case(case)?;
+        let current_catalog = self.query_catalog_from_verified_case(case)?;
+        let evidence_head = case
+            .entries()
+            .iter()
+            .rfind(|entry| {
+                is_evidence_checkpoint(entry.kind)
+                    && request
+                        .evidence_head
+                        .is_none_or(|head| head == irmind_app::hex(&entry.hash))
+            })
+            .ok_or_else(invalid_source)?;
+        let catalog = if request.evidence_head.is_some() {
+            self.query_catalog_at(case.id(), evidence_head.seq, &evidence_head.hash)?
+        } else {
+            current_catalog
+        };
         let root = self.parquet.case_dir(case.id())?;
         let artifacts = cloudtrail_inputs(&catalog)?;
         let expected = artifacts
@@ -47,22 +151,14 @@ impl LocalStore {
                 (hash.clone(), signed.pipeline().rows())
             })
             .collect::<BTreeMap<_, _>>();
-        let coverage = checked_coverage(case, artifacts.values().copied(), request.coverage)?;
-        let evidence_head = case
+        let prefix = case
             .entries()
-            .iter()
-            .rfind(|entry| {
-                matches!(
-                    entry.kind,
-                    AuditEventKind::SourceManifestV2
-                        | AuditEventKind::SourceRecordSetV1
-                        | AuditEventKind::MappingRunV1
-                        | AuditEventKind::ParquetArtifactV3
-                        | AuditEventKind::IngestFileOutcomeV1
-                        | AuditEventKind::CaseScopeChanged
-                )
-            })
-            .ok_or_else(invalid_source)?;
+            .partition_point(|entry| entry.seq <= evidence_head.seq);
+        let coverage = checked_coverage(
+            &case.entries()[..prefix],
+            artifacts.values().copied(),
+            request.coverage,
+        )?;
         let filter = GraphQueryFilter::default();
         let spec = ScanSpec {
             id: case.id(),
@@ -163,11 +259,10 @@ impl CloudTrailScan<'_> {
 }
 
 fn checked_coverage<'a>(
-    case: &VerifiedIndexedCase<'_>,
+    entries: &[irmind_app::SignedEntry],
     artifacts: impl Iterator<Item = &'a ParquetArtifact>,
     mut coverage: Coverage,
 ) -> Result<Coverage, AppError> {
-    use irmind_app::cloudtrail_aggregate::SourceLimitation;
     let sources: BTreeSet<_> = artifacts
         .flat_map(ParquetArtifact::source_hashes)
         .map(EvidenceHash::as_str)
@@ -180,8 +275,7 @@ fn checked_coverage<'a>(
     {
         return Err(incomplete());
     }
-    for entry in case
-        .entries()
+    for entry in entries
         .iter()
         .filter(|entry| entry.kind == AuditEventKind::SourceManifestV2)
     {

@@ -46,13 +46,8 @@ impl LocalStore {
         request: super::CloudTrailAggregateRequest<'_>,
     ) -> Result<PreparedCloudTrailAggregate, AppError> {
         let first = case.entries().first().ok_or(AppError::InvalidChain(0))?;
-        let root_marker: serde_json::Value =
-            serde_json::from_str(&first.payload).map_err(|_| AppError::InvalidChain(first.seq))?;
-        if first.kind != irmind_domain::AuditEventKind::CaseCreated
-            || root_marker
-                .get("version")
-                .and_then(serde_json::Value::as_u64)
-                != Some(9)
+        if irmind_app::case_format::case_root_version(first)?
+            != irmind_app::case_format::CLOUDTRAIL_AGGREGATE_CASE_VERSION
         {
             return Err(AppError::Policy(
                 "CloudTrail aggregate persistence requires case format 9".into(),
@@ -84,6 +79,34 @@ impl LocalStore {
         })
     }
 
+    pub(crate) fn read_registered_cloudtrail_aggregate(
+        &self,
+        case: &CaseId,
+        descriptor: Descriptor,
+    ) -> Result<irmind_app::cloudtrail_aggregate::HourlyAggregate, AppError> {
+        const MAX_CONTENT_BYTES: usize = 16 * 1024 * 1024;
+        let root = self.cloudtrail_aggregate_directory(case)?;
+        let name = file_name(&descriptor)?;
+        let mut file =
+            irmind_fs::open_regular_no_follow(&root, Path::new(&name)).map_err(storage)?;
+        let mut content = Vec::new();
+        (&mut file)
+            .take((MAX_CONTENT_BYTES + 1) as u64)
+            .read_to_end(&mut content)
+            .map_err(storage)?;
+        let head = descriptor.evidence_head.clone();
+        let inputs = descriptor.parquet_sha256.clone();
+        irmind_app::cloudtrail_aggregate::HourlyAggregate::reopen(
+            descriptor,
+            &head,
+            &inputs,
+            &content,
+            MAX_CONTENT_BYTES,
+            super::MAX_GROUPS,
+        )
+        .map_err(storage)
+    }
+
     /// Check the private file without decoding or recalculating it. The
     /// caller checks the descriptor's signature and evidence binding.
     pub fn check_cloudtrail_aggregate_file(
@@ -91,13 +114,18 @@ impl LocalStore {
         case: &CaseId,
         descriptor: &Descriptor,
     ) -> Result<(), AppError> {
+        let root = self.cloudtrail_aggregate_directory(case)?;
+        let name = file_name(descriptor)?;
+        authenticate(&root, Path::new(&name), descriptor)
+    }
+
+    fn cloudtrail_aggregate_directory(&self, case: &CaseId) -> Result<PathBuf, AppError> {
         let case_root = self.parquet.owned_case_path(case);
         let metadata = std::fs::symlink_metadata(&case_root).map_err(storage)?;
         if !metadata.is_dir() || irmind_fs::is_source_link(&metadata) {
             return Err(crate::parquet_store::invalid_source());
         }
-        let name = file_name(descriptor)?;
-        authenticate(&case_root.join(DIRECTORY), Path::new(&name), descriptor)
+        Ok(case_root.join(DIRECTORY))
     }
 }
 

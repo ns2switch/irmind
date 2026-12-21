@@ -29,6 +29,34 @@ mod catalog;
 pub(crate) use catalog::CachedCatalog;
 
 impl EvidenceGraph for LocalStore {
+    fn materialize_cloudtrail_aggregate(
+        &self,
+        case: &VerifiedIndexedCase<'_>,
+        interval: irmind_app::cloudtrail_aggregate::Interval,
+        guard: &dyn irmind_app::ContentGuard,
+        cancel: &CancellationToken,
+    ) -> Result<irmind_app::cloudtrail_aggregate::Descriptor, AppError> {
+        self.materialize_cloudtrail_for_engine(case, interval, guard, cancel)
+    }
+
+    fn read_cloudtrail_aggregate(
+        &self,
+        id: &CaseId,
+        descriptor: irmind_app::cloudtrail_aggregate::Descriptor,
+    ) -> Result<irmind_app::cloudtrail_aggregate::HourlyAggregate, AppError> {
+        self.read_registered_cloudtrail_aggregate(id, descriptor)
+    }
+
+    fn verify_cloudtrail_aggregate(
+        &self,
+        case: &VerifiedIndexedCase<'_>,
+        descriptor: &irmind_app::cloudtrail_aggregate::Descriptor,
+        guard: &dyn irmind_app::ContentGuard,
+        cancel: &CancellationToken,
+    ) -> Result<(), AppError> {
+        self.verify_cloudtrail_for_engine(case, descriptor, guard, cancel)
+    }
+
     fn graph_version(&self) -> &'static str {
         "parquet-graph-v1"
     }

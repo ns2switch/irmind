@@ -8,7 +8,7 @@ use std::collections::BTreeMap;
 const MAX_RESULT_ROWS: usize = 50;
 const MAX_REQUEST_BYTES: usize = 4_096;
 
-#[derive(Debug, serde::Deserialize)]
+#[derive(Clone, Debug, Eq, PartialEq, serde::Deserialize)]
 #[serde(tag = "operation", rename_all = "snake_case", deny_unknown_fields)]
 pub enum InvestigationQuery {
     Activity { pivot: Dimension, value: String },
@@ -47,6 +47,7 @@ pub struct AggregateRow {
 }
 
 pub struct AggregateAnswer<'a> {
+    pub(super) query: InvestigationQuery,
     /// Include the canonical descriptor with an aggregate citation in a signed
     /// report so an independent verifier can identify all required inputs.
     pub descriptor: &'a Descriptor,
@@ -131,6 +132,7 @@ impl HourlyAggregate {
             CoverageStatus::CompleteAcquiredSources
         };
         Ok(AggregateAnswer {
+            query: query.clone(),
             descriptor: &self.descriptor,
             coverage,
             gaps,

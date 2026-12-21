@@ -56,6 +56,38 @@ pub trait EvidenceStore: Send + Sync {
 }
 
 pub trait EvidenceGraph: Send + Sync {
+    fn materialize_cloudtrail_aggregate(
+        &self,
+        _case: &VerifiedIndexedCase<'_>,
+        _interval: crate::cloudtrail_aggregate::Interval,
+        _guard: &dyn ContentGuard,
+        _cancel: &CancellationToken,
+    ) -> Result<crate::cloudtrail_aggregate::Descriptor, AppError> {
+        Err(AppError::Policy(
+            "CloudTrail aggregate storage is unavailable".into(),
+        ))
+    }
+    fn read_cloudtrail_aggregate(
+        &self,
+        _id: &CaseId,
+        _descriptor: crate::cloudtrail_aggregate::Descriptor,
+    ) -> Result<crate::cloudtrail_aggregate::HourlyAggregate, AppError> {
+        Err(AppError::Policy(
+            "CloudTrail aggregate storage is unavailable".into(),
+        ))
+    }
+    fn verify_cloudtrail_aggregate(
+        &self,
+        _case: &VerifiedIndexedCase<'_>,
+        _descriptor: &crate::cloudtrail_aggregate::Descriptor,
+        _guard: &dyn ContentGuard,
+        _cancel: &CancellationToken,
+    ) -> Result<(), AppError> {
+        Err(AppError::Policy(
+            "CloudTrail aggregate verification is unavailable".into(),
+        ))
+    }
+
     fn graph_version(&self) -> &'static str;
     fn graph_summary(&self, id: &CaseId) -> Result<String, AppError>;
     /// Initial model context can use a partial timeline with a coverage notice.

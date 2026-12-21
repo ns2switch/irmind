@@ -522,3 +522,29 @@ fn aggregate_query_arguments_are_typed_and_bounded() {
         Err(AggregateError::Limit)
     ));
 }
+
+#[test]
+fn export_key_claim_requires_a_witness_to_credit_a_positive_count() {
+    let (descriptor, _) = completed();
+    let mut claim = AccessKeyClaim {
+        alias: "[AWSKEY_V1_00000000000000000000000000000000]".into(),
+        interval: descriptor.coverage.requested,
+        coverage: descriptor.coverage.clone(),
+        count: 1,
+        witness: None,
+    };
+    assert_eq!(claim.export_check(&descriptor), Err(AggregateError::Input));
+    claim.witness = Some(row(0));
+    assert_eq!(
+        claim.export_check(&descriptor),
+        Ok(KeyExportCheck::RecomputeFromWitness(&row(0)))
+    );
+    claim.witness.as_mut().unwrap().parquet_sha256 = hash('d');
+    assert_eq!(claim.export_check(&descriptor), Err(AggregateError::Input));
+    claim.count = 0;
+    claim.witness = None;
+    assert_eq!(
+        claim.export_check(&descriptor),
+        Ok(KeyExportCheck::LocalCaseOnly)
+    );
+}
