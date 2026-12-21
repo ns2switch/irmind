@@ -111,20 +111,14 @@ case. For an export that carries the original bytes, seal the case and use
 `irmind export <case-id> <package> --include-originals --source-root <root>`.
 The TUI equivalent is `/export --with-originals <root>`.
 
-### CloudTrail access-key citations in V12
+### CloudTrail aggregate citations in V12
 
-The case keystore binds an access-key pseudonym to its identifier. Local
-`verify`, sealing and signed-report verification check that binding.
-
-To verify a cited aggregate for an access key independently, a V12 verifier
-requires at least one signed row coordinate in the citation. It opens that row
-in the exported Parquet and uses its identifier to recalculate the count and
-coverage. It does not need the case keystore to do that calculation. The export
-carries no pseudonym-to-key table.
-
-A signed claim of absence for a pseudonym without a witness row is labelled
-**verifiable only in the local case**. Independent verification retains this
-label and does not attest that absence.
+The local case is the authority for verifying an aggregate, including
+the access-key pseudonym binding in the case keystore. Aggregate citations
+are labelled **verifiable only in the local case** in the signed report
+and in independent V12 verification. V12 continues to verify citations
+to individual rows. Independent aggregate recalculation in an export is
+tracked in [#539](https://github.com/ns2switch/irmind/issues/539).
 
 ## Cases and exports from an earlier version
 
