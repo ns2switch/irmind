@@ -15,7 +15,7 @@ use std::{
 mod citation;
 mod query;
 mod receipt;
-pub use receipt::{is_evidence_checkpoint, registered_descriptors};
+pub use receipt::{current_descriptors, is_evidence_checkpoint, registered_descriptors};
 mod scan;
 pub use citation::{AccessKeyClaim, KeyExportCheck};
 pub use query::{AggregateAnswer, AggregateRow, CoverageStatus, InvestigationQuery};

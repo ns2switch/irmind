@@ -31,6 +31,11 @@ fn is_filtered_graph(tool: &Tool) -> bool {
 }
 
 pub(super) fn scope_gate(case: &Case, proposal: &ProposedCall) -> Gate {
+    if proposal.tool == Tool::CloudTrailAggregate
+        && !matches!(CaseScope::parse(&case.scope), Ok(CaseScope::LocalOnly))
+    {
+        return Gate::Deny("CloudTrail aggregate requires local case scope");
+    }
     if is_filtered_graph(&proposal.tool)
         || matches!(proposal.tool, Tool::EvtxQuery | Tool::EventQuery)
     {
@@ -64,6 +69,9 @@ pub(super) fn in_scope(scope: &CaseScope, proposal: &ProposedCall) -> bool {
     if proposal.tool == Tool::EvtxQuery {
         return super::EvtxQuery::parse(&proposal.args)
             .is_ok_and(|query| query.time.within_scope(scope));
+    }
+    if proposal.tool == Tool::CloudTrailAggregate {
+        return *scope == CaseScope::LocalOnly;
     }
     if proposal.tool == Tool::EventQuery {
         return event_query_interval(&proposal.args)

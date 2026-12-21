@@ -16,6 +16,24 @@ pub(super) fn valid_tool_arguments(proposal: &ProposedCall) -> bool {
         | Tool::RawRecords
         | Tool::CaseAddFinding => valid_local(proposal),
         Tool::EvtxQuery => super::EvtxQuery::parse(&proposal.args).is_ok(),
+        Tool::CloudTrailAggregate => {
+            valid_args(&proposal.args, &["from", "to", "query", "limit"])
+                && ["from", "to"].iter().all(|field| {
+                    proposal
+                        .args
+                        .get(*field)
+                        .is_some_and(|value| value.len() <= 30 && value.ends_with('Z'))
+                })
+                && proposal
+                    .args
+                    .get("query")
+                    .is_some_and(|value| value.len() <= 4096)
+                && proposal.args.get("limit").is_none_or(|value| {
+                    value
+                        .parse::<usize>()
+                        .is_ok_and(|limit| (1..=20).contains(&limit))
+                })
+        }
         Tool::EventQuery => super::event_query_interval(&proposal.args).is_ok(),
         Tool::SiemSearch => valid_siem_search(proposal),
         Tool::SiemGetAlert | Tool::CloudAuditEvents => valid_event(proposal),

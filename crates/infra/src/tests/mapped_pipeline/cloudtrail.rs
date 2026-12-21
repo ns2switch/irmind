@@ -102,3 +102,148 @@ fn ingest(large: &LargeCaseUseCases<'_, '_>, id: &CaseId, root: &Path, cancel: &
             .unwrap();
     }
 }
+
+#[test]
+#[allow(clippy::too_many_lines)]
+fn investigation_captures_authenticated_cloudtrail_tools_and_partial_coverage() {
+    use irmind_app::{CompletionRequest, LlmPort, ModelResponse, ModelStream, ModelToolCall};
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    struct Capture {
+        requests: AtomicUsize,
+    }
+
+    #[irmind_app::async_trait]
+    impl LlmPort for Capture {
+        async fn complete(
+            &self,
+            request: CompletionRequest,
+            _: &CancellationToken,
+        ) -> Result<ModelStream, AppError> {
+            let round = self.requests.fetch_add(1, Ordering::SeqCst);
+            let name = "cloudtrail_aggregate";
+            let mut calls = Vec::new();
+            if round == 0 {
+                assert!(request.tools.iter().any(|tool| tool.name == name));
+                for (id, query) in [
+                    (
+                        "activity",
+                        r#"{"operation":"activity","pivot":"source_ip","value":"203.0.113.77"}"#,
+                    ),
+                    (
+                        "absence",
+                        r#"{"operation":"absence","dimension":"event_name","value":"NotAnEvent"}"#,
+                    ),
+                ] {
+                    calls.push(ModelToolCall::from_proposal(
+                        id,
+                        irmind_domain::ProposedCall {
+                            tool: irmind_domain::Tool::CloudTrailAggregate,
+                            args: BTreeMap::from([
+                                ("from".into(), "2026-11-01T00:00:00Z".into()),
+                                ("to".into(), "2026-11-01T01:00:00Z".into()),
+                                ("query".into(), query.into()),
+                            ]),
+                        },
+                    )?);
+                }
+            } else {
+                for id in ["activity", "absence"] {
+                    let result = request
+                        .messages
+                        .iter()
+                        .find(|message| message.tool_call_id.as_deref() == Some(id))
+                        .unwrap();
+                    assert!(result.content.contains("<UNTRUSTED_"), "{}", result.content);
+                    assert!(
+                        result.content.contains(r#""coverage":"partial""#),
+                        "{}",
+                        result.content
+                    );
+                    assert!(
+                        result
+                            .content
+                            .contains(r#""absence_in_acquired_sources":false"#)
+                    );
+                    if id == "activity" {
+                        assert!(
+                            result
+                                .content
+                                .contains(r#""value":"ConsoleLogin","count":3"#)
+                        );
+                        assert!(result.content.contains("parquet_sha256"));
+                    } else {
+                        assert!(result.content.contains(r#""rows":[]"#));
+                    }
+                }
+            }
+            Ok(irmind_app::single_completion_stream(
+                ModelResponse {
+                    raw: String::new(),
+                    text: if calls.is_empty() {
+                        "Local capture completed.".into()
+                    } else {
+                        String::new()
+                    },
+                    calls,
+                    truncated: false,
+                },
+                None,
+            ))
+        }
+    }
+
+    let root = tempfile::tempdir().unwrap();
+    let catalog = Arc::new(
+        MappingCatalog::freeze(
+            vec![Arc::new(JsonSourceDecoder)],
+            vec![Arc::new(
+                irmind_mod_mapping_cloudtrail::CloudTrailMapping::new().unwrap(),
+            )],
+        )
+        .unwrap(),
+    );
+    let (store, engine, catalog) = fixture_catalog(root.path(), catalog);
+    let cancel = CancellationToken::new();
+    let case = engine
+        .create_case("Synthetic authenticated tool", "local only")
+        .unwrap();
+    let parser = catalog
+        .decoder_selection("parser-json", "json-source-v1")
+        .unwrap();
+    let large = LargeCaseUseCases {
+        engine: &engine,
+        store: store.as_ref(),
+        parser: &parser,
+    };
+    ingest(&large, &case.id, root.path(), &cancel);
+    let interval = irmind_app::cloudtrail_aggregate::Interval::from_utc(
+        "2026-11-01T00:00:00Z",
+        "2026-11-01T01:00:00Z",
+    )
+    .unwrap();
+    engine
+        .materialize_cloudtrail_aggregate(&case.id, interval, &cancel)
+        .unwrap();
+    let capture = Capture {
+        requests: AtomicUsize::new(0),
+    };
+    engine
+        .investigate(
+            &case.id,
+            "Review the acquired CloudTrail interval.",
+            &capture,
+        )
+        .unwrap();
+    assert_eq!(capture.requests.load(Ordering::SeqCst), 2);
+    let audit = store.entries(&case.id).unwrap();
+    assert_eq!(
+        audit
+            .iter()
+            .filter(|entry| entry.kind == AuditEventKind::ToolResult
+                && entry.payload.contains("cloudtrail_aggregate"))
+            .count(),
+        2
+    );
+    engine.verify(&case.id).unwrap();
+}

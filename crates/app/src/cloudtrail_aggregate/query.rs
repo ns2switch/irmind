@@ -17,6 +17,32 @@ pub enum InvestigationQuery {
 }
 
 impl InvestigationQuery {
+    pub fn valid_public_selector(&self) -> bool {
+        let (dimension, value) = match self {
+            Self::Activity { pivot, value } => {
+                if !matches!(
+                    pivot,
+                    Dimension::PrincipalArn | Dimension::SourceIp | Dimension::AccessKey
+                ) {
+                    return false;
+                }
+                (pivot, value)
+            }
+            Self::Absence { dimension, value } => (dimension, value),
+            Self::AccessDenied {} => return true,
+        };
+        if *dimension == Dimension::AccessKey {
+            return aws_key_alias(value);
+        }
+        !value.is_empty()
+            && value.len() <= 512
+            && !value.chars().any(char::is_control)
+            && !value.as_bytes().windows(20).any(|part| {
+                (part[..4].eq_ignore_ascii_case(b"AKIA") || part[..4].eq_ignore_ascii_case(b"ASIA"))
+                    && part[4..].iter().all(u8::is_ascii_alphanumeric)
+            })
+    }
+
     pub fn from_arguments(args: &str) -> Result<Self, AggregateError> {
         if args.len() > MAX_REQUEST_BYTES {
             return Err(AggregateError::Limit);
@@ -31,7 +57,7 @@ pub enum CoverageStatus {
     Partial,
 }
 
-#[derive(Debug, Eq, PartialEq)]
+#[derive(Debug, Eq, PartialEq, serde::Serialize)]
 pub struct AggregateRow {
     pub hour_utc: Option<i64>,
     pub pivot: Option<(Dimension, String)>,

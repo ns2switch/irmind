@@ -33,6 +33,14 @@ pub fn registered_descriptors(entries: &[SignedEntry]) -> Result<Vec<Descriptor>
     Ok(descriptors)
 }
 
+pub fn current_descriptors(entries: &[SignedEntry]) -> Result<Vec<Descriptor>, AppError> {
+    let head = head_before(entries, u64::MAX);
+    Ok(registered_descriptors(entries)?
+        .into_iter()
+        .filter(|descriptor| head.as_ref() == Some(&descriptor.evidence_head))
+        .collect())
+}
+
 pub fn is_evidence_checkpoint(kind: AuditEventKind) -> bool {
     matches!(
         kind,

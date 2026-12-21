@@ -16,6 +16,7 @@ impl Engine<'_> {
             }
             Tool::EvtxQuery => self.execute_evtx_query(call, cancel),
             Tool::EventQuery => self.execute_event_query(call, cancel),
+            Tool::CloudTrailAggregate => self.execute_cloudtrail_aggregate(call, cancel),
             Tool::CaseAddFinding => self.execute_finding_tool(call),
             _ => Err(AppError::Fixed(
                 crate::FixedAppError::PolicyInvalidLocalTool,

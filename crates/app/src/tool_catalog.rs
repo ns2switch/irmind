@@ -392,3 +392,16 @@ mod tests {
         );
     }
 }
+
+pub(crate) fn cloudtrail_aggregate() -> ToolSpec {
+    ToolSpec {
+        name: "cloudtrail_aggregate",
+        description: "Query a current signed CloudTrail derivative for activity by ARN, access-key pseudonym or source IP, hourly AccessDenied counts, or absence. Coverage is limited to the acquired sources. Partial coverage cannot establish absence. Cite the aggregate descriptor and the exact witness coordinate returned.",
+        parameters: json!({"type":"object","properties":{
+            "from":{"type":"string","description":"Inclusive UTC hour boundary, RFC 3339"},
+            "to":{"type":"string","description":"Exclusive UTC hour boundary, RFC 3339"},
+            "query":{"type":"string","description":"JSON object: activity with pivot principal_arn, access_key or source_ip and value; access_denied; or absence with dimension and value. Use only a pseudonym for access_key."},
+            "limit":{"type":"integer","minimum":1,"maximum":20}
+        },"required":["from","to","query"],"additionalProperties":false}),
+    }
+}

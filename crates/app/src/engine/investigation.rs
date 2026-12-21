@@ -29,6 +29,7 @@ struct PreparedInvestigation {
     budget: crate::CaseBudgetLimits,
     copied_sources: Vec<String>,
     has_indexed_evtx: bool,
+    has_cloudtrail_aggregates: bool,
 }
 
 struct TurnContext {
@@ -313,6 +314,7 @@ impl Engine<'_> {
             budget,
             copied_sources,
             has_indexed_evtx,
+            has_cloudtrail_aggregates,
         } = prepared;
         let nonce = uuid::Uuid::new_v4();
         let has_readable_sources = !copied_sources.is_empty();
@@ -353,17 +355,14 @@ impl Engine<'_> {
             };
             untrusted_user_message(&format!("{label}: {}", message.content), &nonce)
         }));
-        let mut catalog = if is_greeting_only(&screened.text) {
-            Vec::new()
-        } else {
-            self.available_tools()
-        };
+        let catalog = self.investigation_tool_catalog(
+            &screened.text,
+            allow_delegation,
+            has_readable_sources,
+            has_indexed_evtx,
+            has_cloudtrail_aggregates.then(crate::tool_catalog::cloudtrail_aggregate),
+        );
         messages.push(CompletionMessage::text(MessageRole::User, screened.text));
-        catalog.retain(|tool| {
-            (allow_delegation || tool.name != "delegate_task")
-                && (has_readable_sources || tool.name != "evidence_read")
-                && (has_indexed_evtx || tool.name != "evtx_query")
-        });
         let turn = TurnContext {
             allow_delegation,
             cloud_limit_reached: false,
@@ -380,6 +379,27 @@ impl Engine<'_> {
             )),
         };
         (case, turn)
+    }
+
+    fn investigation_tool_catalog(
+        &self,
+        analyst_prompt: &str,
+        allow_delegation: bool,
+        has_readable_sources: bool,
+        has_indexed_evtx: bool,
+        cloudtrail_tool: Option<crate::tool_catalog::ToolSpec>,
+    ) -> Vec<crate::tool_catalog::ToolSpec> {
+        if is_greeting_only(analyst_prompt) {
+            return Vec::new();
+        }
+        let mut catalog = self.available_tools();
+        catalog.retain(|tool| {
+            (allow_delegation || tool.name != "delegate_task")
+                && (has_readable_sources || tool.name != "evidence_read")
+                && (has_indexed_evtx || tool.name != "evtx_query")
+        });
+        catalog.extend(cloudtrail_tool);
+        catalog
     }
 
     async fn investigation_round(

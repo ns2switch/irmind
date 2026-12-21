@@ -1,3 +1,4 @@
+mod cloudtrail_aggregate;
 mod error;
 mod event_query;
 mod evtx_fields;
@@ -30,6 +31,9 @@ fn invalid_structured_proposal(proposal: &ProposedCall) -> Option<&'static str> 
             if crate::source_queries::SourceQueryV1::from_proposal(&proposal.args).is_err() =>
         {
             Some("source query arguments must match the bounded structured schema")
+        }
+        Tool::CloudTrailAggregate if cloudtrail_aggregate::arguments(&proposal.args).is_err() => {
+            Some("CloudTrail aggregate arguments must match the bounded typed schema")
         }
         Tool::EventQuery if crate::event_query::EventQuery::parse(&proposal.args).is_err() => {
             Some(concat!(

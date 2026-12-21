@@ -62,6 +62,15 @@ impl Engine<'_> {
             timeline_text.push_str("\nEVTX coverage is partial. One or more sources include nonzero slots outside the active range. The queries cover indexed records only.");
         }
         let timeline = self.screen_and_audit(id_owned, &timeline_text, "Timeline", None)?;
+        let has_cloudtrail_aggregates = matches!(
+            crate::CaseScope::parse(&case.scope),
+            Ok(crate::CaseScope::LocalOnly)
+        ) && self
+            .policy
+            .scope
+            .as_ref()
+            .is_none_or(|scope| *scope == crate::CaseScope::LocalOnly)
+            && !crate::cloudtrail_aggregate::current_descriptors(&entries)?.is_empty();
         Ok(PreparedInvestigation {
             case,
             screened,
@@ -75,6 +84,7 @@ impl Engine<'_> {
             budget,
             copied_sources,
             has_indexed_evtx,
+            has_cloudtrail_aggregates,
         })
     }
 
