@@ -80,6 +80,36 @@ impl ModelToolCall {
         Self::new(id.to_owned(), proposal, arguments_json)
     }
 
+    pub(crate) fn redact_cloudtrail_key_arguments(
+        &mut self,
+        guard: &dyn ContentGuard,
+    ) -> Result<(), AppError> {
+        let redacted = |text| guard.protect_cloudtrail_prompt(text);
+        if matches!(redacted(self.id()), std::borrow::Cow::Owned(_))
+            || self
+                .proposal
+                .args
+                .keys()
+                .any(|name| matches!(redacted(name), std::borrow::Cow::Owned(_)))
+        {
+            return Err(AppError::Fixed(crate::FixedAppError::AdapterPolicy(
+                crate::AdapterPolicyError::ToolArgumentMustBeStringOrNumber,
+            )));
+        }
+        let mut proposal = self.proposal.clone();
+        let mut changed = false;
+        for value in proposal.args.values_mut() {
+            if let std::borrow::Cow::Owned(safe) = redacted(value) {
+                *value = safe;
+                changed = true;
+            }
+        }
+        if changed {
+            *self = Self::from_proposal(self.id(), proposal)?;
+        }
+        Ok(())
+    }
+
     pub fn id(&self) -> &str {
         &self.id
     }
@@ -452,4 +482,66 @@ pub fn single_completion_stream(response: ModelResponse, usage: Option<ModelUsag
     Box::pin(futures_util::stream::once(async move {
         Ok(ModelEvent::Completed { response, usage })
     }))
+}
+
+#[cfg(test)]
+mod cloudtrail_argument_tests {
+    use super::*;
+    use std::{borrow::Cow, collections::BTreeMap};
+
+    const KEY: &str = "AKIA0000000000000000";
+
+    struct FixedGuard;
+
+    impl ContentGuard for FixedGuard {
+        fn fingerprint(&self) -> String {
+            String::new()
+        }
+
+        fn self_test(&self) -> Result<(), AppError> {
+            Ok(())
+        }
+
+        fn screen(&self, input: &str) -> Result<Screened, AppError> {
+            Ok(Screened {
+                text: input.into(),
+                detections: Vec::new(),
+            })
+        }
+
+        fn protect_cloudtrail_prompt<'a>(&self, input: &'a str) -> Cow<'a, str> {
+            if input.contains(KEY) {
+                Cow::Owned(input.replace(KEY, "[AWS_ACCESS_KEY_REDACTED]"))
+            } else {
+                Cow::Borrowed(input)
+            }
+        }
+    }
+
+    #[test]
+    fn cloudtrail_tool_feedback_never_reuses_a_clear_identifier() {
+        let proposal = ProposedCall {
+            tool: crate::Tool::EventQuery,
+            args: BTreeMap::from([
+                ("where".into(), format!("selector={KEY}")),
+                ("limit".into(), "2".into()),
+            ]),
+        };
+        let mut call = ModelToolCall::new(
+            "tool-1".into(),
+            proposal,
+            format!(r#"{{"where":"selector={KEY}","limit":2}}"#),
+        )
+        .unwrap();
+        call.redact_cloudtrail_key_arguments(&FixedGuard).unwrap();
+        assert_eq!(call.id(), "tool-1");
+        assert!(!call.arguments_json().contains(KEY));
+        assert_eq!(
+            call.proposal().args["where"],
+            "selector=[AWS_ACCESS_KEY_REDACTED]"
+        );
+        let args = call.arguments_json().to_owned();
+        call.redact_cloudtrail_key_arguments(&FixedGuard).unwrap();
+        assert_eq!(args, call.arguments_json());
+    }
 }

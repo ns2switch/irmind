@@ -29,6 +29,7 @@ struct PreparedInvestigation {
     budget: crate::CaseBudgetLimits,
     copied_sources: Vec<String>,
     has_indexed_evtx: bool,
+    cloudtrail: bool,
 }
 
 struct TurnContext {
@@ -40,6 +41,7 @@ struct TurnContext {
     messages: Vec<CompletionMessage>,
     catalog: Vec<crate::tool_catalog::ToolSpec>,
     has_readable_sources: bool,
+    cloudtrail: bool,
     nonce: uuid::Uuid,
     previous: std::collections::HashMap<String, crate::dispatch::ToolFeedback>,
     skills: std::sync::Arc<std::sync::Mutex<crate::skills::runtime::SkillTurn>>,
@@ -313,6 +315,7 @@ impl Engine<'_> {
             budget,
             copied_sources,
             has_indexed_evtx,
+            cloudtrail,
         } = prepared;
         let nonce = uuid::Uuid::new_v4();
         let has_readable_sources = !copied_sources.is_empty();
@@ -373,6 +376,7 @@ impl Engine<'_> {
             messages,
             catalog,
             has_readable_sources,
+            cloudtrail,
             nonce,
             previous: std::collections::HashMap::new(),
             skills: std::sync::Arc::new(std::sync::Mutex::new(
@@ -501,7 +505,12 @@ impl Engine<'_> {
         on_text: &(dyn Fn(ModelProgress) + Send + Sync),
     ) -> Result<Option<String>, AppError> {
         let id = &case.id;
-        let (answer, quota_exhausted) = response;
+        let (mut answer, quota_exhausted) = response;
+        if turn.cloudtrail {
+            for call in &mut answer.calls {
+                call.redact_cloudtrail_key_arguments(self.guard.as_ref())?;
+            }
+        }
         if quota_exhausted {
             let calls = tools::present_calls(&answer.calls, on_text);
             self.close_unexecuted(case, turn, &calls, tools::Stop::Limit, on_text)

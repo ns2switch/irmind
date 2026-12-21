@@ -48,7 +48,8 @@ impl Engine<'_> {
         let findings = self
             .screen_and_audit(id_owned, &findings, "ConfirmedFindings", None)?
             .text;
-        let prompt = self.protected_investigation_prompt(id_owned, alert_owned, &entries);
+        let cloudtrail = Self::case_has_cloudtrail(&entries);
+        let prompt = self.protected_investigation_prompt(id_owned, alert_owned, cloudtrail);
         self.audit_investigation_start(id_owned, &prompt, descriptor)?;
         let screened =
             self.screen_and_audit(id_owned, &prompt, AuditEventKind::Prompt.as_str(), None)?;
@@ -76,16 +77,12 @@ impl Engine<'_> {
             budget,
             copied_sources,
             has_indexed_evtx,
+            cloudtrail,
         })
     }
 
-    fn protected_investigation_prompt<'a>(
-        &self,
-        id: &CaseId,
-        alert: &'a str,
-        entries: &[SignedEntry],
-    ) -> std::borrow::Cow<'a, str> {
-        let cloudtrail = entries
+    fn case_has_cloudtrail(entries: &[SignedEntry]) -> bool {
+        entries
             .iter()
             .filter(|entry| entry.kind == AuditEventKind::MappingRunV1)
             .any(|entry| {
@@ -96,7 +93,15 @@ impl Engine<'_> {
                             .is_some_and(|mapping| mapping.id() == "mapping-cloudtrail")
                     })
                 })
-            });
+            })
+    }
+
+    fn protected_investigation_prompt<'a>(
+        &self,
+        id: &CaseId,
+        alert: &'a str,
+        cloudtrail: bool,
+    ) -> std::borrow::Cow<'a, str> {
         if !cloudtrail {
             return std::borrow::Cow::Borrowed(alert);
         }
