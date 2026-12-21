@@ -651,6 +651,8 @@ pub fn default_projection(event: &CommonEventV1) -> Map<String, Value> {
 #[allow(clippy::unwrap_used)]
 mod tests;
 
+pub(crate) const CLOUDTRAIL_DESCRIPTION: &str = "Query verified CloudTrail events in a narrow UTC interval. Use fields and predicates with source.eventName, source.eventSource, source.sourceIPAddress, source.awsRegion, source.errorCode, source.readOnly, source.userIdentity.*, source.requestParameters.* or source.responseElements.accessKey.accessKeyId. Select only needed fields, use exact names and cite the source hash and record index. Use eq with a case AWSKEY_V1 pseudonym for access key fields. Partial results cannot establish absence or totals.";
+
 pub fn model_spec() -> crate::tool_catalog::ToolSpec {
     crate::tool_catalog::ToolSpec {
         name: "event_query",

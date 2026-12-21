@@ -367,6 +367,7 @@ impl Engine<'_> {
             allow_delegation,
             has_readable_sources,
             has_indexed_evtx,
+            key_scope,
         );
         messages.push(CompletionMessage::text(MessageRole::User, screened.text));
         let turn = TurnContext {
@@ -394,6 +395,7 @@ impl Engine<'_> {
         allow_delegation: bool,
         has_readable_sources: bool,
         has_indexed_evtx: bool,
+        key_scope: InvestigationKeyScope,
     ) -> Vec<crate::tool_catalog::ToolSpec> {
         if is_greeting_only(analyst_prompt) {
             return Vec::new();
@@ -404,6 +406,17 @@ impl Engine<'_> {
                 && (has_readable_sources || tool.name != "evidence_read")
                 && (has_indexed_evtx || tool.name != "evtx_query")
         });
+        if key_scope == InvestigationKeyScope::CloudTrail {
+            for tool in &mut catalog {
+                match tool.name {
+                    "event_query" => tool.description = crate::event_query::CLOUDTRAIL_DESCRIPTION,
+                    "raw_records" => {
+                        tool.description = "Read a cited record by source hash and zero-based index. CloudTrail uses the authenticated record schema. Use the indexed view first and request the original for missing fields. AWS access key identifiers are presented as per-case AWSKEY_V1 pseudonyms.";
+                    }
+                    _ => {}
+                }
+            }
+        }
         catalog
     }
 
