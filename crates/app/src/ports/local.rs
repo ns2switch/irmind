@@ -76,6 +76,15 @@ pub trait EvidenceGraph: Send + Sync {
             "CloudTrail aggregate storage is unavailable".into(),
         ))
     }
+    fn check_cloudtrail_aggregate(
+        &self,
+        _id: &CaseId,
+        _descriptor: &crate::cloudtrail_aggregate::Descriptor,
+    ) -> Result<(), AppError> {
+        Err(AppError::Policy(
+            "CloudTrail aggregate storage is unavailable".into(),
+        ))
+    }
     fn verify_cloudtrail_aggregate(
         &self,
         _case: &VerifiedIndexedCase<'_>,

@@ -87,7 +87,7 @@ impl<'a> Engine<'a> {
         if let Some(verified) = self.verify_bounded_case_unlocked(id, true, false, cancel)? {
             return Ok(verified.snapshot);
         }
-        Ok(self.verified_case_unlocked(id, cancel)?.into())
+        Ok(self.verified_open_case_unlocked(id, cancel)?.into())
     }
 
     fn try_open_case_batched(
@@ -121,12 +121,12 @@ impl<'a> Engine<'a> {
         id: &CaseId,
         cancel: &crate::CancellationToken,
     ) -> Result<crate::custody::VerifiedCase, AppError> {
-        let mut snapshot = self.verified_case_unlocked(id, cancel)?;
+        let mut snapshot = self.verified_open_case_unlocked(id, cancel)?;
         self.finish_case_open(&snapshot.case, cancel)?;
         if self.audit_log.last_entry(id)?.map(|entry| entry.hash)
             != snapshot.entries.last().map(|entry| entry.hash)
         {
-            snapshot = self.verified_case_unlocked(id, cancel)?;
+            snapshot = self.verified_open_case_unlocked(id, cancel)?;
         }
         Ok(snapshot)
     }

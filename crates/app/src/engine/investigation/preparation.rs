@@ -15,7 +15,7 @@ impl Engine<'_> {
         if case.sealed {
             return Err(AppError::Sealed);
         }
-        self.verify_unlocked(id_owned)?;
+        self.verify_investigation_unlocked(id_owned, &crate::CancellationToken::new())?;
         self.require_no_active_subagents(id_owned)?;
         let budget = self.case_budget_unlocked(id_owned)?.require_effective()?;
         let entries = self.audit_log.entries(id_owned)?;

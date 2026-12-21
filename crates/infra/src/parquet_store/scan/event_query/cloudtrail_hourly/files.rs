@@ -6,6 +6,7 @@ use std::io::{self, Read};
 use std::path::{Path, PathBuf};
 
 const DIRECTORY: &str = "cloudtrail-hourly-v1";
+const MAX_CONTENT_BYTES: usize = 16 * 1024 * 1024;
 
 /// Case-private staging under the case write lock. The descriptor must be
 /// signed before the resulting content is admitted as evidence.
@@ -71,6 +72,11 @@ impl LocalStore {
         irmind_fs::private_file(file.path()).map_err(storage)?;
         let descriptor =
             self.recompute_verified_cloudtrail_aggregate(case, request, file.as_file_mut())?;
+        if file.as_file().metadata().map_err(storage)?.len() > MAX_CONTENT_BYTES as u64 {
+            return Err(storage(
+                irmind_app::cloudtrail_aggregate::AggregateError::Limit,
+            ));
+        }
         file.as_file().sync_all().map_err(storage)?;
         Ok(PreparedCloudTrailAggregate {
             root,
@@ -84,7 +90,6 @@ impl LocalStore {
         case: &CaseId,
         descriptor: Descriptor,
     ) -> Result<irmind_app::cloudtrail_aggregate::HourlyAggregate, AppError> {
-        const MAX_CONTENT_BYTES: usize = 16 * 1024 * 1024;
         let root = self.cloudtrail_aggregate_directory(case)?;
         let name = file_name(&descriptor)?;
         let mut file =
@@ -137,6 +142,7 @@ fn file_name(descriptor: &Descriptor) -> Result<String, AppError> {
 
 fn authenticate(root: &Path, path: &Path, descriptor: &Descriptor) -> Result<(), AppError> {
     let mut file = irmind_fs::open_regular_no_follow(root, path).map_err(storage)?;
+    let mut file = (&mut file).take((MAX_CONTENT_BYTES + 1) as u64);
     let mut hasher = Sha256::new();
     let mut buffer = vec![0; 64 * 1024];
     loop {
@@ -146,7 +152,7 @@ fn authenticate(root: &Path, path: &Path, descriptor: &Descriptor) -> Result<(),
         }
         hasher.update(&buffer[..count]);
     }
-    if irmind_app::hex(&hasher.finalize()) != descriptor.content_sha256 {
+    if file.limit() == 0 || irmind_app::hex(&hasher.finalize()) != descriptor.content_sha256 {
         return Err(AppError::EvidenceMismatch(
             descriptor.content_sha256.clone(),
         ));

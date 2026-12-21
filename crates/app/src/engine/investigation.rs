@@ -600,7 +600,7 @@ impl Engine<'_> {
         let held = self
             .blocking_local(move |local| {
                 let held = local.repo.lock_case(&id)?;
-                local.verify_unlocked_cancelable(&id, &cancel)?;
+                local.verify_investigation_unlocked(&id, &cancel)?;
                 if local.repo.get_case(&id)?.sealed {
                     return Err(AppError::Sealed);
                 }
