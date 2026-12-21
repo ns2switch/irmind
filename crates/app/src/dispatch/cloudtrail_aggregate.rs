@@ -60,18 +60,11 @@ impl Engine<'_> {
         let answer = aggregate
             .investigate(interval, &query, limit)
             .map_err(|_| invalid())?;
-        let claims_key_absence = matches!(
-            query,
-            InvestigationQuery::Absence {
-                dimension: Dimension::AccessKey,
-                ..
-            }
-        );
-        render(answer, claims_key_absence)
+        render(answer)
     }
 }
 
-fn render(answer: AggregateAnswer<'_>, claims_key_absence: bool) -> Result<Vec<u8>, AppError> {
+fn render(answer: AggregateAnswer<'_>) -> Result<Vec<u8>, AppError> {
     use crate::cloudtrail_aggregate::{
         AggregateRow, ObservedIntervalLimits, ObservedRecords, SourceLimitation,
     };
@@ -95,7 +88,7 @@ fn render(answer: AggregateAnswer<'_>, claims_key_absence: bool) -> Result<Vec<u
         sources_without_certified_account_interval: usize,
         known_limitations: BTreeSet<SourceLimitation>,
         absence_in_acquired_sources: bool,
-        export_limitation: Option<&'static str>,
+        export_limitation: &'static str,
         omitted_rows: bool,
         rows: Vec<AggregateRow>,
     }
@@ -131,8 +124,7 @@ fn render(answer: AggregateAnswer<'_>, claims_key_absence: bool) -> Result<Vec<u
             .flat_map(|source| source.known_limitations.iter().copied())
             .collect(),
         absence_in_acquired_sources: answer.absence_in_acquired_sources,
-        export_limitation: (claims_key_absence && answer.absence_in_acquired_sources)
-            .then_some("Verifiable only in the local case"),
+        export_limitation: "Verifiable only in the local case",
         omitted_rows: answer.omitted_rows,
         rows: answer.rows,
     })
