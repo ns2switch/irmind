@@ -309,3 +309,97 @@ fn reopen_checks_known_inputs_content_and_canonical_witnesses() {
         Some(AggregateError::Discrepancy)
     );
 }
+
+#[test]
+fn access_denied_and_ip_activity_keep_intersections_and_coverage_separate() {
+    let capture = Interval {
+        start: 0,
+        end: 7_200,
+    };
+    let mut run = HourlyAggregate::new(
+        hash('a'),
+        BTreeSet::from([hash('b')]),
+        BTreeSet::from([
+            Dimension::PrincipalArn,
+            Dimension::SourceIp,
+            Dimension::ErrorCode,
+        ]),
+        fixture(vec![capture], 32).descriptor.coverage,
+        64,
+    )
+    .unwrap();
+    let principal = "arn:aws:iam::111122223333:user/example";
+    let common = BTreeMap::from([
+        (Dimension::PrincipalArn, principal.into()),
+        (Dimension::SourceIp, "192.0.2.1".into()),
+        (Dimension::ErrorCode, "AccessDenied".into()),
+    ]);
+    run.add_row(row(1), 0, 0, &common).unwrap();
+    run.add_row(row(2), 3_600, 0, &common).unwrap();
+    let mut other = common;
+    other.insert(Dimension::SourceIp, "192.0.2.2".into());
+    other.remove(&Dimension::PrincipalArn);
+    run.add_row(row(3), 3_600, 0, &other).unwrap();
+    let denied = run
+        .investigate(capture, &InvestigationQuery::AccessDenied, 8)
+        .unwrap();
+    assert_eq!(denied.status, CoverageStatus::Partial);
+    assert_eq!(
+        denied
+            .rows
+            .iter()
+            .map(|record| record.count)
+            .collect::<Vec<_>>(),
+        [1, 1]
+    );
+    let ip = InvestigationQuery::Activity {
+        pivot: Dimension::SourceIp,
+        value: "192.0.2.1".into(),
+    };
+    let activity = run.investigate(capture, &ip, 8).unwrap();
+    assert_eq!(activity.status, CoverageStatus::CompleteAcquiredSources);
+    assert_eq!(activity.rows.len(), 4);
+    assert!(activity.rows.iter().all(|record| record.first != row(3)));
+    let capped = run.investigate(capture, &ip, 1).unwrap();
+    assert!(capped.omitted_rows);
+    assert_eq!(capped.status, CoverageStatus::Partial);
+}
+
+#[test]
+fn failed_streaming_write_cannot_return_a_publishable_descriptor() {
+    struct FailsWrite(usize);
+
+    impl io::Write for FailsWrite {
+        fn write(&mut self, data: &[u8]) -> io::Result<usize> {
+            if self.0 == 0 {
+                return Err(io::Error::other("write failed"));
+            }
+            let written = data.len().min(self.0);
+            self.0 -= written;
+            Ok(written)
+        }
+
+        fn flush(&mut self) -> io::Result<()> {
+            Ok(())
+        }
+    }
+
+    let mut run = fixture(
+        vec![Interval {
+            start: 0,
+            end: 7_200,
+        }],
+        8,
+    );
+    run.add_row(
+        row(1),
+        0,
+        0,
+        &BTreeMap::from([(Dimension::EventName, "GetCallerIdentity".into())]),
+    )
+    .unwrap();
+    assert_eq!(
+        run.finish_into(&mut FailsWrite(64)),
+        Err(AggregateError::Storage)
+    );
+}

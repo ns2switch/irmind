@@ -2,8 +2,15 @@
 //! `CloudTrail` reader. The caller must commit and verify the binding to the
 //! signed artifact catalog before using a descriptor as evidence.
 use irmind_domain::EvidenceHash;
-use serde::{Deserialize, Serialize};
-use std::collections::{BTreeMap, BTreeSet};
+use serde::{
+    Deserialize, Serialize,
+    ser::{SerializeSeq as _, Serializer as _},
+};
+use sha2::{Digest as _, Sha256};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    io::{self, Write as _},
+};
 
 mod query;
 pub use query::{AggregateAnswer, AggregateRow, CoverageStatus, InvestigationQuery};
@@ -277,6 +284,8 @@ pub enum AggregateError {
     Discrepancy,
     #[error("aggregate work limit exceeded")]
     Limit,
+    #[error("aggregate storage operation failed")]
+    Storage,
 }
 
 fn check_hash(hash: &str) -> Result<(), AggregateError> {
@@ -459,11 +468,52 @@ impl HourlyAggregate {
         Ok(row_groups)
     }
 
-    pub fn finish(mut self) -> Result<(Descriptor, Vec<u8>), AggregateError> {
-        let records = self.groups.into_iter().collect::<Vec<_>>();
-        let content = serde_json::to_vec(&records).map_err(|_| AggregateError::Input)?;
-        self.descriptor.content_sha256 = crate::hex(&crate::sha256(&content));
-        Ok((self.descriptor, content))
+    pub fn finish(self) -> Result<(Descriptor, Vec<u8>), AggregateError> {
+        let mut content = Vec::new();
+        let descriptor = self.finish_into(&mut content)?;
+        Ok((descriptor, content))
+    }
+
+    /// The caller commits the descriptor only after the output has been
+    /// published. Failed writes leave the caller's staging file unpublished.
+    pub fn finish_into(
+        mut self,
+        output: &mut impl io::Write,
+    ) -> Result<Descriptor, AggregateError> {
+        let mut writer = HashingOutput {
+            output,
+            hash: Sha256::new(),
+        };
+        let mut serializer = serde_json::Serializer::new(&mut writer);
+        let mut sequence = serializer
+            .serialize_seq(Some(self.groups.len()))
+            .map_err(|_| AggregateError::Storage)?;
+        for entry in self.groups {
+            sequence
+                .serialize_element(&entry)
+                .map_err(|_| AggregateError::Storage)?;
+        }
+        sequence.end().map_err(|_| AggregateError::Storage)?;
+        writer.flush().map_err(|_| AggregateError::Storage)?;
+        self.descriptor.content_sha256 = crate::hex(&writer.hash.finalize());
+        Ok(self.descriptor)
+    }
+}
+
+struct HashingOutput<'a, W> {
+    output: &'a mut W,
+    hash: Sha256,
+}
+
+impl<W: io::Write> io::Write for HashingOutput<'_, W> {
+    fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+        let written = self.output.write(bytes)?;
+        self.hash.update(&bytes[..written]);
+        Ok(written)
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        self.output.flush()
     }
 }
 

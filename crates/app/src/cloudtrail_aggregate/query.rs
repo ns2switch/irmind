@@ -1,5 +1,5 @@
 use super::{
-    AggregateError, Coordinate, Coverage, Dimension, Group, HourlyAggregate, Interval,
+    AggregateError, Coordinate, Coverage, Descriptor, Dimension, Group, HourlyAggregate, Interval,
     aws_key_alias,
 };
 use std::collections::BTreeMap;
@@ -31,7 +31,10 @@ pub struct AggregateRow {
     pub last: Coordinate,
 }
 
-pub struct AggregateAnswer {
+pub struct AggregateAnswer<'a> {
+    /// Include the canonical descriptor with an aggregate citation in a signed
+    /// report so an independent verifier can identify all required inputs.
+    pub descriptor: &'a Descriptor,
     pub coverage: Coverage,
     pub gaps: BTreeMap<String, Vec<Interval>>,
     pub status: CoverageStatus,
@@ -49,7 +52,7 @@ impl HourlyAggregate {
         interval: Interval,
         query: &InvestigationQuery,
         visible_rows: usize,
-    ) -> Result<AggregateAnswer, AggregateError> {
+    ) -> Result<AggregateAnswer<'_>, AggregateError> {
         let captured = self.descriptor.coverage.requested;
         if visible_rows == 0
             || !interval.valid()
@@ -115,6 +118,7 @@ impl HourlyAggregate {
             CoverageStatus::CompleteAcquiredSources
         };
         Ok(AggregateAnswer {
+            descriptor: &self.descriptor,
             coverage,
             gaps,
             status,
