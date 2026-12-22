@@ -49,7 +49,7 @@ pub(super) fn compile_fields(fields: Vec<Field>) -> Result<Vec<CompiledField>, M
                     || f.observation
                         .iter()
                         .chain(&f.observations)
-                        .any(|o| o.omit_missing_scope))
+                        .any(|o| o.omit_invalid_scope))
             {
                 return Err(MappingError::InvalidDefinition);
             }

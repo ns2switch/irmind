@@ -42,13 +42,14 @@ Pre-1.0 minor versions do not promise historical interpreters or definition migr
 
 ## Invalid optional values and missing observation scopes
 
-Table interpreter V2 also accepts two explicit opt-ins. They are absent from canonical bytes when false.
+Table interpreter V2 also accepts three explicit opt-ins. They are absent from canonical bytes when false.
 
-- `omit_invalid = true` belongs to a field. On an unsupported value from its conversion, the interpreter drops that projection and its observations, keeps the other fields and records the existing unsupported-value diagnostic. The original does not change.
-- `omit_missing_scope = true` belongs to a host- or account-scoped observation. A missing, null or empty scope skips that observation, retains the field and records the existing missing-value diagnostic. A malformed scope stays invalid. Scope is never inferred from another account or host.
-- No opt-in changes rule selection, action typing, observation limits or partition validation. Fields that require provider process identity cannot use either opt-in. Diagnostics use the existing signed mapping-run counters, which count rows with diagnostics even when classification survives.
+- `omit_invalid = true` belongs to a field. An invalid optional value drops the field projection and its observations. If the projected value is valid but an observation cannot be constructed, the interpreter keeps the value and skips that observation. Both cases record the existing unsupported-value diagnostic.
+- `omit_invalid_scope = true` belongs to a host- or account-scoped observation. A missing, null, empty or malformed scope skips the observation and retains the field. Missing scopes record the missing-value diagnostic. Malformed scopes record the unsupported-value diagnostic. Scope is never inferred from another account or host.
+- `omit_invalid_action = true` requires an action source path. An action that cannot be read or validated records the unsupported-value diagnostic and retains the common fields. It clears the classification and skips rule-local fields for that record. Selector matching and the ambiguity check still run.
+- Observation and context capacity, duplicate fields, provider process identity and partition validation remain strict. A field that requires provider process identity cannot use either field or scope opt-in. The existing signed mapping-run counters include rows with diagnostics even when classification survives.
 
-CloudTrail V2 omits invalid conversions of the optional source IP, so a service name remains available as original evidence while the common IP projection is absent. An actor or target without an account retains the user or resource field, with no cross-account observation. V1 is still bundled for exact-profile reconstruction of existing cases and their native query captures. A case already ingested with V1 retains its signed projections. To obtain V2 projections, ingest the originals in a new case. The common event, case and export formats are unchanged.
+CloudTrail selects `cloudtrail-tables-v3` for new acquisitions. Optional enrichments use field-level omission. Recipient account and region keep their strict partition validation. The published `cloudtrail-tables-v2` definition is bundled for exact-profile reconstruction of existing cases and their native query captures. Already signed projections stay intact. To obtain the corrected projections, ingest the originals in a new case. The common event, case and export formats are unchanged.
 
 ## Required tests
 

@@ -93,6 +93,7 @@ impl TableMapping {
         validate_interpreter(&definition, &provenance)?;
         super::provider_process::validate_definition(&definition)?;
         if definition.source_contract != SOURCE_RECORD_V1
+            || (definition.omit_invalid_action && definition.action.is_none())
             || definition.rules.len() > 256
             || definition.fields.len() > 64
         {
@@ -160,6 +161,7 @@ impl TableMapping {
             rules,
             fields: fields::compile_fields(definition.fields)?,
             partition: fields::CompiledPartition::compile(&definition.partition)?,
+            omit_invalid_action: definition.omit_invalid_action,
             action: definition.action.as_deref().map(fields::path).transpose()?,
         })
     }

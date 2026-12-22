@@ -15,7 +15,7 @@ pub(crate) struct CompiledObservation {
     kind: ObservedEntityKind,
     role: EntityRole,
     scope: CompiledScope,
-    omit_missing_scope: bool,
+    omit_invalid_scope: bool,
     conditions: Vec<irmind_mapping_contracts::source_mapping::SelectorCondition>,
 }
 enum CompiledScope {
@@ -51,9 +51,9 @@ impl CompiledObservation {
             kind: ObservedEntityKind::parse(&value.kind).map_err(invalid)?,
             role: EntityRole::parse(&value.role).map_err(invalid)?,
             scope: CompiledScope::compile(value.scope)?,
-            omit_missing_scope: value.omit_missing_scope,
+            omit_invalid_scope: value.omit_invalid_scope,
         };
-        if result.omit_missing_scope
+        if result.omit_invalid_scope
             && !matches!(
                 &result.scope,
                 CompiledScope::Host(_) | CompiledScope::Account(_)
@@ -125,19 +125,25 @@ impl CompiledObservation {
             .iter()
             .all(|c| c.predicate.matches(c.path.resolve(source.fields())))
     }
-    pub(crate) fn omits(&self, source: &SourceRecordV1) -> bool {
-        use irmind_mapping_contracts::source_mapping::SourceValue;
-        self.omit_missing_scope
-            && match &self.scope {
-                CompiledScope::Host(path) | CompiledScope::Account(path) => {
-                    match path.resolve(source.fields()) {
-                        None | Some(SourceValue::Null) => true,
-                        Some(SourceValue::Text(value)) => value.is_empty(),
-                        _ => false,
-                    }
-                }
-                _ => false,
+    pub(crate) fn omitted_scope(
+        &self,
+        source: &SourceRecordV1,
+    ) -> Option<irmind_mapping_contracts::source_mapping::MappingDiagnostic> {
+        use irmind_mapping_contracts::source_mapping::{MappingDiagnostic, SourceValue};
+        if !self.omit_invalid_scope {
+            return None;
+        }
+        let (CompiledScope::Host(path) | CompiledScope::Account(path)) = &self.scope else {
+            return None;
+        };
+        match path.resolve(source.fields()) {
+            None | Some(SourceValue::Null) => Some(MappingDiagnostic::MissingRequiredValue),
+            Some(SourceValue::Text(value)) if value.is_empty() => {
+                Some(MappingDiagnostic::MissingRequiredValue)
             }
+            Some(SourceValue::Text(value)) if EventText::identifier(value).is_ok() => None,
+            Some(_) => Some(MappingDiagnostic::UnsupportedValue),
+        }
     }
     pub(crate) fn project(
         &self,

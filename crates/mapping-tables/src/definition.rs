@@ -20,6 +20,8 @@ pub(super) struct Definition {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub when: Vec<Condition>,
     pub action: Option<Vec<String>>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub omit_invalid_action: bool,
     #[serde(default)]
     pub rules: Vec<Rule>,
     #[serde(default)]
@@ -126,7 +128,7 @@ pub(super) struct Observation {
     #[serde(default)]
     pub scope: Scope,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub omit_missing_scope: bool,
+    pub omit_invalid_scope: bool,
 }
 #[derive(Clone, Default, Deserialize, Serialize)]
 #[serde(

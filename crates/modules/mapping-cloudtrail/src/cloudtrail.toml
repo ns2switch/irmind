@@ -1,7 +1,7 @@
 interpreter = "irmind-mapping-tables-v2"
 # Original CloudTrail fields; finite operation/outcome tables, no source inference.
 id = "mapping-cloudtrail"
-version = "cloudtrail-tables-v2"
+version = "cloudtrail-tables-v3"
 target_schema = "irmind-common-event-v1"
 source_contract = "irmind-source-record-v1"
 parser = "parser-json"
@@ -9,6 +9,7 @@ parser_versions = ["json-source-v1"]
 format = "json"
 format_version = "source-json-v1"
 action = ["eventName"]
+omit_invalid_action = true
 
 [[when]]
 path = ["eventVersion"]
@@ -32,37 +33,43 @@ omit_text = [""]
 [[fields]]
 source = ["eventSource"]
 target = "cloud.service.name"
+omit_invalid = true
 omit_text = [""]
 
 [[fields]]
 source = ["userIdentity", "principalId"]
 target = "user.id"
+omit_invalid = true
 omit_text = [""]
-observation = { kind = "user", role = "actor", scope = { kind = "account", path = ["userIdentity", "accountId"] }, omit_missing_scope = true }
+observation = { kind = "user", role = "actor", scope = { kind = "account", path = ["userIdentity", "accountId"] }, omit_invalid_scope = true }
 
 [[fields]]
 source = ["userIdentity", "userName"]
 target = "user.name"
+omit_invalid = true
 omit_text = [""]
-observation = { kind = "user", role = "actor", scope = { kind = "account", path = ["userIdentity", "accountId"] }, omit_missing_scope = true }
+observation = { kind = "user", role = "actor", scope = { kind = "account", path = ["userIdentity", "accountId"] }, omit_invalid_scope = true }
 
 [[fields]]
 source = ["requestParameters", "userName"]
 target = "user.target.name"
+omit_invalid = true
 omit_text = [""]
-observation = { kind = "user", role = "target", scope = { kind = "account", path = ["recipientAccountId"] }, omit_missing_scope = true }
+observation = { kind = "user", role = "target", scope = { kind = "account", path = ["recipientAccountId"] }, omit_invalid_scope = true }
 
 [[fields]]
 source = ["requestParameters", "roleArn"]
 target = "irmind.iam_role.id"
+omit_invalid = true
 omit_text = [""]
-observation = { kind = "role", role = "target", scope = { kind = "account", path = ["recipientAccountId"] }, omit_missing_scope = true }
+observation = { kind = "role", role = "target", scope = { kind = "account", path = ["recipientAccountId"] }, omit_invalid_scope = true }
 
 [[fields]]
 source = ["requestParameters", "policyArn"]
 target = "irmind.resource.id"
+omit_invalid = true
 omit_text = [""]
-observation = { kind = "resource", role = "target", scope = { kind = "account", path = ["recipientAccountId"] }, omit_missing_scope = true }
+observation = { kind = "resource", role = "target", scope = { kind = "account", path = ["recipientAccountId"] }, omit_invalid_scope = true }
 
 [[fields]]
 source = ["sourceIPAddress"]
@@ -75,11 +82,13 @@ observation = { kind = "ip", role = "source", scope = { kind = "global" } }
 [[fields]]
 source = ["userAgent"]
 target = "user_agent.original"
+omit_invalid = true
 omit_text = [""]
 
 [[fields]]
 source = ["eventID"]
 target = "irmind.source_event.id"
+omit_invalid = true
 omit_text = [""]
 observation = { kind = "event", role = "subject", scope = { kind = "source_record" } }
 

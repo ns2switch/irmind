@@ -15,6 +15,7 @@ pub struct TableMapping {
     rules: Vec<CompiledRule>,
     fields: Vec<fields::CompiledField>,
     partition: fields::CompiledPartition,
+    omit_invalid_action: bool,
     action: Option<irmind_mapping_contracts::source_mapping::SourcePath>,
 }
 struct CompiledRule {
