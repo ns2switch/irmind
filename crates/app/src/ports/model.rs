@@ -519,7 +519,7 @@ mod cloudtrail_argument_tests {
     }
 
     #[test]
-    fn cloudtrail_tool_feedback_never_reuses_a_clear_identifier() {
+    fn cloudtrail_tool_feedback_never_reuses_a_clear_identifier() -> Result<(), AppError> {
         let proposal = ProposedCall {
             tool: crate::Tool::EventQuery,
             args: BTreeMap::from([
@@ -531,9 +531,8 @@ mod cloudtrail_argument_tests {
             "tool-1".into(),
             proposal,
             format!(r#"{{"where":"selector={KEY}","limit":2}}"#),
-        )
-        .unwrap();
-        call.redact_cloudtrail_key_arguments(&FixedGuard).unwrap();
+        )?;
+        call.redact_cloudtrail_key_arguments(&FixedGuard)?;
         assert_eq!(call.id(), "tool-1");
         assert!(!call.arguments_json().contains(KEY));
         assert_eq!(
@@ -541,7 +540,8 @@ mod cloudtrail_argument_tests {
             "selector=[AWS_ACCESS_KEY_REDACTED]"
         );
         let args = call.arguments_json().to_owned();
-        call.redact_cloudtrail_key_arguments(&FixedGuard).unwrap();
+        call.redact_cloudtrail_key_arguments(&FixedGuard)?;
         assert_eq!(args, call.arguments_json());
+        Ok(())
     }
 }

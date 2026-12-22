@@ -1,7 +1,7 @@
 use crate::{AppError, CaseId, SecretBackend, case_email::case_hmac_sha256};
 use secrecy::{ExposeSecret as _, SecretString, zeroize::Zeroizing};
 
-/// Authenticated CloudTrail paths that may carry an access-key identifier.
+/// Authenticated `CloudTrail` paths that may carry an access-key identifier.
 pub const AWS_ACCESS_KEY_FIELDS: &[&str] = &[
     "userIdentity.accessKeyId",
     "requestParameters.accessKeyId",
@@ -136,7 +136,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn aliases_are_stable_case_scoped_and_only_match_exact_witnesses() {
+    fn aliases_are_stable_case_scoped_and_only_match_exact_witnesses() -> Result<(), &'static str> {
         let first = CaseAwsKeyPseudonyms {
             case: uuid::Uuid::from_u128(1),
             key: Zeroizing::new([5; 32]),
@@ -146,7 +146,9 @@ mod tests {
             key: Zeroizing::new([5; 32]),
         };
         let synthetic_key = "AKIA0000000000000000";
-        let alias = first.marker(synthetic_key).unwrap();
+        let alias = first
+            .marker(synthetic_key)
+            .ok_or("missing synthetic key alias")?;
         assert_eq!(first.marker(synthetic_key).as_deref(), Some(alias.as_str()));
         assert!(first.matches_witness(&alias, synthetic_key));
         assert!(!other_case.matches_witness(&alias, synthetic_key));
@@ -157,5 +159,6 @@ mod tests {
         assert!(!first.matches_witness(&alias, "AKIA0000000000000001"));
         assert!(!alias.contains(synthetic_key));
         assert!(first.marker(&format!("{synthetic_key} extra")).is_none());
+        Ok(())
     }
 }
