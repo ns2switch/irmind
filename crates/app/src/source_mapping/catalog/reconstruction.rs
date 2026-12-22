@@ -35,6 +35,7 @@ impl MappingCatalog {
             .mappings
             .get(reference.mapping().id())
             .filter(|mapper| mapper.manifest().identity() == reference.mapping())
+            .or_else(|| self.retired_bundled.get(reference.mapping()))
         {
             check_reference(mapper.as_ref(), reference)?;
             return Ok((Arc::clone(mapper), None));

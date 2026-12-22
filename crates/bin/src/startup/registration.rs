@@ -202,6 +202,10 @@ pub(super) fn configured_registry(
             irmind_mod_mapping_cloudtrail::CloudTrailMapping::for_capture()
                 .map_err(irmind_app::AppError::from)?,
         ))?;
+        registry.add_retired_bundled_mapper(std::sync::Arc::new(
+            irmind_mod_mapping_cloudtrail::CloudTrailMapping::retired_for_capture()
+                .map_err(irmind_app::AppError::from)?,
+        ));
     }
     Ok((registry, config_issues))
 }

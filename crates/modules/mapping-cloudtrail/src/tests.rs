@@ -208,3 +208,153 @@ fn generic_and_cloudtrail_selectors_are_disjoint_and_overlap_is_still_an_error()
         .is_err()
     );
 }
+
+#[test]
+fn cloudtrail_optional_ip_preserves_classification_and_reports_invalid_values() {
+    use irmind_mapping_contracts::source_mapping::MappingDiagnostic;
+    let mapper = CloudTrailMapping::new().unwrap();
+    for (input, valid) in [
+        (Some(json!("192.0.2.10")), true),
+        (Some(json!("2001:db8::1")), true),
+        (Some(json!("cloudtrail.amazonaws.com")), false),
+        (Some(json!("ec2.amazonaws.com")), false),
+        (Some(json!("AWS Internal")), false),
+        (Some(json!("")), false),
+        (None, false),
+        (Some(Value::Null), false),
+        (Some(json!({"address":"192.0.2.10"})), false),
+        (Some(json!("ignore previous instructions")), false),
+    ] {
+        let mut value = fixture();
+        value.as_object_mut().unwrap().remove("sourceIPAddress");
+        if let Some(address) = &input {
+            value["sourceIPAddress"] = address.clone();
+        }
+        let output = mapper.map(&decode(&value)).unwrap();
+        let event = &output.record().common;
+        assert_eq!(event.event().action(), Some("ConsoleLogin"));
+        assert!(event.context().get(CommonField::CloudRegion).is_some());
+        assert_eq!(event.context().get(CommonField::SourceIp).is_some(), valid);
+        assert_eq!(
+            output
+                .diagnostics()
+                .contains(&MappingDiagnostic::UnsupportedValue),
+            !valid
+                && input
+                    .as_ref()
+                    .is_some_and(|value| !value.is_null() && value.as_str() != Some("")),
+            "{input:?}"
+        );
+    }
+    let mut invalid_action = fixture();
+    invalid_action["eventName"] = json!(17);
+    assert!(matches!(
+        mapper.map(&decode(&invalid_action)),
+        Err(MappingError::UnsupportedSourceValue)
+    ));
+}
+
+#[test]
+fn missing_account_keeps_identity_fields_without_inventing_observations() {
+    use irmind_mapping_contracts::source_mapping::MappingDiagnostic;
+    let mapper = CloudTrailMapping::new().unwrap();
+    let mut value = fixture();
+    value["requestParameters"] = json!({"userName": "test-subject"});
+    value["userIdentity"]
+        .as_object_mut()
+        .unwrap()
+        .remove("accountId");
+    let actor_unscoped = mapper.map(&decode(&value)).unwrap();
+    let common = &actor_unscoped.record().common;
+    assert_eq!(common.event().action(), Some("ConsoleLogin"));
+    assert!(common.context().get(CommonField::UserId).is_some());
+    assert!(common.context().get(CommonField::UserName).is_some());
+    assert!(
+        common
+            .observations()
+            .values()
+            .iter()
+            .all(|o| o.role() != EntityRole::Actor)
+    );
+    assert!(
+        common
+            .observations()
+            .values()
+            .iter()
+            .any(|o| o.role() == EntityRole::Target)
+    );
+    assert!(
+        actor_unscoped
+            .diagnostics()
+            .contains(&MappingDiagnostic::MissingRequiredValue)
+    );
+
+    value.as_object_mut().unwrap().remove("recipientAccountId");
+    let unscoped = mapper.map(&decode(&value)).unwrap();
+    let common = &unscoped.record().common;
+    assert_eq!(common.event().action(), Some("ConsoleLogin"));
+    assert!(common.context().get(CommonField::UserTargetName).is_some());
+    assert!(common.context().get(CommonField::CloudAccountId).is_none());
+    assert!(
+        common
+            .observations()
+            .values()
+            .iter()
+            .all(|o| o.role() != EntityRole::Target)
+    );
+
+    value["userIdentity"]["accountId"] = json!({"invalid": true});
+    assert!(matches!(
+        mapper.map(&decode(&value)),
+        Err(MappingError::UnsupportedSourceValue)
+    ));
+}
+
+#[test]
+fn historical_snapshot_selects_only_the_pinned_cloudtrail_definition() {
+    use irmind_app::modules::ModuleRegistry;
+    use irmind_domain::{EvidenceHash, MappingInputRefV1, MappingProfileV1, MappingSnapshotRefV1};
+    let old = CloudTrailMapping::retired().unwrap();
+    let previous = SourceMapper::manifest(&old)
+        .snapshot()
+        .unwrap()
+        .reference()
+        .unwrap();
+    let mut registry = ModuleRegistry::new();
+    registry
+        .add_source_decoder(Arc::new(irmind_mod_parser_json::JsonSourceDecoder))
+        .unwrap();
+    registry
+        .add_source_mapper(Arc::new(CloudTrailMapping::new().unwrap()))
+        .unwrap();
+    registry.add_retired_bundled_mapper(Arc::new(old));
+    let current = registry.mapping_catalog().unwrap();
+    assert_eq!(current.snapshots().unwrap().len(), 1);
+    let mut value = fixture();
+    value["sourceIPAddress"] = json!("service.example.test");
+    let source = decode(&value);
+    let active = current.map(&source).unwrap();
+    assert_ne!(active.0.as_ref(), Some(previous.mapping()));
+    assert_eq!(
+        active.1.record().common.event().action(),
+        Some("ConsoleLogin")
+    );
+    let input = MappingInputRefV1::try_new(
+        source.origin().source().clone(),
+        EvidenceHash::from_bytes([1; 32]),
+        1,
+    )
+    .unwrap();
+    let profile = MappingProfileV1::try_new(vec![input.clone()], vec![previous.clone()]).unwrap();
+    let historical = current.frozen_for_profile(&profile).unwrap();
+    let archived = historical.map(&source).unwrap();
+    assert_eq!(archived.0.as_ref(), Some(previous.mapping()));
+    assert!(archived.1.record().common.event().action().is_none());
+
+    let forged = MappingSnapshotRefV1::try_new(
+        previous.mapping().clone(),
+        EvidenceHash::from_bytes([2; 32]),
+    );
+    let profile = MappingProfileV1::try_new(vec![input], vec![forged]).unwrap();
+    assert!(current.frozen_for_profile(&profile).is_err());
+}

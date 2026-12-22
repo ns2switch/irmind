@@ -33,6 +33,7 @@ pub struct ModuleRegistry {
     definition_history: Option<Arc<crate::definitions::history::DefinitionHistory>>,
     source_decoders: Vec<Arc<dyn crate::SourceDecoder>>,
     source_mappers: Vec<Arc<dyn crate::SourceMapper>>,
+    retired_bundled_mappers: Vec<Arc<dyn crate::SourceMapper>>,
 }
 
 impl ModuleRegistry {

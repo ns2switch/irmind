@@ -38,37 +38,38 @@ omit_text = [""]
 source = ["userIdentity", "principalId"]
 target = "user.id"
 omit_text = [""]
-observation = { kind = "user", role = "actor", scope = { kind = "account", path = ["userIdentity", "accountId"] } }
+observation = { kind = "user", role = "actor", scope = { kind = "account", path = ["userIdentity", "accountId"] }, omit_missing_scope = true }
 
 [[fields]]
 source = ["userIdentity", "userName"]
 target = "user.name"
 omit_text = [""]
-observation = { kind = "user", role = "actor", scope = { kind = "account", path = ["userIdentity", "accountId"] } }
+observation = { kind = "user", role = "actor", scope = { kind = "account", path = ["userIdentity", "accountId"] }, omit_missing_scope = true }
 
 [[fields]]
 source = ["requestParameters", "userName"]
 target = "user.target.name"
 omit_text = [""]
-observation = { kind = "user", role = "target", scope = { kind = "account", path = ["recipientAccountId"] } }
+observation = { kind = "user", role = "target", scope = { kind = "account", path = ["recipientAccountId"] }, omit_missing_scope = true }
 
 [[fields]]
 source = ["requestParameters", "roleArn"]
 target = "irmind.iam_role.id"
 omit_text = [""]
-observation = { kind = "role", role = "target", scope = { kind = "account", path = ["recipientAccountId"] } }
+observation = { kind = "role", role = "target", scope = { kind = "account", path = ["recipientAccountId"] }, omit_missing_scope = true }
 
 [[fields]]
 source = ["requestParameters", "policyArn"]
 target = "irmind.resource.id"
 omit_text = [""]
-observation = { kind = "resource", role = "target", scope = { kind = "account", path = ["recipientAccountId"] } }
+observation = { kind = "resource", role = "target", scope = { kind = "account", path = ["recipientAccountId"] }, omit_missing_scope = true }
 
 [[fields]]
 source = ["sourceIPAddress"]
 target = "source.ip"
 omit_text = [""]
 conversion = "ip"
+omit_invalid = true
 observation = { kind = "ip", role = "source", scope = { kind = "global" } }
 
 [[fields]]

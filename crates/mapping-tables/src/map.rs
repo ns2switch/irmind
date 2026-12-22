@@ -29,7 +29,9 @@ impl TableMapping {
             }
             result => result?,
         };
-        let (context, observations) = self.project_fields(source, rule, omit_invalid)?;
+        let mut diagnostics = Vec::new();
+        let (context, observations) =
+            self.project_fields(source, rule, omit_invalid, &mut diagnostics)?;
         let common = CommonEventV1::try_new(
             source.origin().clone(),
             source.timestamp(),
@@ -50,7 +52,7 @@ impl TableMapping {
             indexed,
             common,
             self.partition.project(source)?,
-            vec![],
+            diagnostics,
         )
     }
     /// Evaluate only finite classification/action rules, without serializing a projection.
@@ -104,6 +106,7 @@ impl TableMapping {
         source: &SourceRecordV1,
         rule: Option<&super::CompiledRule>,
         omit_invalid: bool,
+        diagnostics: &mut Vec<MappingDiagnostic>,
     ) -> Result<(EventContextV1, BoundedObservations), MappingError> {
         let mut context = acquisition_context(source)?;
         let mut observations = Vec::new();
@@ -133,6 +136,10 @@ impl TableMapping {
             }
             let omit_invalid = omit_invalid && !field.requires_provider_identity;
             let value = match field.convert(original) {
+                Err(MappingError::UnsupportedSourceValue) if field.omit_invalid => {
+                    add_diagnostic(diagnostics, MappingDiagnostic::UnsupportedValue);
+                    continue;
+                }
                 Err(MappingError::UnsupportedSourceValue) if omit_invalid => continue,
                 result => result?,
             };
@@ -143,6 +150,10 @@ impl TableMapping {
                 .chain(&field.observations)
                 .filter(|o| o.applies(source))
             {
+                if observation.omits(source) {
+                    add_diagnostic(diagnostics, MappingDiagnostic::MissingRequiredValue);
+                    continue;
+                }
                 if observations.len() >= 32 {
                     return Err(MappingError::UnsupportedSourceValue);
                 }
@@ -167,6 +178,12 @@ impl TableMapping {
             BoundedObservations::try_new(observations)
                 .map_err(|_| MappingError::UnsupportedSourceValue)?,
         ))
+    }
+}
+
+fn add_diagnostic(diagnostics: &mut Vec<MappingDiagnostic>, code: MappingDiagnostic) {
+    if !diagnostics.contains(&code) {
+        diagnostics.push(code);
     }
 }
 
