@@ -49,23 +49,25 @@ impl Engine<'_> {
                     }
                     Err(error) => return Err(error),
                 };
-                let mut fields = Err(AppError::Policy("invalid original source fields".into()));
+                let mut rendered = None;
                 record.inspect(|r| {
-                    fields = crate::source_mapping::json::render_source_fields(r.fields())
-                        .map_err(|_| AppError::Policy("invalid original source fields".into()));
+                    let fields = crate::source_mapping::json::render_source_fields(r.fields());
+                    rendered = Some((r.origin().parser() == "parser-json", fields));
                 });
-                let fields = fields?;
-                let excerpt: String = fields.chars().take(2_000).collect();
-                let suffix = if excerpt.len() < fields.len() {
-                    " [truncated]"
-                } else {
-                    ""
-                };
+                let invalid = || AppError::Policy("invalid original source fields".into());
+                let (json_source, fields) = rendered.ok_or_else(invalid)?;
+                let fields = fields.map_err(|_| invalid())?;
+                let excerpt = self.present_original_source_fields(
+                    call.case_id(),
+                    &source,
+                    json_source,
+                    fields,
+                )?;
                 if cancel.is_cancelled() {
                     return Err(AppError::Cancelled);
                 }
                 Ok(format!(
-                    "view=original verified source={}#{index} {excerpt}{suffix}",
+                    "view=original verified source={}#{index} {excerpt}",
                     source.as_str()
                 )
                 .into_bytes())
@@ -74,5 +76,30 @@ impl Engine<'_> {
                 "raw_records view must be indexed or original".into(),
             )),
         }
+    }
+
+    fn present_original_source_fields(
+        &self,
+        id: &crate::CaseId,
+        source: &EvidenceHash,
+        json_source: bool,
+        fields: String,
+    ) -> Result<String, AppError> {
+        if json_source
+            && fields.len() > 2_000
+            && fields.len() <= 1_000_000 - 128
+            && super::raw_record_output::verified_record_schema(
+                &self.audit_log.entries(id)?,
+                source.as_str(),
+            )? == Some(crate::GuardRecordSchema::CloudTrail)
+        {
+            // The dispatch boundary guards the complete structure before it
+            // stores or presents the result, with its authenticated schema.
+            return Ok(fields);
+        }
+        let Some((end, _)) = fields.char_indices().nth(2_000) else {
+            return Ok(fields);
+        };
+        Ok(format!("{} [truncated]", &fields[..end]))
     }
 }

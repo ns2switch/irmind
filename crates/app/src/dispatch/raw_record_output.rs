@@ -40,6 +40,52 @@ impl Engine<'_> {
         ))
     }
 
+    /// Resolve a `CloudTrail` key at a verified coordinate for a local analyst.
+    /// The caller must display this only in the local UI. There is no receipt.
+    pub fn analyst_cloudtrail_key(
+        &self,
+        id: &CaseId,
+        hash: &str,
+        index: usize,
+        alias: &str,
+    ) -> Result<crate::case_aws_key::AnalystCloudTrailKey, AppError> {
+        use crate::case_aws_key::{AnalystCloudTrailKey, is_aws_access_key, is_aws_key_alias};
+        let invalid = || {
+            crate::FixedAppError::AdapterPolicy(crate::AdapterPolicyError::InvalidRawRecordPointer)
+        };
+        if !is_aws_key_alias(alias) {
+            return Err(invalid().into());
+        }
+        let (rendered, entries, hash) = self.verified_indexed_rendering(id, hash, index)?;
+        let (prefix, body) = split_raw_record_display(&rendered, hash.as_str(), index as u64);
+        if !complete_structured_candidate(prefix, body)
+            || verified_record_schema(&entries, hash.as_str())?
+                != Some(GuardRecordSchema::CloudTrail)
+        {
+            return Err(invalid().into());
+        }
+        let scoped = self.guard.case_evidence_guard(id).ok_or_else(invalid)?;
+        let shown = scoped.screen_evidence_record(body, GuardRecordSchema::CloudTrail)?;
+        let guarded = shown
+            .text
+            .split_once("\nContentGuard: ")
+            .map_or(shown.text.as_str(), |(text, _)| text);
+        let raw = crate::StructuredRecord::parse_guard_v2(body).map_err(|_| invalid())?;
+        let visible = crate::StructuredRecord::parse_guard_v2(guarded).map_err(|_| invalid())?;
+        for &path in crate::case_aws_key::AWS_ACCESS_KEY_FIELDS {
+            if indexed_field(&visible, path).and_then(serde_json::Value::as_str) != Some(alias) {
+                continue;
+            }
+            if let Some(value) = indexed_field(&raw, path)
+                .and_then(serde_json::Value::as_str)
+                .filter(|value| is_aws_access_key(value))
+            {
+                return Ok(AnalystCloudTrailKey::new(hash, index, path, value));
+            }
+        }
+        Err(invalid().into())
+    }
+
     /// Read a record for the analyst without writing a tool or guard receipt.
     pub fn guarded_indexed_record(
         &self,

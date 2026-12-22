@@ -108,6 +108,8 @@ pub struct MandatoryGuard {
     ansi: Regex,
     email: Regex,
     literal_email_marker: Regex,
+    literal_aws_key_marker: Regex,
+    aws_access_key: Regex,
     email_keystore: Option<Arc<dyn SecretBackend>>,
     secret: Regex,
     private_key: Regex,
@@ -141,6 +143,8 @@ impl MandatoryGuard {
             ansi: re(r"\x1b(?:\[[0-?]*[ -/]*[@-~]|\][^\x07]*(?:\x07|\x1b\\))")?,
             email: re(r"(?i)\b[a-z0-9._%+-]+@[a-z0-9.-]+\.[a-z]{2,}\b")?,
             literal_email_marker: re(r"(?i)\[email_v1_[a-f0-9]{20,64}\]")?,
+            literal_aws_key_marker: re(r"(?i)\[awskey_v1_[a-f0-9]{32}\]")?,
+            aws_access_key: re(r"(?i)(?:AKIA|ASIA)[A-Z0-9]{16}")?,
             email_keystore: None,
             secret: re(
                 r#"(?i)(?:bearer\s+[a-z0-9._~+/-]{12,}|["']?(?:api[_-]?key|token|secret|password|secret[_-]?access[_-]?key|client[_-]?secret|private[_-]?key|authorization|cookie|session[_-]?token)["']?\s*[:=]\s*["']?(?:\{[a-z0-9._~+/-]{8,}\}|[a-z0-9._~+/-]{8,})|(?:AKIA|ASIA)[0-9A-Z]{16})"#,
@@ -292,6 +296,8 @@ impl ContentGuard for MandatoryGuard {
             hash.update(b"case-email-pseudonym-v1\0");
             hash.update(include_bytes!("email_scope.rs"));
             hash.update(self.literal_email_marker.as_str().as_bytes());
+            hash.update(self.literal_aws_key_marker.as_str().as_bytes());
+            hash.update(self.aws_access_key.as_str().as_bytes());
         }
         format!(
             "irmind-security/0.1.0:{}",
@@ -336,14 +342,28 @@ impl ContentGuard for MandatoryGuard {
             irmind_app::case_email::provision_case_email_key(keys.as_ref(), case, |key| {
                 rand::rngs::OsRng.try_fill_bytes(key).is_ok()
             })?;
+            irmind_app::case_aws_key::provision_case_aws_key(keys.as_ref(), case, |key| {
+                rand::rngs::OsRng.try_fill_bytes(key).is_ok()
+            })?;
         }
         Ok(())
+    }
+
+    fn protect_cloudtrail_prompt<'a>(&self, input: &'a str) -> std::borrow::Cow<'a, str> {
+        self.aws_access_key
+            .replace_all(input, "[AWS_ACCESS_KEY_REDACTED]")
     }
 
     fn case_evidence_guard(&self, case: &CaseId) -> Option<Box<dyn ContentGuard + '_>> {
         let keys = self.email_keystore.as_ref()?;
         let tags = irmind_app::case_email::CaseEmailPseudonyms::from_keystore(keys.as_ref(), case);
-        Some(Box::new(email_scope::Scope { guard: self, tags }))
+        let aws_keys =
+            irmind_app::case_aws_key::CaseAwsKeyPseudonyms::from_keystore(keys.as_ref(), case);
+        Some(Box::new(email_scope::Scope {
+            guard: self,
+            tags,
+            aws_keys,
+        }))
     }
 
     fn screen_structured_record(&self, input: &str) -> Result<Screened, AppError> {

@@ -47,6 +47,7 @@ fn invalid_structured_proposal(proposal: &ProposedCall) -> Option<&'static str> 
 pub enum AnalystToolOutcome {
     Result(String),
     PolicyNotice(String),
+    LocalCloudTrailKey(crate::case_aws_key::AnalystCloudTrailKey),
     ReportPublished {
         text: String,
         snapshot: Box<crate::CaseWorkspaceSnapshot>,
@@ -56,6 +57,7 @@ pub enum AnalystToolOutcome {
 impl AnalystToolOutcome {
     pub fn into_text(self) -> String {
         match self {
+            Self::LocalCloudTrailKey(_) => "The key is available in the local analyst view.".into(),
             Self::Result(text) | Self::PolicyNotice(text) | Self::ReportPublished { text, .. } => {
                 text
             }
@@ -626,9 +628,14 @@ impl Engine<'_> {
                 .as_deref()
                 .unwrap_or(self.guard.as_ref())
                 .screen_evidence_record(text, schema)?;
-            if screened.text.len() <= limit.saturating_sub(prefix.len()) {
+            let room = limit.saturating_sub(prefix.len());
+            if screened.text.len() <= room {
                 self.audit_screening(id, source, evidence, &screened)?;
                 screened.text
+            } else if schema == crate::GuardRecordSchema::CloudTrail {
+                self.audit_screening(id, source, evidence, &screened)?;
+                crate::event_query::cloudtrail_excerpt(&screened.text, room)
+                    .unwrap_or_else(|| "[STRUCTURED_RECORD_LIMIT]".into())
             } else {
                 self.screen_and_audit(id, text, source, evidence)?;
                 "[STRUCTURED_RECORD_LIMIT]".into()

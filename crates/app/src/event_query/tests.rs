@@ -176,7 +176,12 @@ fn approved_event_query_vectors() {
             if query.matches_entity(&event, &visible) != EventMatch::Match {
                 continue;
             }
-            match query.matches_fields(origin.parser(), &raw, &visible) {
+            match query.matches_fields(
+                origin.parser(),
+                &raw,
+                &visible,
+                crate::GuardRecordSchema::Generic,
+            ) {
                 EventMatch::Match => {
                     matches.push((time, origin.source().as_str().to_owned(), origin.record()));
                 }
@@ -208,5 +213,135 @@ fn approved_event_query_vectors() {
             .collect::<Vec<_>>();
         assert_eq!(actual, status, "{id}");
         assert_eq!(json!(coordinates), vector["coordinates"], "{id}");
+    }
+}
+
+#[test]
+fn cloudtrail_investigation_paths_keep_types_and_stay_scoped_to_json() {
+    let source = json!({"source": {
+        "readOnly": true,
+        "additionalEventData": {"bytesTransferredOut": 4096},
+        "userIdentity": {"sessionContext": {"sessionIssuer": {"type": "Role"}}},
+        "requestParameters": {"bucketName": "synthetic-bucket", "key": "object"},
+        "responseElements": {"accessKey": {"accessKeyId": "synthetic-id"}}
+    }});
+    for (field, expected) in [
+        ("source.readOnly", json!(true)),
+        (
+            "source.additionalEventData.bytesTransferredOut",
+            json!(4096),
+        ),
+        (
+            "source.userIdentity.sessionContext.sessionIssuer.type",
+            json!("Role"),
+        ),
+        (
+            "source.requestParameters.bucketName",
+            json!("synthetic-bucket"),
+        ),
+        ("source.requestParameters.key", json!("object")),
+        (
+            "source.responseElements.accessKey.accessKeyId",
+            json!("synthetic-id"),
+        ),
+    ] {
+        let field_spec = fields::lookup("parser-json", field).unwrap();
+        assert_eq!(field_spec.get(&source), Some(&expected), "{field}");
+        assert!(fields::lookup("parser-evtx", field).is_none());
+    }
+    assert!(matches!(
+        fields::lookup("parser-json", "source.readOnly")
+            .unwrap()
+            .kind,
+        fields::Kind::Boolean
+    ));
+    assert!(matches!(
+        fields::lookup(
+            "parser-json",
+            "source.additionalEventData.bytesTransferredOut"
+        )
+        .unwrap()
+        .kind,
+        fields::Kind::Unsigned
+    ));
+    assert!(
+        fields::lookup(
+            "parser-json",
+            "source.responseElements.accessKey.secretAccessKey"
+        )
+        .is_none()
+    );
+}
+
+#[test]
+fn cloudtrail_screened_excerpt_preserves_approved_fields_at_small_budgets() {
+    let source = json!({
+        "eventName": "GetObject",
+        "sourceIPAddress": "192.0.2.1",
+        "userAgent": "x".repeat(4_000),
+        "readOnly": true,
+        "userIdentity": {"accessKeyId":"[MASKED]"},
+        "requestParameters": {"bucketName":"synthetic-bucket","unlisted":"never projected"}
+    });
+    let text = fields::cloudtrail_excerpt(&source.to_string(), 300).unwrap();
+    let displayed: Value = serde_json::from_str(&text).unwrap();
+    assert_eq!(displayed["eventName"], "GetObject");
+    assert_eq!(displayed["sourceIPAddress"], "192.0.2.1");
+    assert_eq!(displayed["readOnly"], true);
+    assert_eq!(displayed["userIdentity"]["accessKeyId"], "[MASKED]");
+    assert_eq!(
+        displayed["requestParameters"]["bucketName"],
+        "synthetic-bucket"
+    );
+    assert_eq!(displayed["cloudtrail_projection_omitted_fields"], 1);
+    assert!(!text.contains("never projected"));
+    assert!(fields::cloudtrail_excerpt(&source.to_string(), 10).is_none());
+}
+
+#[test]
+fn cloudtrail_key_selectors_only_compare_guarded_authenticated_witnesses() {
+    let literal = "AKIA0000000000000000";
+    let issued = "[AWSKEY_V1_11111111111111111111111111111111]";
+    let forged = "[AWSKEY_V1_22222222222222222222222222222222]";
+    for &path in crate::case_aws_key::AWS_ACCESS_KEY_FIELDS {
+        let field = format!("source.{path}");
+        let predicate = |value: &str| Predicate::Eq {
+            field: field.clone(),
+            value: json!(value),
+        };
+        let raw = json!(literal);
+        let visible = json!(issued);
+        let schema = crate::GuardRecordSchema::CloudTrail;
+
+        assert!(predicate(literal).validate(Some("parser-json")).is_err());
+        assert!(predicate(issued).validate(Some("parser-json")).is_ok());
+        assert_eq!(
+            predicate(issued).matches_aws_witness(Some(&json!("")), Some(&json!("")), schema),
+            EventMatch::Different
+        );
+        assert_eq!(
+            predicate(issued).matches_aws_witness(Some(&json!(42)), None, schema),
+            EventMatch::Unavailable
+        );
+        assert_eq!(
+            predicate(issued).matches_aws_witness(Some(&raw), Some(&visible), schema),
+            EventMatch::Match
+        );
+        assert_eq!(
+            predicate(forged).matches_aws_witness(Some(&raw), Some(&visible), schema),
+            EventMatch::Different
+        );
+        assert_eq!(
+            predicate(issued).matches_aws_witness(Some(&visible), Some(&visible), schema),
+            EventMatch::Unavailable
+        );
+        assert_eq!(
+            predicate(issued).matches_aws_witness(
+                Some(&raw),
+                Some(&visible),
+                crate::GuardRecordSchema::Generic
+            ),
+            EventMatch::Unavailable
+        );
     }
 }

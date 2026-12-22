@@ -11,6 +11,9 @@ enum GraphAction {
 impl CaseRuntime<'_, '_, '_> {
     pub(super) fn graph_command(&mut self, prompt: &str) -> bool {
         let (command, rest) = prompt.split_once(' ').unwrap_or((prompt, ""));
+        if command == "/raw" && self.raw_aws_key_command(rest) {
+            return true;
+        }
         let title = match command {
             "/timeline" => "Case timeline",
             "/entity" => "Entity lookup",
@@ -81,6 +84,32 @@ impl CaseRuntime<'_, '_, '_> {
             }
             Err(error) => self.state.messages.push(format!("Graph error: {error}")),
         }
+        true
+    }
+    fn raw_aws_key_command(&mut self, rest: &str) -> bool {
+        let tokens: Vec<_> = rest.split_whitespace().collect();
+        let [hash, index, option] = tokens.as_slice() else {
+            return false;
+        };
+        let Some(alias) = option.strip_prefix("--aws-key=") else {
+            return false;
+        };
+        let Ok(index) = index.parse::<usize>() else {
+            self.state
+                .messages
+                .push("Usage: /raw <source-sha256> <index> --aws-key=<alias>".into());
+            return true;
+        };
+        let (engine, id) = (self.engine, self.id);
+        let (hash, alias) = ((*hash).to_owned(), alias.to_owned());
+        self.start_tool_task("Local CloudTrail key", move |cancel| {
+            if cancel.is_cancelled() {
+                return Err(AppError::Cancelled);
+            }
+            engine
+                .analyst_cloudtrail_key(id, &hash, index, &alias)
+                .map(irmind_app::AnalystToolOutcome::LocalCloudTrailKey)
+        });
         true
     }
 }

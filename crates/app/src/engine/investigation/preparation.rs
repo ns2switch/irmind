@@ -1,4 +1,4 @@
-use super::PreparedInvestigation;
+use super::{InvestigationKeyScope, PreparedInvestigation};
 use crate::{
     Actor, AppError, AuditEventKind, AuditOrigin, CaseId, CompletionMessage, Engine, Finding,
     MessageRole, SignedEntry,
@@ -48,9 +48,15 @@ impl Engine<'_> {
         let findings = self
             .screen_and_audit(id_owned, &findings, "ConfirmedFindings", None)?
             .text;
-        self.audit_investigation_start(id_owned, alert_owned, descriptor)?;
+        let key_scope = if Self::case_has_cloudtrail(&entries) {
+            InvestigationKeyScope::CloudTrail
+        } else {
+            InvestigationKeyScope::Default
+        };
+        let prompt = self.protected_investigation_prompt(id_owned, alert_owned, key_scope);
+        self.audit_investigation_start(id_owned, &prompt, descriptor)?;
         let screened =
-            self.screen_and_audit(id_owned, alert_owned, AuditEventKind::Prompt.as_str(), None)?;
+            self.screen_and_audit(id_owned, &prompt, AuditEventKind::Prompt.as_str(), None)?;
         let title = self.screen_and_audit(id_owned, &case.title, "CaseTitle", None)?;
         let scope = self.screen_and_audit(id_owned, &case.scope, "CaseScope", None)?;
         let timeline_limit = if has_indexed_evtx { 6 } else { 20 };
@@ -75,7 +81,39 @@ impl Engine<'_> {
             budget,
             copied_sources,
             has_indexed_evtx,
+            key_scope,
         })
+    }
+
+    fn case_has_cloudtrail(entries: &[SignedEntry]) -> bool {
+        entries
+            .iter()
+            .filter(|entry| entry.kind == AuditEventKind::MappingRunV1)
+            .any(|entry| {
+                irmind_domain::MappingRunV1::decode(&entry.payload).is_ok_and(|run| {
+                    run.routes().iter().any(|route| {
+                        route
+                            .mapping()
+                            .is_some_and(|mapping| mapping.id() == "mapping-cloudtrail")
+                    })
+                })
+            })
+    }
+
+    fn protected_investigation_prompt<'a>(
+        &self,
+        id: &CaseId,
+        alert: &'a str,
+        key_scope: InvestigationKeyScope,
+    ) -> std::borrow::Cow<'a, str> {
+        if key_scope == InvestigationKeyScope::Default {
+            return std::borrow::Cow::Borrowed(alert);
+        }
+        let guard = self.guard.case_evidence_guard(id);
+        guard
+            .as_deref()
+            .unwrap_or(self.guard.as_ref())
+            .protect_cloudtrail_prompt(alert)
     }
 
     fn initial_timeline_text(&self, id: &CaseId, limit: usize) -> Result<String, AppError> {

@@ -38,7 +38,7 @@ impl Command {
             "cases" => " [all|open|sealed|inconsistent|deleted]",
             "demo" => " [check|exit]",
             "evidence" => " [hash]",
-            "raw" => " <hash>",
+            "raw" => " <hash> <index> [--aws-key=<alias>]",
             "ingest" => " [--parser <name>] [--year YYYY --utc-offset ±HH:MM] <path>",
             "objects" => " <source> <scheme> <container> <prefix> <from> <to>",
             "object-read" => " <number> [--copy-original]",

@@ -425,6 +425,15 @@ impl<'scope> CaseRuntime<'scope, '_, '_> {
     }
 
     fn finish_success(&mut self, label: &'static str, outcome: AnalystToolOutcome) -> Result<()> {
+        if let AnalystToolOutcome::LocalCloudTrailKey(key) = outcome {
+            self.state.conversation.push(super::conversation::Card::new(
+                super::conversation::CardKind::Notice,
+                label,
+                key.display_to_local_analyst(),
+                false,
+            ));
+            return Ok(());
+        }
         let is_policy_notice = matches!(outcome, AnalystToolOutcome::PolicyNotice(_));
         let mut text = outcome.into_text();
         if label == "Ingest" {
