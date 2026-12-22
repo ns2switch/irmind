@@ -73,3 +73,38 @@ fn hash_until_deadline(
         hasher.update(&buffer[..count]);
     }
 }
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used)]
+mod tests {
+    use super::*;
+    use std::io::Write as _;
+
+    #[test]
+    fn authentication_without_a_query_fuse_still_checks_cancellation() {
+        let mut file = tempfile::tempfile().unwrap();
+        let data = b"synthetic authenticated Parquet content";
+        file.write_all(data).unwrap();
+        file.rewind().unwrap();
+        let cancel = CancellationToken::new();
+
+        let expired = Instant::now() - std::time::Duration::from_secs(5 * 60);
+        assert!(
+            hash_until_deadline(&mut file, &cancel, Some(expired))
+                .unwrap()
+                .is_none()
+        );
+        let expected = (Sha256::digest(data).into(), data.len() as u64);
+        assert_eq!(
+            hash_until_deadline(&mut file, &cancel, None).unwrap(),
+            Some(expected)
+        );
+
+        file.rewind().unwrap();
+        cancel.cancel();
+        assert!(matches!(
+            hash_until_deadline(&mut file, &cancel, None),
+            Err(AppError::Cancelled)
+        ));
+    }
+}
