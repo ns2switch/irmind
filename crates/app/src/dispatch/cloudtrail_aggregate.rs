@@ -68,11 +68,11 @@ impl Engine<'_> {
         let answer = aggregate
             .investigate(interval, &query, limit)
             .map_err(|_| invalid())?;
-        render(answer)
+        render(answer, self.policy.max_model_result_bytes)
     }
 }
 
-fn render(answer: AggregateAnswer<'_>) -> Result<Vec<u8>, AppError> {
+fn render(answer: AggregateAnswer<'_>, max_bytes: usize) -> Result<Vec<u8>, AppError> {
     use crate::cloudtrail_aggregate::{
         AggregateRow, ObservedIntervalLimits, ObservedRecords, SourceLimitation,
     };
@@ -108,7 +108,7 @@ fn render(answer: AggregateAnswer<'_>) -> Result<Vec<u8>, AppError> {
         CoverageStatus::CompleteAcquiredSources => "complete_acquired_sources",
         CoverageStatus::Partial => "partial",
     };
-    serde_json::to_vec(&Presentation {
+    let mut presentation = Presentation {
         specification: &answer.descriptor.specification,
         evidence_head: &answer.descriptor.evidence_head,
         content_sha256: &answer.descriptor.content_sha256,
@@ -143,8 +143,33 @@ fn render(answer: AggregateAnswer<'_>) -> Result<Vec<u8>, AppError> {
         omitted_rows: answer.omitted_rows,
         omitted_by_dimension: answer.omitted_by_dimension,
         rows: answer.rows,
-    })
-    .map_err(|_| invalid())
+    };
+    // Omit lower ranks across all dimensions first. Keep coverage and
+    // omission counters in the result instead of clipping the serialized JSON.
+    let mut ranks = std::collections::BTreeMap::<Dimension, usize>::new();
+    let mut ranked: Vec<_> = presentation
+        .rows
+        .drain(..)
+        .map(|row| {
+            let rank = ranks.entry(row.dimension).or_default();
+            *rank += 1;
+            (*rank, row)
+        })
+        .collect();
+    ranked.sort_unstable_by_key(|(rank, row)| (*rank, row.dimension));
+    presentation.rows = ranked.into_iter().map(|(_, row)| row).collect();
+    loop {
+        let bytes = serde_json::to_vec(&presentation).map_err(|_| invalid())?;
+        if bytes.len() <= max_bytes {
+            return Ok(bytes);
+        }
+        let row = presentation.rows.pop().ok_or_else(invalid)?;
+        *presentation
+            .omitted_by_dimension
+            .entry(row.dimension)
+            .or_default() += 1;
+        presentation.omitted_rows = true;
+    }
 }
 
 #[cfg(test)]
