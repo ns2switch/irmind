@@ -20,6 +20,7 @@ pub(super) struct CompiledField {
     pub observation: Option<CompiledObservation>,
     pub observations: Vec<CompiledObservation>,
     pub requires_provider_identity: bool,
+    pub omit_invalid: bool,
     conditions: Vec<irmind_mapping_contracts::source_mapping::SelectorCondition>,
     omit_text: BTreeSet<String>,
 }
@@ -43,6 +44,15 @@ pub(super) fn compile_fields(fields: Vec<Field>) -> Result<Vec<CompiledField>, M
                 .iter()
                 .chain(&f.observations)
                 .any(|o| matches!(o.scope, super::definition::Scope::ProviderProcess { .. }));
+            if requires_provider_identity
+                && (f.omit_invalid
+                    || f.observation
+                        .iter()
+                        .chain(&f.observations)
+                        .any(|o| o.omit_invalid_scope))
+            {
+                return Err(MappingError::InvalidDefinition);
+            }
             let observation = f
                 .observation
                 .map(|o| CompiledObservation::compile(o, target))
@@ -52,6 +62,7 @@ pub(super) fn compile_fields(fields: Vec<Field>) -> Result<Vec<CompiledField>, M
                 target,
                 conversion: f.conversion,
                 requires_provider_identity,
+                omit_invalid: f.omit_invalid,
                 observation,
                 observations: f
                     .observations

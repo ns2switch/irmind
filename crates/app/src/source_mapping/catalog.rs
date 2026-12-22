@@ -8,6 +8,7 @@ use std::{collections::BTreeMap, sync::Arc};
 pub struct MappingCatalog {
     decoders: BTreeMap<(String, String), Arc<dyn SourceDecoder>>,
     mappings: BTreeMap<String, Arc<dyn SourceMapper>>,
+    retired_bundled: BTreeMap<MappingIdentityV1, Arc<dyn SourceMapper>>,
     proofs: BTreeMap<irmind_domain::EvidenceHash, crate::SignedOperation>,
     pub(crate) definition_history: Option<Arc<crate::definitions::history::DefinitionHistory>>,
 }
@@ -54,6 +55,27 @@ impl MappingCatalog {
         capacity::validate_capacity(result.manifests())?;
         result.proofs = proofs;
         Ok(result)
+    }
+
+    /// Admit a compiled-in historical definition for exact signed-profile replay.
+    pub(crate) fn add_retired_bundled_mapper(
+        &mut self,
+        mapper: Arc<dyn SourceMapper>,
+    ) -> Result<(), MappingError> {
+        let manifest = mapper.manifest();
+        let identity = manifest.identity();
+        if !matches!(
+            manifest.provenance(),
+            super::MappingProvenance::BundledDefinition { .. }
+        ) || !self.mappings.get(identity.id()).is_some_and(|active| {
+            active.manifest().identity() != identity
+                && active.manifest().selectors() == manifest.selectors()
+        }) || self.retired_bundled.contains_key(identity)
+        {
+            return Err(MappingError::InvalidDefinition);
+        }
+        self.retired_bundled.insert(identity.clone(), mapper);
+        Ok(())
     }
 
     /// Check the effective catalog before signing or persisting any operation.

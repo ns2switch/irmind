@@ -44,10 +44,11 @@ pub(super) fn register(registry: &mut ModuleRegistry) -> Result<()> {
     ))]
     register_contextual(registry)?;
     #[cfg(feature = "mapping-cloudtrail")]
-    registry.register(
-        Box::new(irmind_mod_mapping_cloudtrail::CloudTrailMapping::new()?),
-        &ModuleConfig::new(),
-    )?;
+    {
+        use irmind_mod_mapping_cloudtrail::CloudTrailMapping;
+        registry.register(Box::new(CloudTrailMapping::new()?), &ModuleConfig::new())?;
+        registry.add_retired_bundled_mapper(std::sync::Arc::new(CloudTrailMapping::retired()?));
+    }
     #[cfg(feature = "mapping-linux")]
     register_linux(registry)?;
     #[cfg(feature = "mapping-evtx")]

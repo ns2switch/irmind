@@ -4,6 +4,11 @@ This file records user-visible changes. IRMind remains a pre-release for evaluat
 
 ## Unreleased
 
+- Keep CloudTrail events searchable by their common fields when an optional
+  source address, identity or request field cannot be mapped. The original
+  records were always retained. To recover the common fields for searches,
+  ingest the original files into a new case.
+
 ## 0.8.10
 
 - Authenticate the last verified case head in local storage and detect

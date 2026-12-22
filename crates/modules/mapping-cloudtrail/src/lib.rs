@@ -7,22 +7,39 @@ use irmind_mapping_contracts::{
 };
 use irmind_mapping_tables::TableMapping;
 const DEFINITION: &str = include_str!("cloudtrail.toml");
-const DIGEST: &str = "90b99c7188ef152de586e1b947733608631c7288853b364cdce51ac5d49c7f43";
+const RETIRED_DEFINITION: &str = include_str!("cloudtrail-v1.toml");
+const RETIRED_DIGEST: &str = "90b99c7188ef152de586e1b947733608631c7288853b364cdce51ac5d49c7f43";
+const DIGEST: &str = "4929269418e4750835595a23b80ce3734c8bb3a18bd65139e13ab960cdd9518a";
 pub struct CloudTrailMapping(TableMapping);
 impl CloudTrailMapping {
     pub fn for_capture() -> Result<Self, MappingError> {
+        Self::new()?.capture_alias()
+    }
+
+    pub fn retired_for_capture() -> Result<Self, MappingError> {
+        Self::retired()?.capture_alias()
+    }
+
+    fn capture_alias(self) -> Result<Self, MappingError> {
         let decoder =
             irmind_domain::SourceDecoderIdentityV1::try_new("query-athena-cloudtrail", "1")
                 .map_err(|_| MappingError::UnsupportedDecoder)?;
-        Self::new()?
-            .0
+        self.0
             .capture_alias("mapping-cloudtrail-query", &decoder)
             .map(Self)
     }
 
     pub fn new() -> Result<Self, MappingError> {
-        let digest = EvidenceHash::parse(DIGEST).map_err(|_| MappingError::InvalidDefinition)?;
-        TableMapping::bundled(DEFINITION, &digest).map(Self)
+        Self::bundled(DEFINITION, DIGEST)
+    }
+
+    pub fn retired() -> Result<Self, MappingError> {
+        Self::bundled(RETIRED_DEFINITION, RETIRED_DIGEST)
+    }
+
+    fn bundled(definition: &str, digest: &str) -> Result<Self, MappingError> {
+        let digest = EvidenceHash::parse(digest).map_err(|_| MappingError::InvalidDefinition)?;
+        TableMapping::bundled(definition, &digest).map(Self)
     }
 }
 impl SourceMapper for CloudTrailMapping {

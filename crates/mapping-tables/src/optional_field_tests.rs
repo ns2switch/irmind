@@ -228,3 +228,30 @@ fn omission_does_not_suppress_unlisted_port_or_hash_validation_errors() {
         assert!(mapper(&definition).map(&source).is_err());
     }
 }
+
+#[test]
+fn invalid_optional_observation_preserves_a_valid_context_value() {
+    use irmind_app::source_mapping::MappingDiagnostic;
+    let text = format!(
+        "{BASE}\n[[fields]]\nsource = [\"domain\"]\ntarget = \"source.domain\"\nomit_invalid = true\nobservation = {{ kind = \"domain\", role = \"source\", scope = {{ kind = \"global\" }} }}\n"
+    );
+    let mapper = mapper(&text);
+    let source = source(
+        SourceValue::object(vec![(
+            "domain".into(),
+            SourceValue::Text("not a domain".into()),
+        )])
+        .unwrap(),
+    );
+    let output = mapper.map(&source).unwrap();
+    let common = &output.record().common;
+    assert!(common.context().get(CommonField::SourceDomain).is_some());
+    assert!(
+        common
+            .observations()
+            .values()
+            .iter()
+            .all(|o| o.field() != CommonField::SourceDomain)
+    );
+    assert_eq!(output.diagnostics(), &[MappingDiagnostic::UnsupportedValue]);
+}

@@ -1,7 +1,7 @@
 use super::TableMapping;
 use irmind_domain::{BoundedObservations, CommonEventV1, EventContextV1};
 use irmind_mapping_contracts::source_mapping::{
-    MappingDiagnostic, MappingError, MappingOutput, SourceRecordV1,
+    MappingDiagnostic, MappingError, MappingOutput, SourceRecordV1, SourceValue,
 };
 impl TableMapping {
     pub(super) fn project(&self, source: &SourceRecordV1) -> Result<MappingOutput, MappingError> {
@@ -22,14 +22,21 @@ impl TableMapping {
         source: &SourceRecordV1,
         omit_invalid: bool,
     ) -> Result<MappingOutput, MappingError> {
-        let rule = self.selected_rule(source)?;
+        let mut rule = self.selected_rule(source)?;
+        let mut diagnostics = Vec::new();
         let header = match self.header(source, rule) {
+            Err(MappingError::UnsupportedSourceValue) if self.omit_invalid_action => {
+                add_diagnostic(&mut diagnostics, MappingDiagnostic::UnsupportedValue);
+                rule = None;
+                irmind_domain::EventHeaderV1::default()
+            }
             Err(MappingError::UnsupportedSourceValue) if omit_invalid => {
                 rule.map(|rule| rule.header.clone()).unwrap_or_default()
             }
             result => result?,
         };
-        let (context, observations) = self.project_fields(source, rule, omit_invalid)?;
+        let (context, observations) =
+            self.project_fields(source, rule, omit_invalid, &mut diagnostics)?;
         let common = CommonEventV1::try_new(
             source.origin().clone(),
             source.timestamp(),
@@ -50,7 +57,7 @@ impl TableMapping {
             indexed,
             common,
             self.partition.project(source)?,
-            vec![],
+            diagnostics,
         )
     }
     /// Evaluate only finite classification/action rules, without serializing a projection.
@@ -59,7 +66,13 @@ impl TableMapping {
         &self,
         source: &SourceRecordV1,
     ) -> Result<irmind_domain::EventHeaderV1, MappingError> {
-        self.header(source, self.selected_rule(source)?)
+        let selected = self.selected_rule(source)?;
+        match self.header(source, selected) {
+            Err(MappingError::UnsupportedSourceValue) if self.omit_invalid_action => {
+                Ok(irmind_domain::EventHeaderV1::default())
+            }
+            result => result,
+        }
     }
     fn selected_rule(
         &self,
@@ -86,16 +99,22 @@ impl TableMapping {
         rule: Option<&super::CompiledRule>,
     ) -> Result<irmind_domain::EventHeaderV1, MappingError> {
         let mut header = rule.map(|rule| rule.header.clone()).unwrap_or_default();
-        if let Some(path) = &self.action
-            && let Some(value) = path.resolve(source.fields())
-        {
-            header = header
-                .with_action(
-                    value
-                        .as_text()
-                        .ok_or(MappingError::UnsupportedSourceValue)?,
-                )
-                .map_err(|_| MappingError::UnsupportedSourceValue)?;
+        if let Some(path) = &self.action {
+            match path.resolve(source.fields()) {
+                Some(value) => {
+                    header = header
+                        .with_action(
+                            value
+                                .as_text()
+                                .ok_or(MappingError::UnsupportedSourceValue)?,
+                        )
+                        .map_err(|_| MappingError::UnsupportedSourceValue)?;
+                }
+                None if self.omit_invalid_action => {
+                    return Err(MappingError::UnsupportedSourceValue);
+                }
+                None => {}
+            }
         }
         Ok(header)
     }
@@ -104,6 +123,7 @@ impl TableMapping {
         source: &SourceRecordV1,
         rule: Option<&super::CompiledRule>,
         omit_invalid: bool,
+        diagnostics: &mut Vec<MappingDiagnostic>,
     ) -> Result<(EventContextV1, BoundedObservations), MappingError> {
         let mut context = acquisition_context(source)?;
         let mut observations = Vec::new();
@@ -121,11 +141,7 @@ impl TableMapping {
                 }
                 continue;
             };
-            if matches!(
-                original,
-                irmind_mapping_contracts::source_mapping::SourceValue::Null
-            ) || field.omits(original)
-            {
+            if matches!(original, SourceValue::Null) || field.omits(original) {
                 if field.requires_provider_identity {
                     return Err(MappingError::UnsupportedSourceValue);
                 }
@@ -133,6 +149,10 @@ impl TableMapping {
             }
             let omit_invalid = omit_invalid && !field.requires_provider_identity;
             let value = match field.convert(original) {
+                Err(MappingError::UnsupportedSourceValue) if field.omit_invalid => {
+                    add_diagnostic(diagnostics, MappingDiagnostic::UnsupportedValue);
+                    continue;
+                }
                 Err(MappingError::UnsupportedSourceValue) if omit_invalid => continue,
                 result => result?,
             };
@@ -146,7 +166,14 @@ impl TableMapping {
                 if observations.len() >= 32 {
                     return Err(MappingError::UnsupportedSourceValue);
                 }
+                if let Some(code) = observation.omitted_scope(source) {
+                    add_diagnostic(diagnostics, code);
+                    continue;
+                }
                 match observation.project(source, field.target, &value) {
+                    Err(MappingError::UnsupportedSourceValue) if field.omit_invalid => {
+                        add_diagnostic(diagnostics, MappingDiagnostic::UnsupportedValue);
+                    }
                     Err(MappingError::UnsupportedSourceValue) if omit_invalid => {
                         observations.truncate(checkpoint);
                         continue 'field;
@@ -154,7 +181,18 @@ impl TableMapping {
                     projected => observations.push(projected?),
                 }
             }
-            if context.try_insert(field.target, value).is_err() {
+            if let Err(error) = context.try_insert(field.target, value) {
+                if field.omit_invalid
+                    && matches!(
+                        error,
+                        irmind_domain::EventSchemaError::InvalidFieldType
+                            | irmind_domain::EventSchemaError::InvalidValue
+                    )
+                {
+                    add_diagnostic(diagnostics, MappingDiagnostic::UnsupportedValue);
+                    observations.truncate(checkpoint);
+                    continue;
+                }
                 if omit_invalid {
                     observations.truncate(checkpoint);
                     continue;
@@ -167,6 +205,12 @@ impl TableMapping {
             BoundedObservations::try_new(observations)
                 .map_err(|_| MappingError::UnsupportedSourceValue)?,
         ))
+    }
+}
+
+fn add_diagnostic(diagnostics: &mut Vec<MappingDiagnostic>, code: MappingDiagnostic) {
+    if !diagnostics.contains(&code) {
+        diagnostics.push(code);
     }
 }
 

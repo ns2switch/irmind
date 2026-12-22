@@ -550,7 +550,7 @@ service = "cloudtrail"
 parser_id = "parser-json"
 parser_version = "json-source-v1"
 mapping_id = "mapping-cloudtrail"
-mapping_version = "cloudtrail-tables-v2"
+mapping_version = "cloudtrail-tables-v3"
 dataset = "cloudtrail"
 [[variants.events]]
 column = "event.action"

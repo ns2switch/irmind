@@ -194,16 +194,22 @@ pub(super) fn configured_registry(
         ))?;
     }
     #[cfg(feature = "query-athena")]
-    {
-        registry.add_source_decoder(std::sync::Arc::new(
-            irmind_mod_query_athena::AthenaCaptureDecoder,
-        ))?;
-        registry.add_source_mapper(std::sync::Arc::new(
-            irmind_mod_mapping_cloudtrail::CloudTrailMapping::for_capture()
-                .map_err(irmind_app::AppError::from)?,
-        ))?;
-    }
+    register_athena_capture(&mut registry)?;
     Ok((registry, config_issues))
+}
+
+#[cfg(feature = "query-athena")]
+fn register_athena_capture(registry: &mut ModuleRegistry) -> Result<()> {
+    use irmind_mod_mapping_cloudtrail::CloudTrailMapping;
+    use std::sync::Arc;
+    registry.add_source_decoder(Arc::new(irmind_mod_query_athena::AthenaCaptureDecoder))?;
+    registry.add_source_mapper(Arc::new(
+        CloudTrailMapping::for_capture().map_err(irmind_app::AppError::from)?,
+    ))?;
+    registry.add_retired_bundled_mapper(Arc::new(
+        CloudTrailMapping::retired_for_capture().map_err(irmind_app::AppError::from)?,
+    ));
+    Ok(())
 }
 
 fn register_enabled_parsers(

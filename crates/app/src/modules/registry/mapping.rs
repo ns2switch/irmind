@@ -53,6 +53,11 @@ impl ModuleRegistry {
         Ok(())
     }
 
+    /// Register trusted bundled code for historical profiles, outside module selection.
+    pub fn add_retired_bundled_mapper(&mut self, mapper: Arc<dyn SourceMapper>) {
+        self.retired_bundled_mappers.push(mapper);
+    }
+
     /// Retain authenticated definition snapshots for exact-profile reconstruction only.
     #[must_use]
     pub fn with_definition_history(
@@ -73,6 +78,9 @@ impl ModuleRegistry {
         catalog
             .definition_history
             .clone_from(&self.definition_history);
+        for mapper in &self.retired_bundled_mappers {
+            catalog.add_retired_bundled_mapper(Arc::clone(mapper))?;
+        }
         Ok(catalog)
     }
 }
