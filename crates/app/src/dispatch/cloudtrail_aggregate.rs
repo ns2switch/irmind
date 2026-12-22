@@ -63,7 +63,19 @@ impl Engine<'_> {
             .ok_or_else(|| {
                 AppError::Policy("No current CloudTrail aggregate is available".into())
             })?;
-        let interval = interval.unwrap_or(descriptor.coverage.requested);
+        let interval = interval.unwrap_or_else(|| {
+            descriptor
+                .observed
+                .first
+                .zip(descriptor.observed.last)
+                .and_then(|(first, last)| {
+                    Some(Interval {
+                        start: first.0,
+                        end: last.0.checked_add(1)?,
+                    })
+                })
+                .unwrap_or(descriptor.coverage.requested)
+        });
         let aggregate = self.graph.read_cloudtrail_aggregate(id, descriptor)?;
         let answer = aggregate
             .investigate(interval, &query, limit)
