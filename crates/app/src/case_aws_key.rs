@@ -1,6 +1,14 @@
 use crate::{AppError, CaseId, SecretBackend, case_email::case_hmac_sha256};
 use secrecy::{ExposeSecret as _, SecretString, zeroize::Zeroizing};
 
+/// Authenticated CloudTrail paths that may carry an access-key identifier.
+pub const AWS_ACCESS_KEY_FIELDS: &[&str] = &[
+    "userIdentity.accessKeyId",
+    "requestParameters.accessKeyId",
+    "responseElements.accessKey.accessKeyId",
+    "responseElements.credentials.accessKeyId",
+];
+
 fn secret_name(case: &CaseId) -> String {
     format!(
         "CASE_AWSKEY_V1_{}",

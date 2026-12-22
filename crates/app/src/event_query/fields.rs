@@ -84,7 +84,6 @@ const CLOUDTRAIL: &[&str] = &[
     "responseElements.ConsoleLogin",
 ];
 const CLOUDTRAIL_ADDITIONAL: &[&str] = &[
-    "userIdentity.accessKeyId",
     "userIdentity.sessionContext.sessionIssuer.type",
     "userIdentity.sessionContext.sessionIssuer.arn",
     "userIdentity.sessionContext.sessionIssuer.principalId",
@@ -94,7 +93,6 @@ const CLOUDTRAIL_ADDITIONAL: &[&str] = &[
     "requestParameters.key",
     "requestParameters.userName",
     "requestParameters.policyArn",
-    "responseElements.accessKey.accessKeyId",
 ];
 const TYPED_CLOUDTRAIL_ADDITIONAL: &[&str] =
     &["readOnly", "additionalEventData.bytesTransferredOut"];
@@ -107,7 +105,9 @@ pub(super) fn lookup_for_row<'a>(
     if parser == "parser-json"
         && schema != crate::GuardRecordSchema::CloudTrail
         && name.strip_prefix("source.").is_some_and(|field| {
-            CLOUDTRAIL_ADDITIONAL.contains(&field) || TYPED_CLOUDTRAIL_ADDITIONAL.contains(&field)
+            CLOUDTRAIL_ADDITIONAL.contains(&field)
+                || TYPED_CLOUDTRAIL_ADDITIONAL.contains(&field)
+                || crate::case_aws_key::AWS_ACCESS_KEY_FIELDS.contains(&field)
         })
     {
         return None;
@@ -243,7 +243,11 @@ pub(super) fn lookup<'a>(parser: &str, name: &'a str) -> Option<Descriptor<'a>> 
         "parser-syslog" if field.starts_with("syslog.") && LINUX.contains(&field) => Kind::Text,
         "parser-json" if field == "readOnly" => Kind::Boolean,
         "parser-json" if field == "additionalEventData.bytesTransferredOut" => Kind::Unsigned,
-        "parser-json" if CLOUDTRAIL.contains(&field) || CLOUDTRAIL_ADDITIONAL.contains(&field) => {
+        "parser-json"
+            if CLOUDTRAIL.contains(&field)
+                || CLOUDTRAIL_ADDITIONAL.contains(&field)
+                || crate::case_aws_key::AWS_ACCESS_KEY_FIELDS.contains(&field) =>
+        {
             Kind::Text
         }
         "parser-entra" if ENTRA.contains(&field) => {
@@ -349,6 +353,7 @@ pub(crate) fn cloudtrail_excerpt(screened: &str, limit: usize) -> Option<String>
         .iter()
         .copied()
         .chain(CLOUDTRAIL_ADDITIONAL.iter().copied())
+        .chain(crate::case_aws_key::AWS_ACCESS_KEY_FIELDS.iter().copied())
         .chain(TYPED_CLOUDTRAIL_ADDITIONAL.iter().copied())
     {
         let value = field
@@ -373,7 +378,10 @@ pub(crate) fn cloudtrail_excerpt(screened: &str, limit: usize) -> Option<String>
         candidate.insert(
             "cloudtrail_projection_omitted_fields".into(),
             json!(
-                CLOUDTRAIL.len() + CLOUDTRAIL_ADDITIONAL.len() + TYPED_CLOUDTRAIL_ADDITIONAL.len()
+                CLOUDTRAIL.len()
+                    + CLOUDTRAIL_ADDITIONAL.len()
+                    + TYPED_CLOUDTRAIL_ADDITIONAL.len()
+                    + crate::case_aws_key::AWS_ACCESS_KEY_FIELDS.len()
             ),
         );
         if serde_json::to_string(&candidate).ok()?.len() <= limit {

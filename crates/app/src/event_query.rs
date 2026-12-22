@@ -433,10 +433,9 @@ impl Predicate {
         }
     }
     fn is_aws_key_filter(&self) -> bool {
-        matches!(
-            self.field(),
-            "source.userIdentity.accessKeyId" | "source.responseElements.accessKey.accessKeyId"
-        )
+        self.field()
+            .strip_prefix("source.")
+            .is_some_and(|field| crate::case_aws_key::AWS_ACCESS_KEY_FIELDS.contains(&field))
     }
 
     fn matches_aws_witness(
@@ -452,8 +451,11 @@ impl Predicate {
         let Self::Eq { value, .. } = self else {
             return EventMatch::Unavailable;
         };
-        let Some(raw) = raw.and_then(Value::as_str) else {
-            return EventMatch::Different;
+        let raw = match raw {
+            None => return EventMatch::Different,
+            Some(Value::String(raw)) if raw.is_empty() => return EventMatch::Different,
+            Some(Value::String(raw)) => raw.as_str(),
+            Some(_) => return EventMatch::Unavailable,
         };
         let Some(alias) = visible.and_then(Value::as_str) else {
             return EventMatch::Unavailable;
@@ -651,7 +653,7 @@ pub fn default_projection(event: &CommonEventV1) -> Map<String, Value> {
 #[allow(clippy::unwrap_used)]
 mod tests;
 
-pub(crate) const CLOUDTRAIL_DESCRIPTION: &str = "Query verified CloudTrail events in a narrow UTC interval. Use fields and predicates with source.eventName, source.eventSource, source.sourceIPAddress, source.awsRegion, source.errorCode, source.readOnly, source.userIdentity.*, source.requestParameters.* or source.responseElements.accessKey.accessKeyId. Select only needed fields, use exact names and cite the source hash and record index. Use eq with a case AWSKEY_V1 pseudonym for access key fields. Partial results cannot establish absence or totals.";
+pub(crate) const CLOUDTRAIL_DESCRIPTION: &str = "Query verified CloudTrail events in a narrow UTC interval. Select only needed fields, use exact names and cite the source hash and record index. Use eq with a case AWSKEY_V1 pseudonym for source.userIdentity.accessKeyId, source.requestParameters.accessKeyId, source.responseElements.accessKey.accessKeyId or source.responseElements.credentials.accessKeyId. Partial results cannot establish absence or totals.";
 
 pub fn model_spec() -> crate::tool_catalog::ToolSpec {
     crate::tool_catalog::ToolSpec {

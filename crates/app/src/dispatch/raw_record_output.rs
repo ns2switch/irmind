@@ -72,10 +72,7 @@ impl Engine<'_> {
             .map_or(shown.text.as_str(), |(text, _)| text);
         let raw = crate::StructuredRecord::parse_guard_v2(body).map_err(|_| invalid())?;
         let visible = crate::StructuredRecord::parse_guard_v2(guarded).map_err(|_| invalid())?;
-        for path in [
-            "userIdentity.accessKeyId",
-            "responseElements.accessKey.accessKeyId",
-        ] {
+        for &path in crate::case_aws_key::AWS_ACCESS_KEY_FIELDS {
             if indexed_field(&visible, path).and_then(serde_json::Value::as_str) != Some(alias) {
                 continue;
             }

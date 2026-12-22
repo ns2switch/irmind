@@ -558,10 +558,7 @@ fn cloudtrail_key_alias(
         || overlap
         || span.rule != "secret"
         || span.bytes != (0..scalar.raw.len())
-        || !matches!(
-            path,
-            "userIdentity.accessKeyId" | "responseElements.accessKey.accessKeyId"
-        )
+        || !irmind_app::case_aws_key::AWS_ACCESS_KEY_FIELDS.contains(&path)
     {
         return None;
     }

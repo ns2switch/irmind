@@ -110,6 +110,45 @@ mod tests {
     use serde_json::json;
 
     #[test]
+    fn cloudtrail_issued_requested_and_used_keys_share_the_case_selector() {
+        let guard = MandatoryGuard::new().unwrap();
+        let credential = "ASIA0000000000000000";
+        let alias = "[AWSKEY_V1_0123456789abcdef0123456789abcdef]";
+        let events = [
+            (
+                json!({"eventName":"AssumeRole","responseElements":{"credentials":{"accessKeyId":credential}}}),
+                "/responseElements/credentials/accessKeyId",
+            ),
+            (
+                json!({"eventName":"GetAccessKeyLastUsed","requestParameters":{"accessKeyId":credential}}),
+                "/requestParameters/accessKeyId",
+            ),
+            (
+                json!({"eventName":"GetCallerIdentity","userIdentity":{"accessKeyId":credential}}),
+                "/userIdentity/accessKeyId",
+            ),
+        ];
+        for (event, pointer) in events {
+            let result = structured_v2::screen_case(
+                &guard,
+                &event.to_string(),
+                GuardRecordSchema::CloudTrail,
+                &|_| None,
+                Some(&|value| (value == credential).then(|| alias.to_owned())),
+            );
+            assert!(!result.text.contains(credential));
+            let (body, _) = result.text.split_once("\nContentGuard: ").unwrap();
+            let rendered: serde_json::Value = serde_json::from_str(body).unwrap();
+            assert_eq!(
+                rendered
+                    .pointer(pointer)
+                    .and_then(serde_json::Value::as_str),
+                Some(alias)
+            );
+        }
+    }
+
+    #[test]
     fn cloudtrail_material_never_mints_an_alias_from_an_untrusted_literal() {
         let guard = MandatoryGuard::new().unwrap();
         let credential = "AKIAX7C6Q4NWZB2V6J5K";
