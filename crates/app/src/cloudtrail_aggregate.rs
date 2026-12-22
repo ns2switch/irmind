@@ -653,10 +653,9 @@ impl<W: io::Write> io::Write for HashingOutput<'_, W> {
 }
 
 fn valid_value(dimension: Dimension, value: &str) -> bool {
-    !value.is_empty()
-        && value.len() <= 512
+    value.len() <= 512
         && !value.chars().any(char::is_control)
-        && (dimension != Dimension::AccessKey || aws_key_alias(value))
+        && (dimension != Dimension::AccessKey || value.is_empty() || aws_key_alias(value))
 }
 
 fn aws_key_alias(value: &str) -> bool {

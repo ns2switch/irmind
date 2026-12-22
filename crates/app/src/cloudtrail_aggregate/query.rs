@@ -3,10 +3,16 @@ use super::{
     aws_key_alias,
 };
 use super::{SourceLimitation, Statistics};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 const MAX_RESULT_ROWS: usize = 50;
 const MAX_REQUEST_BYTES: usize = 4_096;
+const DENIAL_CODES: &[&str] = &[
+    "AccessDenied",
+    "AccessDeniedException",
+    "UnauthorizedOperation",
+    "Client.UnauthorizedOperation",
+];
 
 #[derive(Clone, Debug, Eq, PartialEq, serde::Deserialize)]
 #[serde(tag = "operation", rename_all = "snake_case", deny_unknown_fields)]
@@ -14,6 +20,9 @@ pub enum InvestigationQuery {
     Activity { pivot: Dimension, value: String },
     AccessDenied {},
     Absence { dimension: Dimension, value: String },
+    Count { dimension: Dimension, value: String },
+    Top { dimension: Dimension },
+    Distinct { dimension: Dimension },
 }
 
 impl InvestigationQuery {
@@ -28,14 +37,15 @@ impl InvestigationQuery {
                 }
                 (pivot, value)
             }
-            Self::Absence { dimension, value } => (dimension, value),
-            Self::AccessDenied {} => return true,
+            Self::Absence { dimension, value } | Self::Count { dimension, value } => {
+                (dimension, value)
+            }
+            Self::AccessDenied {} | Self::Top { .. } | Self::Distinct { .. } => return true,
         };
         if *dimension == Dimension::AccessKey {
-            return aws_key_alias(value);
+            return value.is_empty() || aws_key_alias(value);
         }
-        !value.is_empty()
-            && value.len() <= 512
+        value.len() <= 512
             && !value.chars().any(char::is_control)
             && !value.as_bytes().windows(20).any(|part| {
                 (part[..4].eq_ignore_ascii_case(b"AKIA") || part[..4].eq_ignore_ascii_case(b"ASIA"))
@@ -47,7 +57,27 @@ impl InvestigationQuery {
         if args.len() > MAX_REQUEST_BYTES {
             return Err(AggregateError::Limit);
         }
-        serde_json::from_str(args).map_err(|_| AggregateError::Input)
+        let mut query: Self = serde_json::from_str(args).map_err(|_| AggregateError::Input)?;
+        match &mut query {
+            Self::Activity {
+                pivot: Dimension::SourceIp,
+                value,
+            }
+            | Self::Absence {
+                dimension: Dimension::SourceIp,
+                value,
+            }
+            | Self::Count {
+                dimension: Dimension::SourceIp,
+                value,
+            } => {
+                if let Ok(ip) = value.parse::<std::net::IpAddr>() {
+                    *value = ip.to_string();
+                }
+            }
+            _ => {}
+        }
+        Ok(query)
     }
 }
 
@@ -83,15 +113,20 @@ pub struct AggregateAnswer<'a> {
     pub rejected_records: u64,
     pub uninterpretable: BTreeMap<Dimension, u64>,
     pub matches_in_acquired_sources: Option<u64>,
+    pub distinct_in_acquired_sources: Option<usize>,
+    /// Hours where a group straddled a requested boundary.
+    pub unresolved_hours: BTreeSet<i64>,
+    /// Observed input extends into the requested interval beyond the derivative.
+    pub outside_materialized_interval: bool,
     pub rows: Vec<AggregateRow>,
     /// A zero may be attested only relative to the covered acquisition.
     pub absence_in_acquired_sources: bool,
     pub omitted_rows: bool,
+    pub omitted_by_dimension: BTreeMap<Dimension, usize>,
 }
 
 impl HourlyAggregate {
-    /// Evaluate only already authenticated, recomputed data. Requests for a
-    /// narrower partial hour must be recomputed against the original Parquet.
+    /// Evaluate authenticated data and flag boundary groups that cannot be split.
     pub fn investigate(
         &self,
         interval: Interval,
@@ -102,14 +137,23 @@ impl HourlyAggregate {
         if !(1..=MAX_RESULT_ROWS).contains(&visible_rows) {
             return Err(AggregateError::Limit);
         }
-        if !interval.valid()
-            || interval.start < captured.start
-            || interval.end > captured.end
-            || (interval.start != captured.start && interval.start.rem_euclid(3_600) != 0)
-            || (interval.end != captured.end && interval.end.rem_euclid(3_600) != 0)
-        {
+        if !interval.valid() {
             return Err(AggregateError::Coverage);
         }
+        let outside_materialized_interval = self
+            .descriptor
+            .observed
+            .first
+            .zip(self.descriptor.observed.last)
+            .is_some_and(|(first, last)| {
+                let relevant_start = (interval.start, 0).max(first);
+                let relevant_end = (interval.end, 0);
+                if relevant_start >= relevant_end || relevant_start > last {
+                    return false;
+                }
+                relevant_start < (captured.start, 0)
+                    || ((captured.end, 0) <= last && captured.end < interval.end)
+            });
         self.validate_selector(query)?;
         let mut coverage = self.descriptor.coverage.clone();
         coverage.requested = interval;
@@ -121,8 +165,8 @@ impl HourlyAggregate {
                 .ok_or(AggregateError::Limit)
         })?;
         let mut uninterpretable = BTreeMap::<Dimension, u64>::new();
-        let mut omitted_rows = false;
         let mut matched_records = 0u64;
+        let mut unresolved_hours = BTreeSet::new();
         let first_hour = interval.start.div_euclid(3_600);
         let last_hour = (interval.end - 1).div_euclid(3_600);
         for (group, statistics) in &self.groups {
@@ -130,7 +174,23 @@ impl HourlyAggregate {
                 continue;
             }
             let applies = group.matches_query(query);
-            if group.is_missing_pivot(query) || (applies && group.value.is_none()) {
+            let missing_pivot = group.is_missing_pivot(query);
+            if !applies && !missing_pivot {
+                continue;
+            }
+            let first = (
+                statistics.first.seconds_utc,
+                statistics.first.subsecond_nanos,
+            );
+            let last = (statistics.last.seconds_utc, statistics.last.subsecond_nanos);
+            if last < (interval.start, 0) || first >= (interval.end, 0) {
+                continue;
+            }
+            if first < (interval.start, 0) || last >= (interval.end, 0) {
+                unresolved_hours.insert(group.hour_utc);
+                continue;
+            }
+            if missing_pivot || (applies && group.value.is_none()) {
                 let count = uninterpretable.entry(group.dimension).or_default();
                 *count = count
                     .checked_add(statistics.count)
@@ -142,12 +202,16 @@ impl HourlyAggregate {
             let Some(value) = &group.value else {
                 continue;
             };
-            if matches!(query, InvestigationQuery::AccessDenied {}) && value != "AccessDenied"
-                || matches!(query, InvestigationQuery::Absence { value: sought, .. } if value != sought)
+            if matches!(query, InvestigationQuery::AccessDenied {})
+                && !DENIAL_CODES.contains(&value.as_str())
+                || matches!(query, InvestigationQuery::Absence { value: sought, .. } | InvestigationQuery::Count { value: sought, .. } if value != sought)
             {
                 continue;
             }
-            if matches!(query, InvestigationQuery::Absence { .. }) {
+            if matches!(
+                query,
+                InvestigationQuery::Absence { .. } | InvestigationQuery::Count { .. }
+            ) {
                 matched_records = matched_records
                     .checked_add(statistics.count)
                     .ok_or(AggregateError::Limit)?;
@@ -158,7 +222,7 @@ impl HourlyAggregate {
                 dimension: group.dimension,
                 value,
             };
-            retain(&mut rows, key, statistics, visible_rows, &mut omitted_rows)?;
+            retain(&mut rows, key, statistics)?;
         }
         let status = if coverage.unavailable_files > 0
             || rejected_records > 0
@@ -171,22 +235,59 @@ impl HourlyAggregate {
         } else {
             CoverageStatus::CompleteAcquiredSources
         };
-        let matches_in_acquired_sources = (matches!(query, InvestigationQuery::Absence { .. })
-            && status == CoverageStatus::CompleteAcquiredSources
-            && uninterpretable.is_empty())
-        .then_some(matched_records);
+        let exact = status == CoverageStatus::CompleteAcquiredSources
+            && uninterpretable.is_empty()
+            && unresolved_hours.is_empty()
+            && !outside_materialized_interval;
+        let matches_in_acquired_sources = (matches!(
+            query,
+            InvestigationQuery::Absence { .. } | InvestigationQuery::Count { .. }
+        ) && exact)
+            .then_some(matched_records);
+        let distinct_in_acquired_sources =
+            (matches!(query, InvestigationQuery::Distinct { .. }) && exact).then_some(rows.len());
+        if matches!(query, InvestigationQuery::Distinct { .. }) {
+            rows.clear();
+        }
+        let mut ranked: Vec<_> = rows.into_iter().collect();
+        ranked.sort_unstable_by(|(left_key, left), (right_key, right)| {
+            left.dimension
+                .cmp(&right.dimension)
+                .then_with(|| right.count.cmp(&left.count))
+                .then_with(|| left_key.cmp(right_key))
+        });
+        let mut omitted_by_dimension = BTreeMap::new();
+        let mut used = BTreeMap::<Dimension, usize>::new();
+        let rows = ranked
+            .into_iter()
+            .filter_map(|(_, row)| {
+                let count = used.entry(row.dimension).or_default();
+                if *count == visible_rows {
+                    *omitted_by_dimension.entry(row.dimension).or_default() += 1;
+                    None
+                } else {
+                    *count += 1;
+                    Some(row)
+                }
+            })
+            .collect();
         Ok(AggregateAnswer {
             query: query.clone(),
             descriptor: &self.descriptor,
             coverage,
             gaps,
             status,
-            rows: rows.into_values().collect(),
+            rows,
             rejected_records,
             uninterpretable,
             matches_in_acquired_sources,
-            absence_in_acquired_sources: matches_in_acquired_sources == Some(0),
-            omitted_rows,
+            distinct_in_acquired_sources,
+            unresolved_hours,
+            outside_materialized_interval,
+            absence_in_acquired_sources: matches!(query, InvestigationQuery::Absence { .. })
+                && matches_in_acquired_sources == Some(0),
+            omitted_rows: !omitted_by_dimension.is_empty(),
+            omitted_by_dimension,
         })
     }
 
@@ -201,18 +302,25 @@ impl HourlyAggregate {
                 }
                 Some((*pivot, value.as_str()))
             }
-            InvestigationQuery::Absence { dimension, value } => Some((*dimension, value.as_str())),
+            InvestigationQuery::Absence { dimension, value }
+            | InvestigationQuery::Count { dimension, value } => Some((*dimension, value.as_str())),
+            InvestigationQuery::Top { dimension } | InvestigationQuery::Distinct { dimension } => {
+                if !self.descriptor.dimensions.contains(dimension) {
+                    return Err(AggregateError::Input);
+                }
+                None
+            }
             InvestigationQuery::AccessDenied {} => None,
         };
         if let Some((dimension, value)) = selector {
             if !self.descriptor.dimensions.contains(&dimension)
-                || value.is_empty()
                 || value.len() > 512
                 || value.chars().any(char::is_control)
             {
                 return Err(AggregateError::Input);
             }
             if dimension == Dimension::AccessKey
+                && !value.is_empty()
                 && (!aws_key_alias(value)
                     || !self.groups.keys().any(|group| {
                         group.pivot.is_none()
@@ -239,8 +347,6 @@ fn retain<'a>(
     rows: &mut BTreeMap<VisibleKey<'a>, AggregateRow>,
     key: VisibleKey<'a>,
     stats: &Statistics,
-    limit: usize,
-    omitted: &mut bool,
 ) -> Result<(), AggregateError> {
     if let Some(row) = rows.get_mut(&key) {
         row.count = row
@@ -271,13 +377,6 @@ fn retain<'a>(
         }
         return Ok(());
     }
-    if rows.len() == limit {
-        *omitted = true;
-        if rows.last_key_value().is_some_and(|(last, _)| *last <= key) {
-            return Ok(());
-        }
-        rows.pop_last();
-    }
     rows.insert(
         key,
         AggregateRow {
@@ -302,7 +401,10 @@ impl Group {
         let dimension = match query {
             InvestigationQuery::Activity { pivot, .. } => *pivot,
             InvestigationQuery::AccessDenied {} => Dimension::PrincipalArn,
-            InvestigationQuery::Absence { .. } => return false,
+            InvestigationQuery::Absence { .. }
+            | InvestigationQuery::Count { .. }
+            | InvestigationQuery::Top { .. }
+            | InvestigationQuery::Distinct { .. } => return false,
         };
         self.pivot.is_none() && self.dimension == dimension && self.value.is_none()
     }
@@ -319,7 +421,10 @@ impl Group {
                     .is_some_and(|(dimension, _)| *dimension == Dimension::PrincipalArn)
                     && self.dimension == Dimension::ErrorCode
             }
-            InvestigationQuery::Absence { dimension, .. } => {
+            InvestigationQuery::Absence { dimension, .. }
+            | InvestigationQuery::Count { dimension, .. }
+            | InvestigationQuery::Top { dimension }
+            | InvestigationQuery::Distinct { dimension } => {
                 self.pivot.is_none() && self.dimension == *dimension
             }
         }

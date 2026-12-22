@@ -403,7 +403,8 @@ fn access_denied_and_ip_activity_keep_intersections_and_coverage_separate() {
     );
     assert!(activity.rows.iter().all(|record| record.first != row(3)));
     let capped = run.investigate(capture, &ip, 1).unwrap();
-    assert!(capped.omitted_rows);
+    assert!(!capped.omitted_rows);
+    assert_eq!(capped.rows.len(), 2);
     assert_eq!(capped.status, CoverageStatus::CompleteAcquiredSources);
 }
 
@@ -588,4 +589,159 @@ fn acquired_absence_distinguishes_an_absent_original_field_from_an_unreadable_va
     assert_eq!(answer.status, CoverageStatus::CompleteAcquiredSources);
     assert_eq!(answer.matches_in_acquired_sources, None);
     assert_eq!(answer.uninterpretable[&Dimension::EventName], 1);
+}
+
+#[test]
+fn cloudtrail_ranks_each_activity_dimension_after_combining_hours() {
+    let capture = Interval {
+        start: 0,
+        end: 7_200,
+    };
+    let dimensions = BTreeSet::from([
+        Dimension::PrincipalArn,
+        Dimension::SourceIp,
+        Dimension::EventName,
+        Dimension::ErrorCode,
+    ]);
+    let mut run = HourlyAggregate::new(
+        hash('a'),
+        BTreeSet::from([hash('b')]),
+        dimensions,
+        fixture(Vec::new(), 256).descriptor.coverage,
+        256,
+    )
+    .unwrap();
+    let principal = "arn:aws:iam::111122223333:user/example";
+    let codes = [
+        "AccessDenied",
+        "AccessDeniedException",
+        "UnauthorizedOperation",
+        "Client.UnauthorizedOperation",
+    ];
+    for n in 1u64..=25 {
+        let name = if n > 20 { "ZFrequent" } else { "AOther" };
+        let ip = if n > 20 {
+            "192.0.2.255".into()
+        } else {
+            format!("192.0.2.{n}")
+        };
+        let fields = BTreeMap::from([
+            (Dimension::PrincipalArn, principal.into()),
+            (Dimension::SourceIp, ip),
+            (Dimension::EventName, name.into()),
+            (
+                Dimension::ErrorCode,
+                codes[(n as usize) % codes.len()].into(),
+            ),
+        ]);
+        run.add_row(row(n), if n < 23 { 0 } else { 3_600 }, 0, &fields)
+            .unwrap();
+    }
+    let activity = run
+        .investigate(
+            capture,
+            &InvestigationQuery::Activity {
+                pivot: Dimension::PrincipalArn,
+                value: principal.into(),
+            },
+            1,
+        )
+        .unwrap();
+    assert_eq!(activity.omitted_by_dimension[&Dimension::SourceIp], 20);
+    assert_eq!(activity.omitted_by_dimension[&Dimension::EventName], 1);
+    let ip = activity
+        .rows
+        .iter()
+        .find(|r| r.dimension == Dimension::SourceIp)
+        .unwrap();
+    assert_eq!((ip.value.as_str(), ip.count), ("192.0.2.255", 5));
+    assert!(
+        activity
+            .rows
+            .iter()
+            .any(|r| r.dimension == Dimension::EventName && r.value == "AOther")
+    );
+    let denied = run
+        .investigate(capture, &InvestigationQuery::AccessDenied {}, 20)
+        .unwrap();
+    assert_eq!(
+        denied
+            .rows
+            .iter()
+            .map(|r| r.value.as_str())
+            .collect::<BTreeSet<_>>(),
+        BTreeSet::from(codes)
+    );
+}
+
+#[test]
+fn cloudtrail_count_distinct_and_boundary_coverage_are_explicit() {
+    let dimension = Dimension::SourceIp;
+    let mut run = HourlyAggregate::new(
+        hash('a'),
+        BTreeSet::from([hash('b')]),
+        BTreeSet::from([dimension]),
+        fixture(Vec::new(), 32).descriptor.coverage,
+        32,
+    )
+    .unwrap();
+    for (record, second, origin) in [
+        (1, 20, "cloudformation.amazonaws.com"),
+        (2, 40, "cloudformation.amazonaws.com"),
+        (3, 45, ""),
+    ] {
+        run.add_row(
+            row(record),
+            second,
+            0,
+            &BTreeMap::from([(dimension, origin.to_owned())]),
+        )
+        .unwrap();
+    }
+    let complete = Interval {
+        start: -10,
+        end: 70,
+    };
+    let count = InvestigationQuery::Count {
+        dimension,
+        value: "cloudformation.amazonaws.com".into(),
+    };
+    let result = run.investigate(complete, &count, 1).unwrap();
+    assert_eq!(result.matches_in_acquired_sources, Some(2));
+    assert!(
+        result
+            .descriptor
+            .observed
+            .outside(complete)
+            .before_first
+            .is_some()
+    );
+    assert!(
+        result
+            .descriptor
+            .observed
+            .outside(complete)
+            .after_last
+            .is_some()
+    );
+    let partial = run
+        .investigate(Interval { start: 30, end: 60 }, &count, 1)
+        .unwrap();
+    assert_eq!(partial.unresolved_hours, BTreeSet::from([0]));
+    assert_eq!(partial.matches_in_acquired_sources, None);
+    let distinct = run
+        .investigate(complete, &InvestigationQuery::Distinct { dimension }, 1)
+        .unwrap();
+    assert_eq!(distinct.distinct_in_acquired_sources, Some(2));
+    let absent_ip = run
+        .investigate(
+            complete,
+            &InvestigationQuery::Absence {
+                dimension,
+                value: "192.0.2.3".into(),
+            },
+            1,
+        )
+        .unwrap();
+    assert!(absent_ip.absence_in_acquired_sources);
 }

@@ -475,16 +475,20 @@ fn source_at<'a>(mut value: &'a Value, pointer: &str) -> OriginalField<'a> {
 fn dimension_value(value: &str, guarded: &Value, dimension: Dimension) -> Option<String> {
     let shown = guarded.pointer(dimension_pointer(dimension))?.as_str()?;
     if dimension == Dimension::AccessKey {
+        if value.is_empty() && shown.is_empty() {
+            return Some(String::new());
+        }
         return (value != shown && shown.starts_with("[AWSKEY_V1_")).then(|| shown.to_owned());
     }
-    if value != shown {
+    if value != shown || value.len() > 512 || value.chars().any(char::is_control) {
         return None;
     }
     match dimension {
-        Dimension::SourceIp => value
-            .parse::<std::net::IpAddr>()
-            .ok()
-            .map(|ip| ip.to_string()),
+        Dimension::SourceIp => Some(
+            value
+                .parse::<std::net::IpAddr>()
+                .map_or_else(|_| value.to_owned(), |ip| ip.to_string()),
+        ),
         _ => Some(value.to_owned()),
     }
 }
@@ -522,5 +526,19 @@ mod coverage_fields_tests {
             OriginalField::Present("synthetic")
         ));
         assert!(dimension_value("synthetic", &without_key, Dimension::AccessKey).is_none());
+    }
+    #[test]
+    fn cloudtrail_origin_keeps_service_names_and_empty_values() {
+        for (original, normalized) in [
+            ("cloudtrail.amazonaws.com", "cloudtrail.amazonaws.com"),
+            ("2001:0DB8:0:0::1", "2001:db8::1"),
+            ("", ""),
+        ] {
+            let guarded = serde_json::json!({"sourceIPAddress": original});
+            assert_eq!(
+                dimension_value(original, &guarded, Dimension::SourceIp).as_deref(),
+                Some(normalized)
+            );
+        }
     }
 }

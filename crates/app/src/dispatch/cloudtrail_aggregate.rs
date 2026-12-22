@@ -13,7 +13,7 @@ fn invalid() -> AppError {
 
 pub(super) fn arguments(
     args: &crate::BTreeMap<String, String>,
-) -> Result<(Interval, InvestigationQuery, usize), AppError> {
+) -> Result<(Option<Interval>, InvestigationQuery, usize), AppError> {
     let get = |key| args.get(key).map(String::as_str).ok_or_else(invalid);
     if args
         .keys()
@@ -21,7 +21,11 @@ pub(super) fn arguments(
     {
         return Err(invalid());
     }
-    let interval = Interval::from_utc(get("from")?, get("to")?).map_err(|_| invalid())?;
+    let interval = match (args.get("from"), args.get("to")) {
+        (None, None) => None,
+        (Some(from), Some(to)) => Some(Interval::from_utc(from, to).map_err(|_| invalid())?),
+        _ => return Err(invalid()),
+    };
     let query = InvestigationQuery::from_arguments(get("query")?).map_err(|_| invalid())?;
     let limit = args
         .get("limit")
@@ -46,16 +50,20 @@ impl Engine<'_> {
             entries: &entries,
             operations: &operations,
         };
-        let descriptor = current_descriptors(verified.entries())?
-            .into_iter()
-            .rev()
-            .find(|receipt| {
-                receipt.coverage.requested.start <= interval.start
-                    && receipt.coverage.requested.end >= interval.end
+        let mut descriptors = current_descriptors(verified.entries())?;
+        let descriptor = interval
+            .and_then(|interval| {
+                descriptors.iter().rposition(|receipt| {
+                    receipt.coverage.requested.start <= interval.start
+                        && receipt.coverage.requested.end >= interval.end
+                })
             })
+            .map(|index| descriptors.remove(index))
+            .or_else(|| descriptors.pop())
             .ok_or_else(|| {
-                AppError::Policy("No current CloudTrail aggregate covers this interval".into())
+                AppError::Policy("No current CloudTrail aggregate is available".into())
             })?;
+        let interval = interval.unwrap_or(descriptor.coverage.requested);
         let aggregate = self.graph.read_cloudtrail_aggregate(id, descriptor)?;
         let answer = aggregate
             .investigate(interval, &query, limit)
@@ -83,6 +91,9 @@ fn render(answer: AggregateAnswer<'_>) -> Result<Vec<u8>, AppError> {
         unavailable_files: u64,
         uninterpretable: std::collections::BTreeMap<Dimension, u64>,
         matches_in_acquired_sources: Option<u64>,
+        distinct_in_acquired_sources: Option<usize>,
+        unresolved_hour_indices_utc: BTreeSet<i64>,
+        outside_materialized_interval: bool,
         absence_statement: Option<String>,
         source_count: usize,
         sources_without_certified_account_interval: usize,
@@ -90,6 +101,7 @@ fn render(answer: AggregateAnswer<'_>) -> Result<Vec<u8>, AppError> {
         absence_in_acquired_sources: bool,
         export_limitation: &'static str,
         omitted_rows: bool,
+        omitted_by_dimension: std::collections::BTreeMap<Dimension, usize>,
         rows: Vec<AggregateRow>,
     }
     let coverage = match answer.status {
@@ -109,6 +121,9 @@ fn render(answer: AggregateAnswer<'_>) -> Result<Vec<u8>, AppError> {
         unavailable_files: answer.coverage.unavailable_files,
         uninterpretable: answer.uninterpretable,
         matches_in_acquired_sources: answer.matches_in_acquired_sources,
+        distinct_in_acquired_sources: answer.distinct_in_acquired_sources,
+        unresolved_hour_indices_utc: answer.unresolved_hours,
+        outside_materialized_interval: answer.outside_materialized_interval,
         absence_statement: answer.absence_in_acquired_sources.then(|| {
             format!(
                 "0 matches in the requested interval across {} acquired records. The observed endpoints are event timestamps. This does not establish absence in the account.",
@@ -126,6 +141,7 @@ fn render(answer: AggregateAnswer<'_>) -> Result<Vec<u8>, AppError> {
         absence_in_acquired_sources: answer.absence_in_acquired_sources,
         export_limitation: "Verifiable only in the local case",
         omitted_rows: answer.omitted_rows,
+        omitted_by_dimension: answer.omitted_by_dimension,
         rows: answer.rows,
     })
     .map_err(|_| invalid())

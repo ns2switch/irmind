@@ -396,12 +396,12 @@ mod tests {
 pub(crate) fn cloudtrail_aggregate() -> ToolSpec {
     ToolSpec {
         name: "cloudtrail_aggregate",
-        description: "Query a current signed CloudTrail derivative for activity by ARN, access-key pseudonym or source IP, hourly AccessDenied counts, or absence. Coverage is limited to the acquired sources. Partial coverage cannot establish absence. Cite the aggregate descriptor and the exact witness coordinate returned.",
+        description: "Query a current signed CloudTrail derivative for activity by ARN, access-key pseudonym or source address (IP or service name), hourly denials by principal, top values, distinct value counts, or count and absence by one dimension. Coverage is limited to the acquired sources. Partial coverage cannot establish absence. Cite the aggregate descriptor and the exact witness coordinate returned.",
         parameters: json!({"type":"object","properties":{
-            "from":{"type":"string","description":"Inclusive UTC hour boundary, RFC 3339"},
-            "to":{"type":"string","description":"Exclusive UTC hour boundary, RFC 3339"},
-            "query":{"type":"string","description":"JSON object: activity with pivot principal_arn, access_key or source_ip and value; access_denied; or absence with dimension and value. Use only a pseudonym for access_key."},
+            "from":{"type":"string","description":"Inclusive UTC timestamp, RFC 3339. Omit both bounds for the aggregate interval."},
+            "to":{"type":"string","description":"Exclusive UTC timestamp, RFC 3339. Omit both bounds for the aggregate interval."},
+            "query":{"type":"string","description":"JSON object: activity with pivot principal_arn, access_key or source_ip and value; access_denied; count or absence with dimension and value; or top or distinct with dimension. Dimensions: principal_arn, principal_type, access_key, source_ip, event_name, event_source, error_code, region. Use a case pseudonym for an access key."},
             "limit":{"type":"integer","minimum":1,"maximum":20}
-        },"required":["from","to","query"],"additionalProperties":false}),
+        },"required":["query"],"additionalProperties":false}),
     }
 }
