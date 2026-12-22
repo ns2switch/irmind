@@ -10,10 +10,20 @@ impl ParquetStore {
         artifact: &ParquetArtifact,
         spec: &ScanSpec<'_>,
     ) -> Result<Option<std::fs::File>, AppError> {
-        if spec.cancel.is_cancelled() {
+        self.verify_scan_input(case_dir, artifact, spec.cancel, Some(spec.deadline))
+    }
+
+    pub(super) fn verify_scan_input(
+        &self,
+        case_dir: &Path,
+        artifact: &ParquetArtifact,
+        cancel: &CancellationToken,
+        deadline: Option<Instant>,
+    ) -> Result<Option<std::fs::File>, AppError> {
+        if cancel.is_cancelled() {
             return Err(AppError::Cancelled);
         }
-        if Instant::now() >= spec.deadline {
+        if deadline.is_some_and(|deadline| Instant::now() >= deadline) {
             return Ok(None);
         }
         artifact
@@ -22,8 +32,7 @@ impl ParquetStore {
         let verify_started = Instant::now();
         let mut file = irmind_fs::open_regular_no_follow(case_dir, Path::new(&artifact.path()))
             .map_err(storage)?;
-        let Some((digest, size)) = hash_until_deadline(&mut file, spec.cancel, spec.deadline)?
-        else {
+        let Some((digest, size)) = hash_until_deadline(&mut file, cancel, deadline)? else {
             return Ok(None);
         };
         if size != artifact.size() || digest != crate::parquet_store::parse_hash(artifact.sha256())?
@@ -42,7 +51,7 @@ impl ParquetStore {
 fn hash_until_deadline(
     file: &mut std::fs::File,
     cancel: &CancellationToken,
-    deadline: Instant,
+    deadline: Option<Instant>,
 ) -> Result<Option<([u8; 32], u64)>, AppError> {
     let mut hasher = Sha256::new();
     let mut size = 0u64;
@@ -51,7 +60,7 @@ fn hash_until_deadline(
         if cancel.is_cancelled() {
             return Err(AppError::Cancelled);
         }
-        if Instant::now() >= deadline {
+        if deadline.is_some_and(|deadline| Instant::now() >= deadline) {
             return Ok(None);
         }
         let count = file.read(&mut buffer).map_err(storage)?;

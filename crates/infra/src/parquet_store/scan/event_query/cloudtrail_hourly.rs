@@ -2,9 +2,9 @@ mod files;
 pub use files::PreparedCloudTrailAggregate;
 
 use super::{
-    AppError, BATCH_ROWS, BTreeMap, BTreeSet, COLUMNS, EvidenceHash, GuardRecordSchema, Instant,
-    MAX_SOURCE_BYTES, ParquetRecordBatchReaderBuilder, ScanSpec, Value, format, guard_schema,
-    invalid_source, projection, query, read_bound_event, source_fields, storage, time_cell,
+    AppError, BATCH_ROWS, BTreeMap, BTreeSet, COLUMNS, EvidenceHash, GuardRecordSchema,
+    MAX_SOURCE_BYTES, ParquetRecordBatchReaderBuilder, Value, format, guard_schema, invalid_source,
+    projection, query, read_bound_event, source_fields, storage, time_cell,
 };
 use crate::{LocalStore, graph_port::QueryCatalog, parquet_store::scan::evtx};
 use irmind_app::{
@@ -14,12 +14,11 @@ use irmind_app::{
         SourceCoverage, SourceLimitation, is_evidence_checkpoint,
     },
 };
-use irmind_domain::{ArtifactSchemaV2, AuditEventKind, GraphQueryFilter, ParquetArtifact};
+use irmind_domain::{ArtifactSchemaV2, AuditEventKind, ParquetArtifact};
 use std::io::Write;
 
 const GROUP_READ_LIMIT: usize = 32 * 1024 * 1024;
 const MAX_GROUPS: usize = 32_768;
-const DERIVATION_TIMEOUT: std::time::Duration = std::time::Duration::from_mins(5);
 
 pub struct CloudTrailAggregateRequest<'a> {
     /// Coverage established by custody, independently of observed timestamps.
@@ -27,7 +26,6 @@ pub struct CloudTrailAggregateRequest<'a> {
     pub evidence_head: Option<&'a str>,
     pub dimensions: BTreeSet<Dimension>,
     pub max_groups: usize,
-    pub deadline: Instant,
     pub cancel: &'a CancellationToken,
     pub guard: &'a dyn ContentGuard,
 }
@@ -79,7 +77,6 @@ impl LocalStore {
                 Dimension::Region,
             ]),
             max_groups: MAX_GROUPS,
-            deadline: Instant::now() + DERIVATION_TIMEOUT,
             cancel,
             guard,
         };
@@ -109,7 +106,6 @@ impl LocalStore {
                 evidence_head: Some(&descriptor.evidence_head),
                 dimensions: descriptor.dimensions.clone(),
                 max_groups: MAX_GROUPS,
-                deadline: Instant::now() + DERIVATION_TIMEOUT,
                 cancel,
                 guard,
             },
@@ -161,17 +157,6 @@ impl LocalStore {
             artifacts.values().copied(),
             request.coverage,
         )?;
-        let filter = GraphQueryFilter::default();
-        let spec = ScanSpec {
-            id: case.id(),
-            artifacts: &catalog,
-            filter: &filter,
-            schema: ArtifactSchemaV2::CommonEvents.as_str(),
-            columns: COLUMNS,
-            predicates: &[],
-            deadline: request.deadline,
-            cancel: request.cancel,
-        };
         let selected = request.dimensions;
         let aggregate = HourlyAggregate::new(
             irmind_app::hex(&evidence_head.hash),
@@ -183,7 +168,7 @@ impl LocalStore {
         .map_err(storage)?;
         let mut scan = ExactAggregateScan::new(aggregate, expected).map_err(storage)?;
         let reader = CloudTrailScan {
-            spec,
+            cancel: request.cancel,
             catalog: &catalog,
             dimensions: &selected,
             guard: request.guard,
@@ -198,7 +183,7 @@ impl LocalStore {
 }
 
 struct CloudTrailScan<'a> {
-    spec: ScanSpec<'a>,
+    cancel: &'a CancellationToken,
     catalog: &'a QueryCatalog,
     dimensions: &'a BTreeSet<Dimension>,
     guard: &'a dyn ContentGuard,
@@ -212,7 +197,7 @@ impl CloudTrailScan<'_> {
         artifact: &ParquetArtifact,
         scan: &mut ExactAggregateScan,
     ) -> Result<(), AppError> {
-        let Some(mut file) = store.verify_for_scan(root, artifact, &self.spec)? else {
+        let Some(mut file) = store.verify_scan_input(root, artifact, self.cancel, None)? else {
             return Err(incomplete());
         };
         if !evtx::bounded_footer(&mut file)? {
@@ -221,7 +206,7 @@ impl CloudTrailScan<'_> {
         let reader = ParquetRecordBatchReaderBuilder::try_new(file).map_err(storage)?;
         format::validate_schema(artifact, reader.schema())?;
         format::validate_row_count(artifact, reader.metadata().file_metadata().num_rows())?;
-        let mask = projection(&reader, self.spec.columns)?;
+        let mask = projection(&reader, COLUMNS)?;
         for group in reader.metadata().row_groups() {
             if evtx::projected_group_bytes(group, &mask)? > GROUP_READ_LIMIT {
                 return Err(incomplete());
@@ -234,11 +219,8 @@ impl CloudTrailScan<'_> {
             .map_err(storage)?;
         let mut ordinal = 0u64;
         for batch in reader {
-            if self.spec.cancel.is_cancelled() {
+            if self.cancel.is_cancelled() {
                 return Err(AppError::Cancelled);
-            }
-            if Instant::now() >= self.spec.deadline {
-                return Err(incomplete());
             }
             let batch = batch.map_err(storage)?;
             for row in 0..batch.num_rows() {
