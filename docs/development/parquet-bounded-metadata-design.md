@@ -12,7 +12,7 @@ The EVTX release benchmark streams decoded records and writes bounded batches. T
 | 2,097,152 | 1,073,745,920 | 245.00 | 3.06 |
 | 8,000,000 | 4,096,004,096 | 621.36 | 3.05 |
 
-These are separate local release measurements of source `341c7184cb525d87ecc6c90e089cd0d796d1a681`, using the compact Security stress corpus. They are not hosted-runner figures or evidence of constant host memory. The host includes Parquet writing, publication and final chain/artifact verification; it excludes a TUI, model and real keystore. [Raw measurements](benchmarks/evtx-streaming-local.json) record the sampling method and scope.
+These are separate local release measurements of source `341c7184cb525d87ecc6c90e089cd0d796d1a681`, using the compact Security stress corpus. They are not hosted-runner figures or evidence of constant host memory. The host includes Parquet writing, publication and final chain/artifact verification; it excludes a TUI, model and real keystore. Raw measurements record the sampling method and scope.
 
 Parquet writers retain row-group metadata until file finalization. Readers also load footer metadata. The current builder consolidates each source/bucket/family to one artifact, so metadata per file grows with its row-group count. This is a candidate contributor; a phase/allocation profile must establish its actual share before attributing the measured peak to it. Streaming records alone does not establish constant memory for the complete pipeline.
 

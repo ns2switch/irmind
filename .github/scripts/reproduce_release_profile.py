@@ -66,7 +66,7 @@ def build_once(checkout, profile, target):
     }
 
 
-def record(platform, profile, target):
+def record(platform, profile, target, directory=Path(".")):
     commit = output(["git", "rev-parse", "HEAD"])
     command = ["git", "-c", "core.longpaths=true", "worktree"]
     with tempfile.TemporaryDirectory(prefix="rp-", dir=os.environ.get("RUNNER_TEMP")) as temp:
@@ -83,8 +83,29 @@ def record(platform, profile, target):
         "toolchain": output(["rustc", "-vV"]),
         "builds": results,
     }
-    Path(f"release-repro-{platform}-{profile}.json").write_text(
+    (directory / f"release-repro-{platform}-{profile}.json").write_text(
         json.dumps(receipt, sort_keys=True, indent=2) + "\n", encoding="utf-8")
+    return receipt
+
+
+def qualify(platform, target):
+    with tempfile.TemporaryDirectory(prefix="release-qualification-") as temp:
+        target = target or output(["rustc", "-vV"]).split("host: ", 1)[1].splitlines()[0]
+        builds = [record(platform, profile, target, Path(temp)) for profile in PROFILES]
+        baseline, thin = builds
+        if (baseline["commit"] != thin["commit"]
+                or baseline["toolchain"] != thin["toolchain"]):
+            raise ValueError(f"Build inputs differ for {platform}")
+        all_builds = [entry for profile in builds for entry in profile["builds"]]
+        for profile in builds:
+            first, second = profile["builds"]
+            if first["sha256"] != second["sha256"]:
+                raise ValueError(f"Release is not reproducible for {platform}")
+        for build in all_builds:
+            if (build["version"] != all_builds[0]["version"]
+                    or build["mappings"] != all_builds[0]["mappings"]
+                    or build["has_checkout_path"]):
+                raise ValueError(f"Release qualification failed for {platform}")
 
 
 def compare(directory):
@@ -127,8 +148,11 @@ def main():
     parser.add_argument("--profile", choices=PROFILES)
     parser.add_argument("--target", default="")
     parser.add_argument("--compare", type=Path)
+    parser.add_argument("--qualify", action="store_true")
     args = parser.parse_args()
-    if args.compare:
+    if args.qualify and args.platform:
+        qualify(args.platform, args.target)
+    elif args.compare:
         compare(args.compare)
     elif args.platform and args.profile:
         record(args.platform, args.profile, args.target)

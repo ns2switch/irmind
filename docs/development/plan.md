@@ -60,8 +60,8 @@ Decoder rollout: JSON, declarative definitions, ECS, OCSF, DFIR formats, syslog,
 Finish multicore ingestion before retiring the old writer. Worker counts follow available CPUs and a global memory budget; canonical append and eviction remain sequential, while independent partition completion runs concurrently. Ordered sources use bounded queues, and disordered sources use private case-local spools. Keep the current constructor and physical goldens. Validate identical signed output at different worker counts and the release 15 GB absolute targets before integrating the sole-writer change.
 
 The multicore release measurements are recorded in
-[benchmarks](benchmarks.md#record-workers-in-a-single-source) and
-[the complete mapped matrix](benchmarks.md#complete-mapped-matrix-with-parallel-independent-source-sorts).
+benchmarks and
+the complete mapped matrix.
 Current-format tests compare complete artifact inventories and signed chains at
 worker caps 1, 2, 4 and the available-machine cap. Native decoder contracts also
 compare canonical source bytes, including provenance, across those settings.
@@ -106,8 +106,6 @@ The agent loop keeps case context separate from the analyst's message. Provider-
 | H6 TUI | Home case list and creation; chronological conversation with multiline input, scroll, command completion, optional case sidebar, and cards for calls and findings; cancelable work, first-run guide, module status, scope and evidence commands. | `ratatui::TestBackend` covers navigation, completion, cards, and a full case from creation through export without the CLI. |
 | H7 Graph | Streaming custody manifests and partitioned Parquet for 15–500 GB investigations; Arrow and Parquet scan signed, hash-checked IRMind artifacts with bounded term and graph queries. CloudTrail, GCP Cloud Audit Logs, Azure Activity and Entra ID sign-in logs, and generic JSON have streaming parsers. | Existing cases migrate without breaking verification; a standard runner converts 15 GB in under 15 minutes and query p95 stays under 10 seconds, with 1 GB and 15 GB phase profiles. |
 | H8 Integrations | Cloud, SIEM, EDR, and threat-intelligence modules passing shared port contracts; S3, GCS, and Azure Blob object storage are Read-only ingestion sources. | Each module has recorded-response tests and a setup guide; the three object backends pass a shared streaming contract and enforce case scope. |
-
-H7 is **done**. The [standard-runner benchmark](https://github.com/ns2switch/irmind/actions/runs/40776509647) converted the synthetic 15 GB corpus in 216.761 seconds, kept measured query p95 below 10 seconds, and recorded the 1 GB profile. Migration, source verification, and graph verification have automated tests. This milestone covers local Parquet storage; cloud object reads remain H8 work.
 
 ## Historical 0.1.0 scope
 
@@ -191,7 +189,7 @@ Generic partition preparation (step (c)) is implemented in [PR #170](https://git
 
 ## Native syslog parser
 
-The experimental feature-gated `parser-syslog` uses the shared detection registry and existing SourceManifestV2. RFC 5424 retains source precision; RFC 3164 binds explicit year and fixed offset into the signed inference context and parser version. Bounded gzip uses the reviewed, documented `flate2` dependency. Synthetic contracts, signed ingestion/reconstruction, unchanged-format goldens, fuzzing and local throughput measurements are documented in [the parser contract](syslog-parser.md) and [benchmarks](benchmarks.md). Linux was delivered separately; artifact-V2 implementation follows the sequence below.
+The experimental feature-gated `parser-syslog` uses the shared detection registry and existing SourceManifestV2. RFC 5424 retains source precision; RFC 3164 binds explicit year and fixed offset into the signed inference context and parser version. Bounded gzip uses the reviewed, documented `flate2` dependency. Synthetic contracts, signed ingestion/reconstruction, unchanged-format goldens, fuzzing and local throughput measurements are documented in [the parser contract](syslog-parser.md) and benchmarks. Linux was delivered separately; artifact-V2 implementation follows the sequence below.
 
 ### Per-ingestion RFC 3164 time correction
 
@@ -215,16 +213,13 @@ Implement the [approved artifact-V2 design](archive/parquet-artifact-v2-design.m
 
 The first implementation PR defines checked instants/precision, the additive signed envelope and [canonical golden layout](archive/parquet-artifact-v2-wire.md). Default CLI/TUI writes remain V1 while the mixed reader/writer, generic allocator and export V5 land in separate PRs. The separate partition, migration/export and release-benchmark workstreams below record their compatibility gates. The approved operational default is 64 ordinary hosts; the optimization acceptance section below retains the activation gates and the 1,024 hard ceiling.
 
-
 Step (b), [PR #168](https://github.com/ns2switch/irmind/pull/168), implements the [approved storage/parser contracts](archive/parquet-v2-port-transition.md), an explicit precise writer, mixed-schema queries, reproducible compatible compaction and native precision projections without changing V1 goldens. Production activation waits for generic partitions and V5 export; this prevents an intermediate rollout from blocking ordinary case export. Step (c) is integrated below. Explicit migration/export and release-profile benchmarks remain activation gates.
-
 
 Step (c) is integrated in [PR #170](https://github.com/ns2switch/irmind/pull/170). Source-bound profile routing, deterministic allocation, Unicode-policy pinning, bounded case-local staging and host filters are implemented. Default writing remains V1 until migration/export V5 and the release benchmarks integrate; release-scale partition benchmarks remain separate.
 
 ### Explicit migration and export V5
 
 [PR #172](https://github.com/ns2switch/irmind/pull/172) implements attended open-case migration and V5 export through shared application cases of use. Historical V1 envelopes, source manifests and seal challenges retain their encodings. Preparation verifies originals and old/new reconstruction before one atomic signed replacement batch. A shared lineage interpreter serves application checks, queries and export verification. See [migration guidance](archive/case-migration.md) and [bounded wire commitments](archive/parquet-v2-migration-contracts.md#bounded-canonical-migration-record). The initial rollout retained V1 until migration/export and the release benchmarks were integrated. See the current interactive selection below. EVTX and experimental SIEM connectors follow those steps.
-
 
 ### Current parser reconstruction boundary
 
@@ -235,13 +230,6 @@ New ingestions use the current reader identities, including `json-stream-v3`. Re
 Case opening and verification warn about the affected retired JSON, ECS, OCSF, DFIR and declarative readers from v0.1.1–v0.1.5. An authenticated original size at or below 4 MiB suppresses the warning; missing size remains conservative. The TUI displays a guarded, unfolded warning, and CLI verification writes it to stderr without changing a valid result or signed history. Guidance links to the published changelog and creating a fresh case from verified originals. No release is created only for this notice.
 
 The [proposed parser retention policy](decisions.md#parser-retention-policy-for-10-pending-confirmation) is a [1.0 criterion](roadmap.md#10-criteria), pending confirmation before that release.
-
-### Artifact V2 release benchmark
-
-Step (e) compares release-mode V1/V2 CloudTrail ingestion and queries at 1 GB and 15 GB, plus 15 GB endpoint corpora with 1, 64, 1,024 and 1,025 hosts. It records normalized staging disk peaks, signed partition/file counts, compressed column sizes and filtered/unfiltered latency. The [measured recommendation](benchmarks.md#host-cap-recommendation-and-remaining-gate) retains 64 hosts as a conservative initial cap, with a hard ceiling of 1,024. It does not establish an optimal cap because the run holds that cap fixed while varying source cardinality.
-
-The initial profiled run exceeded the 900-second V2 ingestion target and the unfiltered endpoint timeline deadline, so it retained V1 as the default. Later paired optimization results and the current interactive selection are recorded below. The analyst subsequently approved a separate disordered stress gate, as recorded below.
-
 
 ### V2 optimization acceptance
 
@@ -255,18 +243,11 @@ Before activation, optimize ordered-source writing, bounded natural-run merges, 
 
 ### Current V2 selection for CLI, TUI and demo
 
-The [final paired release candidate](benchmarks.md#final-v2-ingestion-and-query-gate) meets the existing cloud and chronological activation gate: 15 GB cloud ingestion takes 865.973 seconds; chronological endpoint ingestion takes 488.131–561.596 seconds at 1, 64, 1,024 and 1,025 hosts. All sampled candidate queries, including ordinary and overflow filters, have zero errors and p95 below 4.7 seconds. The complete release matrices retain before/after data from the same runner for each pair; separate runner instances are not interchangeable speedup baselines.
-
 CLI, TUI and offline-demo sessions now select the existing V2 writer. Opening an existing V1 case does not migrate its artifacts or change signed history. New sources can coexist with V1 sources; replacing an indexed source's artifact version still requires explicit migration. Existing application export selects V5 whenever the signed case contains precise artifacts or a migration record. CLI automation now selects the same V2 writer as the TUI and demo; migration of historical sources remains explicit.
-
-The four disordered controls take 1,007.507–1,120.179 seconds and meet the analyst-approved 1,350-second stress gate. The cloud and chronological release gate remains 900 seconds, with unchanged query targets. This supersedes the former disordered gate; further stress optimization is after v0.2.0. Measure split/merge/copy/replay separately and evaluate a bounded merge feeding the provisional writer directly, with unchanged source/run authentication, ordering, allocation, cancellation and rollback. No smaller corpus replaces either workload; query deadlines and custody checks stay unchanged.
 
 The event-reference co-observation proposal remains a design evaluation. Its measured payload budget is not an implemented disk saving. Changing its signed schema requires a separate compatibility decision and new goldens.
 
-
 ### Step (e) closure and v0.2.0 sequence
-
-The [analyst-approved acceptance decision](decisions.md#analyst-approved-release-and-disordered-stress-gates) closes step (e): cloud and chronological ingestion remain below 900 seconds; disordered stress ingestion remains below 1,350 seconds; query targets are unchanged. Keep the 64 ordinary-host default and 1,024 hard ceiling. Co-observation references, cloud `co_entities` disk reduction and direct merge-to-writer optimization are after v0.2.0.
 
 Next, implement EVTX as an isolated official decoder helper and request dependency/distribution review before merging. Then implement experimental Elastic and Chronicle connectors, requesting review before introducing JWT dependencies or new credentials. Prepare v0.2.0 with a complete changelog, optional V1→V2 migration guidance and the existing signatures, attestations, SBOM and verified installers. Opening a case never performs an implicit migration.
 
@@ -286,14 +267,13 @@ The release includes precise artifact V2 in the CLI/TUI/demo, optional explicit 
 
 Keep the evaluation-only warning. H5 is accepted by analyst decision, with the greeting and a later [partial real-model investigation](manual-validation.md#result-record) recorded. Outstanding hash-citation, `/verify`, export and live-connector checks remain pending; this is not validation for real incidents. Signed release assets use the existing tag workflow with main/helper SBOMs, Sigstore, provenance and clean installer checks. Native signing/notarization and the recorded post-release performance work remain separate.
 
-
 ## Mapped artifacts and physical compaction
 
 **Historical activation sequence, superseded by the sole-V3 pre-1.0 decision.** The [source/mapping design](source-mapping-design.md) and [layout contract](mapped-artifact-layout.md) govern the experimental v0.3 core integrated in [PR #205](https://github.com/ns2switch/irmind/pull/205). Preserve source sets, profiles, mapping receipts and retained parent files. Layout compaction changes only physical grouping, with its own signed receipt and no change to historical custody formats or seal bytes. The core remains opt-in; default activation requires its own golden and release-performance review. Record inactive-parent bytes and their share of the retained case in every 15 GB scenario. If their size exceeds roughly 20% of active artifacts, design signed retirement separately; do not delete them in the core change.
 
-The [complete mapped-pipeline release measurements](benchmarks.md#source-decoding-mapped-v3-and-retained-layout-parents) record the pre-direct implementation's ingestion and dense entity-query misses. Integration of the experimental core does not satisfy the activation gate; default CLI/TUI/demo writing stays V2. The [inactive-parent retirement design](mapped-parent-retirement-design.md) is a proposal only, with no file deletion implemented.
+The complete mapped-pipeline release measurements record the pre-direct implementation's ingestion and dense entity-query misses. Integration of the experimental core does not satisfy the activation gate; default CLI/TUI/demo writing stays V2. The [inactive-parent retirement design](mapped-parent-retirement-design.md) is a proposal only, with no file deletion implemented.
 
-**Historical activation sequence, superseded by the sole-V3 pre-1.0 decision.** Common V3 writing, export V6 and ParquetLayoutV1 are explicitly experimental and unstable until default activation, with no promised migration for experimental derived layouts. The optional setting requires a warning, an analyst-signed configuration operation and an ingestion notice. V2 stays the default. Direct final-file writing and dense entity lookup each have their own PR before the separate default-activation change. The [analyst's absolute and paired +10% activation gate](benchmarks.md#analyst-decision-common-writer-default-activation) governs that change; semantic mapping work follows it.
+**Historical activation sequence, superseded by the sole-V3 pre-1.0 decision.** Common V3 writing, export V6 and ParquetLayoutV1 are explicitly experimental and unstable until default activation, with no promised migration for experimental derived layouts. The optional setting requires a warning, an analyst-signed configuration operation and an ingestion notice. V2 stays the default. Direct final-file writing and dense entity lookup each have their own PR before the separate default-activation change. The analyst's absolute and paired +10% activation gate governs that change; semantic mapping work follows it.
 
 ### Common-event source mapping families
 

@@ -82,9 +82,6 @@ python3 scripts/hunteval_benchmark.py --help
 3. Record event, entity and ATT&CK technique precision and recall, then review the narrative and its evidence hashes manually. Exact-ID scoring can miss a correct paraphrase and cannot judge whether a claim is supported. A pending approval remains pending; resolve it in the TUI and rerun only if that action is intended. Keep the dedicated test directory out of the public report and remove it when the manual review is complete.
 
 | HuntEval episode / IRMind commit / model | Event P/R | Entity P/R | ATT&CK P/R | Evidence citation and notes |
-| --- | --- | --- | --- | --- |
-| | | | | |
-
 
 ## Experimental EVTX: Windows 11 candidate check
 
@@ -120,4 +117,4 @@ Publish only the Windows version/build, architecture, candidate commit, availabl
 | Windows 11 | Not yet confirmed | Pending | Expected: 14 | Pending | Experimental |
 | Windows 10 | Not yet tested | Pending | Expected: 14 | Pending | No compatibility claim |
 
-For the full pinned 18-episode, multi-model procedure, use [the current benchmark guide](hunteval-model-benchmark.md). Its default is a dry plan; provider credentials stay in the IRMind keystore and human finding adjudication remains separate.
+For the full pinned 18-episode, multi-model procedure, use the current benchmark guide. Its default is a dry plan; provider credentials stay in the IRMind keystore and human finding adjudication remains separate.

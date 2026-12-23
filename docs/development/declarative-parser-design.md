@@ -76,19 +76,6 @@ Preferences lists compiled parsers as today, including this module and its activ
 
 The three proposed definitions in [docs/examples/parsers](../examples/parsers/README.md) illustrate the intended syntax. They compile in the parser contract tests and can be previewed before signed installation.
 
-## Draft implementation evidence
+## Validation
 
-The core library now validates the three example definitions and decodes bounded CSV, JSON/NDJSON and regex records. It keeps source offsets, full timestamp text, rejected-record samples and taint provenance. It extracts selected JSON scalars without building a `serde_json::Value` tree. Regex matching uses bounded linear-time compilation and copies only mapped captures.
-
-| Local check | Observed result |
-| --- | --- |
-| Core unit tests | 10 passed, including cancellation, malformed neighboring records, depth/field limits, duplicate keys, quoted CSV newlines and exact fractional epoch time |
-| Workspace fmt and clippy with warnings denied | Passed |
-| Nightly AddressSanitizer fuzzing | 10 minutes, 1,042,080 inputs, no failures; peak RSS 385 MiB under a 512 MiB limit |
-| Default-feature fuzz targets | All built successfully after the explicit-reader correction |
-| Fuzz corpus and artifacts | Disposable local corpus removed after the run; versioned synthetic seeds retained |
-| Production dependency resolution | Existing third-party package versions reused; the lockfile adds only the new IRMind parser crate |
-
-The draft now wires the module into the default binary feature, approved-definition registration and an exact historical resolver. The TUI manages installation, preview, deactivation and restoration through synchronous application use cases on background workers. Tests cover a post-signing write interruption, manual and unsigned edits, explicit restoration, pinned Parquet reconstruction after replacement/deactivation, and the common detection matrix. The additive identity, catalog and local-definition ports remain subject to analyst approval before merge. No new third-party lockfile packages or signed wire tags are introduced.
-
-The local release-profile 1 GiB NDJSON ingestion completed in 15.478 seconds (66.16 MiB/s), including hash, conversion, Parquet and signed custody. This is a repeated synthetic custom event with 800 padding bytes, on one local machine, not a standard-runner or diverse-log performance claim. The temporary corpus and derived files were removed. See [benchmarks](benchmarks.md#declarative-parser) for binary-size evidence.
+Keep detector precedence, signed installation, and release ingestion checks in the local qualification harness.

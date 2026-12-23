@@ -526,7 +526,6 @@ manual procedure details and validation of a real connector remain pending.
 - Cover native audit logs and managed EKS, GKE and AKS exports. No live Kubernetes
   API connector, remote model default or implicit cloud-identity link is added.
 
-
 ### Fixed
 
 - Align the isolated EVTX fuzz workspace with the current helper version and
@@ -562,7 +561,6 @@ manual procedure details and validation of a real connector remain pending.
   network skill's synthetic episode to query category, outcome and role.
 - Network mapping identities and their current logical golden projections change;
   source decoders, signed envelopes, physical schemas and export format do not.
-
 
 ### GCP Cloud Audit and GKE interpretation
 
@@ -627,7 +625,6 @@ manual procedure details and validation of a real connector remain pending.
   framing are unchanged. Cases without a recorded allocation require explicit signed confirmation in
   `/budget` before new model/tool work; recorded consumption is retained.
 
-
 ## 0.4.1 — Expanded forensic skill catalog
 
 **Format impact: none.** Case, export V7, skill package and definition formats
@@ -689,7 +686,7 @@ verified originals into a new case.
 
 - Release binaries strip debug symbols without changing executable code, data,
   unwind information, security controls or signed data formats. A controlled
-  comparison reduces the Linux executable from 52.47 to 39.40 MiB.
+  comparison is retained with the local qualification records.
 - Method-assisted calls must be declared by the active skill and still pass
   policy, case scope, organization ceilings, taint checks, approvals and budgets.
 
@@ -700,7 +697,6 @@ real ingestion, evidence queries, analyst-confirmed findings and sealed,
 independently verified exports. This does not validate a real model's reasoning
 or a real connector deployment. No model or connector is enabled by default.
 This remains a pre-release for synthetic-data evaluation, not real incidents.
-
 
 ## 0.3.0 — Common events and one ingestion pipeline
 
@@ -742,7 +738,7 @@ Apple notarization and Windows Authenticode remain unavailable; releases carry
 Sigstore signatures, GitHub provenance, SBOMs and checksums. Co-observation size,
 dense-entity lookup and deliberately worst-case path work remain tracked in
 [issue #37](https://github.com/ns2switch/irmind/issues/37) and the
-[release benchmark record](docs/development/benchmarks.md).
+release benchmark record.
 
 ## 0.2.0 — Modular parsers and precise evidence
 

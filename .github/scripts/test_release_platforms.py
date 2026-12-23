@@ -117,11 +117,13 @@ class MacOSReleaseTests(unittest.TestCase):
 
     def test_windows_rehearsal_runs_with_the_verified_release_helper(self):
         build = BINARIES.read_text()
-        witness = build.split('      - name: Measure the released Windows helper', 1)[1]
-        witness = witness.split('      - uses:', 1)[0]
+        witness = build.split('      - name: Check the released Windows helper', 1)[1]
+        witness = witness.split('      - name:', 1)[0]
         self.assertIn("if: runner.os == 'Windows' && inputs.signing_rehearsal", witness)
         self.assertIn('cp dist/irmind-evtx.exe target/x86_64-pc-windows-msvc/release/', witness)
         self.assertIn('target/x86_64-pc-windows-msvc/release/examples/collection.exe', witness)
+        self.assertIn('> "$RUNNER_TEMP/evtx-collection.log" 2>&1', witness)
+        self.assertNotIn('evtx-windows-collection', build)
 
     def test_linker_flags_match_the_release_platform(self):
         self.assertEqual(build_env('linux-x86_64')['RUSTFLAGS'], '-C link-arg=-fuse-ld=mold')

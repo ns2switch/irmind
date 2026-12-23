@@ -2,11 +2,9 @@
 
 This design is for evidence-store maintainers reviewing the new common schemas. It concerns only `irmind-coobservations-v3`; it does not change historical V1/V2 artifacts.
 
-## Measured duplication
+## Why the layout changed
 
-The [initial paired release run](benchmarks/common-core-initial-run.json) ingested 15,685,651,146 synthetic cloud bytes. The candidate wrote 16,517,884,858 Parquet bytes, including 12,712,715,750 co-observation bytes. Its `co_entities` column used 3,774,870,954 compressed bytes and `co_observations` used 6,636,243,859. The bridge emitted no typed roles: both columns described the same legacy entity pairs, with the second repeating unspecified scope/role markers.
-
-This candidate took 1,374.256 seconds against the unchanged 900-second ingestion gate. The matched baseline also missed that gate at 947.159 seconds. Candidate cloud entity lookup reached its deadline in all five samples. The other completed pairs and failures remain in the results; these measurements do not establish a complete matrix or a default-writer gate.
+The unclassified bridge repeated role-free identities in both columns with unspecified scope and role.
 
 ## Adopted representation
 
@@ -16,7 +14,7 @@ This candidate took 1,374.256 seconds against the unchanged 900-second ingestion
 - A reader combines typed descriptors with legacy pairs not represented by a typed `(kind, value)` key. Legacy peers retain the current unspecified-identity rules. Same-value observations with different typed roles or scopes remain distinct before node deduplication.
 - Continue reading a complete descriptor list as well as the sparse representation. Reject invalid descriptors rather than falling back around an error.
 
-This removes a redundant encoding, not evidence or a permission check. The measured 6.636 GB column is an upper bound on avoidable compressed payload in this unclassified corpus; replacement pages, metadata and changed batch packing also contribute to the final size. At design time, no ingestion-time or latency saving was established. The [complete implementation measurements](benchmarks.md#common-schema-core-sparse-peer-matrix) now record all nine release pairs, including the remaining failures; the common writer stays opt-in. Typed source mappings will have their own descriptor costs.
+The layout removes redundant encoding and preserves evidence and permission checks. Typed mappings still carry their role and scope descriptors.
 
 ## Compatibility and validation
 

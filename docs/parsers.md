@@ -168,7 +168,6 @@ queryable within confirmed cluster scope; image tags and pod request bodies
 remain original evidence. No fields from full Kubernetes request/response
 bodies are automatically projected into search.
 
-
 The additional `mapping-falco-kubernetes-audit` table handles Falco's explicit `source="k8s_audit"` format and documented `ka.*` fields. It keeps API actors and impersonated targets separate, retains the audit ID, and requires confirmed cluster context even when no syscall `k8s.*` metadata exists. An alert remains unconfirmed with unknown outcome; its response code is a source observation, not proof of a successful attack. An explicit boolean `container.privileged` is mapped for runtime observations; it is never inferred from a rule title. Kubernetes 1xx protocol-upgrade responses remain unknown rather than successful execution.
 
 Whole pod/RBAC bodies stay out of the index. The [Kubernetes methods](skills.md) use the explicit verified-original view for the necessary source facts, under the existing guard and local-query limits.
@@ -306,7 +305,7 @@ Keep the original Azure blob paths and ingest each resource's hourly `PT1H.json`
 files in `y=/m=/d=/h=` order. Keeping the hourly files separate avoids creating a
 single disordered input by concatenating unrelated hours or resources. IRMind
 checks the timestamps inside each blob before deciding whether it needs to sort.
-In the disordered [1 GiB benchmark](development/benchmarks.md#azure-vnet-and-nsg-flow-ordering),
+In the disordered 1 GiB benchmark,
 temporary normalized files peaked at about 34 GiB for VNet and 48 GiB for NSG,
 in addition to the input and final artifacts. The free-space check allows for
 the normalized spool, pending sort runs and the merge output before ingestion.
@@ -452,13 +451,6 @@ is identity metadata, not a cloud account. Compressed streams have no invented
 physical record offsets. Line, JSON depth/field, source and cancellation limits
 apply to both encodings. The [compressed admission contract](development/fdr-compressed-admission.md) details the
 FDR-only decoded ceiling, CRC validation and disk reservation.
-
-The synthetic [FDR performance sample](development/benchmark-data/fdr-v055.json)
-uses an unpadded 1 GiB release build: 2,329,158 records, 63.340 s and 16.167 MiB/s;
-post-ingest verification passes outside the timed interval. It is one local
-sample, not a speedup comparison. AddressSanitizer completes 1,121,240 executions
-in 601 s without failures. The 1/64/1,024/1,025-host tests keep the cap of 64 and
-retain original values in overflow.
 
 ## macOS exports
 

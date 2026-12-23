@@ -131,10 +131,7 @@ Los valores por defecto son 2.000.000 de tokens y 1.000 llamadas, recortados al
 techo de la organización si es menor. Los máximos absolutos siguen siendo
 10.000.000 de tokens y 10.000 llamadas. Los límites de nube y las aprobaciones de
 transferencia conservan sus valores. Nunca se reescriben los archivos de política
-existentes. Las [mediciones](https://github.com/ns2switch/irmind/blob/a0dcfd1/docs/development/case-budget-measurements.md)
-locales con el modelo guionizado cubren las 13 skills incluidas y un caso de seis
-turnos; las estimaciones de planificación por bytes no son mediciones de
-facturación del proveedor.
+existentes.
 
 Al 80 %, la barra de estado avisa y señala `/budget`. Al agotarse el presupuesto,
 el turno conserva sus resultados y termina con un resumen y los límites
@@ -218,7 +215,6 @@ pertenecen al conjunto cerrado del tema: `text`, `muted`, `accent`, `warning`,
 `error`, `success`. Se rechazan segmentos desconocidos, duplicados y caracteres
 de control. La plantilla no ejecuta scripts, comandos de shell ni programas
 externos.
-
 
 Para automatización, el orden es **flag de CLI > variable de entorno > config.toml > valor por defecto**. Un override solo dura esa ejecución; la TUI no lo sustituye en silencio. El archivo contiene IDs de módulos, modelos, URLs, fuentes, índices, regiones y precios opcionales, pero nunca credenciales ni passphrases. Se rechazan los campos desconocidos o secretos. Ejemplo:
 
@@ -455,7 +451,6 @@ a las tablas adoptadas con permisos por tabla o una asignación de RBAC granular
 La aplicación no necesita permisos de ingesta, cambios de roles, claves
 compartidas o administración del workspace.
 [Acceso al workspace y las tablas](https://learn.microsoft.com/en-us/azure/azure-monitor/logs/manage-access) · [RBAC granular](https://learn.microsoft.com/en-us/azure/azure-monitor/logs/granular-rbac-log-analytics) · [Permisos para el plan de tabla](https://learn.microsoft.com/en-us/azure/azure-monitor/logs/logs-table-plans).
-
 
 ### Liquidación sin uso comunicado
 

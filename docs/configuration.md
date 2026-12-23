@@ -129,10 +129,7 @@ reduces the effective ceiling of an existing allocation.
 The defaults are 2,000,000 model tokens and 1,000 tool calls, clipped to any
 smaller organization ceiling. Fixed supported maxima stay 10,000,000 tokens and
 10,000 calls. Cloud limits and transfer approvals retain their previous values.
-Existing policy files are never rewritten. Local scripted
-[measurements](https://github.com/ns2switch/irmind/blob/a0dcfd1/docs/development/case-budget-measurements.md)
-cover all 13 bundled skills and a six-turn case; their byte-based planning
-estimates are not provider billing measurements.
+Existing policy files are never rewritten.
 
 At 80% the status line warns and points to `/budget`. At exhaustion the turn
 preserves its results and finishes with a summary and the consumed/effective
@@ -213,7 +210,6 @@ come from the closed theme set: `text`, `muted`, `accent`, `warning`, `error`,
 `success`. Unknown segment names, duplicate entries and control characters are
 rejected. The template does not execute scripts, shell commands or external
 programs.
-
 
 For automation, resolution order is **CLI flag > environment variable > config.toml > default**. An override lasts only for that run; the TUI does not silently replace it. The file contains module IDs, models, URLs, source IDs, indexes, regions, and optional pricing, but never credentials or passphrases. Unknown or secret manifest fields fail validation. Example:
 
@@ -440,7 +436,6 @@ restrict data access to the adopted tables using table-level permissions or
 a granular RBAC assignment. No log ingestion, role changes, shared keys or
 workspace administration permissions are required.
 [Workspace and table access](https://learn.microsoft.com/en-us/azure/azure-monitor/logs/manage-access) · [Granular RBAC](https://learn.microsoft.com/en-us/azure/azure-monitor/logs/granular-rbac-log-analytics) · [Table plan permissions](https://learn.microsoft.com/en-us/azure/azure-monitor/logs/logs-table-plans).
-
 
 ### Requests without provider usage
 

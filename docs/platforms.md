@@ -19,7 +19,7 @@ The second build produces the isolated EVTX helper beside the main executable. I
 
 Linux x86-64 builds use Ubuntu 22.04 as their userspace ABI baseline. Native Ubuntu 22.04 and 24.04 jobs exercise the same EVTX helper artifact; container probes also cover Debian/Fedora userspaces on those host kernels. ARM64 uses a separate Ubuntu 24.04 runner and has separate compatibility limits. CI also tests native macOS arm64 and x86-64 and Windows x64 with the MSVC toolchain. SQLite is built from bundled sources. Arrow and Parquet use Rust crates. Network TLS uses rustls with native certificate roots, including installed corporate CAs; IRMind does not link system OpenSSL. The native-root approach may differ from platform policy checks performed by a dedicated certificate verifier.
 
-Install a C/C++ compiler before building: GCC or Clang and `pkg-config` on Linux, Xcode Command Line Tools on macOS, or Visual Studio Build Tools with MSVC C++ on Windows. A cold release build still compiles many Rust crates and bundled SQLite. Allow extra time and disk; the exact cost depends on CPU, compiler, and cache. See [benchmarks](development/benchmarks.md) for measured builds.
+Install a C/C++ compiler before building: GCC or Clang and `pkg-config` on Linux, Xcode Command Line Tools on macOS, or Visual Studio Build Tools with MSVC C++ on Windows. A cold release build still compiles many Rust crates and bundled SQLite. Allow extra time and disk; the exact cost depends on CPU, compiler, and cache. See benchmarks for measured builds.
 
 To rebuild a release and compare the SHA-256 of both executables, see [Reproducible builds](reproducible-builds.md).
 

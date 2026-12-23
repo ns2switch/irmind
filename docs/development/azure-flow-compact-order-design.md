@@ -62,21 +62,3 @@ normalized bytes while streaming rows into the writer. Bound live compact
 scratch within the existing per-source allowance and current preflight
 reservation. If the compact recipe cannot do so, use the existing route.
 A lower reservation can be evaluated separately after measuring this release.
-
-## Evidence and release measurements
-
-Use the actual v0.6.1 build as the reference and identical deterministic
-synthetic VNet and NSG corpora. Measure ordered and alternating-timestamp
-sources of 1 GiB on the same release runner. Report wall time, scratch peak,
-total logical writes, merge depth, rereads, and peak worker memory and open
-handles. Report any additional frame spool separately. The estimates in
-[#360](https://github.com/ns2switch/irmind/issues/360) exclude that cost.
-
-Compare the stable sequence, decoder commitment, mapping receipt, artifact
-bytes and deterministic signed case entries against the current path on the
-same source. Run with one and multiple workers and `serde_json/preserve_order`.
-Include nested groups, VNet and NSG supported versions, invalid and missing
-instants, tied keys, unknown payloads, gzip/path eligibility as applicable,
-bad or duplicate locators, mutated frames, cancellation, and disk denial
-before ingestion. Run full reconstruction and export verification. Leave
-the file quota and reservation unchanged for v0.6.2.

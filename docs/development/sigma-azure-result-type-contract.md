@@ -8,35 +8,9 @@
 
 SigmaHQ r2026-07-01, SHA-256
 `5725c91b5813587ad6a4b0b8e0233fa44348b1595f818d8b7fd39d6033385085`.
-The scanner admitted 3,301 of 3,302 rules in each run. Starting with
-the cloud and macOS field table from PR #434, run the V3 rule compiler on
-three independent candidate tables, one per projection. The process budget
-per file is 512 MiB and two seconds of CPU and wall time. No evidence enters
-the audit. Counts are rules with at least one eligible class.
+Use the pinned rules to compare candidate field bindings without opening evidence. The compile audit has a per-file budget of 512 MiB and two seconds of CPU and wall time.
 
-| Candidate | Family | Base / total | Candidate / total | Additional rules | Additional rule/class pairs |
-| --- | --- | ---: | ---: | ---: | ---: |
-| Decimal `ResultType` | Azure | 63/123 | 70/123 | 7 | 14 |
-| `authorizationInfo` | GCP | 13/25 | 14/25 | 1 | 1 |
-| `targetResources` and `modifiedProperties` | Azure | 63/123 | 66/123 | 3 | 5 |
-
-A replaces the type of the two current sign-in bindings in a measurement
-table. Each of the seven newly eligible rules compiles for both candidate
-classes. The proposed rollout below restricts this to the documented
-interactive Log Analytics class, which still covers all seven rules in the
-compiler trial, with eight additional eligible pairs (seven from newly eligible rules
-and one from splitting an already covered class). Existing rules do not
-lose eligibility in the trial.
-
-B supplies the exact `permission` and `granted` leaf names. The one rule
-uses quoted `'true'` for a provider boolean. Its recovery is conditional on
-a reviewed, explicit exact boolean-literal binding and same-item evaluation.
-C supplies `targetResources.type` and the documented scalar leaves of
-`modifiedProperties` with their Sigma aliases. It does not supply
-whole-object names or interpret JSON embedded in values. Its numbers are
-compile estimates subject to same-item evaluation. Neither list experiment
-authorizes an array projection. The count for A is highest and its
-conversion has no array semantics.
+The decimal `ResultType` projection requires no array semantics. GCP `authorizationInfo` requires same-item evaluation and explicit boolean-literal binding. Azure `targetResources` and `modifiedProperties` need separately reviewed scalar bindings and never authorize whole-object projection.
 
 ## Scope and declaration
 

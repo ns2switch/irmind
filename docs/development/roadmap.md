@@ -106,7 +106,7 @@ checks. [Manual validation record](manual-validation.md).
    tables with `requestParameters` and `responseElements`, and webserver and DNS
    logsources. Measure admission and exact compilation by family against the
    same hash-pinned SigmaHQ release.
-   [SigmaHQ admission baseline](benchmarks/sigmahq-v070-admission.md).
+
 2. Design installable Sigma rule packages with the same explicit installation
    model as forensic skills. The contract requires approval before
    implementation and will compare using the existing irmind-skills catalog
@@ -232,7 +232,7 @@ and review.
   Authenticode provider and reevaluate SignPath Foundation after launch.
   [Native signing setup](native-signing.md).
 - Keep measuring stress ingestion, dense-entity queries and co-observation
-  storage with the existing limits. [Benchmarks](benchmarks.md). Community
+  storage with the existing limits. Benchmarks. Community
   maintainers can contribute additional package formats.
 
 ## 1.0 criteria

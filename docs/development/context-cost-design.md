@@ -15,56 +15,6 @@ for output. This is a planning convention, **not a provider tokenizer, productio
 admission bound or measured bill**. Roles, call IDs, schemas, nonces and replayed
 messages are included. Existing policy defaults, including 25 rounds, remain.
 
-| Workload | Analyst turns | Ordinary requests | Compaction requests | Input tokens, simulated |
-| --- | ---: | ---: | ---: | ---: |
-| Conversation, 10 turns | 10 | 10 | 0 | 73,445 |
-| Investigation with AWS skill, 15 useful rounds | 1 | 15 | 0 | 126,382 |
-| Windows/AWS/Kubernetes plan, three children | 1 | 11 (2 root + 9 child) | 0 | 48,655 |
-| Separate stress: same investigation, long preliminary notes | 1 | 15 | 3 | 183,594 |
-
-Conversation answers are about 1.6 KB. The investigation loads the bundled
-`aws-credential-compromise` skill and issues thirteen distinct, real local searches
-with limits 7–19 over twenty synthetic records. Long-note stress adds about 4 KB
-to each scripted preliminary reply. The mixed plan uses its existing synthetic
-Windows, AWS and Kubernetes episode and validates, seals and exports its result.
-Expected findings remain outside model requests. No remote connector or model is used.
-
-The per-turn conversation inputs are **5,061; 5,568; 6,076; 6,583; 7,091; 7,598;
-8,106; 8,613; 9,121; 9,628**. Each single-turn investigation/plan total is the
-corresponding table total. Every request, actor, turn, component byte count and
-simulated usage is in [baseline.json](context-cost-data/baseline.json).
-[repeats.json](context-cost-data/repeats.json) records three repetitions; aggregate
-input totals and prefix estimates were identical. A fresh repetition against this
-main baseline retained the original counts; the observer adds no product behavior. Counts are obtained in release
-builds; they are not ingestion-throughput or wall-clock benchmarks.
-
-```sh
-sh scripts/context_cost/reproduce.sh target/context-cost/run-1
-python3 -B scripts/context_cost/test_analyze.py
-sha256sum --check docs/development/context-cost-data/SHA256SUMS
-```
-
-Use a new trace directory for each repetition. Raw synthetic prompts stay in the
-local trace directory; the published metrics contain counts, not prompt contents,
-personal paths or machine details. The checksums bind the data and capture/analysis
-sources. Random case IDs/nonces and child scheduling need not reproduce byte-for-byte;
-the captured request is measured **before** any offline normalization.
-
-## 2. What is repeated, and what is cacheable
-
-| Workload | Repeated system | Repeated tool catalog | Exact replayed message-prefix content | Reusable-prefix ceiling |
-| --- | ---: | ---: | ---: | ---: |
-| 10 turns | 1,980 | 32,256 | 0 | 33,408 / 73,445 (45.49%) |
-| 15 rounds + skill | 3,080 | 45,019 | 61,965 | 107,776 / 126,382 (85.28%) |
-| Three children | 926 | 20,910 | 7,793 | 29,056 / 48,655 (59.72%) |
-| Long-note stress | 3,188 | 45,019 | 81,634 | 129,152 / 183,594 (70.35%) |
-
-Values are simulated tokens. These columns overlap and must not be added.
-Repeated system/catalog means an identical component already sent to that actor.
-The message-prefix column counts unchanged non-system messages at the start of
-that actor's next request. Old signed turns are also retransmitted in conversation,
-but their fresh wrappers prevent that exact-prefix metric from counting them.
-
 The prefix simulation puts tool definitions before messages, then finds the
 longest byte prefix among prior requests **of the same actor**. For one illustrative
 cache model it requires 1,024 simulated tokens and rounds down to 128-token blocks.
@@ -135,13 +85,6 @@ version; changed guard policy invalidates or regenerates it. No mutable source i
 trusted from a previously verified hash. New evidence never inherits an old block's
 nonce, and blocks from another case/child are not imported. This requires its own
 encoding/escaping contract and hostile-evidence tests before rollout.
-
-The offline entropy-free/reordered reference layout is deliberately **not safe to
-deploy**. It estimates a conversation reuse ceiling of 56,704 tokens, versus
-33,408 today: 23,296 additional potentially reusable tokens (31.72% of input).
-There is no increase for the 15-round or child workloads. In stress it loses 768
-reusable tokens. This is an estimate for that layout, not proof of a secure nonce
-scheme or a promise that reordering always helps. No nonce change is in v0.5.1.
 
 ## 4. Provider cache profiles
 
@@ -225,15 +168,6 @@ and pending questions; validate summary citations against the case. Keep the ful
 guarded model reply signed within existing security limits. A separate bounded
 summary used for future context is not a cut to the paid displayed answer.
 
-In the three base workloads, compaction-call savings are **zero**. Stress has
-three summary calls in two episodes, totaling 12,317 input tokens. Merging the
-adjacent small tail with its preceding chunk, assuming the same scripted summary,
-reduces that to two calls and saves only **154 input tokens (0.084% overall)**.
-Larger windows may send *more* history and raise the case's token consumption;
-they are not a cost reduction by themselves. Gate tuning on captured replay costs,
-not only fewer summary calls. Test citation/pending-question retention; prompted
-preservation alone does not prove semantic completeness.
-
 ## 7. Bounded tool summaries and pages
 
 Most ordinary tool results are already stored as full bytes with an evidence
@@ -257,16 +191,6 @@ split across page boundaries. No unlimited result retention, calls or page count
 A bounded case-local result lookup may need a reader port; the tool vocabulary,
 receipt authorization and cursor encoding need a concrete contract first.
 
-The **size-only**, zero-extra-page oracle saves 8,055 input tokens (6.37%) in the
-skill workload, 6,810 (3.71%) in stress, and zero in the other two. It excludes
-skill bodies and delegated summaries. It does not demonstrate a useful semantic
-summary. At the 10 KB maximum, an approximately 1.18 KB reply can avoid up to about
-88% of *that result's bytes*, not 88% of the whole case. If a quarter of thirteen
-results require another model round, four extra full-context requests can exceed
-the measured 8,055-token saving. Validate 0%, 25% and 100% page-demand workloads
-and findings/citations before choosing a default. Never claim missing evidence
-was inspected merely because its result ID was returned.
-
 ## 8. Optional auxiliary model
 
 In `/settings model`, an **Auxiliary model** section reuses the provider/URL/model
@@ -278,29 +202,7 @@ Summarization remains tool-free and guarded, with the actual model and usage sig
 An optional child-model choice must be visible in the plan and frozen before its
 reservation; it cannot change a running child's budget or allowed sources.
 
-Switching models alone saves **no logical tokens**. At an illustrative half input
-price, summary input cost saves 0% in the base workloads and 3.35% in stress, before
-output/rate/cache differences. Child requests account for 37,795 / 48,655 input
-tokens; a half-price child model gives an input-cost-only ceiling of 38.84% there.
-These are price-ratio sensitivities, not model recommendations or observed bills.
-Different model caches start cold and cheaper summaries may lose important facts.
-The profile registry/configuration and per-request accounting contracts need review.
-
 ## 9. Priority, effort and acceptance gates
-
-| Order | Proposal | Measured opportunity | Effort / complication |
-| --- | --- | --- | --- |
-| 0 | Normalize usage and expose cache accounting | 0 direct saving; necessary to know the actual bill | Medium: adapters, signed receipts, broker/verifier and UI |
-| 1 | Cache the stable allowed head, then eligible append-only history | Illustrative head-only input-price reductions: 40.66%, 32.61%, 33.75% for the three base workloads | Small/medium after accounting; automatic providers may already do better, so incremental saving is unknown |
-| 2 | Result summaries + authorized pages | 0%, 6.37%, 0% input reduction with no extra pages | Medium/large: exact result references, guard boundaries, authorization and quality evaluation |
-| 3 | Profile thresholds / larger summary batches | 0 base saving; 154 stress input tokens and one request | Medium; more context can increase cost, lower-water hysteresis needs measurement |
-| 4 | Immutable historical/skill capsules | Optimistic extra 23,296 reusable tokens across 10 turns; none in other base traces | Large: nonce/escaping contract, signed provenance, protocol preservation and invalidation |
-| 5 | Auxiliary summarizer, optional child model | 0 base summary gain; 3.35% stress input-cost sensitivity at half price | Medium/large: second profile/egress, cold caches, model quality and reservation binding |
-
-The head-only price illustration uses ordinary input 1×, reads 0.1×, writes 1.25×,
-a cold first write and no eviction. It changes no transmitted token count and is
-not an incremental estimate against an already warm automatic cache. Provider
-rates/eligibility must be measured separately; writes and expiry can erase savings.
 
 After design review: first concrete ports/usage vectors; then adapter accounting
 and cache markers with recorded synthetic streams; then prefix planning without
@@ -319,31 +221,3 @@ cache markers as specified in [the accounting contract](context-cache-accounting
 Immutable capsules and nonce changes, result summaries and pagination, per-model
 context/compaction profiles, and an auxiliary model remain deferred until after
 the public launch. Per-turn nonces and untrusted-content isolation remain unchanged.
-
-## First-increment release measurements
-
-Three repeats before and after on the same runner retain the same exact-prefix
-coverage after the date-dependency replacement. All three workloads retain
-identical logical input totals across these repeats. The scripted observer uses the production
-engine with UTF-8 JSON bytes / 4, rounded upward; it does not simulate provider
-cache invoices. No commercial model was called. The observer captures the engine
-port before provider-specific encoding; adapter marker overhead and native
-tokenization are outside this neutral prefix model.
-
-| Workload | Requests | Input before / after | Reusable prefix ceiling |
-| --- | ---: | ---: | ---: |
-| Ten-turn conversation | 10 | 73,445 / 73,445 | 33,408 (45.49%) |
-| Skill investigation, 15 rounds | 15 | 126,382 / 126,382 | 107,776 (85.28%) |
-| Three subagents | 11 | 48,655 / 48,655 | 29,056 (59.72%) |
-
-The first increment adds native Anthropic breakpoints and provider-reported
-accounting, without reducing transmitted context. Automatic providers may
-already cache the stable prefix. Actual cache hits, latency and billed savings
-remain unmeasured until an explicit analyst-run evaluation.
-[Repeated measurements](context-cost-data/cache-phase1-measurements.json) and
-[child receipt/settlement vector](context-cost-data/child-cache-settlement.json)
-are covered by the data checksum file.
-
-The measurements identify the exact source commits and use the same maintained
-date dependencies on both sides. Guard behavior and per-turn nonces remain
-unchanged; no input-size reduction or real billed cache saving is claimed.

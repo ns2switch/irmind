@@ -74,17 +74,6 @@ Las ingestas nuevas usan la versión del parser registrada en su manifiesto firm
 
 Hoy se investigan estos artefactos mediante exportaciones procesadas. Todos los módulos de la tabla son experimentales y están probados con datos sintéticos. IRMind ingiere las salidas; no ejecuta KAPE, EZTools, Velociraptor ni plaso, ni abre por sí mismo sus artefactos binarios originales.
 
-| Artefacto | Qué ayuda a responder | Cómo se ingiere hoy |
-| --- | --- | --- |
-| Logs de eventos de Windows, incluido Sysmon | ¿Qué inicios de sesión, procesos o servicios quedaron registrados y cómo se relacionan? | CSV/JSONL de Hayabusa → `parser-hayabusa`; CSV de EvtxECmd → `parser-eztools`. EVTX directo → `parser-evtx` con el auxiliar aislado; Hayabusa y EvtxECmd siguen siendo alternativas. |
-| Registro y sus logs de transacciones | ¿Qué claves y valores de cuentas, configuración o persistencia se registraron? | Procesar externamente con RECmd batch e ingerir su CSV mediante `parser-eztools`. |
-| Prefetch (`.pf`) | ¿Qué ejecutables, recuentos e instantes de ejecución aparecen? | CSV de PECmd → `parser-eztools`. |
-| Amcache | ¿Qué rutas, hashes y fechas del inventario de aplicaciones se registraron? | CSV de AmcacheParser → `parser-eztools`. |
-| AppCompatCache / ShimCache | ¿Qué rutas y metadatos de caché se registraron? | CSV de AppCompatCacheParser → `parser-eztools`. La presencia en caché no demuestra por sí sola ejecución. |
-| `$MFT` | ¿Qué rutas y fechas del sistema de archivos se registraron? | CSV de MFTECmd → `parser-eztools`. |
-| Accesos directos LNK | ¿Qué destinos, directorios de trabajo y fechas del acceso directo se registraron? | CSV de LECmd → `parser-eztools`. |
-| SRUM (`SRUDB.dat`) | ¿Qué aplicaciones y usuarios tienen datos de uso de recursos o red? | CSV de SrumECmd → `parser-eztools`. Los totales de uso no demuestran por sí solos exfiltración. |
-
 Otra vía admitida para estos artefactos es exportar resultados JSONL de Velociraptor con timestamp y metadatos de artefacto, para `parser-velociraptor`, o `json_line` de `psort` de plaso para `parser-plaso`. El esquema debe coincidir con [los contratos de los módulos](modules.md#parser-de-velociraptor): no se admite automáticamente cualquier salida de un colector. EZTools requiere los nombres de columna reconocidos y un timestamp utilizable; los campos no mapeados permanecen en el registro. Empieza por los eventos y correlaciona ejecución, persistencia, movimiento lateral y posible exfiltración, sin tratar un único artefacto como prueba concluyente.
 
 Los [targets y módulos de KAPE](https://github.com/EricZimmerman/KapeFiles), [EZTools](https://ericzimmerman.github.io/) y [los artefactos de Velociraptor](https://docs.velociraptor.app/docs/artifacts/) describen la recogida y el procesamiento externo. Conserva los originales y selecciona las exportaciones procesadas para ingerirlas. Los parsers nativos de registro y `$MFT` quedan como trabajo futuro según demanda, con el auxiliar aislado descrito en [la hoja de ruta](roadmap.md#entregado-hasta-v05x). Está previsto [un parser de JSON de Volatility 3](https://github.com/ns2switch/irmind/issues/158); no se ingieren directamente imágenes de memoria.
@@ -171,7 +160,6 @@ contenedor y los repositorios de imágenes son consultables con el ámbito de
 clúster confirmado. Las etiquetas de imagen y los cuerpos de solicitudes de
 pods quedan en el original. Los cuerpos completos de solicitudes y respuestas
 no se proyectan automáticamente en la búsqueda.
-
 
 `mapping-falco-kubernetes-audit` interpreta registros explícitos `source="k8s_audit"` y los campos documentados `ka.*`, separados de los registros syscall de host/Kubernetes. Mantiene actor y objetivo suplantado distintos y exige contexto de clúster confirmado. La alerta de origen sigue sin confirmar y con resultado desconocido. Solo mapea `container.privileged` si es un booleano explícito: ni el título de una regla ni una respuesta API 1xx de cambio de protocolo prueban ejecución exitosa. Los cuerpos de pods y RBAC quedan fuera del índice; los [métodos Kubernetes](skills.md) consultan los originales verificados necesarios, con el guard y los límites actuales.
 
@@ -309,7 +297,7 @@ Conserva las rutas originales de Azure e ingiere los archivos horarios
 `PT1H.json` de cada recurso en orden `y=/m=/d=/h=`. Mantén separados los archivos
 por hora para evitar crear una única entrada desordenada al concatenar horas o
 recursos. IRMind comprueba los instantes dentro de cada blob para decidir si
-necesita ordenar. En el [benchmark desordenado de 1 GiB](../development/benchmarks.md#azure-vnet-and-nsg-flow-ordering),
+necesita ordenar. En el benchmark desordenado de 1 GiB,
 el pico de temporales normalizados fue de unos 34 GiB en VNet y 48 GiB en NSG,
 además de la entrada y los artefactos finales. La comprobación previa de espacio
 incluye el archivo normalizado, los tramos pendientes y la salida de la fusión.
@@ -453,13 +441,6 @@ nube. En gzip no se inventan offsets físicos. Se mantienen los límites de lín
 profundidad/campos JSON, fuente y cancelación. La
 [admisión de FDR comprimido](development/fdr-compressed-admission.md) describe el
 techo decodificado exclusivo de FDR, la validación de CRC y la reserva de disco.
-
-La muestra sintética de [rendimiento FDR](../development/benchmark-data/fdr-v055.json)
-usa 1 GiB sin relleno en build release: 2.329.158 registros, 63,340 s y
-16,167 MiB/s; la verificación posterior pasa fuera del tiempo medido. Es una
-muestra local, no una comparación de aceleración. El fuzzing ASan completa
-1.121.240 ejecuciones en 601 s sin fallos. Las pruebas con 1/64/1.024/1.025 hosts
-mantienen el límite de 64 y conservan los valores originales en el desbordamiento.
 
 ## Exports de macOS
 

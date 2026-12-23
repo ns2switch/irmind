@@ -14,10 +14,6 @@ on:
         description: Publish a new pinned Linux release toolchain in GHCR
         type: boolean
         default: false
-      profile_linux:
-        description: Profile the Linux build only
-        type: boolean
-        default: false
       release_dry_run:
         description: Rehearse the full release job through packaging, signing and verification without publishing
         type: boolean
@@ -249,12 +245,6 @@ jobs:
         if: needs.dco.outputs.docs_only != 'true'
       - run: cargo fmt --manifest-path fuzz/Cargo.toml -- --check
         if: needs.dco.outputs.docs_only != 'true'
-      - name: Cargo build timings (manual profiling only)
-        if: ${{ needs.dco.outputs.docs_only != 'true' && (github.event_name == 'workflow_dispatch' && inputs.profile_linux == true) }}
-        run: cargo build --timings --workspace --all-features --profile ci --locked
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
-        if: ${{ needs.dco.outputs.docs_only != 'true' && (github.event_name == 'workflow_dispatch' && inputs.profile_linux == true) }}
-        with: {name: linux-cargo-timings, path: target/cargo-timings/, if-no-files-found: error, retention-days: 7}
       - name: Clippy (CI profile)
         if: needs.dco.outputs.docs_only != 'true'
         run: cargo clippy --workspace --all-targets --all-features --profile ci --locked -- -D warnings
@@ -395,7 +385,7 @@ jobs:
 
   evtx_linux_compatibility:
     needs: [dco, linux, release_binaries]
-    if: ${{ !cancelled() && needs.linux.result == 'success' && needs.dco.outputs.platforms == 'true' && inputs.profile_linux != true && (needs.dco.outputs.release_build != 'true' || needs.release_binaries.result == 'success') }}
+    if: ${{ !cancelled() && needs.linux.result == 'success' && needs.dco.outputs.platforms == 'true' && (needs.dco.outputs.release_build != 'true' || needs.release_binaries.result == 'success') }}
     strategy:
       matrix:
         os: [ubuntu-22.04, ubuntu-24.04]
@@ -418,7 +408,7 @@ jobs:
         if: always()
         run: python3 -c "from pathlib import Path; from shutil import rmtree; p=Path('compatibility-bin'); p.is_dir() and rmtree(p)"
   windows:
-    if: ${{ !cancelled() && needs.linux.result == 'success' && needs.dco.outputs.platforms == 'true' && inputs.profile_linux != true }}
+    if: ${{ !cancelled() && needs.linux.result == 'success' && needs.dco.outputs.platforms == 'true' }}
     needs: [linux, dco]
     runs-on: windows-2025-vs2026
     timeout-minutes: 120
@@ -514,7 +504,7 @@ jobs:
         if: always()
         run: python3 -c "from pathlib import Path; from shutil import rmtree; [rmtree(p) for p in map(Path, ('bin', 'foreign-export')) if p.is_dir()]"
   macos:
-    if: ${{ !cancelled() && needs.linux.result == 'success' && needs.dco.outputs.platforms == 'true' && inputs.profile_linux != true }}
+    if: ${{ !cancelled() && needs.linux.result == 'success' && needs.dco.outputs.platforms == 'true' }}
     needs: [linux, dco]
     strategy:
       fail-fast: false
@@ -931,7 +921,7 @@ jobs:
         run: gh workflow run update.yml --repo ns2switch/homebrew-irmind --ref main -f tag="$GITHUB_REF_NAME"
 
   release_profile:
-    if: ${{ github.event_name == 'workflow_dispatch' && !inputs.build_release_toolchain && (inputs.release_profile_benchmark || inputs.release_profile_reproducibility) && !inputs.release_dry_run && !inputs.profile_linux && startsWith(github.ref, 'refs/heads/') }}
+    if: ${{ github.event_name == 'workflow_dispatch' && !inputs.build_release_toolchain && (inputs.release_profile_benchmark || inputs.release_profile_reproducibility) && !inputs.release_dry_run && startsWith(github.ref, 'refs/heads/') }}
     permissions:
       contents: read
       attestations: read

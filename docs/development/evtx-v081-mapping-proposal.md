@@ -107,54 +107,6 @@ weights and provides deliberately constructed event-level coverage. It does
 not estimate real event-ID frequencies. Coverage reports contain aggregate
 channel/provider/ID counts only.
 
-## Measured coverage
-
-The reference case and the dc-real profile
-were decoded locally using the same isolated helper and authenticated source
-coordinates in both arms. The reference contains 671/671 accepted files.
-The synthetic profile contains 105/105 accepted files. Both runs had zero
-failed files and zero rejected records.
-
-| Corpus | Scope | Accepted | Categorized | Known outcome | Rows with entities |
-|---|---|---:|---|---|---|
-| reference | total | 83,749 | 3,752 → 6,171 (4.48% → 7.37%) | 3,355 → 4,728 (4.01% → 5.65%) | 3,776 → 6,195 (4.51% → 7.40%) |
-| reference | forensic | 11,249 | 3,752 → 6,171 (33.35% → 54.86%) | 3,355 → 4,728 (29.82% → 42.03%) | 3,752 → 6,171 (33.35% → 54.86%) |
-| dc-real | total | 40,000 | 2,384 → 3,720 (6.0% → 9.3%) | 1,458 → 2,378 (3.6% → 5.9%) | 2,384 → 3,720 (6.0% → 9.3%) |
-| dc-real | forensic | 5,400 | 2,384 → 3,720 (44.1% → 68.9%) | 1,458 → 2,378 (27.0% → 44.0%) | 2,384 → 3,720 (44.1% → 68.9%) |
-
-The new operations identity handled 2,353 reference rows and 1,336 synthetic
-rows. The corrected 4688 table recovered 63 more reference rows and had zero
-effect on dc-real.
-Source digest, record index, source offset and original searchable text
-matched 83,749/83,749 and 40,000/40,000, respectively. The audit added one
-classified 4648 and two classified 7045 rows. The 7045 rows also recovered
-their known outcomes. The case and export formats remain 8 and V12.
-
-### Security coverage in the reference case
-
-The 15 highest-volume IDs are listed by count. The result columns show the
-rc.2 baseline. The 4688 correction takes its three metrics from 2,058 to
-2,121. The optional-field correction takes 4648 to 63 categorized rows
-and 63 rows with entities. Its known-outcome count stays at zero.
-
-| Event ID | Records | Categorized | Known outcome | Rows with entities |
-|---|---:|---:|---:|---:|
-| 4688 | 2121 | 2058 | 2058 | 2058 |
-| 4624 | 518 | 518 | 518 | 518 |
-| 4672 | 427 | 427 | 427 | 427 |
-| 4634 | 224 | 224 | 224 | 224 |
-| 5379 | 188 | 0 | 0 | 0 |
-| 4799 | 117 | 0 | 0 | 0 |
-| 4769 | 74 | 74 | 74 | 74 |
-| 4648 | 63 | 62 | 0 | 62 |
-| 5058 | 35 | 0 | 0 | 0 |
-| 5061 | 32 | 0 | 0 | 0 |
-| 4768 | 29 | 29 | 29 | 29 |
-| 5059 | 29 | 0 | 0 | 0 |
-| 4798 | 22 | 0 | 0 | 0 |
-| 4776 | 9 | 9 | 9 | 9 |
-| 4647 | 8 | 0 | 0 | 0 |
-
 ## Security 4688 and 4648 review
 
 Security 4688 has 2,121 reference rows from `Microsoft-Windows-Security-Auditing`.
@@ -358,35 +310,9 @@ the proposal because the reviewed samples expose no named payload fields.
 [Microsoft WMI 5858](https://learn.microsoft.com/en-us/troubleshoot/windows-client/system-management-components/wmi-activity-event-5858-logged-with-resultcode-0x80041032) ·
 [BSI Windows logging validation](https://www.bsi.bund.de/SharedDocs/Downloads/EN/BSI/Cyber-Security/SiSyPHuS/AP10/Logging_Configuration_Guideline.pdf?__blob=publicationFile&v=5#page=87).
 
-### Effect on the two metrics
+### Coverage checks
 
-Every candidate above is in the fixed forensic cohort. Except for Sysmon hash
-enrichment, its per-event count is the ceiling on added categorical and entity
-coverage for both metrics. Events with an unknown result contribute zero to
-the known-outcome count. When a rule reads status, only rows with a supported
-status contribute. Divide each increase by 83,749 for total coverage and by
-11,249 for forensic coverage. The candidate effect on already classified rows
-must be checked separately. No candidate selector matches the current `dc-real`
-profile's event IDs and providers. The synthetic denominator and current
-coverage therefore stay the same. Add a separate synthetic test set with the
-new fixtures to measure new coverage without shifting the baseline.
-
-| Proposed group | Maximum extra categorized | Total ceiling change | Forensic ceiling change |
-|---|---:|---:|---:|
-| Security seven reference gaps | 431 | +0.51 pp | +3.83 pp |
-| Remaining requested DC IDs | 8 | +0.01 pp | +0.07 pp |
-| TerminalServices | 114 | +0.14 pp | +1.01 pp |
-| WinRM | 22 | +0.03 pp | +0.20 pp |
-| Directory Service 2087 | 1 | <+0.01 pp | +0.01 pp |
-| Defender | 100 | +0.12 pp | +0.89 pp |
-| Sysmon hash enrichment | 0 | 0 pp | 0 pp |
-| WMI-Activity | 150 | +0.18 pp | +1.33 pp |
-| Bits-Client | 59 | +0.07 pp | +0.52 pp |
-
-The 885-row categorical ceiling would take the reference from 6,171 to 7,056
-categorized rows, or from 7.37% to 8.42% total and from 54.86% to 62.73%
-forensic. These are selection counts and upper bounds. The proposal does not
-measure outcomes or entity projection that has not been implemented.
+Keep the fixed cohort unchanged. Add separate synthetic fixtures for the new selectors. Distinguish category assignment, known outcome and authenticated entity projection.
 
 ## Approved operational label for the follow-up patch
 
@@ -398,8 +324,7 @@ same search, citation and total-coverage paths. The model receives an
 informational annotation, with no filter or suppression. The proposed
 [synthetic fixtures](vectors/evtx-follow-up-fixtures.json) cover both selected IDs and adjacent ID 2051 as a negative case. Search and citation
 results must remain equal with the label on and off. No signed record,
-mapping category, or denominator changes. The original rc.2 count is 34,073
-of 79,997 uncategorized rows (42.6%). After v0.8.1 it is 34,073 of 77,578 (43.9%). The fixed forensic cohort
+mapping category, or denominator changes. The fixed forensic cohort
 already excludes these IDs. Review the selectors of StorPort, Kernel-IO and
 Shell-Core separately. The label ships with the approved follow-up mappings
 in its own patch after v0.8.1, independently of PCAP.

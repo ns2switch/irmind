@@ -85,9 +85,6 @@ python3 scripts/hunteval_benchmark.py --help
 3. Registra precisión y exhaustividad de eventos, entidades y técnicas ATT&CK; revisa manualmente las afirmaciones y hashes. La comparación exacta puede omitir paráfrasis correctas y no prueba el respaldo de una afirmación. Resuelve las aprobaciones en la TUI solo si lo deseas y repite la prueba. Borra los datos temporales al terminar.
 
 | Episodio / commit / modelo | P/R eventos | P/R entidades | P/R ATT&CK | Citas y notas |
-| --- | --- | --- | --- | --- |
-| | | | | |
-
 
 ## EVTX experimental: prueba candidata en Windows 11
 
@@ -123,4 +120,4 @@ Publica solo versión y compilación de Windows, arquitectura, commit candidato,
 | Windows 11 | Sin confirmar | Pendiente | Esperados: 14 | Pendiente | Experimental |
 | Windows 10 | Sin probar | Pendiente | Esperados: 14 | Pendiente | Sin afirmación de compatibilidad |
 
-El procedimiento actual de 18 episodios y varios modelos está en [la guía de benchmark](hunteval-model-benchmark.md). Por defecto solo muestra el plan; las claves permanecen en el llavero y los hallazgos necesitan revisión humana separada.
+El procedimiento actual de 18 episodios y varios modelos está en la guía de benchmark. Por defecto solo muestra el plan; las claves permanecen en el llavero y los hallazgos necesitan revisión humana separada.

@@ -163,18 +163,13 @@ Current implementation boundaries audited for this design.
 
 ## Native dependency review
 
-These candidates were resolved in a standalone Cargo manifest against
-crates.io on 2026-11-27 using Rust 1.97.1. The closure includes normal and
-build edges, including proc macros. Byte totals sum registry archives and
-their unpacked file sizes. They are source/cache measurements, not the
-increase in the linked IRMind executable. The production manifests and
-lockfiles are outside this dependency probe.
+Review normal and build dependencies, including proc macros, for each target.
 
-| Candidate | Target closure, relative to `0756bc29` | Archive / unpacked size | License and platform dependency |
-| --- | --- | --- | --- |
-| Touch ID using Rust bindings | 6 packages, 5 new, identical on both macOS targets. `objc2-local-authentication 0.3.2`, `objc2-foundation 0.3.2`, `block2 0.6.2`, `objc2 0.6.5`, `objc2-encode 4.1.0`. Reuses `bitflags 2.13.2`. | 749,105 / 4,737,975 bytes total. 697,427 / 4,491,919 new. | MIT for the four support crates. LocalAuthentication bindings offer Zlib, Apache-2.0 or MIT. `bitflags` is MIT or Apache-2.0. Runtime uses Apple's LocalAuthentication and Foundation frameworks. |
-| Windows Hello using Rust bindings | 15 packages, 10 new on x86-64 Windows. `windows 0.62.2`, `windows-core 0.62.2`, `windows-collections 0.3.2`, `windows-future 0.3.2`, `windows-numerics 0.3.1`, `windows-implement 0.60.2`, `windows-interface 0.59.3`, `windows-result 0.4.1`, `windows-strings 0.5.1`, `windows-threading 0.2.1`. Reuses `windows-link 0.2.1`, `proc-macro2 1.0.107`, `quote 1.0.47`, `syn 2.0.119`, `unicode-ident 1.0.27`. The existing `windows-sys` is separate from these typed WinRT interfaces. | 9,956,454 / 117,940,866 bytes total. 9,502,897 / 114,869,304 new. The `windows` archive accounts for most of the unpacked size. | Microsoft packages MIT or Apache-2.0. Existing `unicode-ident` also requires Unicode-3.0. System COM, WinRT and windowing libraries provide the runtime. |
-| System SDK bridge on either platform | Zero additional registry packages if compiled with the existing pinned release SDK and linker. A narrow Objective-C or C++ bridge would introduce a first-party native build unit and FFI boundary. | Zero registry archive bytes. Native object and linked sizes still require measurement. | First-party glue uses the project license and system SDK terms. No framework files or SDK headers would ship with IRMind. Windows uses Windows SDK desktop WinRT headers. Avoid hand-written Rust COM vtables. |
+| Candidate | Target closure, relative to `0756bc29` | Archive / unpacked size |
+| --- | --- | --- |
+| Touch ID using Rust bindings | 6 packages, 5 new, identical on both macOS targets. `objc2-local-authentication 0.3.2`, `objc2-foundation 0.3.2`, `block2 0.6.2`, `objc2 0.6.5`, `objc2-encode 4.1.0`. Reuses `bitflags 2.13.2`. | MIT for the four support crates. LocalAuthentication bindings offer Zlib, Apache-2.0 or MIT. `bitflags` is MIT or Apache-2.0. Runtime uses Apple's LocalAuthentication and Foundation frameworks. |
+| Windows Hello using Rust bindings | 15 packages, 10 new on x86-64 Windows. `windows 0.62.2`, `windows-core 0.62.2`, `windows-collections 0.3.2`, `windows-future 0.3.2`, `windows-numerics 0.3.1`, `windows-implement 0.60.2`, `windows-interface 0.59.3`, `windows-result 0.4.1`, `windows-strings 0.5.1`, `windows-threading 0.2.1`. Reuses `windows-link 0.2.1`, `proc-macro2 1.0.107`, `quote 1.0.47`, `syn 2.0.119`, `unicode-ident 1.0.27`. The existing `windows-sys` is separate from these typed WinRT interfaces. | Microsoft packages MIT or Apache-2.0. Existing `unicode-ident` also requires Unicode-3.0. System COM, WinRT and windowing libraries provide the runtime. |
+| System SDK bridge on either platform | Zero additional registry packages if compiled with the existing pinned release SDK and linker. A narrow Objective-C or C++ bridge would introduce a first-party native build unit and FFI boundary. | First-party glue uses the project license and system SDK terms. No framework files or SDK headers would ship with IRMind. Windows uses Windows SDK desktop WinRT headers. Avoid hand-written Rust COM vtables. |
 
 All candidate crate licenses appear in the current `deny.toml` allowlist.
 The production lock and release SBOM must still pass normal CI before
