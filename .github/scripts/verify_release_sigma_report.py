@@ -61,9 +61,8 @@ def verify(executable, directory):
         )
         if rejected.returncode == 0 or home.exists():
             raise ValueError("verification accepted the altered archive or created a vault")
-        print(result.stdout.strip())
 
-    message = f"Linux {directory.name} export verified on {os.environ.get('RUNNER_OS', os.name)} ({expected})."
+    message = f"Linux {directory.name} export verified on {os.environ.get('RUNNER_OS', os.name)}."
     print(message)
     if summary := os.environ.get("GITHUB_STEP_SUMMARY"):
         with Path(summary).open("a", encoding="utf-8") as report:

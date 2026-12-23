@@ -573,17 +573,7 @@ impl ChainState {
             if receipt
                 || (entry.seq <= last_checkpoint
                     && (self.proof_checkpoints.contains(&entry.seq)
-                        || entry.kind.is_mapped_custody()
-                        || matches!(
-                            entry.kind,
-                            AuditEventKind::IngestFileOutcomeV1
-                                | AuditEventKind::SourceManifestV2
-                                | AuditEventKind::EvtxIngestSummaryV1
-                                | AuditEventKind::SourceQueryResultV1
-                                | AuditEventKind::FindingProposed
-                                | AuditEventKind::FindingConfirmed
-                                | AuditEventKind::FindingDismissed
-                        )))
+                        || irmind_app::report_replay_needs(entry.kind)))
             {
                 history.push(entry);
             }

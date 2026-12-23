@@ -571,6 +571,70 @@ fn digest(value: &str) -> [u8; 32] {
 
 #[test]
 fn signed_sigma_run_and_admitted_rules_verify_in_the_actual_sealed_v12_export() {
+    verify_report_export(true, false, false);
+}
+
+#[test]
+fn sigma_export_reconstructs_reports_before_and_after_the_cloudtrail_table() {
+    verify_report_export(true, true, false);
+}
+
+#[test]
+fn sigma_export_reconstructs_unconfirmed_usage_without_a_cloudtrail_table() {
+    verify_report_export(true, false, true);
+}
+
+#[test]
+fn cloudtrail_reports_verify_with_and_without_sigma_or_unconfirmed_usage() {
+    verify_report_export(true, true, true);
+    for unconfirmed in [false, true] {
+        verify_report_export(false, true, unconfirmed);
+    }
+}
+
+struct UnconfirmedModel;
+
+#[async_trait]
+impl irmind_app::LlmPort for UnconfirmedModel {
+    fn case_request_bounds(
+        &self,
+        _: &irmind_app::CompletionRequest,
+    ) -> Result<Option<irmind_app::ModelRequestBounds>, AppError> {
+        Ok(Some(irmind_app::ModelRequestBounds {
+            input_tokens: 1_000,
+            output_tokens: std::num::NonZeroU32::new(1_000).unwrap(),
+        }))
+    }
+
+    async fn complete(
+        &self,
+        _: irmind_app::CompletionRequest,
+        _: &CancellationToken,
+    ) -> Result<irmind_app::ModelStream, AppError> {
+        panic!("this case requires a bounded adapter call");
+    }
+
+    async fn complete_case_request(
+        &self,
+        request: irmind_app::CompletionRequest,
+        bounds: Option<irmind_app::ModelRequestBounds>,
+        _: &CancellationToken,
+    ) -> Result<irmind_app::ModelStream, AppError> {
+        assert_eq!(bounds.unwrap().total()?, 2_000);
+        request.validate()?;
+        Ok(irmind_app::single_completion_stream(
+            irmind_app::ModelResponse {
+                text: "Synthetic response.".into(),
+                raw: "Synthetic response.".into(),
+                calls: vec![],
+                truncated: false,
+            },
+            None,
+        ))
+    }
+}
+
+fn verify_report_export(sigma: bool, table: bool, unconfirmed: bool) {
     let root = tempfile::tempdir().unwrap();
     let catalog = Arc::new(
         MappingCatalog::freeze(
@@ -596,40 +660,43 @@ fn signed_sigma_run_and_admitted_rules_verify_in_the_actual_sealed_v12_export() 
     };
     let cancel = CancellationToken::new();
     ingest_login_pair(&large, &case.id, root.path(), "aws.jsonl", &cancel);
-    let pack = admit_test_sigma_pack(&store, &engine, root.path(), &cancel);
-    let time = |text| {
-        irmind_app::IndexedTime::from_rfc3339(text, false)
-            .unwrap()
-            .instant()
-            .unix_micros()
-    };
-    let range = time("2026-11-01T00:00:00Z")..time("2026-11-01T00:00:02Z");
-    let receipt = store
-        .run_sigma(&engine, &case.id, pack, range, &cancel)
-        .unwrap();
-    assert_eq!(receipt.receipt.matched_rows, 1);
-    assert_eq!(receipt.skipped_rules, 1);
-    assert_eq!(receipt.class_coverage.no_rules, 1);
-    assert_eq!(
-        receipt.receipt.status,
-        irmind_app::v10_proofs::SigmaRunStatusV1::CoverageLimited
-    );
-    assert_signed_coverage_notices(&store, &engine, &case.id, &cancel);
-    let findings = engine.findings(&case.id).unwrap();
-    assert_eq!(findings.len(), 1);
-    assert!(!findings[0].confirmed);
-    let plan = store
-        .plan_cited_report(
-            &engine,
-            &case.id,
-            ReportDocumentLanguage::English,
-            ReportDocumentFormat::Markdown,
-            &cancel,
-        )
-        .unwrap();
-    engine
-        .publish_cited_report(&case.id, plan, &cancel)
-        .unwrap();
+    if sigma {
+        run_sigma_for_report(&store, &engine, &case.id, root.path(), &cancel);
+    } else {
+        let entries = store.entries(&case.id).unwrap();
+        let mut batches = irmind_app::IngestionBatches::default();
+        for entry in &entries {
+            assert!(batches.accept(entry).unwrap());
+        }
+        assert!(
+            batches.complete(),
+            "the verifier must take the streaming path"
+        );
+    }
+    publish_replay_report(&store, &engine, &case.id, &cancel, false);
+    if table {
+        engine
+            .materialize_cloudtrail_aggregate(
+                &case.id,
+                irmind_app::cloudtrail_aggregate::Interval::ALL_ACQUIRED,
+                &cancel,
+            )
+            .unwrap();
+    }
+    if unconfirmed {
+        record_unconfirmed_usage(&engine, &case.id);
+    }
+    if table || unconfirmed {
+        if sigma {
+            let findings = engine.findings(&case.id).unwrap();
+            assert_eq!(findings.len(), 1);
+            assert!(!findings[0].confirmed);
+            engine.confirm_finding(&case.id, &findings[0].id).unwrap();
+        }
+        // Keep the table registration separate from the report checkpoint.
+        publish_replay_report(&store, &engine, &case.id, &cancel, false);
+        publish_replay_report(&store, &engine, &case.id, &cancel, true);
+    }
     engine.verify(&case.id).unwrap();
     engine.seal(&case.id).unwrap();
     let package = root.path().join("sigma-executed.irmind");
@@ -639,18 +706,107 @@ fn signed_sigma_run_and_admitted_rules_verify_in_the_actual_sealed_v12_export() 
         .verify_export_details(&package, Some(&key))
         .unwrap();
     assert_eq!(result.format_version, 12);
-    let mut bytes = fs::read(&package).unwrap();
-    let rule = bytes
-        .windows(SIGMA_RULE.len())
-        .position(|bytes| bytes == SIGMA_RULE)
+    verify_report_export_tampering(&package, &key, sigma, table);
+}
+
+fn record_unconfirmed_usage(engine: &Engine<'_>, case: &CaseId) {
+    engine
+        .investigate(case, "Review the synthetic evidence.", &UnconfirmedModel)
         .unwrap();
-    bytes[rule] ^= 1;
-    fs::write(&package, bytes).unwrap();
+    assert_eq!(
+        engine
+            .case_budget(case)
+            .unwrap()
+            .usage
+            .unconfirmed_model_requests,
+        1
+    );
+}
+
+fn verify_report_export_tampering(package: &Path, key: &str, sigma: bool, table: bool) {
+    let bytes = fs::read(package).unwrap();
+    if sigma {
+        assert_tampered_export_rejected(package, key, &bytes, SIGMA_RULE, None);
+    }
+    assert_tampered_export_rejected(package, key, &bytes, b"## Signed Sigma run", None);
+    if table {
+        let notice = b"CloudTrail aggregate claims are verifiable only in the local case.";
+        assert_tampered_export_rejected(package, key, &bytes, notice, Some(b' '));
+        let audit_kind = b"cloudtrail-aggregate-v1";
+        assert_tampered_export_rejected(package, key, &bytes, audit_kind, None);
+    }
+}
+
+fn assert_tampered_export_rejected(
+    package: &Path,
+    key: &str,
+    original: &[u8],
+    target: &[u8],
+    replacement: Option<u8>,
+) {
+    let mut bytes = original.to_vec();
+    let start = bytes
+        .windows(target.len())
+        .position(|part| part == target)
+        .unwrap();
+    if let Some(byte) = replacement {
+        bytes[start..start + target.len()].fill(byte);
+    } else {
+        bytes[start + target.len() - 1] ^= 1;
+    }
+    fs::write(package, bytes).unwrap();
     assert!(
         LocalExportVerifier
-            .verify_export_details(&package, Some(&key))
+            .verify_export_details(package, Some(key))
             .is_err()
     );
+}
+
+fn publish_replay_report(
+    store: &LocalStore,
+    engine: &Engine<'_>,
+    case: &CaseId,
+    cancel: &CancellationToken,
+    spanish_pdf: bool,
+) {
+    let (language, format) = if spanish_pdf {
+        (ReportDocumentLanguage::Spanish, ReportDocumentFormat::Pdf)
+    } else {
+        (
+            ReportDocumentLanguage::English,
+            ReportDocumentFormat::Markdown,
+        )
+    };
+    let plan = store
+        .plan_cited_report(engine, case, language, format, cancel)
+        .unwrap();
+    engine.publish_cited_report(case, plan, cancel).unwrap();
+}
+
+fn run_sigma_for_report(
+    store: &LocalStore,
+    engine: &Engine<'_>,
+    case: &CaseId,
+    root: &Path,
+    cancel: &CancellationToken,
+) {
+    let pack = admit_test_sigma_pack(store, engine, root, cancel);
+    let time = |text| {
+        irmind_app::IndexedTime::from_rfc3339(text, false)
+            .unwrap()
+            .instant()
+            .unix_micros()
+    };
+    let range = time("2026-11-01T00:00:00Z")..time("2026-11-01T00:00:02Z");
+    let receipt = store.run_sigma(engine, case, pack, range, cancel).unwrap();
+    assert_eq!(receipt.receipt.matched_rows, 1);
+    assert_eq!(receipt.skipped_rules, 1);
+    assert_eq!(receipt.class_coverage.no_rules, 1);
+    assert_eq!(
+        receipt.receipt.status,
+        irmind_app::v10_proofs::SigmaRunStatusV1::CoverageLimited
+    );
+    assert_signed_coverage_notices(store, engine, case, cancel);
 }
 
 fn assert_signed_coverage_notices(
