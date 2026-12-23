@@ -73,8 +73,11 @@ export V12.
 ## Release qualification for case sealing
 
 The maintainer decision for v0.8.12 adopted the paired F3 gate in
-[#514](https://github.com/ns2switch/irmind/issues/514). Run at least eight
-pairs at each of 20,000, 40,000 and 80,000 sources. Use the signed binary of
+[#514](https://github.com/ns2switch/irmind/issues/514). Run 24 pairs at each of
+20,000, 40,000 and 80,000 sources for a release qualification. Use eight
+pairs for exploration. A repeated series is independent and uses fresh
+observations. Run a separate 12-pair A/A control with the published binary
+at 80,000 sources to record A/A repeatability for each qualification. Use the signed binary of
 the previous published release (A) and the signed rehearsal binary for the
 exact candidate (B). Alternate A/B and B/A blocks. Use the same host, test
 window and fixture, with resident pages and an idle machine. Record the
