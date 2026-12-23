@@ -12,7 +12,6 @@ import subprocess
 import sys
 import tarfile
 import tempfile
-from time import monotonic
 
 from check_release_binary_versions import LOG, PROOF, bind_built_helper, check_native
 from reproduce_release_profile import mapping_identities
@@ -112,7 +111,6 @@ def mcp_release_inputs(checkout, commit, env):
 
 def observed_main(checkout, commit, source, target_dir, env, destination, name):
     _, _, target = PLATFORMS[destination]
-    started = monotonic()
     with tempfile.TemporaryDirectory(prefix="ir-map-input-") as temporary:
         spool = Path(temporary)
         compiler = spool / ("observe.exe" if os.name == "nt" else "observe")
@@ -127,11 +125,9 @@ def observed_main(checkout, commit, source, target_dir, env, destination, name):
             "IRMIND_NATIVE_MAPPING_OBSERVATIONS": str(records),
         }
         binary = cargo_build(source, target_dir, env, target, name, ["-p", "irmind"])
-        compiled = monotonic()
         packages = cargo_metadata(source, env | {"CARGO_TARGET_DIR": str(target_dir)})
         observation = normalize(records, packages, checkout, commit, source, destination, env)
-    print(f"{destination}: observed release build {compiled - started:.3f} s; "
-          f"closure collection {monotonic() - compiled:.3f} s")
+    print(f"{destination}: recorded native mapping inputs")
     directory = env.get("IRMIND_NATIVE_MAPPING_MANIFEST_DIR")
     if directory:
         expected = {

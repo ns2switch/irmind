@@ -147,6 +147,19 @@ fn run_scenario(binary: &Path, output: &Path, scenario: &Scenario) {
     let bytes = fs::read(&export).unwrap();
     assert!(bytes.len() < 16 * 1024 * 1024);
     assert_package(&bytes, &finding, scenario);
+    let portable_home = scratch.path().join("independent-verifier");
+    let verified = command(binary, &portable_home)
+        .arg("verify-export")
+        .arg(&export)
+        .args(["--expected-key", &key])
+        .output()
+        .unwrap();
+    assert!(
+        verified.status.success(),
+        "independent verification failed: {}",
+        String::from_utf8_lossy(&verified.stderr)
+    );
+    assert!(!portable_home.exists());
     if source.is_dir() {
         assert_cloudtrail_originals(&bytes, &source);
     }

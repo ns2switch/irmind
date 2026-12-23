@@ -13,6 +13,8 @@ This file records user-visible changes. IRMind remains a pre-release for evaluat
   activity in local-scope cases.
 - Cite aggregate results in the local case and retain export verification for
   citations to individual rows.
+- Fix independent verification of some legitimate exports containing signed reports.
+  The original data and signatures were unaffected. Verify existing exports with IRMind v0.8.13.
 - Create new cases in format 9 and continue opening format 8 cases.
 - Update the AWS forensic methods to use the table and trace results to the
   original records.

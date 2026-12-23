@@ -106,7 +106,8 @@ mod report;
 pub use report::{
     ReportDocument, ReportDocumentFormat, ReportDocumentLanguage, ReportLimitation, ReportLocator,
     ReportPublicationPlan, ReportReplay, ReportStatement, ResolvedReportCoverage,
-    report_object_keys, report_publication, verify_report_history, verify_streamed_reports,
+    report_object_keys, report_publication, report_replay_needs, verify_report_history,
+    verify_streamed_reports,
 };
 mod skills;
 pub use skills::{
