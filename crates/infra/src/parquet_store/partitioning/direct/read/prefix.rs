@@ -45,6 +45,7 @@ pub(super) fn plan_source(
             parser: request.parser,
             decode_budget: input.decode_budget,
         },
+        request.cloudtrail_guard,
         &mut |row| prefix.push(row, store, request.case_id, input.budget, cancel),
     ) {
         Err(AppError::Cancelled) if prefix.must_replay && !cancel.is_cancelled() => {

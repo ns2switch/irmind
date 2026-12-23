@@ -122,6 +122,7 @@ impl IngestionBatches {
 
 #[derive(Default)]
 struct WorkspaceHistory {
+    has_cloudtrail: bool,
     latest_artifact: Option<SignedEntry>,
     entries: Vec<SignedEntry>,
 }
@@ -129,7 +130,8 @@ struct WorkspaceHistory {
 impl WorkspaceHistory {
     fn accept(&mut self, entry: &SignedEntry) {
         match entry.kind {
-            Kind::SourceRecordSetV1 | Kind::MappingProfileV1 | Kind::MappingRunV1 => {}
+            Kind::MappingRunV1 => self.has_cloudtrail |= Engine::is_cloudtrail_mapping_run(entry),
+            Kind::SourceRecordSetV1 | Kind::MappingProfileV1 => {}
             Kind::ParquetArtifactV3 => self.latest_artifact = Some(entry.clone()),
             _ => self.entries.push(entry.clone()),
         }
@@ -316,6 +318,10 @@ impl WorkspaceReplay {
             approvals: self.approvals.finish(),
             findings,
             hashes: evidence.copied,
+            has_cloudtrail: self
+                .history
+                .as_ref()
+                .is_some_and(|history| history.has_cloudtrail),
             audit: self
                 .history
                 .map_or_else(Vec::new, |history| history.finish(&head)),

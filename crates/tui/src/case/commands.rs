@@ -560,8 +560,11 @@ impl<'env, 'ports> CaseRuntime<'_, 'env, 'ports> {
                     } else {
                         format!(" · {rejected} rejected; expand the rejection cards for details")
                     };
+                    let aggregate = summary
+                        .aggregation_notice
+                        .map_or_else(String::new, |notice| format!(" · {notice}"));
                     Ok(format!(
-                        "Ingested {count} {}{integrity}{rejected}",
+                        "Ingested {count} {}{integrity}{rejected}{aggregate}",
                         if count == 1 { "file" } else { "files" }
                     ))
                 })

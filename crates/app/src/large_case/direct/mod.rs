@@ -37,12 +37,18 @@ impl LargeCaseUseCases<'_, '_> {
             self.verify_direct_existing(request, &mut ingested)?;
             return Ok(Some(ingested));
         }
+        let cloudtrail_enabled = self.engine.cloudtrail_ingest_enabled(request.id)?;
+        let scoped = cloudtrail_enabled
+            .then(|| self.engine.guard.case_evidence_guard(request.id))
+            .flatten();
+        let cloudtrail_guard =
+            cloudtrail_enabled.then(|| scoped.as_deref().unwrap_or(self.engine.guard.as_ref()));
         let mut verified_existing = false;
         let mut used_direct = false;
         let mut prepared_window = VecDeque::new();
         while !pending.is_empty() {
             if prepared_window.is_empty() {
-                prepared_window = self.prepare_window(request, &pending)?;
+                prepared_window = self.prepare_window(request, &pending, cloudtrail_guard)?;
             }
             let ready = prepared_window
                 .iter()
@@ -74,7 +80,7 @@ impl LargeCaseUseCases<'_, '_> {
                 let attempt = prepared_window.pop_front().map_or_else(
                     || {
                         self.store.prepare_mapped_ingest(
-                            self.mapped_request(request, &paths),
+                            self.mapped_request(request, &paths, cloudtrail_guard),
                             request.cancel,
                         )
                     },
@@ -281,6 +287,7 @@ impl LargeCaseUseCases<'_, '_> {
         &self,
         request: &Request<'_>,
         pending: &VecDeque<String>,
+        cloudtrail_guard: Option<&dyn crate::ContentGuard>,
     ) -> Result<crate::mapped_ingest::PreparedMappedWindow, AppError> {
         if pending.len() <= MAPPED_GROUP_SOURCES || request.copy_original {
             return Ok(VecDeque::new());
@@ -290,14 +297,17 @@ impl LargeCaseUseCases<'_, '_> {
             .take(MAPPED_GROUP_SOURCES * MAPPED_WINDOW_GROUPS)
             .cloned()
             .collect::<Vec<_>>();
-        self.store
-            .prepare_mapped_window(self.mapped_request(request, &paths), request.cancel)
+        self.store.prepare_mapped_window(
+            self.mapped_request(request, &paths, cloudtrail_guard),
+            request.cancel,
+        )
     }
 
     fn mapped_request<'a>(
         &'a self,
         request: &'a Request<'_>,
         paths: &'a [String],
+        cloudtrail_guard: Option<&'a dyn crate::ContentGuard>,
     ) -> MappedIngestRequest<'a> {
         MappedIngestRequest {
             case_id: request.id,
@@ -305,6 +315,7 @@ impl LargeCaseUseCases<'_, '_> {
             relative_paths: paths,
             copy_original: request.copy_original,
             parser: self.parser,
+            cloudtrail_guard,
             committed_artifacts: crate::mapped_ingest::CommittedArtifacts::IndexedWithSources {
                 artifacts: request.known_artifacts,
                 sources: &request.known_indexed_hashes,

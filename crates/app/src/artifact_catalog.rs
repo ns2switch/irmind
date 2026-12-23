@@ -11,6 +11,13 @@ pub struct ArtifactCatalog {
     pub evtx_sources: std::collections::BTreeSet<irmind_domain::EvidenceHash>,
 }
 
+pub struct ActiveArtifactCatalog {
+    pub artifacts: Vec<irmind_domain::ParquetArtifact>,
+    pub record_limits: std::collections::BTreeMap<irmind_domain::EvidenceHash, u64>,
+    pub empty_evtx_sources: std::collections::BTreeSet<irmind_domain::EvidenceHash>,
+    pub evtx_sources: std::collections::BTreeSet<irmind_domain::EvidenceHash>,
+}
+
 pub(crate) struct VerifiedCatalog<'a> {
     pub(crate) artifacts: Vec<&'a irmind_domain::ParquetArtifactV3>,
     active_paths: std::collections::BTreeSet<&'a str>,
@@ -221,6 +228,41 @@ impl ArtifactCatalogBuilder {
         }
         Ok((empty_sources, retained_sets))
     }
+}
+
+pub fn active_artifact_catalog(entries: &[SignedEntry]) -> Result<ActiveArtifactCatalog, AppError> {
+    use irmind_domain::ParquetArtifact;
+    use std::collections::BTreeMap;
+    let mut builder = ArtifactCatalogBuilder::default();
+    for entry in entries {
+        builder.accept(entry)?;
+    }
+    let verified = builder.verified_catalog()?;
+    let record_limits = verified.record_limits;
+    let empty_evtx_sources = verified.empty_evtx_sources;
+    let evtx_sources = verified.evtx_sources;
+    let mut by_path = builder
+        .mapped
+        .into_active()
+        .map_err(|_| AppError::InvalidChain(0))?
+        .into_iter()
+        .map(|artifact| (artifact.core().path.clone(), artifact))
+        .collect::<BTreeMap<_, _>>();
+    let artifacts = builder
+        .artifact_order
+        .iter()
+        .filter_map(|path| by_path.remove(path))
+        .map(ParquetArtifact::V3)
+        .collect();
+    if !by_path.is_empty() {
+        return Err(AppError::InvalidChain(0));
+    }
+    Ok(ActiveArtifactCatalog {
+        artifacts,
+        record_limits,
+        empty_evtx_sources,
+        evtx_sources,
+    })
 }
 
 pub fn artifact_catalog(entries: &[SignedEntry]) -> Result<ArtifactCatalog, AppError> {

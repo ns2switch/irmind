@@ -26,7 +26,7 @@ pub const MAX_COPIED_EVIDENCE_BYTES: u64 = 50_000_000;
 pub struct VerifiedIndexedCase<'a> {
     pub(crate) id: &'a CaseId,
     pub(crate) entries: &'a [SignedEntry],
-    pub(crate) operations: &'a [SignedOperation],
+    pub(crate) operation_head: Option<(u64, [u8; 32])>,
 }
 
 impl VerifiedIndexedCase<'_> {
@@ -39,7 +39,7 @@ impl VerifiedIndexedCase<'_> {
     }
 
     pub fn operation_head(&self) -> Option<(u64, [u8; 32])> {
-        self.operations.last().map(|entry| (entry.seq, entry.hash))
+        self.operation_head
     }
 }
 
@@ -56,6 +56,75 @@ pub trait EvidenceStore: Send + Sync {
 }
 
 pub trait EvidenceGraph: Send + Sync {
+    fn assemble_cloudtrail_aggregate(
+        &self,
+        _case: &VerifiedIndexedCase<'_>,
+        _previous: Option<crate::cloudtrail_aggregate::Descriptor>,
+        _cancel: &CancellationToken,
+    ) -> Result<crate::cloudtrail_aggregate::Descriptor, AppError> {
+        Err(AppError::Policy(
+            "CloudTrail writer projections are unavailable".into(),
+        ))
+    }
+    fn begin_cloudtrail_partials(&self, _id: &CaseId) -> bool {
+        false
+    }
+    fn cloudtrail_partials_active(&self, _id: &CaseId) -> bool {
+        false
+    }
+    fn discard_cloudtrail_partials(&self, _id: &CaseId) {}
+
+    fn materialize_cloudtrail_aggregate(
+        &self,
+        _case: &VerifiedIndexedCase<'_>,
+        _interval: crate::cloudtrail_aggregate::Interval,
+        _guard: &dyn ContentGuard,
+        _cancel: &CancellationToken,
+    ) -> Result<crate::cloudtrail_aggregate::Descriptor, AppError> {
+        Err(AppError::Policy(
+            "CloudTrail aggregate storage is unavailable".into(),
+        ))
+    }
+    fn read_cloudtrail_aggregate(
+        &self,
+        _case: &VerifiedIndexedCase<'_>,
+        _descriptor: crate::cloudtrail_aggregate::Descriptor,
+        _query: crate::cloudtrail_aggregate::CombinationQuery<'_>,
+        _cancel: &CancellationToken,
+    ) -> Result<crate::cloudtrail_aggregate::HourlyAggregate, AppError> {
+        Err(AppError::Policy(
+            "CloudTrail aggregate storage is unavailable".into(),
+        ))
+    }
+    fn check_cloudtrail_aggregate(
+        &self,
+        _id: &CaseId,
+        _descriptor: &crate::cloudtrail_aggregate::Descriptor,
+    ) -> Result<(), AppError> {
+        Err(AppError::Policy(
+            "CloudTrail aggregate storage is unavailable".into(),
+        ))
+    }
+    fn bind_cloudtrail_aggregate_inventory(
+        &self,
+        _case: &VerifiedIndexedCase<'_>,
+        _descriptor: &mut crate::cloudtrail_aggregate::Descriptor,
+    ) -> Result<(), AppError> {
+        Ok(())
+    }
+
+    fn verify_cloudtrail_aggregate(
+        &self,
+        _case: &VerifiedIndexedCase<'_>,
+        _descriptor: &crate::cloudtrail_aggregate::Descriptor,
+        _guard: &dyn ContentGuard,
+        _cancel: &CancellationToken,
+    ) -> Result<(), AppError> {
+        Err(AppError::Policy(
+            "CloudTrail aggregate verification is unavailable".into(),
+        ))
+    }
+
     fn graph_version(&self) -> &'static str;
     fn graph_summary(&self, id: &CaseId) -> Result<String, AppError>;
     /// Initial model context can use a partial timeline with a coverage notice.
@@ -619,6 +688,7 @@ pub trait ExportVerifier: Send + Sync {
             source_bytes_verified: 0,
             source_bytes_unavailable: 0,
             source_query_limits: Vec::new(),
+            cloudtrail_aggregates_local_only: false,
         })
     }
 }
@@ -632,6 +702,7 @@ pub struct ExportVerification {
     pub source_bytes_verified: usize,
     pub source_bytes_unavailable: usize,
     pub source_query_limits: Vec<crate::source_queries::SourceQueryLimitNotice>,
+    pub cloudtrail_aggregates_local_only: bool,
 }
 
 pub trait LargeCaseExporter: Send + Sync {

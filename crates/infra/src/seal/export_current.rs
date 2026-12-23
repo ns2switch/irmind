@@ -339,5 +339,6 @@ pub(super) fn export_result(
         source_bytes_verified,
         source_bytes_unavailable: source_manifests.saturating_sub(source_bytes_verified),
         source_query_limits: Vec::new(),
+        cloudtrail_aggregates_local_only: false,
     }
 }

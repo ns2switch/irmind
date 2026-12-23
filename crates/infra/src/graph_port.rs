@@ -4,6 +4,13 @@ use crate::{
 use irmind_app::{CancellationToken, VerifiedIndexedCase};
 use irmind_domain::{CaseScope, EvidenceHash, GraphQueryFilter, ParquetArtifact};
 
+pub(crate) struct CloudTrailInventory {
+    pub(crate) case: CaseId,
+    pub(crate) head: String,
+    pub(crate) files: std::collections::BTreeSet<String>,
+    pub(crate) originals: std::collections::BTreeSet<String>,
+}
+
 pub(crate) struct QueryCatalog {
     pub(crate) artifacts: Vec<ParquetArtifact>,
     record_limits: std::collections::BTreeMap<EvidenceHash, u64>,
@@ -29,6 +36,73 @@ mod catalog;
 pub(crate) use catalog::CachedCatalog;
 
 impl EvidenceGraph for LocalStore {
+    fn assemble_cloudtrail_aggregate(
+        &self,
+        case: &VerifiedIndexedCase<'_>,
+        previous: Option<irmind_app::cloudtrail_aggregate::Descriptor>,
+        cancel: &CancellationToken,
+    ) -> Result<irmind_app::cloudtrail_aggregate::Descriptor, AppError> {
+        self.assemble_captured_cloudtrail(case, previous, cancel)
+    }
+
+    fn begin_cloudtrail_partials(&self, id: &CaseId) -> bool {
+        self.parquet.begin_cloudtrail_partials(id).unwrap_or(false)
+    }
+
+    fn cloudtrail_partials_active(&self, id: &CaseId) -> bool {
+        self.parquet.cloudtrail_partials_active(id)
+    }
+
+    fn discard_cloudtrail_partials(&self, id: &CaseId) {
+        self.parquet.discard_cloudtrail_partials(id);
+    }
+
+    fn materialize_cloudtrail_aggregate(
+        &self,
+        case: &VerifiedIndexedCase<'_>,
+        interval: irmind_app::cloudtrail_aggregate::Interval,
+        guard: &dyn irmind_app::ContentGuard,
+        cancel: &CancellationToken,
+    ) -> Result<irmind_app::cloudtrail_aggregate::Descriptor, AppError> {
+        self.materialize_cloudtrail_for_engine(case, interval, guard, cancel)
+    }
+
+    fn read_cloudtrail_aggregate(
+        &self,
+        case: &VerifiedIndexedCase<'_>,
+        descriptor: irmind_app::cloudtrail_aggregate::Descriptor,
+        query: irmind_app::cloudtrail_aggregate::CombinationQuery<'_>,
+        cancel: &CancellationToken,
+    ) -> Result<irmind_app::cloudtrail_aggregate::HourlyAggregate, AppError> {
+        self.read_registered_cloudtrail_aggregate(case, descriptor, query, cancel)
+    }
+
+    fn check_cloudtrail_aggregate(
+        &self,
+        id: &CaseId,
+        descriptor: &irmind_app::cloudtrail_aggregate::Descriptor,
+    ) -> Result<(), AppError> {
+        self.check_cloudtrail_aggregate_file(id, descriptor)
+    }
+
+    fn bind_cloudtrail_aggregate_inventory(
+        &self,
+        case: &VerifiedIndexedCase<'_>,
+        descriptor: &mut irmind_app::cloudtrail_aggregate::Descriptor,
+    ) -> Result<(), AppError> {
+        self.bind_cloudtrail_query_inventory(case, descriptor)
+    }
+
+    fn verify_cloudtrail_aggregate(
+        &self,
+        case: &VerifiedIndexedCase<'_>,
+        descriptor: &irmind_app::cloudtrail_aggregate::Descriptor,
+        guard: &dyn irmind_app::ContentGuard,
+        cancel: &CancellationToken,
+    ) -> Result<(), AppError> {
+        self.verify_cloudtrail_for_engine(case, descriptor, guard, cancel)
+    }
+
     fn graph_version(&self) -> &'static str {
         "parquet-graph-v1"
     }

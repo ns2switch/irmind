@@ -127,6 +127,7 @@ fn initial_state(
         audit: entries,
         audit_base: _,
         operations,
+        has_cloudtrail,
     } = snapshot;
     let (mut conversation, keystore_profile) =
         welcome_conversation(engine, &case, model, io_ops, resumed)?;
@@ -139,6 +140,9 @@ fn initial_state(
         model.is_none(),
         !approvals.is_empty(),
     );
+    if has_cloudtrail && let Some(notice) = engine.cloudtrail_aggregate_notice(&case, &entries)? {
+        conversation.push(Card::new(CardKind::Welcome, "CloudTrail", notice, false));
+    }
     let instance_sources = irmind_app::recorded_instance_sources(&entries)?;
     Ok(CaseState {
         case,

@@ -122,13 +122,23 @@ el caso. Para incluir los bytes originales en el paquete, sella el caso y usa
 `irmind export <id-del-caso> <paquete> --include-originals --source-root <raíz>`.
 El comando equivalente en la TUI es `/export --with-originals <raíz>`.
 
+### Citas de agregados de CloudTrail en V12
+
+El caso local verifica el agregado y el vínculo del seudónimo con el
+keystore. El informe firmado y la verificación independiente de V12 marcan
+las citas de agregados como **verificable solo en el caso local**. V12 sigue
+verificando las citas de filas concretas. El recálculo independiente de
+agregados desde el export se sigue en [#539](https://github.com/ns2switch/irmind/issues/539).
+
 ## Casos y exportaciones de una versión anterior
 
-La versión 0.8 usa el marcador de caso 8, artefactos Parquet V3 con mapeo y la
-exportación V12. Usa la versión que creó el caso para abrirlo, verificarlo o
-exportarlo. Para usar la versión actual, verifica los originales con la versión
-que creó el caso e ingiérelos en un caso nuevo. El caso original conserva sus
-aprobaciones, hallazgos confirmados y sello.
+A partir de v0.8.13, los casos nuevos usan el formato de caso 9. IRMind
+v0.8.13 abre y verifica casos en formato 8. Para esos casos, recalcula los
+agregados de CloudTrail a petición del analista y registra la operación sin
+reescribir la evidencia firmada. IRMind v0.8.12 rechaza los casos en formato 9.
+El contenedor de exportación sigue siendo V12. Para un caso anterior al
+formato 8, verifica los originales con la versión que creó el caso e
+ingiérelos en un caso nuevo para trabajar con la versión actual.
 
 ## Ejecutar un análisis Sigma firmado
 

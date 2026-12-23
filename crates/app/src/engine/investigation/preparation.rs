@@ -15,7 +15,7 @@ impl Engine<'_> {
         if case.sealed {
             return Err(AppError::Sealed);
         }
-        self.verify_unlocked(id_owned)?;
+        self.verify_investigation_unlocked(id_owned, &crate::CancellationToken::new())?;
         self.require_no_active_subagents(id_owned)?;
         let budget = self.case_budget_unlocked(id_owned)?.require_effective()?;
         let entries = self.audit_log.entries(id_owned)?;
@@ -68,6 +68,8 @@ impl Engine<'_> {
             timeline_text.push_str("\nEVTX coverage is partial. One or more sources include nonzero slots outside the active range. The queries cover indexed records only.");
         }
         let timeline = self.screen_and_audit(id_owned, &timeline_text, "Timeline", None)?;
+        let has_cloudtrail_aggregates = self.allows_cloudtrail_aggregate(&case)
+            && !crate::cloudtrail_aggregate::current_descriptors(&entries)?.is_empty();
         Ok(PreparedInvestigation {
             case,
             screened,
@@ -81,21 +83,22 @@ impl Engine<'_> {
             budget,
             copied_sources,
             has_indexed_evtx,
+            has_cloudtrail_aggregates,
             key_scope,
         })
     }
 
-    fn case_has_cloudtrail(entries: &[SignedEntry]) -> bool {
-        entries
-            .iter()
-            .filter(|entry| entry.kind == AuditEventKind::MappingRunV1)
-            .any(|entry| {
-                irmind_domain::MappingRunV1::decode(&entry.payload).is_ok_and(|run| {
-                    run.routes().iter().any(|route| {
-                        route
-                            .mapping()
-                            .is_some_and(|mapping| mapping.id() == "mapping-cloudtrail")
-                    })
+    pub(crate) fn case_has_cloudtrail(entries: &[SignedEntry]) -> bool {
+        entries.iter().any(Self::is_cloudtrail_mapping_run)
+    }
+
+    pub(crate) fn is_cloudtrail_mapping_run(entry: &SignedEntry) -> bool {
+        entry.kind == AuditEventKind::MappingRunV1
+            && irmind_domain::MappingRunV1::decode(&entry.payload).is_ok_and(|run| {
+                run.routes().iter().any(|route| {
+                    route
+                        .mapping()
+                        .is_some_and(|mapping| mapping.id() == "mapping-cloudtrail")
                 })
             })
     }

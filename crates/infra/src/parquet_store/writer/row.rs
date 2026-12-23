@@ -8,8 +8,8 @@ use serde_json::Value;
 #[derive(serde::Serialize, serde::Deserialize)]
 pub(in crate::parquet_store) struct RecordRow {
     pub(in crate::parquet_store) partition: Partition,
-    pub(super) hash: String,
-    pub(super) index: u64,
+    pub(in crate::parquet_store) hash: String,
+    pub(in crate::parquet_store) index: u64,
     pub(super) at: String,
     pub(super) event: String,
     pub(super) text: String,
@@ -17,11 +17,14 @@ pub(in crate::parquet_store) struct RecordRow {
     pub(super) entity_pairs: Vec<(String, String)>,
     pub(super) relations: String,
     #[serde(with = "super::staged_time")]
-    pub(super) time: Option<irmind_app::IndexedTime>,
+    pub(in crate::parquet_store) time: Option<irmind_app::IndexedTime>,
     pub(super) source_offset: Option<u64>,
     pub(super) precise: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(in crate::parquet_store) common: Option<super::common::CommonRow>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(in crate::parquet_store) aggregate:
+        Option<super::super::scan::event_query::cloudtrail_hourly::GuardedDimensions>,
     pub(in crate::parquet_store) profile: u8,
     pub(in crate::parquet_store) scope_account: String,
     pub(in crate::parquet_store) scope_region: String,
@@ -109,6 +112,7 @@ impl RecordRow {
             scope_region: region.into(),
             scope_host: String::new(),
             scope_cluster: String::new(),
+            aggregate: None,
         })
     }
 
@@ -136,6 +140,9 @@ impl RecordRow {
         self.common
             .as_ref()
             .map_or(0, super::common::CommonRow::estimated_bytes)
+            + self.aggregate.as_ref().map_or(0, |(fields, _)| {
+                2048 + fields.values().map(String::len).sum::<usize>()
+            })
             + self.text.len()
             + self.entities.len()
             + self.relations.len()

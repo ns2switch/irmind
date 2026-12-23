@@ -72,10 +72,10 @@ impl LocalStore {
         })
     }
 
-    pub(crate) fn query_catalog_from_verified_case(
+    pub(crate) fn check_verified_query_head<'case>(
         &self,
-        case: &VerifiedIndexedCase<'_>,
-    ) -> Result<super::QueryCatalog, AppError> {
+        case: &'case VerifiedIndexedCase<'_>,
+    ) -> Result<&'case irmind_app::SignedEntry, AppError> {
         let id = case.id();
         let head = case.entries().last().ok_or(AppError::InvalidChain(0))?;
         if self.last_entry(id)?.map(|entry| (entry.seq, entry.hash)) != Some((head.seq, head.hash))
@@ -86,8 +86,46 @@ impl LocalStore {
         {
             return Err(AppError::InvalidChain(head.seq));
         }
+        Ok(head)
+    }
+
+    pub(crate) fn query_catalog_from_verified_case(
+        &self,
+        case: &VerifiedIndexedCase<'_>,
+    ) -> Result<super::QueryCatalog, AppError> {
+        let head = self.check_verified_query_head(case)?;
         self.verify_installed_mapping_metadata(case.entries())?;
         let contents = catalog_from_verified_entries(case.entries(), head)?;
+        Ok(super::QueryCatalog {
+            artifacts: contents.artifacts.unwrap_or_default(),
+            source_names: contents.source_names,
+            record_limits: contents.record_limits,
+            empty_evtx_sources: contents.empty_evtx_sources,
+            evtx_sources: contents.evtx_sources,
+            source_decoders: contents.source_decoders,
+        })
+    }
+
+    pub(crate) fn query_catalog_of_verified_prefix(
+        &self,
+        case: &VerifiedIndexedCase<'_>,
+        checkpoint: &irmind_app::SignedEntry,
+    ) -> Result<super::QueryCatalog, AppError> {
+        self.check_verified_query_head(case)?;
+        let count =
+            usize::try_from(checkpoint.seq).map_err(|_| AppError::InvalidChain(checkpoint.seq))?;
+        let prefix = case
+            .entries()
+            .get(..count)
+            .ok_or(AppError::InvalidChain(checkpoint.seq))?;
+        if prefix
+            .last()
+            .is_none_or(|entry| entry.hash != checkpoint.hash || entry.seq != checkpoint.seq)
+        {
+            return Err(AppError::InvalidChain(checkpoint.seq));
+        }
+        self.verify_installed_mapping_metadata(prefix)?;
+        let contents = catalog_from_verified_entries(prefix, checkpoint)?;
         Ok(super::QueryCatalog {
             artifacts: contents.artifacts.unwrap_or_default(),
             source_names: contents.source_names,
@@ -232,8 +270,8 @@ fn catalog_from_verified_entries(
     {
         return Err(AppError::InvalidChain(last.seq));
     }
-    let catalog = irmind_app::artifact_catalog(entries)?;
-    let selected = catalog.active;
+    let catalog = irmind_app::active_artifact_catalog(entries)?;
+    let selected = catalog.artifacts;
     let empty = catalog
         .empty_evtx_sources
         .iter()

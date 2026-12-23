@@ -71,6 +71,15 @@ pub(super) fn model_policy_refusal(error: &AppError) -> Option<&'static str> {
     use AdapterPolicyError as Adapter;
     match error {
         AppError::Policy(_) => Some("case policy does not allow this request"),
+        AppError::Fixed(FixedAppError::AdapterPolicy(Adapter::CloudTrailAggregateDeadline)) => {
+            Some("the CloudTrail aggregate read reached its time limit. Narrow the interval")
+        }
+        AppError::Fixed(FixedAppError::AdapterPolicy(Adapter::CloudTrailAggregateMemory)) => Some(
+            "the CloudTrail aggregate query reached its memory limit. Narrow the filters or interval",
+        ),
+        AppError::Fixed(FixedAppError::AdapterPolicy(Adapter::CloudTrailAggregateArguments)) => {
+            Some("the CloudTrail aggregate arguments are invalid. Check the dimensions and filters")
+        }
         AppError::Fixed(FixedAppError::AdapterPolicy(Adapter::GraphQueryFileLimit)) => {
             Some("the query selected too many Parquet files. Narrow the source or time range")
         }

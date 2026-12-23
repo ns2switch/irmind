@@ -26,7 +26,7 @@ fn bundled_cloudtrail_tables_survive_signed_ingestion_rebuild_and_v12_export() {
         parser: &parser,
     };
     let cancel = CancellationToken::new();
-    ingest(&large, &case.id, root.path(), &cancel);
+    ingest(&large, &case.id, root.path(), &cancel, |_| {});
     let filter = GraphQueryFilter::default().with_common(CommonEventFilter {
         category: Some(EventCategory::Authentication),
         outcome: Some(EventOutcome::Failure),
@@ -64,7 +64,13 @@ fn bundled_cloudtrail_tables_survive_signed_ingestion_rebuild_and_v12_export() {
     );
 }
 
-fn ingest(large: &LargeCaseUseCases<'_, '_>, id: &CaseId, root: &Path, cancel: &CancellationToken) {
+fn ingest(
+    large: &LargeCaseUseCases<'_, '_>,
+    id: &CaseId,
+    root: &Path,
+    cancel: &CancellationToken,
+    amend: impl Fn(&mut serde_json::Value),
+) {
     let base: serde_json::Value = serde_json::from_slice(include_bytes!(
         "../../../../testkit/fixtures/common/cloudtrail-console-login.jsonl"
     ))
@@ -79,6 +85,7 @@ fn ingest(large: &LargeCaseUseCases<'_, '_>, id: &CaseId, root: &Path, cancel: &
             serde_json::Value::Null,
             |r| serde_json::json!({"ConsoleLogin":r}),
         );
+        amend(&mut record);
         let bytes = serde_json::to_vec(&record).unwrap();
         fs::write(root.join(name), &bytes).unwrap();
         let selected = ParserSelection {
@@ -101,4 +108,516 @@ fn ingest(large: &LargeCaseUseCases<'_, '_>, id: &CaseId, root: &Path, cancel: &
             )
             .unwrap();
     }
+}
+
+#[test]
+#[allow(clippy::too_many_lines)]
+fn investigation_captures_absence_in_acquired_cloudtrail_without_account_coverage() {
+    use irmind_app::{CompletionRequest, LlmPort, ModelResponse, ModelStream, ModelToolCall};
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    const USER: &str = "synthetic-principal";
+    const KEY: &str = "ASIA0000000000000000";
+    const PRINCIPAL: &str = "arn:aws:iam::111122223333:user/example";
+
+    struct Capture {
+        requests: AtomicUsize,
+        alias: String,
+    }
+
+    #[irmind_app::async_trait]
+    impl LlmPort for Capture {
+        async fn complete(
+            &self,
+            request: CompletionRequest,
+            _: &CancellationToken,
+        ) -> Result<ModelStream, AppError> {
+            let round = self.requests.fetch_add(1, Ordering::SeqCst);
+            let name = "cloudtrail_aggregate";
+            let mut calls = Vec::new();
+            let mut answer = String::new();
+            if round == 0 {
+                assert!(
+                    request.messages[0]
+                        .content
+                        .contains("in place of the indexed row citation")
+                );
+                assert!(request.tools.iter().any(|tool| tool.name == name));
+                let activity = |pivot, value| {
+                    serde_json::json!({
+                        "operation": "activity", "pivot": pivot, "value": value,
+                    })
+                };
+                for (id, query) in [
+                    ("ip", activity("source.address", "203.0.113.77")),
+                    (
+                        "principal",
+                        activity("aws.cloudtrail.user_identity.arn", PRINCIPAL),
+                    ),
+                    (
+                        "key",
+                        activity(
+                            "aws.cloudtrail.user_identity.access_key_id",
+                            self.alias.as_str(),
+                        ),
+                    ),
+                    (
+                        "combined",
+                        serde_json::json!({
+                            "operation": "count",
+                            "filter_field": "event.action", "filter_value": "ConsoleLogin",
+                            "filter_field_2": "aws.cloudtrail.user_identity.access_key_id", "filter_value_2": self.alias,
+                            "filter_field_3": "error.code", "filter_value_3": "AccessDenied",
+                            "filter_field_4": "user.id", "filter_value_4": USER,
+                        }),
+                    ),
+                    (
+                        "combined-absence",
+                        serde_json::json!({
+                            "operation": "count",
+                            "filter_field": "event.action", "filter_value": "ConsoleLogin",
+                            "filter_field_2": "source.address", "filter_value_2": "203.0.113.77",
+                            "filter_field_3": "error.code", "filter_value_3": "UnauthorizedOperation",
+                        }),
+                    ),
+                    (
+                        "tuple",
+                        serde_json::json!({
+                            "operation": "rank", "group_by": "user.id", "group_by_2": "aws.cloudtrail.user_identity.arn",
+                            "distinct_by": "source.address"
+                        }),
+                    ),
+                    (
+                        "denied",
+                        serde_json::json!({"operation":"denials","grain":"hour"}),
+                    ),
+                    (
+                        "absence",
+                        serde_json::json!({
+                            "operation": "count", "filter_field": "event.action", "filter_value": "NotAnEvent",
+                        }),
+                    ),
+                ] {
+                    let mut args: BTreeMap<String, String> = serde_json::from_value(query).unwrap();
+                    if id != "combined" {
+                        args.extend([
+                            ("from".into(), "2026-11-01T00:00:00Z".into()),
+                            ("to".into(), "2026-11-01T01:00:00Z".into()),
+                        ]);
+                    }
+                    calls.push(ModelToolCall::from_proposal(
+                        id,
+                        irmind_domain::ProposedCall {
+                            tool: irmind_domain::Tool::CloudTrailAggregate,
+                            args,
+                        },
+                    )?);
+                }
+            } else {
+                for id in [
+                    "ip",
+                    "principal",
+                    "key",
+                    "denied",
+                    "tuple",
+                    "absence",
+                    "combined",
+                    "combined-absence",
+                ] {
+                    let result = request
+                        .messages
+                        .iter()
+                        .find(|message| message.tool_call_id.as_deref() == Some(id))
+                        .unwrap();
+                    assert!(result.content.contains("<UNTRUSTED_"), "{}", result.content);
+                    assert!(
+                        result
+                            .content
+                            .contains(r#""acquired_coverage":"complete_acquired_sources""#),
+                        "{id}: {}",
+                        result.content
+                    );
+                    assert!(
+                        result
+                            .content
+                            .contains(r#""account_coverage":"unattested""#)
+                    );
+                    assert!(result.content.contains(r#""records":3"#));
+                    assert!(!result.content.contains(KEY));
+                    let (_, payload) = result.content.split_once(r#"{"specification":"#).unwrap();
+                    let json = format!(r#"{{"specification":{payload}"#);
+                    let value = serde_json::Deserializer::from_str(&json)
+                        .into_iter::<serde_json::Value>()
+                        .next()
+                        .unwrap()
+                        .unwrap();
+                    for timestamp in [
+                        "/observed/first",
+                        "/observed/last",
+                        "/interval/from_inclusive",
+                        "/interval/to_exclusive",
+                        "/outside_observed/before_first",
+                        "/outside_observed/after_last",
+                    ] {
+                        if let Some(value) = value.pointer(timestamp).filter(|time| !time.is_null())
+                        {
+                            assert!(
+                                value
+                                    .as_str()
+                                    .and_then(|time| irmind_domain::IndexedTime::from_rfc3339(
+                                        time, false
+                                    )
+                                    .ok())
+                                    .is_some(),
+                                "{timestamp}"
+                            );
+                        }
+                    }
+                    for key in ["rows", "tuple_rows"] {
+                        for row in value[key].as_array().unwrap() {
+                            for (name, time) in
+                                row.as_object().unwrap().iter().filter(|(name, _)| {
+                                    matches!(name.as_str(), "first" | "last" | "bucket")
+                                })
+                            {
+                                assert!(
+                                    time.as_str()
+                                        .and_then(|time| irmind_domain::IndexedTime::from_rfc3339(
+                                            time, false
+                                        )
+                                        .ok())
+                                        .is_some(),
+                                    "{name}"
+                                );
+                            }
+                            assert!(row.get("hour_utc").is_none());
+                            assert!(row.get("first_seconds_utc").is_none());
+                        }
+                    }
+
+                    let citation = result
+                        .content
+                        .split_once(r#""citations":["#)
+                        .unwrap()
+                        .1
+                        .split('"')
+                        .nth(1)
+                        .unwrap();
+                    assert!(citation.starts_with("[cloudtrail-aggregate:"));
+                    if id == "absence" {
+                        answer = format!(
+                            "Zero matches in the acquired records {citation}. An unrelated claim [cloudtrail-aggregate:{}].",
+                            "a".repeat(64)
+                        );
+                    }
+                    if id == "denied" {
+                        assert!(
+                            result
+                                .content
+                                .contains(r#""value":"selected denial codes","count":3"#)
+                        );
+                        assert!(
+                            result
+                                .content
+                                .contains(r#""matches_in_acquired_sources":3"#)
+                        );
+                        assert!(result.content.contains("AccessDenied"));
+                        assert!(
+                            result.content.contains(
+                                "2026-11-01T00:00:00Z: 3 denials. Total: 3 matching events"
+                            )
+                        );
+                    } else if id == "tuple" {
+                        assert!(
+                            result
+                                .content
+                                .contains(r#""group_count_in_acquired_sources":1"#)
+                        );
+                        assert!(result.content.contains(r#""count":1,"maximum_possible":1"#));
+                    } else if id == "combined" {
+                        assert!(
+                            result
+                                .content
+                                .contains(r#""matches_in_acquired_sources":3"#)
+                        );
+                        assert!(!result.content.contains("parquet_sha256"));
+                    } else if id != "absence" && id != "combined-absence" {
+                        assert!(
+                            result
+                                .content
+                                .contains(r#""value":"ConsoleLogin","count":3"#)
+                        );
+                        assert!(!result.content.contains("parquet_sha256"));
+                    } else {
+                        assert!(result.content.contains(r#""rows":[]"#));
+                        assert!(
+                            result
+                                .content
+                                .contains(r#""matches_in_acquired_sources":0"#)
+                        );
+                        assert!(
+                            result
+                                .content
+                                .contains("does not establish absence in the account")
+                        );
+                    }
+                }
+            }
+            Ok(irmind_app::single_completion_stream(
+                ModelResponse {
+                    raw: String::new(),
+                    text: answer,
+                    calls,
+                    truncated: false,
+                },
+                None,
+            ))
+        }
+    }
+
+    let root = tempfile::tempdir().unwrap();
+    let catalog = Arc::new(
+        MappingCatalog::freeze(
+            vec![Arc::new(JsonSourceDecoder)],
+            vec![Arc::new(
+                irmind_mod_mapping_cloudtrail::CloudTrailMapping::new().unwrap(),
+            )],
+        )
+        .unwrap(),
+    );
+    let (store, mut engine, catalog) = fixture_catalog(root.path(), catalog);
+    let keystore = Arc::new(irmind_testkit::MemorySecrets::default());
+    engine.guard = Arc::new(
+        MandatoryGuard::new()
+            .unwrap()
+            .with_email_keystore(keystore.clone()),
+    );
+    let cancel = CancellationToken::new();
+    let case = engine
+        .create_case("Synthetic authenticated tool", "local only")
+        .unwrap();
+    let parser = catalog
+        .decoder_selection("parser-json", "json-source-v1")
+        .unwrap();
+    let large = LargeCaseUseCases {
+        engine: &engine,
+        store: store.as_ref(),
+        parser: &parser,
+    };
+    ingest(&large, &case.id, root.path(), &cancel, |record| {
+        record["userIdentity"]["arn"] = PRINCIPAL.into();
+        record["userIdentity"]["principalId"] = USER.into();
+        record["userIdentity"]["accessKeyId"] = KEY.into();
+        record["errorCode"] = "AccessDenied".into();
+    });
+    let pseudonyms =
+        irmind_app::case_aws_key::CaseAwsKeyPseudonyms::from_keystore(keystore.as_ref(), &case.id)
+            .unwrap();
+    let alias = pseudonyms.marker(KEY).unwrap();
+    let interval = irmind_app::cloudtrail_aggregate::Interval::from_utc(
+        "2026-11-01T00:00:00Z",
+        "2026-11-01T01:00:00Z",
+    )
+    .unwrap();
+    engine
+        .materialize_cloudtrail_aggregate(&case.id, interval, &cancel)
+        .unwrap();
+    let capture = Capture {
+        requests: AtomicUsize::new(0),
+        alias,
+    };
+    let answer = engine
+        .investigate(
+            &case.id,
+            "Review the acquired CloudTrail interval.",
+            &capture,
+        )
+        .unwrap();
+    assert!(answer.contains("registered and shown"), "{answer}");
+    assert!(
+        answer.contains("unsupported aggregate citation"),
+        "{answer}"
+    );
+    assert_eq!(capture.requests.load(Ordering::SeqCst), 2);
+    let audit = store.entries(&case.id).unwrap();
+    assert!(audit.iter().all(|entry| !entry.payload.contains(KEY)));
+    assert_eq!(
+        audit
+            .iter()
+            .filter(|entry| entry.kind == AuditEventKind::ToolResult
+                && entry.payload.contains("cloudtrail_aggregate"))
+            .count(),
+        8
+    );
+    engine.verify(&case.id).unwrap();
+}
+
+#[test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "exercise acquisition, report and export, then alteration on the same signed case"
+)]
+fn signed_case_nine_cloudtrail_derivative_is_recalculated_before_sealing() {
+    let root = tempfile::tempdir().unwrap();
+    let catalog = Arc::new(
+        MappingCatalog::freeze(
+            vec![Arc::new(JsonSourceDecoder)],
+            vec![Arc::new(
+                irmind_mod_mapping_cloudtrail::CloudTrailMapping::new().unwrap(),
+            )],
+        )
+        .unwrap(),
+    );
+    let (store, engine, catalog) = fixture_catalog(root.path(), catalog);
+    let cancel = CancellationToken::new();
+    let case = engine
+        .create_case("Synthetic derivative custody", "local only")
+        .unwrap();
+    let root_entry = store.entries(&case.id).unwrap().remove(0);
+    assert_eq!(
+        irmind_app::case_format::case_root_version(&root_entry).unwrap(),
+        9
+    );
+    let parser = catalog
+        .decoder_selection("parser-json", "json-source-v1")
+        .unwrap();
+    let large = LargeCaseUseCases {
+        engine: &engine,
+        store: store.as_ref(),
+        parser: &parser,
+    };
+    let first_operation = engine.cloudtrail_ingest_cleanup(&case.id);
+    ingest(&large, &case.id, root.path(), &cancel, |_| {});
+    assert_eq!(
+        engine
+            .finish_cloudtrail_ingest(&case.id, 0, &cancel)
+            .unwrap(),
+        None
+    );
+    drop(first_operation);
+    let entries = store.entries(&case.id).unwrap();
+    let mut descriptors = irmind_app::cloudtrail_aggregate::current_descriptors(&entries).unwrap();
+    assert_eq!(descriptors.len(), 1);
+    let descriptor = descriptors.pop().unwrap();
+    let interval = irmind_app::cloudtrail_aggregate::Interval::ALL_ACQUIRED;
+    let count = store
+        .entries(&case.id)
+        .unwrap()
+        .iter()
+        .filter(|entry| entry.kind == AuditEventKind::CloudTrailAggregateV1)
+        .count();
+    assert_eq!(count, 1);
+    assert_eq!(
+        engine
+            .materialize_cloudtrail_aggregate(&case.id, interval, &cancel)
+            .unwrap(),
+        descriptor
+    );
+    let second_operation = engine.cloudtrail_ingest_cleanup(&case.id);
+    let mut additional: serde_json::Value = serde_json::from_slice(include_bytes!(
+        "../../../../testkit/fixtures/common/cloudtrail-console-login.jsonl"
+    ))
+    .unwrap();
+    additional["eventTime"] = "2026-11-02T00:00:00Z".into();
+    let additional = serde_json::to_vec(&additional).unwrap();
+    fs::write(root.path().join("additional.json"), &additional).unwrap();
+    let before = store.entries(&case.id).unwrap().last().unwrap().seq;
+    let selection = ParserSelection {
+        parser_id: "parser-json".into(),
+        parser_version: "json-source-v1".into(),
+        confidence: 90,
+        mode: ParserSelectionMode::Automatic,
+        timestamp_context: None,
+        cluster_context: None,
+        format_sample_sha256: sha256(&additional),
+    };
+    large
+        .ingest_local_batch_selected(
+            &case.id,
+            root.path(),
+            &["additional.json".into()],
+            false,
+            &BTreeMap::from([("additional.json".into(), selection)]),
+            &cancel,
+        )
+        .unwrap();
+    assert_eq!(
+        engine
+            .finish_cloudtrail_ingest(&case.id, before, &cancel)
+            .unwrap(),
+        None
+    );
+    drop(second_operation);
+    let entries = store.entries(&case.id).unwrap();
+    let current = irmind_app::cloudtrail_aggregate::current_descriptors(&entries).unwrap();
+    assert_eq!(current.len(), 1);
+    assert_ne!(current[0].content_sha256, descriptor.content_sha256);
+    assert_eq!(current[0].observed.records, descriptor.observed.records + 1);
+    assert_eq!(
+        engine
+            .materialize_cloudtrail_aggregate(&case.id, interval, &cancel)
+            .unwrap(),
+        current[0],
+        "incremental writer result must equal independent replay",
+    );
+    engine.open_case_workspace(&case.id, &cancel).unwrap();
+    engine.verify(&case.id).unwrap();
+
+    let content = store
+        .parquet
+        .owned_case_path(&case.id)
+        .join("cloudtrail-combinations-v2")
+        .join(format!("{}.parquet", descriptor.content_sha256));
+    let intact = fs::read(&content).unwrap();
+    fs::write(&content, b"tampered").unwrap();
+    assert!(matches!(
+        engine.open_case_workspace(&case.id, &cancel),
+        Err(AppError::EvidenceMismatch(_))
+    ));
+    assert!(matches!(
+        engine.verify(&case.id),
+        Err(AppError::EvidenceMismatch(_))
+    ));
+    assert!(engine.seal(&case.id).is_err());
+    assert!(store.operations(&case.id).unwrap().iter().any(|entry| {
+        entry
+            .operation
+            .starts_with("cloudtrail-aggregate-discrepancy-v1 ")
+    }));
+    assert_eq!(fs::read(&content).unwrap(), b"tampered");
+
+    fs::write(content, intact).unwrap();
+    let engine = engine.with_large_case_pipeline(store.clone(), Arc::new(json_source_parser()));
+    let (report, _) = engine
+        .plan_and_publish_cited_report(&case.id, &cancel, |entries, _| {
+            let checkpoint = entries.last().ok_or(AppError::InvalidChain(0))?;
+            Ok(irmind_app::ReportPublicationPlan {
+                checkpoint: irmind_app::v10_proofs::CaseCheckpointV1 {
+                    case_id: case.id.clone(),
+                    sequence: checkpoint.seq,
+                    entry_hash: checkpoint.hash,
+                },
+                citations: irmind_app::v10_proofs::ReportCitationsV1(vec![]),
+                analyst: None,
+                language: irmind_app::ReportDocumentLanguage::English,
+                format: irmind_app::ReportDocumentFormat::Markdown,
+            })
+        })
+        .unwrap();
+    let rendered = store
+        .read_addressed_report_proof(&case.id, 3, report.rendered_sha256, &cancel)
+        .unwrap();
+    assert!(
+        String::from_utf8(rendered)
+            .unwrap()
+            .contains("verifiable only in the local case")
+    );
+    engine.seal(&case.id).unwrap();
+    let export = root.path().join("aggregate-case.irmind");
+    let key = irmind_app::export_case(&engine, store.as_ref(), &case.id, &export, &cancel).unwrap();
+    let verified = LocalExportVerifier
+        .verify_export_details(&export, Some(&key))
+        .unwrap();
+    assert_eq!(verified.format_version, 12);
+    assert!(verified.cloudtrail_aggregates_local_only);
 }

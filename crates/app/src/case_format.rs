@@ -4,7 +4,9 @@ use serde::Deserialize;
 use std::fmt;
 use std::io::Read;
 
-pub(crate) const CASE_VERSION: u8 = 8;
+pub const CLOUDTRAIL_AGGREGATE_CASE_VERSION: u32 = 9;
+pub(crate) const CASE_VERSION: u8 = 9;
+const LEGACY_CASE_VERSION: u32 = 8;
 pub const EXPORT_VERSION: u32 = 12;
 pub const EXPORT_MAGIC: &[u8] = b"IRMIND-EXPORT-V12\0";
 pub const FORMAT_GUIDE: &str =
@@ -74,6 +76,11 @@ fn unsupported(error: CaseFormatError) -> AppError {
 
 /// Interpret the bounded first checkpoint after checking its signature.
 pub fn admit_case_root(first: &SignedEntry) -> Result<(), AppError> {
+    case_root_version(first).map(|_| ())
+}
+
+/// Return the version only after checking the signed root's admission fields.
+pub fn case_root_version(first: &SignedEntry) -> Result<u32, AppError> {
     #[derive(Deserialize)]
     struct VersionMarker {
         version: u32,
@@ -102,10 +109,13 @@ pub fn admit_case_root(first: &SignedEntry) -> Result<(), AppError> {
     if marker.version == 0 {
         return Err(invalid());
     }
-    if marker.version != u32::from(CASE_VERSION) {
+    if !matches!(
+        marker.version,
+        LEGACY_CASE_VERSION | CLOUDTRAIL_AGGREGATE_CASE_VERSION
+    ) {
         return Err(unsupported(CaseFormatError::Case(Some(marker.version))));
     }
-    Ok(())
+    Ok(marker.version)
 }
 
 /// Read only the canonical magic, including its terminator. Old archives never

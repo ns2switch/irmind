@@ -18,6 +18,23 @@ pub fn bundled_skill_candidates() -> Result<Vec<CompiledSkill>, SkillError> {
 }
 
 #[cfg(test)]
+pub(crate) fn historical_aws_credential_compromise() -> Result<CompiledSkill, SkillError> {
+    let package = SkillPackage::new([
+        SkillResource::new(
+            "SKILL.md",
+            include_bytes!("bundled/fixtures/aws-credential-compromise-v0.1.1/SKILL.md"),
+        )?,
+        SkillResource::new(
+            "references/operations.csv",
+            include_bytes!(
+                "bundled/fixtures/aws-credential-compromise-v0.1.1/references/operations.csv"
+            ),
+        )?,
+    ])?;
+    decode_skill_package(package)
+}
+
+#[cfg(test)]
 #[allow(clippy::unwrap_used)]
 mod tests {
     use super::*;
@@ -83,9 +100,11 @@ mod tests {
                 .find(|method| method.metadata().name().as_str() == name)
                 .unwrap()
         };
+        let historical = historical_aws_credential_compromise().unwrap();
         assert!(check(package("windows-triage"), inventory_15));
-        assert!(check(package("aws-credential-compromise"), inventory_23));
-        assert!(!check(package("aws-credential-compromise"), inventory_15));
+        assert!(check(&historical, inventory_23));
+        assert!(!check(&historical, inventory_15));
+        assert!(!check(package("aws-credential-compromise"), inventory_23));
         assert!(!check(package("windows-triage"), unknown));
     }
 
@@ -134,8 +153,9 @@ mod tests {
             let version = match method.metadata().name().as_str() {
                 "gcp-service-account-abuse"
                 | "network-c2-beaconing"
-                | "azure-entra-identity-compromise" => "0.1.2",
-                "aws-credential-compromise" | "aws-s3-data-exfiltration" => "0.1.1",
+                | "azure-entra-identity-compromise"
+                | "aws-credential-compromise"
+                | "aws-s3-data-exfiltration" => "0.1.2",
                 _ => "0.1.0",
             };
             assert_eq!(method.metadata().version().as_str(), version);

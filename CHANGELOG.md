@@ -9,6 +9,14 @@ This file records user-visible changes. IRMind remains a pre-release for evaluat
   records were always retained. To recover the common fields for searches,
   ingest the original files into a new case.
 
+- Add a signed CloudTrail table for counts, rankings, denials, and observed
+  activity in local-scope cases.
+- Cite aggregate results in the local case and retain export verification for
+  citations to individual rows.
+- Create new cases in format 9 and continue opening format 8 cases.
+- Update the AWS forensic methods to use the table and trace results to the
+  original records.
+
 ## 0.8.10
 
 - Authenticate the last verified case head in local storage and detect

@@ -46,6 +46,7 @@ pub(super) fn stage(
     let temporary = directory.join(format!(".{name}.{}.tmp", rand::random::<u64>()));
     Ok((
         StagedArtifact {
+            cloudtrail_capture_slot: None,
             rows: None,
             temporary,
             manifest: metadata.core().clone(),

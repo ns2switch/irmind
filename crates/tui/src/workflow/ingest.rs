@@ -24,6 +24,7 @@ pub(crate) struct IngestRequest<'a> {
 pub(crate) struct IngestSummary {
     pub(crate) files: usize,
     pub(crate) integrity_files: usize,
+    pub(crate) aggregation_notice: Option<&'static str>,
 }
 
 impl CaseWorkflow<'_, '_> {
@@ -88,7 +89,19 @@ impl CaseWorkflow<'_, '_> {
             ))
         })?;
         if let Some(catalog) = self.io_ops.parser_catalog() {
-            return self.ingest_detected(request, &files, catalog, &mut progress);
+            let id = request.id;
+            let cancel = request.cancel;
+            let _cloudtrail = self.engine.cloudtrail_ingest_cleanup(id);
+            let first_seq = self
+                .engine
+                .audit_log
+                .last_entry(id)?
+                .map_or(0, |entry| entry.seq);
+            let mut summary = self.ingest_detected(request, &files, catalog, &mut progress)?;
+            summary.aggregation_notice = self
+                .engine
+                .finish_cloudtrail_ingest(id, first_seq, cancel)?;
+            return Ok(summary);
         }
         if forced_parser.is_some()
             || request.default_time_context.is_some()
@@ -102,6 +115,7 @@ impl CaseWorkflow<'_, '_> {
             .map(|files| IngestSummary {
                 files,
                 integrity_files: 0,
+                aggregation_notice: None,
             })
     }
 
@@ -243,6 +257,7 @@ impl CaseWorkflow<'_, '_> {
         Ok(IngestSummary {
             files: done - integrity_files,
             integrity_files,
+            aggregation_notice: None,
         })
     }
 

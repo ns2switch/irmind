@@ -37,6 +37,7 @@ impl Engine<'_> {
         &self,
         id: &CaseId,
         answer: &str,
+        turn: &TurnContext,
         cancel: &CancellationToken,
     ) -> Result<String, AppError> {
         let summary = self.completed_work_summary(id).await?;
@@ -48,11 +49,12 @@ impl Engine<'_> {
                     .notice("model token limit"))
             })
             .await?;
-        self.finish_answer(
+        self.finish_turn_answer(
             id,
             &format!(
                 "{answer}\n{summary}\n\n{notice} Use /continue after reviewing the allocation."
             ),
+            turn,
             cancel,
         )
         .await
@@ -110,6 +112,7 @@ impl Engine<'_> {
             messages,
             tools: Vec::new(),
         };
+        let sent_aggregates = turn.aggregates_in_request(&request);
         on_text(ModelProgress::RoundStarted {
             round: self.policy.max_model_rounds_per_turn,
             limit: self.policy.max_model_rounds_per_turn,
@@ -133,6 +136,7 @@ impl Engine<'_> {
             }
             other => other?,
         };
+        turn.delivered_aggregates.extend(sent_aggregates);
         if !answer.calls.is_empty() {
             return Err(AppError::Model(
                 "provider returned tools when none were offered".into(),
@@ -153,7 +157,7 @@ impl Engine<'_> {
         if answer.truncated {
             summary.push_str("\n[Model summary cut off by output limit]");
         }
-        self.finish_answer(id, &format!("{summary}\n\n{notice} {hint}"), cancel)
+        self.finish_turn_answer(id, &format!("{summary}\n\n{notice} {hint}"), turn, cancel)
             .await
     }
 }

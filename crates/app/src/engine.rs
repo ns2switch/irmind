@@ -520,10 +520,18 @@ mod format_tests {
         .unwrap();
         let root: SignedEntry = serde_json::from_slice(&bytes).unwrap();
         let created = current_case_creation(&root).unwrap();
-        assert_eq!(created.version, CASE_CREATION_VERSION);
+        assert_eq!(created.version, 8);
         created.budget.validate().unwrap();
         created.source_queries.validate().unwrap();
         assert_eq!(serde_json::to_string(&created).unwrap(), root.payload);
+    }
+
+    #[test]
+    fn new_case_marker_is_the_approved_cloudtrail_format() {
+        assert_eq!(
+            u32::from(CASE_CREATION_VERSION),
+            crate::case_format::CLOUDTRAIL_AGGREGATE_CASE_VERSION
+        );
     }
 
     #[test]

@@ -8,6 +8,8 @@ use serde::Deserialize;
 
 mod bundled;
 pub use bundled::bundled_skill_candidates;
+#[cfg(test)]
+pub(crate) use bundled::historical_aws_credential_compromise;
 
 pub struct TomlSkillCompiler;
 
@@ -45,9 +47,8 @@ pub fn decode_skill_package(package: SkillPackage) -> Result<CompiledSkill, Skil
     let (header, body_offset) = frontmatter(document)?;
     let metadata: Metadata = toml::from_str(header).map_err(|_| SkillError::InvalidFrontmatter)?;
     let metadata = convert_metadata(metadata)?;
-    let tools = irmind_app::tool_catalog::catalog();
     for tool in metadata.tools() {
-        if !tools.iter().any(|known| known.name == tool) {
+        if !irmind_app::tool_catalog::known_skill_tool(tool) {
             return Err(SkillError::UnknownTool);
         }
     }

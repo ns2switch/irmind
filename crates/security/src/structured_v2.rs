@@ -36,6 +36,7 @@ pub(super) enum Kind {
     Hash,
     Arn,
     Account,
+    AwsPrincipalId,
     EventId,
     Ip,
 }
@@ -574,6 +575,7 @@ fn regex_spans(
     escape_aws_markers: bool,
 ) -> Option<Vec<Span>> {
     let typed = identifier(scalar.kind, &scalar.raw);
+    let principal = scalar.kind == Kind::AwsPrincipalId && aws_principal_id(&scalar.raw);
     let text = &normalized.0;
     let mut spans = Vec::new();
     let rules = [
@@ -598,7 +600,7 @@ fn regex_spans(
         (
             &guard.phone,
             "phone",
-            !typed && scalar.kind != Kind::DefenderVersion,
+            !typed && !principal && scalar.kind != Kind::DefenderVersion,
         ),
     ];
     for (regex, rule, _) in rules.into_iter().filter(|(_, _, applies)| *applies) {
@@ -718,6 +720,7 @@ fn field_kind(schema: GuardRecordSchema, field: &str) -> Kind {
     if schema == GuardRecordSchema::CloudTrail {
         return match field {
             "recipientAccountId" | "userIdentity.accountId" => Kind::Account,
+            "userIdentity.principalId" => Kind::AwsPrincipalId,
             "userIdentity.arn" | "userIdentity.sessionContext.sessionIssuer.arn" => Kind::Arn,
             "eventID" | "requestID" | "sharedEventID" => Kind::Guid,
             "sourceIPAddress" => Kind::Ip,
@@ -725,6 +728,32 @@ fn field_kind(schema: GuardRecordSchema, field: &str) -> Kind {
         };
     }
     Kind::Text
+}
+
+// AWS IAM unique ID prefixes and RoleId constraints, plus the STS
+// RoleSessionName pattern and length (2–64). Credentials are excluded.
+fn aws_principal_id(raw: &str) -> bool {
+    if raw.len() == 12 && raw.bytes().all(|byte| byte.is_ascii_digit()) {
+        return true;
+    }
+    let (id, session) = raw
+        .split_once(':')
+        .map_or((raw, None), |(id, session)| (id, Some(session)));
+    matches!(
+        id.get(..4),
+        Some(
+            "AGPA" | "AIDA" | "AIPA" | "ANPA" | "ANVA" | "APKA" | "AROA" | "ASCA" | "AWPA" | "AWPO"
+        )
+    ) && (16..=128).contains(&id.len())
+        && id
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || byte == b'_')
+        && session.is_none_or(|value| {
+            (2..=64).contains(&value.len())
+                && value
+                    .bytes()
+                    .all(|byte| byte.is_ascii_alphanumeric() || b"_+=,.@-".contains(&byte))
+        })
 }
 
 pub(super) fn identifier(kind: Kind, raw: &str) -> bool {
@@ -743,7 +772,7 @@ pub(super) fn identifier(kind: Kind, raw: &str) -> bool {
             && (s.len() == 1 || !s.starts_with('0'))
     };
     match kind {
-        Kind::Text => {
+        Kind::Text | Kind::AwsPrincipalId => {
             guid(raw)
                 || identifier(Kind::Sid, raw)
                 || identifier(Kind::Arn, raw)

@@ -251,6 +251,60 @@ enum Claim<'a> {
     Defender(DefenderClaim<'a>),
 }
 
+pub(crate) const AGGREGATE_CITATION_PREFIX: &str = "[cloudtrail-aggregate:";
+
+pub(crate) fn aggregate_citation(hash: &str) -> String {
+    format!("{AGGREGATE_CITATION_PREFIX}{hash}]")
+}
+
+pub(crate) fn aggregate_citation_hash(citation: &str) -> Option<&str> {
+    let hash = citation
+        .strip_prefix(AGGREGATE_CITATION_PREFIX)?
+        .strip_suffix(']')?;
+    (hash.len() == 64
+        && hash
+            .bytes()
+            .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b)))
+    .then_some(hash)
+}
+
+pub(crate) fn review_aggregate_citations(
+    mut reviewed: String,
+    text: &str,
+    registered_and_delivered: &std::collections::BTreeSet<String>,
+) -> String {
+    let mut citations = text
+        .match_indices(AGGREGATE_CITATION_PREFIX)
+        .take(MAX_CITATIONS + 1)
+        .peekable();
+    if citations.peek().is_none() {
+        return reviewed;
+    }
+    reviewed.push_str("\nIRMind CloudTrail aggregate citation review\n");
+    for (number, (start, _)) in citations.enumerate() {
+        if number == MAX_CITATIONS {
+            reviewed.push_str("Additional aggregate citations: not checked (citation limit).\n");
+            break;
+        }
+        let line = text[..start].bytes().filter(|byte| *byte == b'\n').count() + 1;
+        let tail = &text[start..];
+        let hash = tail
+            .find(']')
+            .filter(|end| *end <= AGGREGATE_CITATION_PREFIX.len() + 64)
+            .and_then(|end| aggregate_citation_hash(&tail[..=end]));
+        if let Some(hash) = hash.filter(|hash| registered_and_delivered.contains(*hash)) {
+            let _ = writeln!(
+                reviewed,
+                "Line {line}: {} registered and shown in this turn. Verifiable only in the local case. Claim content not checked.",
+                aggregate_citation(hash)
+            );
+        } else {
+            let _ = writeln!(reviewed, "Line {line}: unsupported aggregate citation.");
+        }
+    }
+    reviewed
+}
+
 /// A claim can only draw on pointers attached to its own line. The resolver
 /// supplies authenticated indexed fields, never strings copied from a model.
 pub(crate) fn review_answer(

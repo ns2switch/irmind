@@ -106,6 +106,7 @@ impl Engine<'_> {
                 | Tool::RawRecords
                 | Tool::EvtxQuery
                 | Tool::EventQuery
+                | Tool::CloudTrailAggregate
                 | Tool::CaseAddFinding
         );
         let raw = self

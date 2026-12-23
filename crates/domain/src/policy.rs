@@ -1,3 +1,5 @@
+pub mod cloudtrail_args;
+
 use crate::{
     AuthorizedCall, Case, CaseScope, Decision, DomainError, ExecutionMode, PendingApproval,
     ProposedCall, Tainted,
@@ -131,6 +133,7 @@ pub enum Tool {
     RawRecords,
     EvtxQuery,
     EventQuery,
+    CloudTrailAggregate,
     CaseAddFinding,
     SiemSearch,
     SiemGetAlert,
@@ -174,6 +177,7 @@ impl Tool {
             "raw_records" => Ok(Self::RawRecords),
             "evtx_query" => Ok(Self::EvtxQuery),
             "event_query" => Ok(Self::EventQuery),
+            "cloudtrail_aggregate" => Ok(Self::CloudTrailAggregate),
             "case_add_finding" => Ok(Self::CaseAddFinding),
             "siem_search" => Ok(Self::SiemSearch),
             "siem_get_alert" => Ok(Self::SiemGetAlert),
@@ -207,6 +211,7 @@ impl Tool {
             Self::RawRecords => "raw_records",
             Self::EvtxQuery => "evtx_query",
             Self::EventQuery => "event_query",
+            Self::CloudTrailAggregate => "cloudtrail_aggregate",
             Self::CaseAddFinding => "case_add_finding",
             Self::SiemSearch => "siem_search",
             Self::SiemGetAlert => "siem_get_alert",

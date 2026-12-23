@@ -1,6 +1,6 @@
 {
-  "aws-credential-compromise": "185f37d03208992b97a402bcca022b12f1f688799f4478bae7b17e6d3e014e05",
-  "aws-s3-data-exfiltration": "7a48e5e9cc5f59c0c8f44bd2cc997d14e4485605a16b4bc54ea9f8b0a742822d",
+  "aws-credential-compromise": "f9cda5f90d4e42420c657cbb7702bc71908b97f794271069ee80b5dc4cc396b8",
+  "aws-s3-data-exfiltration": "94997110e802468ce70ab0b24901c350499b7bcab0283b8c11d63e1bb568083c",
   "azure-entra-identity-compromise": "155e80dd8a14f15dd4b1407e18847ce4ddeb97a7bed5f3832b589792bbe24cbf",
   "endpoint-edr-triage": "9c8eb91dc6fce08646f6da39142d7d385f957bd2f42d53859c9b3c71638be60b",
   "gcp-service-account-abuse": "a2c6b031ef0c21c659065b0e2701d66e7d801e7dca76fce238aacd0b8c9c702f",

@@ -20,7 +20,7 @@ impl ParquetStore {
         &self,
         request: &MappedIngestRequest<'_>,
         inputs: Vec<Input>,
-        writing: &mut DirectWriting,
+        writing: &mut DirectWriting<'_>,
         allocator: &mut Allocator,
         cancel: &CancellationToken,
     ) -> Result<DirectChunk, AppError> {
@@ -104,7 +104,7 @@ impl ParquetStore {
         &self,
         request: &MappedIngestRequest<'_>,
         receiver: &Receiver<RowBatch>,
-        writing: &mut DirectWriting,
+        writing: &mut DirectWriting<'_>,
         allocator: &mut Allocator,
         cancel: &CancellationToken,
         source: &str,

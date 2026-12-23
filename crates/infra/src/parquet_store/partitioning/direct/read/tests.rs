@@ -29,6 +29,7 @@ fn a_changed_normalized_spool_cannot_publish_mapped_artifacts() {
         relative_paths: &paths,
         copy_original: false,
         parser: &parser,
+        cloudtrail_guard: None,
         committed_artifacts: CommittedArtifacts::Slice(&[]),
         limits: PartitionLimits::default(),
     };

@@ -70,10 +70,11 @@ pub enum AuditEventKind {
     IngestFileOutcomeV1,
     McpCallV1,
     HookInvocationV1,
+    CloudTrailAggregateV1,
 }
 
 impl AuditEventKind {
-    pub const ALL: [Self; 67] = [
+    pub const ALL: [Self; 68] = [
         Self::Allowed,
         Self::ApprovalDenied,
         Self::ApprovalGranted,
@@ -141,6 +142,7 @@ impl AuditEventKind {
         Self::IngestFileOutcomeV1,
         Self::McpCallV1,
         Self::HookInvocationV1,
+        Self::CloudTrailAggregateV1,
     ];
 
     pub const fn as_str(self) -> &'static str {
@@ -212,6 +214,7 @@ impl AuditEventKind {
             Self::IngestFileOutcomeV1 => "ingest-file-outcome-v1",
             Self::McpCallV1 => "irmind-mcp-call-v1",
             Self::HookInvocationV1 => "irmind-hook-invocation-v1",
+            Self::CloudTrailAggregateV1 => "cloudtrail-aggregate-v1",
         }
     }
 
@@ -261,7 +264,7 @@ mod tests {
 
     #[test]
     fn wire_names_are_stable_and_unknown_names_fail() {
-        const EXPECTED: [&str; 67] = [
+        const EXPECTED: [&str; 68] = [
             "Allowed",
             "ApprovalDenied",
             "ApprovalGranted",
@@ -329,6 +332,7 @@ mod tests {
             "ingest-file-outcome-v1",
             "irmind-mcp-call-v1",
             "irmind-hook-invocation-v1",
+            "cloudtrail-aggregate-v1",
         ];
         assert_eq!(AuditEventKind::ALL.map(AuditEventKind::as_str), EXPECTED);
         for (kind, expected) in AuditEventKind::ALL.into_iter().zip(EXPECTED) {

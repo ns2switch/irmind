@@ -2,11 +2,11 @@
 format = "irmind-skill-v1"
 name = "aws-credential-compromise"
 description = "Review possible AWS credential misuse, privilege changes and follow-on activity in CloudTrail."
-version = "0.1.1"
+version = "0.1.2"
 author = "IRMind contributors"
 license = "MIT OR Apache-2.0"
 target_schema = "irmind-common-event-v1"
-tools = ["graph_summary", "text_search", "entity_lookup", "entity_timeline", "neighbors", "path", "raw_records", "case_add_finding"]
+tools = ["cloudtrail_aggregate", "event_query", "graph_summary", "text_search", "entity_lookup", "entity_timeline", "neighbors", "path", "raw_records", "case_add_finding"]
 sources = ["parser-json", "parser-guardduty", "parser-vpc-flow", "parser-s3-access"]
 categories = ["authentication", "iam", "configuration", "file", "network"]
 invocable = true
@@ -22,22 +22,10 @@ conclusions and must be stated explicitly.
 
 ## Investigate in order
 
-1. Start from the reported identity or suspicious event, then inspect the original
-   userIdentity, source address, user agent, event name and error fields. Keep
-   account namespaces, assumed-role sessions and initiating principals distinct.
-2. Review ConsoleLogin and available token or role-assumption activity around
-   the event. Absence of an error field is not by itself evidence of success;
-   use the source mapping and original response fields.
-3. Examine credential and privilege changes such as CreateAccessKey,
-   AttachUserPolicy, PutUserPolicy, AddUserToGroup and UpdateAssumeRolePolicy.
-   Check actor and target resources independently. A granted permission does not
-   prove the permission was exercised.
-4. Follow the identity's subsequent activity across authorized regions and
-   accounts. Inspect supporting records before attributing enumeration, access,
-   collection or exfiltration. Shared IPs and graph edges are investigative leads.
-5. Compare the suspicious sequence with plausible automation or administrator
-   activity. Explain which observations support the compromise hypothesis and
-   which questions remain unanswered by the collected telemetry.
+1. Check account, Region, management or data event scope and the observed interval. If `cloudtrail_aggregate` is offered, start with `rank` for a broad view, `denials` for a time trend, or `count` for an exact proposition. A zero establishes no recorded matches only for the acquired and evaluable records. State gaps and account coverage separately.
+2. Narrow with `activity` by ARN, source address or a case access-key pseudonym. Review the first and last observations, and use `rank` or `count` with exact field filters when comparing identities or intervals. Shared addresses and assumed roles can cover several actors.
+3. Use `event_query` for individual records and fields outside the aggregate. Check original identity, session issuer and error details as needed. Review ConsoleLogin, role assumptions and credential or permission changes. Keep the initiating principal and target resource distinct. Use the mapped outcome and supporting response fields for success.
+4. Copy the row citations supplied by the tools and keep the aggregate's local verification marker for aggregate claims. Compare the sequence against plausible automation or administrator activity and say which observations support the interpretation.
 
 ## Report defensible results
 

@@ -151,6 +151,14 @@ pub(super) enum Command {
     Findings {
         case_id: String,
     },
+    /// Recompute a private hourly CloudTrail derivative from the acquired Parquet.
+    CloudtrailAggregate {
+        case_id: String,
+        #[arg(long, requires = "to")]
+        from: Option<String>,
+        #[arg(long, requires = "from")]
+        to: Option<String>,
+    },
     Report {
         case_id: String,
     },

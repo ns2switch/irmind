@@ -78,7 +78,11 @@ impl ParquetStore {
             .map(|capture| capture.pool().clone());
         let mut writing =
             DirectWriting::new(hash.clone(), identity, routes.clone(), self.profile.clone())
-                .with_capture_quota(quota.clone());
+                .with_capture_quota(quota.clone())
+                .with_cloudtrail_guard(
+                    request.cloudtrail_guard,
+                    self.cloudtrail_operation_filter(request.case_id),
+                );
         if shared_quota.is_some() {
             if !budgets.values().all(|budget| budget.captured().is_some()) {
                 return Ok(None);
@@ -108,7 +112,11 @@ impl ParquetStore {
             if let Some((path, source_hash)) = disorder {
                 drop(writing);
                 writing = DirectWriting::new(hash, identity, routes, self.profile.clone())
-                    .with_capture_quota(quota);
+                    .with_capture_quota(quota)
+                    .with_cloudtrail_guard(
+                        request.cloudtrail_guard,
+                        self.cloudtrail_operation_filter(request.case_id),
+                    );
                 allocator = super::Allocator::from_signed_iter(
                     request.committed_artifacts.iter(),
                     request.limits,
@@ -125,9 +133,16 @@ impl ParquetStore {
         };
         self.validate_direct_sources(request, &sources, &budgets, cancel)?;
         let proof = writing.take_allocation_proof();
-        let staged = writing.finish(&self.case_dir(request.case_id)?, workers, cancel)?;
+        let (staged, scratch) =
+            writing.finish_with_cloudtrail(&self.case_dir(request.case_id)?, workers, cancel)?;
         let prepared = self.prepare_direct_output(request, &catalog, budgets, sources, staged)?;
-        let prepared = prepared.with_allocation_proof(proof);
+        let prepared = prepared
+            .with_allocation_proof(proof)
+            .with_cloudtrail_scratch(
+                request.case_id.clone(),
+                self.cloudtrail_partials.clone(),
+                scratch,
+            );
         Ok(Some(prepared))
     }
 
@@ -161,7 +176,11 @@ impl ParquetStore {
             routes,
             self.profile.clone(),
         )
-        .with_capture_quota(Some(quota));
+        .with_capture_quota(Some(quota))
+        .with_cloudtrail_guard(
+            request.cloudtrail_guard,
+            self.cloudtrail_operation_filter(request.case_id),
+        );
         let replay = fallback::Replay {
             store: self,
             request,
@@ -170,8 +189,15 @@ impl ParquetStore {
         };
         let sources = replay.staged_group(1, &mut writing, &mut inventory.clone())?;
         self.validate_direct_sources(request, &sources, &budgets, cancel)?;
-        let staged = writing.finish(&self.case_dir(request.case_id)?, 1, cancel)?;
-        self.prepare_direct_output(request, &catalog, budgets, sources, staged)
+        let (staged, scratch) =
+            writing.finish_with_cloudtrail(&self.case_dir(request.case_id)?, 1, cancel)?;
+        Ok(self
+            .prepare_direct_output(request, &catalog, budgets, sources, staged)?
+            .with_cloudtrail_scratch(
+                request.case_id.clone(),
+                self.cloudtrail_partials.clone(),
+                scratch,
+            ))
     }
 
     fn prepare_direct_output(
@@ -205,7 +231,7 @@ impl ParquetStore {
         &self,
         request: &MappedIngestRequest<'_>,
         workers: usize,
-        writing: &mut DirectWriting,
+        writing: &mut DirectWriting<'_>,
         allocator: &mut super::Allocator,
         budgets: &BTreeMap<String, SourceReservation>,
         cancel: &CancellationToken,

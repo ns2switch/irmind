@@ -104,6 +104,7 @@ fn verify_open_export_with_catalog(
         chain.source_count,
         provided_count + captures.len(),
     );
+    result.cloudtrail_aggregates_local_only = chain.cloudtrail_aggregates_local_only;
     result.source_query_limits = captures
         .iter()
         .filter_map(|receipt| receipt.limit_notice())
@@ -417,6 +418,8 @@ struct ChainState {
     metadata_entries: Vec<SignedEntry>,
     ingest_originals: BTreeMap<String, (u64, irmind_domain::EvidenceHash)>,
     query_hashes: BTreeSet<String>,
+    cloudtrail_aggregates_local_only: bool,
+    cloudtrail_evidence_head: Option<[u8; 32]>,
     last: Option<SignedEntry>,
     referenced_evidence: BTreeSet<String>,
     copied_evidence: BTreeSet<String>,
@@ -453,6 +456,8 @@ impl ChainState {
             metadata_entries: Vec::new(),
             ingest_originals: BTreeMap::new(),
             query_hashes: BTreeSet::new(),
+            cloudtrail_aggregates_local_only: false,
+            cloudtrail_evidence_head: None,
             last: None,
             referenced_evidence: BTreeSet::new(),
             copied_evidence: BTreeSet::new(),
@@ -653,6 +658,12 @@ impl ChainState {
     }
 
     fn accept_metadata(&mut self, entry: &SignedEntry) -> Result<(), AppError> {
+        if irmind_app::cloudtrail_aggregate::is_evidence_checkpoint(entry.kind) {
+            self.cloudtrail_evidence_head = Some(entry.hash);
+        }
+        if entry.kind == AuditEventKind::CloudTrailAggregateV1 {
+            return self.accept_cloudtrail_aggregate(entry);
+        }
         if entry.kind.is_source_query_lifecycle() {
             if entry.kind == AuditEventKind::SourceQueryResultV1 {
                 let result = irmind_app::source_queries::SourceQueryResultV1::decode(
@@ -722,6 +733,24 @@ impl ChainState {
             AuditEventKind::ParquetArtifactV3 => self.accept_artifact(entry)?,
             _ => {}
         }
+        Ok(())
+    }
+
+    fn accept_cloudtrail_aggregate(&mut self, entry: &SignedEntry) -> Result<(), AppError> {
+        let descriptor = irmind_app::cloudtrail_aggregate::CombinationDescriptor::decode(
+            entry.payload.as_bytes(),
+        )
+        .map_err(|_| AppError::InvalidChain(entry.seq))?;
+        if self
+            .cloudtrail_evidence_head
+            .is_none_or(|head| irmind_app::hex(&head) != descriptor.evidence_head)
+            || entry.actor != irmind_domain::Actor::Analyst
+            || entry.origin != "analyst"
+            || entry.evidence.is_some()
+        {
+            return Err(AppError::InvalidChain(entry.seq));
+        }
+        self.cloudtrail_aggregates_local_only = true;
         Ok(())
     }
 

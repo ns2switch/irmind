@@ -205,7 +205,7 @@ pub(super) fn replay(
     store: &ParquetStore,
     request: &MappedIngestRequest<'_>,
     source: Planned,
-    writing: &mut DirectWriting,
+    writing: &mut DirectWriting<'_>,
     allocator: &mut Allocator,
     cancel: &CancellationToken,
 ) -> Result<MappedSourceAcquisition, AppError> {
@@ -235,6 +235,16 @@ pub(super) fn replay(
     let decoder = catalog.decoder(id.name, id.version)?;
     let ordering = decoder.compact_ordering().ok_or_else(invalid_source)?;
     let routes = mapped::projection_routes_for_direct(&catalog)?;
+    let aggregate = request.cloudtrail_guard.and_then(|guard| {
+        store
+            .cloudtrail_operation_filter(request.case_id)
+            .map(|filter| {
+                crate::parquet_store::scan::event_query::cloudtrail_hourly::filter::Preparation {
+                    filter,
+                    guard,
+                }
+            })
+    });
     let (run, mut receipts, _disk) = prepare_replay(store, request.case_id, runs, count, cancel)?;
     let mut account = ReorderedRecords::new(
         SourceRecordAccumulator::new(metadata, id, size, &catalog)?,
@@ -260,8 +270,17 @@ pub(super) fn replay(
                 }
                 other => other,
             })?;
-            let mapped = account.accept(record, receipts.as_file_mut())?;
-            let row = mapped::project_row(&mapped, id, &hash, &routes)?;
+            let row = account.accept(record, receipts.as_file_mut(), |prepared| {
+                mapped::project_row(
+                    prepared.mapped(),
+                    id,
+                    &hash,
+                    &routes,
+                    aggregate
+                        .as_ref()
+                        .map(|aggregate| (aggregate, prepared.source())),
+                )
+            })?;
             ensure_row_matches_locator(&row, locator)?;
             normalized.charge(&row, input.budget)?;
             writing.push(row, allocator, &root, cancel)?;

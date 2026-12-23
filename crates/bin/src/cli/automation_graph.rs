@@ -70,11 +70,26 @@ impl AutomationContext<'_, '_> {
             return Err(anyhow!("invalid command dispatch"));
         };
         let id = parse_id(&case_id)?;
-        let entries = engine.verify_cancelable(&id, cancel)?;
+        let signed = store.entries(&id)?;
+        let has_sources = signed
+            .iter()
+            .any(|entry| entry.kind == irmind_domain::AuditEventKind::SourceManifestV2);
+        let mode = sample.map_or(SourceCheckMode::Full, SourceCheckMode::Sample);
+        let (entries, report) = if let Some(root) = source_root.as_deref().filter(|_| has_sources) {
+            let parser = JsonParser;
+            let large = LargeCaseUseCases {
+                engine,
+                store: store.as_ref(),
+                parser: &parser,
+            };
+            let (report, notices) = large.verify_sources_with_notices(&id, root, mode, cancel)?;
+            (notices.count, Some(report))
+        } else {
+            (engine.verify_cancelable(&id, cancel)?, None)
+        };
         if let Some(notice) = engine.case_head_notice(&id) {
             eprintln!("{notice}");
         }
-        let signed = store.entries(&id)?;
         let folder = irmind_app::ingest_outcome::FileOutcomeReview::read(&signed)?;
         if folder.skipped + folder.failed + folder.matched + folder.mismatched != 0 {
             println!("Folder outcomes: {}", folder.summary());
@@ -82,21 +97,7 @@ impl AutomationContext<'_, '_> {
                 println!("WARNING: SHA-256 MISMATCH");
             }
         }
-        let has_sources = signed
-            .iter()
-            .any(|entry| entry.kind == irmind_domain::AuditEventKind::SourceManifestV2);
-        if has_sources {
-            let root = source_root.ok_or_else(|| {
-                anyhow!("source root required to verify originals; use --source-root")
-            })?;
-            let parser = JsonParser;
-            let large = LargeCaseUseCases {
-                engine,
-                store: store.as_ref(),
-                parser: &parser,
-            };
-            let mode = sample.map_or(SourceCheckMode::Full, SourceCheckMode::Sample);
-            let report = large.verify_sources(&id, &root, mode, cancel)?;
+        if let Some(report) = report {
             println!(
                 "verified {entries} audit entries; checked {} of {} original sources; {} unchanged; {} missing or changed",
                 report.checked,
@@ -114,6 +115,10 @@ impl AutomationContext<'_, '_> {
                     "one or more original sources are missing or changed"
                 ));
             }
+        } else if has_sources {
+            return Err(anyhow!(
+                "source root required to verify originals; use --source-root"
+            ));
         } else if source_root.is_some() || sample.is_some() {
             return Err(anyhow!("case has no source manifests to sample"));
         } else {

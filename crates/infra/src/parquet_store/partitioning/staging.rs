@@ -314,6 +314,7 @@ impl ParquetStore {
             copied,
             cancel,
             initial,
+            None,
             &mut |row| {
                 order.observe(&row)?;
                 spool.push(&row)
@@ -345,6 +346,7 @@ impl ParquetStore {
             request.copy_original,
             cancel,
             initial,
+            request.cloudtrail_guard,
             &mut |row| {
                 order.observe(&row)?;
                 if let Some(spool) = &mut spool {
@@ -401,6 +403,7 @@ impl ParquetStore {
         copied: bool,
         cancel: &CancellationToken,
         (metadata, hash, size): (std::fs::Metadata, [u8; 32], u64),
+        guard: Option<&dyn irmind_app::ContentGuard>,
         emit: &mut dyn FnMut(RecordRow) -> Result<(), AppError>,
     ) -> Result<(super::ordered::ParsedSource, Option<NormalizedSourceBudget>), AppError> {
         let _stage = self
@@ -423,7 +426,7 @@ impl ParquetStore {
             parser,
             decode_budget: input.decode_budget,
         };
-        let (report, mapping) = self.decode_mapped(case, &mut verified, &mut |row| {
+        let (report, mapping) = self.decode_mapped(case, &mut verified, guard, &mut |row| {
             if cancel.is_cancelled() {
                 return Err(AppError::Cancelled);
             }

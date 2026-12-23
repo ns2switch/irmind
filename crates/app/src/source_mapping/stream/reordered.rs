@@ -1,7 +1,7 @@
 //! Compact replay has no event offsets and uses contiguous accepted positions.
 use super::{
-    AppError, DecodedSourceCommitmentV1, MappedSourceRecord, ParseReport, SourceRecordAccumulator,
-    SourceRecordV1, Tainted, commitment, invalid,
+    AppError, DecodedSourceCommitmentV1, ParseReport, SourceRecordAccumulator, SourceRecordV1,
+    Tainted, commitment, invalid,
 };
 use sha2::{Digest, Sha256};
 use std::io::{self, BufReader, Read, Seek, SeekFrom, Write};
@@ -29,11 +29,12 @@ impl<'a> ReorderedRecords<'a> {
         })
     }
 
-    pub fn accept(
+    pub fn accept<T>(
         &mut self,
         record: Tainted<SourceRecordV1>,
         spool: &mut (impl Write + Seek),
-    ) -> Result<MappedSourceRecord, AppError> {
+        project: impl FnOnce(&super::PreparedSourceRecord<'_>) -> Result<T, AppError>,
+    ) -> Result<T, AppError> {
         let prepared = self.accounting.preparer().prepare(record)?;
         if self.accounting.records >= self.expected
             || prepared.tuple.len() != TUPLE_LEN
@@ -70,7 +71,7 @@ impl<'a> ReorderedRecords<'a> {
                 );
             });
         });
-        Ok(prepared.mapped)
+        project(&prepared)
     }
 
     pub fn finish(

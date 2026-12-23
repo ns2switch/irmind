@@ -974,3 +974,21 @@ Enabling it requires explicit Start for every plan. Reserving strictly more than
 25% in either resource always requires explicit Start and Analyst-signed consent
 for the whole plan. The model cannot change this setting or bypass consent.
 Money caps and community subagent types remain deferred after v0.5.
+
+
+### New evidence surfaces use the common field vocabulary
+
+Use `irmind-common-event-v1` and its ECS naming for new evidence tools,
+derivatives and projections. A field outside ECS or `irmind.*` requires a
+documented justification. Use the official integration namespace for
+CloudTrail-specific dimensions and document the corresponding selectors in
+`event_query`. This naming decision does not change the signed common event or
+the installed mapping identity.
+
+## CloudTrail combination output is screened as a record
+
+The combination table prepares the ten declared CloudTrail dimensions from the decoded source and checked CommonEvent. The original corroborates CommonEvent values where the mapping owns a dimension. It does not fill a missing mapped value. The sparse reader used during independent recalculation rejects ambiguous JSON, including duplicate keys outside the projection.
+
+ContentGuard screens all projected dimensions together using its CloudTrail rules and the case's access-key pseudonyms. This covers instructions composed across dimensions that can reach the table. Fields outside the projection cannot appear in the table or its partials. A blocked dimension remains unevaluable and contributes to the query's uncertainty bounds. A bounded cache for the individual case operation retains screened values, indexed by a digest of the canonical projection without its timestamp. An evicted or oversized entry is screened again. The eight MiB cache counts the compact stored value and key storage in the writer memory budget, in addition to the partial buffer. Screening executes outside the cache lock. If workers screen the same uncached projection concurrently, only one result is retained. Neither temporary partials nor the aggregate contain unfiltered projected values.
+
+Raw record reads and event query presentation still screen the complete individual record. Tool results still go through their existing final screen. Verification and explicit reconstruction use the same combination screen. These changes do not change the signed case or export encoding.

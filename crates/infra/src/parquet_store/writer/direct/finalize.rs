@@ -7,7 +7,7 @@ use super::{
 use crate::parquet_store::storage;
 use irmind_app::ParserIdentity;
 
-impl DirectWriting {
+impl DirectWriting<'_> {
     pub(super) fn finish_partitions(
         &mut self,
         workers: usize,
@@ -87,7 +87,9 @@ pub(super) fn finish_live(
     if cancel.is_cancelled() {
         return Err(AppError::Cancelled);
     }
+    let slot = live.capture_slot;
     let mut output = live.sink.finish_cancelable(hash, parser, cancel)?;
+    output.cloudtrail_capture_slot = slot;
     let core = &mut output.manifest;
     core.source_hashes = live.sources.into_iter().collect();
     Ok(output.rows.is_some_and(|rows| rows > 0).then_some(output))

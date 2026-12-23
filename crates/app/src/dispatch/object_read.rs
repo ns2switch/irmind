@@ -292,6 +292,7 @@ impl Engine<'_> {
                         relative_paths: &paths,
                         copy_original: manifest.copied,
                         parser: &routed,
+                        cloudtrail_guard: None,
                         committed_artifacts: crate::mapped_ingest::CommittedArtifacts::Slice(
                             &index.artifacts,
                         ),

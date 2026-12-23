@@ -1,3 +1,4 @@
+pub(crate) mod cloudtrail_aggregate;
 mod error;
 mod event_query;
 mod evtx_fields;
@@ -30,6 +31,23 @@ fn invalid_structured_proposal(proposal: &ProposedCall) -> Option<&'static str> 
             if crate::source_queries::SourceQueryV1::from_proposal(&proposal.args).is_err() =>
         {
             Some("source query arguments must match the bounded structured schema")
+        }
+        Tool::CloudTrailAggregate => cloudtrail_aggregate::argument_error(&proposal.args),
+        Tool::EventQuery
+            if proposal
+                .args
+                .get("parser")
+                .is_some_and(|parser| parser == "parser-json") =>
+        {
+            crate::event_query::EventQuery::parse_with_argument_feedback(&proposal.args).err()
+        }
+        Tool::EventQuery if crate::event_query::EventQuery::parse(&proposal.args).is_err() => {
+            Some(concat!(
+                "Event query arguments must match the bounded typed schema. ",
+                "Use the declared common.* or source.* fields. ",
+                "Use the top-level type selector or common.event.type instead of common.event_type. ",
+                "For Linux authentication use parser-linux and source.sshd.user, source.sshd.method or source.sshd.verb.",
+            ))
         }
         Tool::EventQuery if crate::event_query::EventQuery::parse(&proposal.args).is_err() => {
             Some(concat!(
