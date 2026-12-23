@@ -26,6 +26,86 @@ pub struct ReportPublicationPlan {
     pub format: ReportDocumentFormat,
 }
 
+/// Whether a signed prefix entry contributes to independent report replay.
+pub const fn report_replay_needs(kind: AuditEventKind) -> bool {
+    use AuditEventKind as Kind;
+    match kind {
+        // Coverage, including registered CloudTrail tables and folder dispositions.
+        Kind::CloudTrailAggregateV1
+        | Kind::IngestFileOutcomeV1
+        | Kind::SigmaRunV2
+        | Kind::SourceQueryResultV1
+        | Kind::SourceManifestV2
+        // UsageAccumulator.
+        | Kind::Allowed
+        | Kind::ModelReply
+        | Kind::ModelRequest
+        | Kind::ModelUsage
+        | Kind::SubagentReservationV1
+        | Kind::ToolDispatch
+        // FindingReplay.
+        | Kind::FindingConfirmed
+        | Kind::FindingDismissed
+        | Kind::FindingProposed
+        // Artifact catalog and source lineage.
+        | Kind::EvtxIngestSummaryV1
+        | Kind::MappingProfileV1
+        | Kind::MappingRunV1
+        | Kind::ParquetArtifactV3
+        | Kind::ParquetLayoutV1
+        | Kind::SourceRecordSetV1
+        // Report and Sigma proofs also have receipt entries beyond their checkpoint.
+        | Kind::ReportPublishedV1
+        | Kind::SigmaCaseRunAdmissionV1 => true,
+        Kind::ApprovalDenied
+        | Kind::ApprovalGranted
+        | Kind::BinaryResultOmitted
+        | Kind::BudgetExceeded
+        | Kind::Cancelled
+        | Kind::CaseCreated
+        | Kind::CaseBudgetChanged
+        | Kind::SourceQueryBudgetV1
+        | Kind::SourceQueryPlanV1
+        | Kind::SourceQueryApprovalV1
+        | Kind::SourceQueryReservationV1
+        | Kind::SourceQueryExecutionV1
+        | Kind::SourceQuerySettlementV1
+        | Kind::SourceQueryRecoveryV1
+        | Kind::CaseScopeChanged
+        | Kind::CaseSealed
+        | Kind::Denied
+        | Kind::EvidenceIngested
+        | Kind::GuardActivated
+        | Kind::InjectionDetected
+        | Kind::ModelError
+        | Kind::FinalAnswer
+        | Kind::ConversationSummary
+        | Kind::ModelSelected
+        | Kind::ModulesActivated
+        | Kind::NeedsApproval
+        | Kind::PolicyActivated
+        | Kind::Prompt
+        | Kind::Proposal
+        | Kind::ParserSelectionRequired
+        | Kind::TaintDeclassified
+        | Kind::ToolError
+        | Kind::ToolResult
+        | Kind::SkillSnapshotV2
+        | Kind::SkillLoadV1
+        | Kind::SubagentSourcePageV1
+        | Kind::SubagentSourceSetV1
+        | Kind::SubagentTypeSnapshotV1
+        | Kind::SubagentPlanV1
+        | Kind::SubagentPlanV2
+        | Kind::ChildSourceQueryV1
+        | Kind::SubagentPlanApprovalV1
+        | Kind::SubagentCheckpointV1
+        | Kind::SubagentResultV1
+        | Kind::McpCallV1
+        | Kind::HookInvocationV1 => false,
+    }
+}
+
 pub fn report_publication(entry: &SignedEntry) -> Result<ReportPublishedV1, AppError> {
     let invalid = || AppError::InvalidChain(entry.seq);
     let receipt = ReportPublishedV1::decode(&entry.payload).map_err(|_| invalid())?;
