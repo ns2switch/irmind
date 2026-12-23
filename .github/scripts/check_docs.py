@@ -47,7 +47,7 @@ TRANSLATIONS = {
     **{
         ROOT / "docs/es" / name: ROOT / "docs/development" / name
         for name in ("adding-a-module.md", "adding-a-mapping.md", "writing-a-skill.md",
-                     "native-signing.md", "real-validation.md", "hunteval-model-benchmark.md")
+                     "native-signing.md", "real-validation.md")
     },
     ROOT / "docs/es/roadmap.md": ROOT / "docs/development/roadmap.md",
     ROOT / "docs/es/manual-validation.md": ROOT / "docs/development/manual-validation.md",

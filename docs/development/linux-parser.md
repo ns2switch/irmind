@@ -35,6 +35,6 @@ All output is Tainted with source hash, record number, parser identity and byte 
 
 ## Validation and sources
 
-The shared parser contract, native detection matrix, malformed/oversized input, cancellation, timestamp retention, grouping and signature/rebuild tests use synthetic data. The fixture's private ground truth is evaluator-only. Its expected attack route connects the synthetic SSH source, host and root account. The parser has its own detect/parse fuzz target and release-only 1 GiB benchmark; results are in [benchmarks](benchmarks.md).
+The shared parser contract, native detection matrix, malformed/oversized input, cancellation, timestamp retention, grouping and signature/rebuild tests use synthetic data. The fixture's private ground truth is evaluator-only. Its expected attack route connects the synthetic SSH source, host and root account. The parser has its own detect/parse fuzz target and release-only 1 GiB benchmark; results are in benchmarks.
 
 Primary format references: [audit event correlation](https://man7.org/linux/man-pages/man8/ausearch.8.html), [audit timeout](https://man7.org/linux/man-pages/man8/aureport.8.html), [journal fields](https://www.freedesktop.org/software/systemd/man/latest/systemd.journal-fields.html), [nginx access logs](https://nginx.org/en/docs/http/ngx_http_log_module.html), [Apache common/combined logs](https://httpd.apache.org/docs/2.4/logs.html). These describe exported data; validation against a live environment is not claimed.

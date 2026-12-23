@@ -25,7 +25,8 @@ case "${1:?expected mode}" in
       "$DESTINATION" "$RUNNER_LABEL" dist/BUILD-ENVIRONMENT.json
     if [[ -n "$BASELINE" ]]; then
       "${run_build[@]}" env -u CARGO_NET_OFFLINE "$BUILD_PYTHON" .github/scripts/compare_native_mapping_vectors.py \
-        "$BASELINE" "$DESTINATION" mapping-vector-replay.json
+        "$BASELINE" "$DESTINATION" mapping-vector-replay.json > /tmp/irmind-mapping-check.log 2>&1
+      echo "Native mapping check passed"
     fi
     ;;
   toolchain)

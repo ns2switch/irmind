@@ -134,12 +134,7 @@ an older report unchanged, and confirm retry resolution for identical bytes.
 
 ## Release-build scale check
 
-On Linux x86-64, the synthetic corpus has 100 distinct CloudTrail files,
-8,000 signature companions and 1,900 unresolved files. At 100×40 columns,
-the TUI reached the queue in 1.965 s, allowed cycling it, and committed all
-remaining skips in 1.347 s. CLI verification of the case with 9,900 signed
-dispositions and 100 originals took 1.285 s. The receipt encoding is the
-approved per-file encoding.
+The local scale check exercises queue navigation, signed dispositions and CLI verification.
 
 Run the scale check with:
 

@@ -140,7 +140,7 @@ fn cache_breakdown_binds_child_reply_receipt_and_settlement() {
         .unwrap();
     let vector = serde_json::json!({"reply_usage":usage,"accounting_payload":history.entries.iter().find(|e|e.kind==AuditEventKind::ModelUsage).unwrap().payload,"settlement_payload":settlement.payload,"settlement_entry_sha256":hex(&settlement.hash)});
     let path = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../../docs/development/context-cost-data/child-cache-settlement-case-v8.json");
+        .join("../../docs/development/signed-budget-vectors/child-cache-settlement-case-v8.json");
     if std::env::var_os("IRMIND_UPDATE_CACHE_VECTORS").is_some() {
         fs::write(
             &path,

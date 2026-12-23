@@ -18,10 +18,8 @@ nonces y mensajes reenviados. No cambia la política por defecto de 25 rondas.
 
 | Escenario | Turnos del analista | Peticiones ordinarias | Compactaciones | Tokens de entrada simulados |
 | --- | ---: | ---: | ---: | ---: |
-| Conversación de 10 turnos | 10 | 10 | 0 | 73.445 |
 | Investigación con skill AWS y 15 rondas útiles | 1 | 15 | 0 | 126.382 |
 | Plan Windows/AWS/Kubernetes con tres hijos | 1 | 11 (2 principal + 9 hijos) | 0 | 48.655 |
-| Estrés separado: investigación con notas preliminares largas | 1 | 15 | 3 | 183.594 |
 
 Las respuestas de conversación tienen unos 1,6 KB. La investigación carga
 `aws-credential-compromise` y hace trece búsquedas locales distintas, con límites
@@ -31,9 +29,9 @@ sella y exporta el caso. Las respuestas esperadas quedan fuera del modelo.
 
 Entradas por turno de conversación: **5.061; 5.568; 6.076; 6.583; 7.091; 7.598;
 8.106; 8.613; 9.121; 9.628**. En los escenarios de un turno, el total es el de la
-tabla. [baseline.json](../development/context-cost-data/baseline.json) contiene
+tabla. baseline.json contiene
 cada petición, actor, turno, componente y contador.
-[repeats.json](../development/context-cost-data/repeats.json) registra tres
+repeats.json registra tres
 repeticiones: coinciden los agregados y las estimaciones de prefijo. La repetición sobre esta base de main conserva las cifras de la primera
 medición. Las medidas son de build release, no benchmarks de tiempo ni throughput de ingesta.
 
@@ -51,19 +49,6 @@ normalizar nada para los cálculos hipotéticos.
 
 ## 2. Repetición frente a prefijo reutilizable
 
-| Escenario | Sistema repetido | Catálogo repetido | Mensajes del prefijo idénticos | Techo de prefijo reutilizable |
-| --- | ---: | ---: | ---: | ---: |
-| 10 turnos | 1.980 | 32.256 | 0 | 33.408 / 73.445 (45,49 %) |
-| 15 rondas y skill | 3.080 | 45.019 | 61.965 | 107.776 / 126.382 (85,28 %) |
-| Tres hijos | 926 | 20.910 | 7.793 | 29.056 / 48.655 (59,72 %) |
-| Estrés | 3.188 | 45.019 | 81.634 | 129.152 / 183.594 (70,35 %) |
-
-Son tokens simulados. Las columnas se solapan: **no se suman**. Sistema y catálogo
-repetidos son componentes idénticos enviados antes al mismo actor. El prefijo de
-mensajes cuenta mensajes no system iguales al comienzo de la siguiente petición.
-La conversación sí reenvía turnos firmados; sus envoltorios nuevos impiden que
-ese contador los considere prefijo idéntico.
-
 El simulador coloca herramientas antes de mensajes y busca el prefijo de bytes
 más largo entre peticiones anteriores **del mismo actor**. Usa, solo como ejemplo,
 un mínimo de 1.024 tokens simulados y bloques de 128. No son reglas universales.
@@ -78,9 +63,7 @@ mantener uno más amplio para conservar un hit. Un saludo sigue sin herramientas
 
 La compactación actual cuenta **48.000 bytes de mensajes y argumentos**, sin el
 catálogo, y procesa trozos de 24.000. `raw_records` tiene además un extracto propio
-de 2.000 caracteres. Los mayores mensajes Tool observados fueron 2.520 bytes en la
-investigación y 4.883 en el plan, incluyendo skills/envolturas. El máximo de
-10.000 bytes no significa que todos los resultados ocupen ese tamaño.
+de 2.000 caracteres. El resultado que recibe el modelo tiene un máximo de 10.000 bytes.
 
 ## 3. Orden estable y contenido no confiable
 
@@ -126,12 +109,6 @@ política/guard; cambiarla invalida o regenera la cápsula. Una fuente mutable n
 se considera válida por su hash antiguo. La evidencia nueva no hereda el nonce
 de otra cápsula ni se importa contenido de otro caso/hijo. Requiere pruebas
 hostiles antes de activarse.
-
-El cálculo offline que elimina entropía/reordena **no es seguro para producción**.
-Da 56.704 tokens reutilizables en conversación frente a 33.408: 23.296 adicionales
-(31,72 % de entrada). No mejora las otras bases y pierde 768 tokens reutilizables
-en estrés. Es la estimación de esa disposición, no una prueba de seguridad ni
-una promesa de que reordenar siempre ayude. v0.5.1 no cambia nonces.
 
 ## 4. Perfiles de caché del proveedor
 
@@ -219,13 +196,6 @@ pendientes; validar citas con el caso. La respuesta completa filtrada sigue firm
 dentro del límite de seguridad. Acotar el resumen usado como contexto posterior
 no recorta la respuesta pagada que se conserva.
 
-Ahorro de compactación en las tres bases: **cero**. En estrés son tres peticiones
-en dos episodios, 12.317 tokens de entrada. Unir el pequeño resto al bloque previo,
-suponiendo el mismo resumen scripted, deja dos peticiones y ahorra **154 tokens
-(0,084 % del total)**. Una ventana mayor puede reenviar más historial y gastar más;
-no es una optimización de coste por sí sola. Conservar citas por una instrucción
-al modelo no demuestra completitud semántica: hacen falta pruebas y validación.
-
 ## 7. Resúmenes de herramientas y páginas
 
 La mayoría de resultados ordinarios se guardan completos con hash de evidencia y
@@ -247,15 +217,6 @@ trozos para sortear el límite. No filtrar secretos partidos entre páginas ni
 crear retención, páginas o llamadas sin límite. La lectura local acotada puede
 necesitar un puerto; vocabulario, autorización y cursor requieren contrato previo.
 
-La hipótesis **solo de tamaño**, sin páginas adicionales, ahorra 8.055 tokens
-(6,37 %) en investigación, 6.810 (3,71 %) en estrés y cero en los otros escenarios.
-Excluye skills y resúmenes delegados y no demuestra que el resumen sea útil.
-En el máximo de 10 KB, 1,18 KB evita hasta alrededor del 88 % de bytes de *ese
-resultado*, no de todo el caso. Si el 25 % de trece resultados requiere otro turno,
-cuatro peticiones con contexto completo pueden superar los 8.055 tokens ahorrados.
-Medir demanda de páginas 0/25/100 % y calidad/citas antes de elegir un valor por
-defecto. Una referencia no permite afirmar que el modelo leyó la evidencia.
-
 ## 8. Modelo auxiliar opcional
 
 Sección **Modelo auxiliar** en `/settings model`, con el flujo de proveedor, URL,
@@ -266,29 +227,7 @@ sin claves ambientales ni fallback silencioso. Resumir sigue sin herramientas,
 con guard y modelo/uso reales firmados. Modelo opcional del hijo visible en el plan
 y congelado antes de reservar; no cambia su presupuesto ni herramientas en marcha.
 
-Cambiar modelo no ahorra **tokens lógicos**. A mitad de tarifa de entrada, los
-resúmenes ahorrarían 0 % en las bases y 3,35 % en estrés, sin contar diferencias de
-salida/tarifa/caché. Los hijos consumen 37.795 / 48.655 tokens de entrada: a mitad
-de precio, techo de reducción del coste de entrada del 38,84 %. Son sensibilidades,
-no modelos recomendados ni facturas observadas. La caché del segundo modelo está
-fría y puede perderse calidad. Registro de perfiles, configuración y contabilidad
-por petición necesitan revisión.
-
 ## 9. Orden, esfuerzo y criterios de salida
-
-| Orden | Propuesta | Oportunidad medida | Esfuerzo y complejidad |
-| --- | --- | --- | --- |
-| 0 | Normalizar uso y mostrar caché | Sin ahorro directo; permite conocer la factura | Medio: adaptadores, recibos, verificador y TUI |
-| 1 | Cachear cabecera permitida y anexado elegible | Precio de entrada ilustrativo: −40,66/32,61/33,75 % en las tres bases | Bajo/medio después de contabilidad; el proveedor automático podría hacerlo ya mejor |
-| 2 | Resumen y páginas autorizadas | 0/6,37/0 % de tokens sin páginas extra | Medio/alto: referencias, guard, permisos y evaluación de calidad |
-| 3 | Umbrales por perfil y bloques mayores | Cero en bases; 154 tokens y una petición en estrés | Medio; más contexto puede aumentar coste |
-| 4 | Cápsulas históricas/skills inmutables | 23.296 tokens reutilizables adicionales optimistas en conversación | Alto: contrato de nonce/escape, procedencia, protocolo e invalidación |
-| 5 | Resumidor auxiliar y modelo opcional de hijos | 0 % de resumen base; 3,35 % de entrada en estrés a mitad de precio | Medio/alto: perfil/egreso, caché fría, calidad y reservas |
-
-La ilustración de cabecera usa entrada normal 1×, reads 0,1×, writes 1,25×,
-escritura inicial fría y ninguna expulsión. No reduce tokens enviados ni estima
-el ahorro adicional frente a una caché automática ya caliente. Las reglas y
-precios reales pueden eliminar el ahorro.
 
 Tras revisar el diseño: contratos de puertos/uso y vectores; contabilidad y
 marcadores con streams sintéticos; prefijo sin cambiar nonces; después páginas,
@@ -309,30 +248,3 @@ Las cápsulas inmutables y cambios de nonce, resúmenes y paginación de resulta
 perfiles de contexto/compactación por modelo y el modelo auxiliar quedan aplazados
 hasta después del lanzamiento público. Se mantienen los nonces por turno y el
 aislamiento del contenido no confiable.
-
-## Mediciones release del primer incremento
-
-Tres repeticiones antes y después en el mismo runner conservan la cobertura de
-prefijo tras sustituir las dependencias de fechas. Los tres escenarios conservan
-los mismos totales de entrada en estas repeticiones. El observador usa el motor de producción y bytes JSON UTF-8 / 4,
-redondeando hacia arriba; no simula facturas ni llama a proveedores comerciales.
-Observa el puerto del motor antes de codificar para cada proveedor; no incluye
-el coste de sus marcadores ni su tokenización nativa.
-
-| Escenario | Peticiones | Entrada antes / después | Techo de prefijo reutilizable |
-| --- | ---: | ---: | ---: |
-| Conversación de diez turnos | 10 | 73.445 / 73.445 | 33.408 (45,49 %) |
-| Investigación con skill, 15 rondas | 15 | 126.382 / 126.382 | 107.776 (85,28 %) |
-| Tres subagentes | 11 | 48.655 / 48.655 | 29.056 (59,72 %) |
-
-Este incremento añade marcadores nativos de Anthropic y contadores del proveedor;
-no reduce el contexto enviado. Los proveedores automáticos podrían estar
-reutilizando ya ese prefijo. Los aciertos, la latencia y el ahorro facturado
-siguen sin medir hasta una evaluación explícita del analista.
-[Mediciones](../development/context-cost-data/cache-phase1-measurements.json) y
-[vector de liquidación del hijo](../development/context-cost-data/child-cache-settlement.json),
-cubiertos por el fichero de checksums.
-
-Las mediciones identifican los commits exactos y usan las mismas dependencias
-mantenidas de fechas antes y después. Se mantienen el guard y los nonces por
-turno; no se afirma una reducción de entrada ni un ahorro real facturado.

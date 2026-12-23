@@ -112,7 +112,7 @@ documentar las comprobaciones pendientes. [Registro manual](manual-validation.md
    Sysmon, `image_load` y `registry`, tablas de nube con `requestParameters` y
    `responseElements`, y los `logsource` de webserver y DNS. Medir por familia
    la admisión y la compilación exacta con la misma release de SigmaHQ fijada
-   por hash. [Línea base de SigmaHQ](../development/benchmarks/sigmahq-v070-admission.md).
+   por hash.
 2. Diseñar paquetes de reglas Sigma instalables con el mismo modelo de
    instalación explícita de las skills. Antes de implementar, aprobar un
    contrato que compare el uso del catálogo y la clave de irmind-skills con un
@@ -247,7 +247,7 @@ y su revisión.
   lanzamiento. [Firma nativa](native-signing.md).
 - Seguir midiendo el estrés de ingesta, las consultas de entidades densas y el
   almacenamiento de co-observaciones con los límites vigentes.
-  [Benchmarks](../development/benchmarks.md). La comunidad puede contribuir
+  Benchmarks. La comunidad puede contribuir
   con otros formatos de paquete.
 
 ## Criterios para 1.0

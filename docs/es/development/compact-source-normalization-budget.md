@@ -2,36 +2,6 @@
 
 [English](../../development/compact-source-normalization-budget.md)
 
-## Medición y alcance
-
-La propuesta modifica la admisión de recursos del nuevo decodificador VPC, sin
-cambiar formatos firmados, mapeos, orden estable ni verificación de fuentes.
-El preflight aditivo se implementa con el nuevo decodificador; los demás mantienen su admisión.
-
-La ingesta release de 1 GiB de VPC falla con `StorageNormalizedStagingSpace`.
-La entrada tiene cabecera nativa y repite un registro sintético de 131 bytes,
-sin relleno para disimular la expansión. No es un resultado de throughput correcto.
-El diagnóstico usa `RecordRow::from_mapping` y el serializador `EncodedSize`
-de producción:
-
-| Fuente sintética | Bytes de entrada | Bytes normalizados | Expansión |
-| --- | ---: | ---: | ---: |
-| VPC personalizado, una fila sin contar la cabecera | 131 | 2.898 | 22,122× |
-| VPC estándar v2, una fila | 107 | 2.445 | 22,850× |
-| Fixture Azure VNet | 866 | 9.240 | 10,670× |
-| Fixture Azure NSG | 583 | 8.720 | 14,957× |
-| Fixture GCP VPC | 2.434 | 11.071 | 4,548× |
-
-Son medidas de representación, no benchmarks ni cotas del peor caso. La
-representación incluye los campos originales consultables, contexto validado,
-roles y ámbitos, procedencia, orden y ruta de partición. No se eliminan para
-reducir la cifra. Los números de registro y offsets pueden aumentar su tamaño.
-
-```sh
-cargo test --release -p irmind-infra compact_flow_normalized_expansion -- --ignored --nocapture
-cargo test --release -p irmind --test identity_ingest one_gib_release_throughput -- --ignored --nocapture
-```
-
 ## Admisión actual
 
 La cuota por fuente es `bytes_físicos * 16 + 64 MiB`. Antes de escribir, el grupo

@@ -70,7 +70,7 @@ def docs_path(path: str) -> bool:
     if path.startswith("docs/"):
         # The manuals also contain inputs to parser and signed-format tests.
         return (
-            not path.startswith(("docs/examples/", "docs/development/context-cost-data/"))
+            not path.startswith("docs/examples/")
             and not any(part == "vectors" or part.endswith("-vectors") for part in parts)
             and Path(path).suffix not in {".py", ".sh", ".ps1", ".rs", ".toml", ".yml", ".yaml"}
         )

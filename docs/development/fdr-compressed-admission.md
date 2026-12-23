@@ -36,12 +36,6 @@ checks that a truncated final trailer fails. The integration test verifies
 reconstruction, sealing and export against the compressed original and
 rejects a later modification on reconstruction.
 
-The release benchmark uses the same 1 GiB decoded corpus for JSONL and gzip.
-The [measurements](benchmark-data/fdr-gzip-v055.json) include end-to-end
-ingestion and a separately timed gzip preflight. Gzip takes 68.323 s versus
-71.877 s for JSONL in this single pair. The extra gzip pass takes 0.289 s
-when measured separately. Both ingestions verify successfully.
-
 ```sh
 cargo test -p irmind --release --test identity_ingest one_gib_release_fdr_gzip_and_jsonl -- --ignored --nocapture
 ```

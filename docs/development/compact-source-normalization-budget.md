@@ -2,41 +2,6 @@
 
 [Español](../es/development/compact-source-normalization-budget.md)
 
-## Scope and measurements
-
-This proposal changes resource admission for the new VPC flow decoder. It does
-not change signed formats, mapping semantics, stable order or source verification.
-The additive preflight is implemented alongside the new decoder; existing decoders retain their admission.
-
-The optimized 1 GiB compact VPC ingestion test fails with
-`StorageNormalizedStagingSpace`. The source has a native column header and repeats
-a 131-byte synthetic flow record; it is not padded to reduce expansion. This is a
-failed end-to-end measurement, not a throughput result.
-
-The production `RecordRow::from_mapping` projection and `EncodedSize` serializer
-produce these counts in a release-only diagnostic:
-
-| Synthetic source | Source bytes | Normalized bytes | Expansion |
-| --- | ---: | ---: | ---: |
-| Custom VPC flow, one data row (header excluded from denominator) | 131 | 2,898 | 22.122× |
-| Standard v2 VPC flow, one row | 107 | 2,445 | 22.850× |
-| Azure VNet fixture | 866 | 9,240 | 10.670× |
-| Azure NSG fixture | 583 | 8,720 | 14.957× |
-| GCP VPC fixture | 2,434 | 11,071 | 4.548× |
-
-These fixture ratios are representation measurements, not throughput benchmarks
-or worst-case bounds. The normalized staging representation includes original
-searchable fields, validated common context, role/scoped observations, source
-identity, ordering metadata and partition routing. They must not be removed merely
-to fit the allowance. Record numbers and offsets can increase serialized size.
-
-Reproduce the diagnostic and the currently failing benchmark:
-
-```sh
-cargo test --release -p irmind-infra compact_flow_normalized_expansion -- --ignored --nocapture
-cargo test --release -p irmind --test identity_ingest one_gib_release_throughput -- --ignored --nocapture
-```
-
 ## Current admission
 
 For each source the allowance is `physical_bytes * 16 + 64 MiB`. The group

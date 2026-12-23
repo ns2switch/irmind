@@ -36,13 +36,6 @@ truncar el último tráiler. La prueba de integración comprueba reconstrucción
 sello y exportación a partir del gzip original, y rechaza una modificación
 posterior del fichero al reconstruir.
 
-El benchmark release usa el mismo corpus de 1 GiB decodificado para JSONL y
-gzip. Las [mediciones](../../development/benchmark-data/fdr-gzip-v055.json)
-incluyen la ingesta completa y el tiempo de la pasada previa por separado.
-En esta única comparación, gzip tarda 68,323 s frente a 71,877 s en JSONL.
-La pasada adicional de gzip tarda 0,289 s medida por separado. Las dos
-ingestas se verifican correctamente.
-
 ```sh
 cargo test -p irmind --release --test identity_ingest one_gib_release_fdr_gzip_and_jsonl -- --ignored --nocapture
 ```

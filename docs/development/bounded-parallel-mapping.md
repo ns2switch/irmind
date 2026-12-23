@@ -1,7 +1,7 @@
 # Bounded parallel mapping preparation
 
 This note is for contributors reducing the serial work in single-source ingestion.
-The [release profile](benchmarks.md#current-mapped-single-file-worker-profile)
+The release profile
 shows mapping and checked row preparation on the producer's critical path.
 
 ## Execution

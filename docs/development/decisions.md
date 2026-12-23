@@ -24,7 +24,6 @@ The analyst moves the 1,025-host stress ingestion miss, relative query regressio
 
 Consequences: earlier compatibility, migration and relative-activation decisions below are historical where they conflict with this policy. Each release changelog states its format impact. This decision permits removing obsolete code, not weakening a control or relabeling failed verification as success.
 
-
 Historical proposal implemented in the V2 rollout and subsequently retired: use one explicitly versioned artifact value at the existing storage boundary, plus additive typed parser callbacks, for [mixed V1/V2 ingestion](archive/parquet-v2-port-transition.md). The recommendation avoids a second custody pipeline; it does not authorize changing V1 bytes. No port is changed by this documentation PR.
 
 This page is for maintainers reviewing tradeoffs that shape the current build. Each row states the context, choice, consequence, and decision date. The [reference plan](plan.md) holds acceptance criteria.
@@ -45,7 +44,7 @@ This page is for maintainers reviewing tradeoffs that shape the current build. E
 | Analysts need to choose among documented compatible model services without new product adapters. | Add local and remote presets backed by the existing OpenAI-compatible module, with native Anthropic, DeepSeek, and OpenRouter entries retained. Confirm before a remote model-list or synthetic test request sends its API key; saving a remote model still needs signed egress confirmation. | Model listing can fail and falls back to manual ID entry; compatibility and tool calling depend on the chosen model. Azure OpenAI URLs requiring `api-version` remain unsupported. | 2026-10-30 |
 | Preferences were split from connector setup. | Put resume, mouse capture, and an optional auto/light/dark theme in `/settings preferences` and the non-secret signed configuration. | The old serialized configuration omits `theme` until the analyst selects it, preserving the existing signed bytes; no signed event identifier changes. | 2026-10-30 |
 | Model proposals cannot set their own privilege. | `Tool` determines risk; `ProposedCall` omits risk. | Policy owns authorization. | 2026-10-23 |
-| The derived graph already has signed Parquet artifacts, while a bundled native query engine increased build cost. | Replace DuckDB with bounded Arrow/Parquet scans, preserving source and artifact signatures, exact query limits, and explicit legacy migration. | The same-runner cold release test build fell from 42m 11s to 8m 06s and the binary from 104 MB to 44 MB. On synthetic 15 GB data, all query p95 values were below 10 s, but neighbors and path slowed to about 8.5 s and need targeted optimization. See [benchmarks](benchmarks.md). Historical signed graph identifiers remain verifiable. | 2026-10-30 |
+| The derived graph already has signed Parquet artifacts, while a bundled native query engine increased build cost. | Replace DuckDB with bounded Arrow/Parquet scans, preserving source and artifact signatures, exact query limits, and explicit legacy migration. | This reduces build overhead and binary size. Dense graph queries still need targeted work. Historical signed graph identifiers remain verifiable. | 2026-10-30 |
 | Investigation sources include attacker-controlled text. | Mandatory guard, provenance, and fail-closed screening. | Original evidence stays local; detection is not perfect. | 2026-10-23 |
 | Later unattended agents need distinct authority. | Analyst and Agent use separate Ed25519 keys and `ExecutionMode`. | Only analyst signatures resolve approvals. | 2026-10-23 |
 | Product connectors must be replaceable. | Static Cargo modules implement application ports. | No runtime plugin loader; modules remain explicitly selected. | 2026-10-23 |
@@ -85,7 +84,7 @@ This page is for maintainers reviewing tradeoffs that shape the current build. E
 | Rechecking every prior evidence blob during each ingest made multi-file cases expensive. | Fully verify the signed case chain on open and explicit `verify`; during ingestion, validate the checkpoint and newly signed entries and evidence. Screen indexed text when queried. | Custody guarantees remain unchanged; explicit verification still checks the complete chain and original copies. | 2026-10-28 |
 | Real cloud cases contain 15–500 GB of logs, beyond the original copied-evidence path. | Use signed `SourceManifestV1` and `ParquetArtifactV1` records, explicit optional copies, and partitioned Parquet as the derived local store; Bounded Arrow scans read only signed, hash-checked IRMind-produced Parquet. Use a streaming v4 export with optional originals and a detailed verifier; preserve v3. Read S3, GCS, and Azure Blob in the MVP; defer source-side query execution. | Uncopied originals cannot be verified offline; sampling reports limited coverage. The versioned payloads extend the case chain without changing its canonical entry format or the seal challenge. See [the custody format](archive/parquet-custody-design.md). | 2026-10-28 |
 | Repeating thousands of audit-signature checks before every Parquet query dominates query latency. | Cache the authenticated artifact catalog per open case, keyed by the signed audit head and SQLite `data_version`; revalidate the chain when either changes. Hash every selected Parquet file before an Arrow scan reads it. | A changed prior audit row from another SQLite connection invalidates the cache even if the final hash is unchanged; explicit `verify` still checks the complete chain. The cache holds only derived metadata, not original evidence. | 2026-10-28 |
-| A common entity in a 15 GB case makes an exhaustive neighbor self-join exceed the 10-second query budget. | Limit co-observation to 4,096 matching records and label the result as partial whenever more records match. | The counts are exact for the selected records; a partial result never claims to rank all neighbors in the case. The signed Parquet artifacts are still verified before the bounded query. | 2026-10-28 |
+| An exhaustive neighbor self-join for a common entity can exceed the query budget. | Limit co-observation to 4,096 matching records and label the result as partial whenever more records match. | The counts are exact for the selected records; a partial result never claims to rank all neighbors in the case. The signed Parquet artifacts are still verified before the bounded query. | 2026-10-28 |
 | A direct-only Parquet path query would lose the existing graph's multi-record paths. | Traverse up to three hops, expanding at most 200 entities and 50 neighbors per entity within a 10-second query budget. | A missing path is reported as truncated if a record sample or expansion limit is exhausted; an interrupted scan returns an error. | 2026-10-28 |
 | The existing graph port has no way to narrow 15–500 GB cases by Parquet partition. | Add a typed optional graph filter for UTC window, account or project, and region to the port; validate it against case and organization scope before dispatch. Keep unfiltered calls as wrappers around the same implementation. | Arrow scans only selected signed partitions and applies an exact timestamp predicate; filtered queries reject unmigrated legacy data rather than silently mixing incomparable results. | 2026-10-28 |
 | Cloud object reads must not silently add a second HTTP stack or a system credential fallback. | Use `object_store` 0.13.2 with explicit secrets from the configured `SecretBackend`, `irmind-http`'s rustls/native-roots connector, HTTPS-only endpoints, and disabled redirects. | The 0.14 line would add reqwest 0.13 and platform-verifier to the current build. Revisit the version when the transport stack can be updated together. S3 ETags are treated as opaque version guards, never as evidence hashes. | 2026-10-29 |
@@ -193,16 +192,13 @@ Context: the approved precise-time design introduces new derived schemas and an 
 
 Context: the approved artifact V2 cannot pass through a V1-only storage port, and a legacy `GraphRecord` cannot declare exact source precision. Decision: use the documented `ParquetArtifact` sum type at the existing storage boundary and two optional indexed parser callbacks carrying `Tainted<IndexedGraphRecord>`. Keep historical normalized records, parser identities and V1 reconstruction byte for byte; the new builder pins the derived metadata. One checked comparator and numeric inclusive time filter serve mixed queries. Consequences: no dependency or source format change, no duplicate custody path, and no precision loss during compatible compaction. The intermediate V2 writer is explicit until generic partitions and export V5 can be enabled together; default analyst sessions retain exportable V1 cases during these separate implementation PRs. See the [approved contracts and rollout](archive/parquet-v2-port-transition.md).
 
-
 ## Deterministic generic partition preparation
 
 Context: concurrent per-source writers cannot deterministically allocate signed cardinality slots. Decision: use the documented additive batch preparation, parser-owned closed profiles and checked host selectors. Add the already locked `unicode-normalization =0.1.26` directly to infra, derive the policy ID from its declared Unicode version, and pin that version in a test. Stage at most four normalized sources privately after a disk-space preflight; bound writes and report peak temporary storage in the 15 GB benchmark. Consequences: allocations depend only on signed history and canonical source/record order. Invalid host selectors fail closed and cannot exceed either scope ceiling. Historical builders and golden bytes remain unchanged; the TUI keeps V1 writing until generic partitions and migration/export V5 are both integrated. See [approved contracts](archive/parquet-v2-partition-contracts.md).
 
-
 ## Source-bound partition replay
 
 Context: a mixed-source reconstruction router cannot identify a signed parser from a normalized record alone. Decision: use the additive optional `partition_profile_for_source(source, record)` companion. Its default delegates to the approved closed profile; only the signed-source router resolves the source and fails on an unknown source. Consequences: native implementations remain compatible, routing has no mutable last-source state, and storage does not guess a product dialect. Signed formats and historical builder behavior are unchanged.
-
 
 ## Released JSON fast-path reconstruction is lexical (historical through 0.1.5)
 
@@ -212,16 +208,13 @@ Decision: use the release-only compatibility rule. Keep `json-stream-v2`, explic
 
 Consequences: no signed format, parser identity, existing golden or production dependency changes. Dedicated alternate-feature tests cover every present JSON parser, including NDJSON, single objects and capped extraction. Zeek/Suricata modules are not yet present and gain no claimed coverage. See [release audit and parser coverage](archive/json-line-order-compatibility.md).
 
-
 ## Explicit artifact migration and bounded inventory commitments
 
 Context: precise derived artifacts need an explicit transition that preserves historical custody and remains bounded for large cases. Decision: stage and independently reconstruct replacements in private case-local storage; publish them only with an atomic analyst-signed audit batch. A counted SHA-256 commitment binds every original source, old/new artifact envelope and parser transition within the existing payload ceiling. One pure lineage interpreter selects active generations for application, queries and V5 verification. Retain historical files and reject changed non-time record meaning. Add optional local preparation and V5 export operations with unsupported defaults for existing adapters. Consequences: no production dependency or existing signed encoding changes; V1-only exports retain V3/V4 behavior. The initial rollout held default TUI writing at V1 through migration and release benchmark integration; see the current interactive selection below. See [contracts](archive/parquet-v2-migration-contracts.md) and [analyst guidance](archive/case-migration.md).
 
-
 ## Counted V2 seal inventory and authenticated derived exports
 
 Context: precise cases retain both derived generations, whose metadata belongs to one complete inventory. Decision: use the versioned counted canonical commitment specified in the [migration contract](archive/parquet-v2-migration-contracts.md#bounded-v2-seal-inventory). Recompute it from the authenticated chain; never trust a supplied count or root alone. V5 carries every case-chain derived file in canonical path order and verifies each size and SHA-256 against its signed manifest. Consequences: the 1 MiB metadata-frame ceiling, V1 seal inventory, historical goldens and seal-signature challenge stay unchanged. Tests cover large metadata inventories and real signed packages; canonical/export fuzzing uses AddressSanitizer.
-
 
 ## Current parser identities and reconstruction
 
@@ -275,7 +268,7 @@ Context: precise co-observations repeat time/order columns even though they alre
 
 Decision: measure the compressed bytes of those columns separately in release benchmarks and publish a [design proposal](coobservation-reference-proposal.md). Do not modify the approved V2 schema, builder identity, signed encoding or reconstruction algorithm in this measurement change.
 
-Consequences: any production implementation remains a separate compatibility decision with measured disk and latency results. Existing hash checks, time filters, bounded-query behavior and historical verification remain unchanged. The measured four-column payload is about 0.56% of cloud co-observation storage, 12.7% in disordered endpoints and 39.4% in chronological endpoints. Evaluate a new reference-only schema for endpoint storage separately; this stack retains the current schema and does not claim an achieved size saving or a free reference join.
+Consequences: any production implementation remains a separate compatibility decision with measured disk and latency results. Existing hash checks, time filters, bounded-query behavior and historical verification remain unchanged. The relative storage cost depends on the source and event order. Evaluate a new reference-only schema for endpoint storage separately; this stack retains the current schema and does not claim an achieved size saving or a free reference join.
 
 ## Borrow batch-lifetime keys for entity extrema
 
@@ -283,20 +276,15 @@ Context: precise entity queries need exact counts and earliest/latest records, n
 
 Decision: retain physical precise timestamps during count/extrema scans, compare borrowed source/hash keys with the existing stable comparator, and allocate at most two retained extrema per batch. Cache only the immediately preceding validated source binding inside each immutable Arrow batch; every changed hash is checked against the signed source set and mapped again. Null record indexes remain errors on every row. Render their timestamps once when producing the final result. Other query projections keep their displayed timestamps. Record separate verification, scan, normalization and aggregation timers in paired release measurements.
 
-Consequences: preserve exact mixed-generation, pre-epoch and submicrosecond ordering, unknown-time counts, source membership validation and hash checks. No schema, signed encoding, port or default-writer change. Query phase timers overlap the scan pipeline and must not be summed as wall-clock percentages. In the matched cloud V2 profile, entity p95 falls from 8.712 to 4.580 seconds while hash-verification work remains essentially unchanged.
-
 ## Select V2 in the interactive composition root
 
-Context: the [complete optimized release matrix](benchmarks.md#final-v2-ingestion-and-query-gate) meets the approved cloud and chronological ingestion/query gate. The disordered control still exceeds 900 seconds and remains separately tracked.
+Context: the complete optimized release matrix meets the approved cloud and chronological ingestion/query gate. The disordered control still exceeds 900 seconds and remains separately tracked.
 
 Decision: construct the existing precise store for TUI and offline-demo sessions. Retain the current automation construction and explicit migration path. Keep existing case history and V1 readers; use the existing automatic V5 export selection for cases containing V2 artifacts.
 
 Consequences: the default is 64 ordinary hosts with a hard ceiling of 1,024 and signed overflow. This selection changes no port, dependency, wire encoding or existing artifact. A same-source artifact-version replacement still requires explicit migration. Retain all measured failures and continue the disordered-ingestion work against 900 seconds.
 
-
 ## Analyst-approved release and disordered-stress gates
-
-Context: the final paired release measurements convert 15 GB of cloud logs in 865.973 seconds and chronological endpoint logs in 488.131–561.596 seconds. Disordered endpoint controls take 1,007.507–1,120.179 seconds, with all sampled candidate queries meeting the existing targets.
 
 Decision (analyst): the v0.2.0 release gate remains strictly below 900 seconds for cloud and chronological endpoint ingestion. Treat disordered endpoint ingestion as a stress workload with a strict 1,350-second gate (1.5 times the release limit). Existing query targets, hash verification, budgets and truncation semantics do not change. This supersedes the earlier 900-second disordered acceptance decision; preserve historical measurements and workflow conclusions.
 
@@ -310,7 +298,6 @@ Decision: all production composition paths select the existing precise V2 writer
 
 Consequences: opening any V1 case never migrates its signed artifacts or history. New V2 sources may coexist with V1; replacing an already-indexed source still requires optional, attended, verified migration. Export selects V5 when required. Existing ports, signed encodings, parser identities and goldens remain unchanged. After step (e), the v0.2.0 order is the isolated EVTX helper, experimental Elastic and Chronicle, then release notes, optional-migration guidance and the existing signed distribution workflow.
 
-
 ## One native Windows boundary for EVTX containment
 
 Context: EVTX decoding must run in an isolated subprocess, while the existing filesystem helper already contains reviewed Win32 ACL and durable-write calls. A single source-policy gate must cover both uses.
@@ -323,7 +310,6 @@ Consequences: the direct Windows process/security APIs have unsafe signatures be
 
 Decision: use maintained safe Landlock and seccomp APIs in the single-threaded helper before decoding. Require fully enforced Landlock ABI 1 filesystem denial and no_new_privs, plus a fail-closed seccomp allowlist that excludes sockets, execution, process creation, io_uring, truncation and access to unrelated descriptors. ABI 1 requires Linux 5.13 or newer with Landlock enabled; newer unhandled filesystem operations remain denied by seccomp. Missing support is module unavailability, never a downgraded sandbox. Bubblewrap is optional and not a requirement. macOS retains the tested deny-default sandbox-exec profile; unsupported versions fail closed. See [the containment design](evtx-helper-design.md).
 
-
 ## EVTX native loader and audit boundaries
 
 Context: the decoder runs under a deny-default OS policy before reading evidence. Native loaders also need their own narrowly identified runtime resources.
@@ -331,7 +317,6 @@ Context: the decoder runs under a deny-default OS policy before reading evidence
 Decision: macOS permits read/map access to the OS Cryptex runtime paths, the system library paths, the exact helper and root-directory reads. It retains filesystem write, network and fork denial. Windows creates a unique zero-capability AppContainer profile, restricts its fresh filesystem tree to owner access and package read/execute before launch, and deletes the profile when its child runtime is dropped. The environment contains only the OS-reported SystemRoot and LocalAppData paths required to establish the runtime and AppContainer namespace; it does not inherit process variables or credentials. Read/execute grants remain limited to the helper and its private launch directory.
 
 Consequences: native launch and denial probes must pass together. A failed profile creation, loader startup or enforcement probe leaves EVTX unavailable. The release audit uses pinned prebuilt cargo-geiger 0.13.0 with source compilation disabled, verifies its executable digest, and publishes path-free AST metrics alongside the supplementary source inventory. Neither report is a memory-safety proof; macro expansion and platform coverage limits remain explicit.
-
 
 ## Separate broker and decoder native imports
 
@@ -341,7 +326,6 @@ Decision: the containment crate keeps its safe broker API behind a default `laun
 
 Consequences: keep a single first-party unsafe crate and unchanged source/protocol formats. Test-only dependency unification cannot determine the shipped decoder's native imports. CI retains launch, handle, network, file-access and termination assertions and prints imported DLL names when native startup fails.
 
-
 ## Read-only AppContainer runtime profile
 
 Context: Windows creates private per-container runtime metadata as part of its profile. That fresh profile is distinct from case storage, evidence and analyst credentials.
@@ -349,7 +333,6 @@ Context: Windows creates private per-container runtime metadata as part of its p
 Decision: retain package read/execute access to the bounded OS-created profile tree while replacing its package-write grants. Keep owner-only case data and canary files, the explicit input/output handle list, zero network capabilities and the suspended Job Object start. Validate the profile layout before deriving its LocalAppData root; delete the profile after the child ends.
 
 Consequences: runtime initialization can read its own isolated metadata. The decoder receives no write access to that tree and no grants on the surrounding LocalAppData directory, user configuration, keys or evidence paths. Native denial tests remain mandatory.
-
 
 ## Pipe-only Windows decoder startup
 
@@ -359,7 +342,6 @@ Decision: start the suspended Windows decoder with DETACHED_PROCESS rather than 
 
 Consequences: no console host is requested by the launcher. Native decoder, denial, handle-inheritance and termination tests still determine availability; a successful cross-compilation cannot establish that the loader starts.
 
-
 ## Distinguish the Windows runtime directory from inherited evidence
 
 Context: Windows supplies a current-directory handle as part of process initialization, independently of the explicit inherited standard-handle list. Rejecting every additional disk handle also rejects that expected OS runtime handle.
@@ -368,7 +350,6 @@ Decision: retain rejection of all additional inheritable handles and unrelated d
 
 Consequences: the three-handle inheritance list is unchanged. Native tests cover exact-directory and read-only evidence aliases, foreign directory/file rejection, write-access rejection and exclusion of an unrelated inheritable file and pipes. The helper receives no additional evidence-path or credential access.
 
-
 ## Typed Windows handle enumeration
 
 Context: runtime handle values are not a contiguous public table. File queries on guessed numeric handles cannot distinguish loader/synchronization objects reliably.
@@ -376,7 +357,6 @@ Context: runtime handle values are not a contiguous public table. File queries o
 Decision: enumerate a bounded process snapshot using Microsoft's Pss APIs, requesting only handle values. Query each still-live handle's bounded type name before any file query; do not require optional Pss metadata that Windows does not populate for every object. An explicitly closed handle has no usable capability and is ignored; other query errors fail closed. Limit the initial and walked handle count to 512; reject missing type information and failed snapshots. Never request a memory clone, breakaway or new process. The explicit inherited handle list and exact-runtime-directory checks remain mandatory.
 
 Consequences: native handle exclusion tests inspect actual handles without a low numeric-range assumption. Keep every pointer borrow within the live snapshot/walk-marker scope; expose only a safe internal visitor and preserve the single Windows unsafe boundary.
-
 
 ## Session-scoped Windows EVTX traffic witness
 
@@ -387,7 +367,6 @@ Decision: retain the zero-capability AppContainer and verify live IPv4/IPv6 endp
 Consequences: ordinary files pay launch checks rather than repeated network witnesses. Read-only private runtime tickets contain no evidence, credentials or persisted witness result. Signed custody encodings do not change. Windows remains experimental pending client validation; native tests and the signed distribution dry run gate integration. See [the network witness design](evtx-windows-network-probe.md).
 
 The monitor establishes a stable initial service snapshot before any witness result can exist. A change during the witness requires a complete retry, bounded to three attempts. Successful reader cleanup does not count as cancellation. Inbound endpoint liveness is checked independently through the bounded OS TCP listener tables for the exact child PID and ports; no host table is logged.
-
 
 ## Linux x86-64 distribution ABI baseline
 
@@ -405,9 +384,9 @@ Decision: an optional closed `SourceParallelism` capability defaults to `Concurr
 
 The per-file record ceiling is 8,000,000 in both the decoder and the protocol validator. The 4 GiB source ceiling, 4 MiB frame ceiling, existing output budget and 600-second invocation deadline remain unchanged. A limit rejects the complete file with its value in the diagnostic. Native containment, witness verification, signed ordering and custody formats do not change.
 
-Consequences: Windows can process a multi-file request with one verified session without adding native capabilities. Independent concurrent AppContainers remain [separate work](https://github.com/ns2switch/irmind/issues/191). Release measurements and their scope are recorded in [benchmarks](benchmarks.md#large-security-evtx-collections).
+Consequences: Windows can process a multi-file request with one verified session without adding native capabilities. Independent concurrent AppContainers remain [separate work](https://github.com/ns2switch/irmind/issues/191). Release measurements and their scope are recorded in benchmarks.
 
-The complete ingestion host's memory is not constant in the dense-source measurements. Bounded-metadata writer work is separate from the EVTX scheduling and record-budget change and requires its own reviewed builder contract. See the [design](parquet-bounded-metadata-design.md) and [native release measurements](benchmarks.md#native-scheduling-and-eight-million-record-results). No existing signed builder is changed by this work.
+The complete ingestion host's memory is not constant in the dense-source measurements. Bounded-metadata writer work is separate from the EVTX scheduling and record-budget change and requires its own reviewed builder contract. See the [design](parquet-bounded-metadata-design.md) and native release measurements. No existing signed builder is changed by this work.
 
 ## Common event schema delivery
 
@@ -418,7 +397,6 @@ Context: parsers need one validated classification and role contract before addi
 ## Preserve unmerged parser work
 
 Before deleting a branch, confirm that its PR is merged and check its ancestry with Git’s merge-base ancestor check. An open or closed-unmerged PR is not grounds for deletion. If rebasing changed commit identities and ancestry is not established, retain the branch until its integration can be reconciled; never discard unmerged work silently.
-
 
 ## Typed common-event core and staged mappings
 
@@ -434,8 +412,7 @@ V5 common-schema validation reads each authenticated frame through a range-limit
 
 ## Sparse peers in the new common schemas
 
-Context: the initial common bridge repeats role-free peers in two columns and misses the existing performance gates. Decision: retain legacy pairs in `co_entities`, write only typed descriptors in `co_observations`, and merge them without inventing roles or identity scopes. Complete descriptor lists remain readable; invalid descriptors cannot trigger fallback. Only the new common co-observation physical goldens change. Historical artifacts, logical common JSON, code tables, V2 envelopes, seals and V5 frames remain unchanged. The analyst approved this representation and the direct, already locked `bytes` dependency. The [complete release remeasurement](benchmarks.md#common-schema-core-sparse-peer-matrix) still misses the unchanged ingestion and entity-query gates, so the common writer remains opt-in. See the [design and measured duplication](common-event-peer-layout.md).
-
+Context: the initial common bridge repeats role-free peers in two columns and misses the existing performance gates. Decision: retain legacy pairs in `co_entities`, write only typed descriptors in `co_observations`, and merge them without inventing roles or identity scopes. Complete descriptor lists remain readable; invalid descriptors cannot trigger fallback. Only the new common co-observation physical goldens change. Historical artifacts, logical common JSON, code tables, V2 envelopes, seals and V5 frames remain unchanged. The analyst approved this representation and the direct, already locked `bytes` dependency. The complete release remeasurement still misses the unchanged ingestion and entity-query gates, so the common writer remains opt-in. See the [design and measured duplication](common-event-peer-layout.md).
 
 ## Independent mapping and layout custody
 
@@ -445,13 +422,11 @@ Decision: replace the unpublished parser bridge with `SourceDecoder` and pure `S
 
 Consequences: historical parser routes, V1/V2 bytes, seal inventory V2 and export V5 stay unchanged. New export V6 carries required installation proof frames, all retained parents/children and receipts; authentication executes no downloaded mapping code. `ParquetLayoutV1` binds compatible physical replacements without replacing mapping receipts. Inactive-parent disk is measured separately in every 15 GB release benchmark. Any future parent retirement needs a separate reviewed contract. No common writer is enabled by default while its acceptance gates are unmet.
 
-Measured mapped-parent retention exceeds the planning threshold in every 15 GB workload. Preserve all parent files in the current implementation; the separate [retirement proposal](mapped-parent-retirement-design.md) requires an explicit future contract and makes the unavailable direct file authentication clear. The [complete measurements](benchmarks.md#source-decoding-mapped-v3-and-retained-layout-parents) keep the common writer opt-in because its gates remain unmet.
+Measured mapped-parent retention exceeds the planning threshold in every 15 GB workload. Preserve all parent files in the current implementation; the separate [retirement proposal](mapped-parent-retirement-design.md) requires an explicit future contract and makes the unavailable direct file authentication clear. The complete measurements keep the common writer opt-in because its gates remain unmet.
 
 ## Historical analyst decision: common-writer default activation
 
 The revised activation decision below supersedes these original gates.
-
-The absolute ingestion targets remain 900 seconds for 15 GB of cloud or chronological endpoint input and 1,350 seconds for stress input. No query may reach its deadline, including the expansive-path check; a time-truncated response does not satisfy this condition. Existing result, sample, hop, expansion, token and scope limits stay unchanged.
 
 Each candidate/reference pair must run in the same release job on the same corpus. Every candidate scenario must take at most 1.10 times its reference ingestion time, and every comparable query p95 must be at most 1.10 times the reference p95. Evaluate the ratios from unrounded timings; rounding cannot turn a failure into a pass.
 
@@ -491,14 +466,12 @@ checks, signed source membership and per-file hash verification. Instrument scop
 aggregation separately without treating an absent counter as zero work.
 
 Consequences: result, sample, scope, role, hop, expansion and deadline limits are
-unchanged. The [exploratory release smoke](benchmarks.md#dense-mapped-entity-lookup-exploratory-release-smoke)
+unchanged. The exploratory release smoke
 is preliminary; full paired 15 GB measurements remain necessary.
 
 ## Analyst decision: revised V3 activation evidence
 
 Context: percentage-only query comparisons magnify subsecond differences, and the deliberately expansive cloud path produces a valid partial result in both implementations.
-
-Decision: a query fails the same-job relative gate only when its p95 exceeds the V2 reference by **both more than 10% and more than 0.25 seconds**. Compare exact nanoseconds; equality at either boundary passes. Every ordinary query must still finish without an error or a time-budget truncation, and below the existing ten-second deadline. The deliberate worst-path check is exempt from the deadline gate only when both V2 and V3 return without errors, both report time-budget truncation, and both retain the explicit partial-result marker. Keep publishing that measurement.
 
 Cloud and chronological endpoint ingestion require both the 900-second absolute target and the same-job +10% ingestion bound. Disordered stress ingestion requires the 1,350-second absolute target; its relative difference remains reported performance work rather than an activation condition. No scope, result, sample, hop, expansion, token, custody or production query limit changes.
 
@@ -544,7 +517,6 @@ Context: event queries previously formatted an RFC 3339 timestamp and allocated 
 Decision: validate every row as before, rank borrowed ordering keys within each bounded Arrow batch, apply the existing stable comparator and adjacent identity deduplication, and materialize only retained output rows. Keep whole-batch precision and source-unit validation, authenticated file reads, cancellation, deadlines and result limits.
 
 Consequences: this changes query allocation only. It changes no writer, signed bytes, schema, mapping, query order or displayed result. Paired release measurements compare V2, the preceding V3 reader and the candidate on the same runner.
-
 
 ## Approved declarative source pipelines and process-lifetime identities
 
@@ -709,7 +681,6 @@ parity, bounded memory, cancellation, rollback and the absolute release gates
 remain required. The native EVTX chunk trial did not justify enabling helper
 parallelism; the distributed helper remains sequential on every platform.
 
-
 ### Optimize the shared CI profile without reducing test coverage
 
 Context: the unoptimized CI profile spends most of its test time validating the
@@ -723,7 +694,6 @@ profile. Both profiles explicitly retain overflow checks and debug assertions.
 Consequences: the inventory sizes, mutations, test selection, lint severity and
 platform gates remain unchanged. Compare the test and build step durations in
 CI; do not present CI-profile timings as release ingestion benchmarks.
-
 
 ### Install the Linux CI linker from a pinned binary manifest
 
@@ -751,7 +721,7 @@ sequential after the native parallel trial failed to show a consistent gain.
 
 Consequences: worker-count contracts cover canonical decoded provenance,
 artifact inventories and signed chains. Release sweeps and the complete
-15 GB matrix remain public in [benchmarks](benchmarks.md). Legacy API removal
+15 GB matrix remain public in benchmarks. Legacy API removal
 is reviewed separately; this checkpoint changes no parser identity, physical
 recipe, signed format, policy, limit or default model selection.
 ### Retire per-source writer construction
@@ -787,7 +757,6 @@ Consequences: current query limits, sampling, time budgets, partial-result
 markers, hash checks and physical golden bytes stay unchanged. Retired export
 seeds are removed; the two current V6 wire seeds remain pinned and authenticated.
 
-
 ### Remove historical artifact envelopes while retaining current nested cores
 
 Context: current V3 envelopes embed the canonical source and physical metadata
@@ -819,7 +788,6 @@ Context: all bundled table mappings name the current V2 interpreter. The V1 exec
 Decision: execute only explicitly declared `irmind-mapping-tables-v2` definitions. Remove the V1 display branch, its historical canonical fixture assertion and the redundant adapter facade. Keep the pure `irmind-mapping-tables` implementation, current V2 canonical behavior, finite predicates, operation budgets, `omit_text`, process-lifetime validation and installation-proof tests.
 
 Consequences: missing or retired interpreter declarations cannot activate a mapping. Existing bounded signed metadata can still be authenticated without executing a definition. This does not introduce a historical execution route or change current case, artifact, seal or export bytes. The remaining unused graph construction contracts are described separately in [the API-removal proposal](archive/retired-graph-port-removal.md).
-
 
 ## Signing backends own keystore access
 
@@ -875,10 +843,9 @@ allocation and append stay ordered; writer completion stays parallel.
 Consequences: no dependency, port signature, current format or physical golden
 changes. Cancellation closes both channel directions before joining workers.
 Stage timers are overlapping elapsed counters, not exclusive CPU fractions.
-The [release measurements](benchmarks.md#buffered-ordered-mapping-preparation)
+The release measurements
 report the gain and remaining producer waits; the [design](bounded-parallel-mapping.md)
 fixes the queue and retained-memory budgets.
-
 
 ## Retired buffered graph contracts
 

@@ -36,4 +36,4 @@ Sources: [RFC 5424](https://www.rfc-editor.org/rfc/rfc5424.html), [RFC 3164](htt
 
 The shared parser contract, detection matrix, temporal context reconstruction and actual SQLite/Parquet ingestion tests use only synthetic source fixtures. Expected answers under the fixture's `private/` directory are evaluator-only. They are not ingested, evidence or model context. The fuzz target exercises detect and parse with both missing and explicit legacy context. The weekly workflow includes its versioned synthetic seeds.
 
-Results and the 1 GiB end-to-end benchmark are recorded in [benchmarks](benchmarks.md) after execution. No live-device validation is claimed.
+Results and the 1 GiB end-to-end benchmark are recorded in benchmarks after execution. No live-device validation is claimed.

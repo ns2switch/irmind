@@ -297,7 +297,7 @@ outlines, not implemented skills or completed validation claims.
 | Linux triage | Follow SSH failures to access, sudo/su, grouped auditd execution and cron persistence. Use analyst-confirmed legacy year/offset and auditd partial markers. Add journald corroboration with coverage warnings where its semantic mapping is absent. | SSH brute force, a successful login, sudo and cron persistence, plus benign failures and incomplete audit groups. Verify chronology, distinct attempted/target/effective users and no invented process lifetime. |
 | AWS credential compromise | Follow CloudTrail identity/session use, ConsoleLogin results, STS assumptions and IAM privilege changes. Limit every lookup to declared accounts/time; separate an API failure from evidence of compromise. | A HuntEval-style synthetic AWS privilege-escalation episode with corroborating IP/session/IAM events and benign actions. Require source-hash citations and analyst-confirmed event/entity/ATT&CK findings, including T1078.004/T1098 only where the episode supports them. |
 
-Each episode follows the [HuntEval isolation contract](benchmarks.md#hunteval-normalized-episodes):
+Each episode follows the HuntEval isolation contract:
 ingest only public source events. The evaluator reads private answers after the
 investigation, outside model/tool/evidence context. Include deterministic fake
 models, expected event/entity/technique sets, false-positive cases and missing

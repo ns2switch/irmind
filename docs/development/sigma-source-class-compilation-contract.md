@@ -224,7 +224,7 @@ confirmation is still required for each Sigma finding cited as a fact.
   export across platforms, and compare bytes with 1 and N workers and
   with `serde_json/preserve_order`. Keep the existing V1/V2 vectors.
 - With the same pinned SigmaHQ archive used for the
-  [v0.7 admission baseline](benchmarks/sigmahq-v070-admission.md),
+  the pinned SigmaHQ reference pack,
   rerun admission and compilation without evidence. Publish by
   logsource family: total, admitted, all/some/no eligible classes,
   eligible and skipped pairs by reason, rules recovered relative to
@@ -232,7 +232,7 @@ confirmation is still required for each Sigma finding cited as a fact.
   eligible class. The baseline's 1,022 fully compiled files and 1,421
   field rejections do not estimate that gain. Keep third-party YAML out
   of the repository and shipped assets.
-- Repeat the existing [synthetic release benchmark](benchmarks/sigma-v070-families.md)
+- Repeat the existing synthetic release benchmark
   with at least 2,000 rules over 1 GiB. Include a case with several
   classes from the same product and compare V2 and V3 on the same
   runner. Report planning and scanning times, peak memory, evaluated
