@@ -24,6 +24,10 @@ pub struct PreparedSourceRecord<'a> {
     pub(super) format: SourceFormatIdentityV1,
 }
 impl PreparedSourceRecord<'_> {
+    pub const fn source(&self) -> &Tainted<SourceRecordV1> {
+        &self.source
+    }
+
     pub const fn mapped(&self) -> &MappedSourceRecord {
         &self.mapped
     }

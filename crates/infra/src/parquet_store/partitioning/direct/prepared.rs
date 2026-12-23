@@ -2,9 +2,13 @@ use super::{
     AppError, CancellationToken, ParquetStore, PreparedMappedGroup, PreparedMappedIngest,
     invalid_source,
 };
+use crate::parquet_store::scan::event_query::cloudtrail_hourly::capture::{
+    CommittedPartials, Scratch,
+};
 use crate::parquet_store::{Path, PathBuf, StagedArtifact, storage};
 use irmind_app::source_mapping::{MappedArtifactProjection, MappingCatalog};
 use std::collections::{BTreeMap, BTreeSet};
+use std::sync::Arc;
 
 pub(super) fn projections(
     catalog: &MappingCatalog,
@@ -44,6 +48,7 @@ pub(super) struct Prepared {
     publication_started: bool,
     retained: bool,
     allocation_proof: Option<AllocationProof>,
+    cloudtrail_scratch: Option<(irmind_app::CaseId, Arc<CommittedPartials>, Scratch)>,
     profile: Option<std::sync::Arc<crate::parquet_store::ParquetProfile>>,
 }
 impl Prepared {
@@ -66,11 +71,22 @@ impl Prepared {
             publication_started: false,
             retained: false,
             allocation_proof: None,
+            cloudtrail_scratch: None,
             profile,
         }
     }
 }
 impl Prepared {
+    pub(super) fn with_cloudtrail_scratch(
+        mut self,
+        case: irmind_app::CaseId,
+        registry: Arc<CommittedPartials>,
+        scratch: Option<Scratch>,
+    ) -> Self {
+        self.cloudtrail_scratch = scratch.map(|scratch| (case, registry, scratch));
+        self
+    }
+
     pub(super) fn with_allocation_proof(mut self, proof: Option<AllocationProof>) -> Self {
         self.allocation_proof = proof;
         self
@@ -188,6 +204,12 @@ impl PreparedMappedIngest for Prepared {
     }
     fn retain_committed(&mut self) {
         self.retained = true;
+        if let Some((case, registry, scratch)) = self.cloudtrail_scratch.take()
+            && let Ok(mut registry) = registry.lock()
+            && let Some(operation) = registry.get_mut(&case)
+        {
+            operation.scratch.push(scratch);
+        }
     }
 }
 impl Prepared {

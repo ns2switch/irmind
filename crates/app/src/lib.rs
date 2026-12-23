@@ -82,6 +82,7 @@ pub use ingest_options::{IngestOptions, command_cluster_context, command_time_co
 pub mod case_aws_key;
 pub mod case_email;
 pub mod case_head;
+pub mod cloudtrail_aggregate;
 mod keystore;
 mod large_case;
 pub mod mapped_ingest;
@@ -152,8 +153,8 @@ mod tests;
 mod artifact_catalog;
 pub mod evtx_inactive;
 pub use artifact_catalog::{
-    ArtifactCatalog, ArtifactCatalogBuilder, SealInventoryBuilder, artifact_catalog,
-    seal_inventory, verify_seal_inventory_snapshot,
+    ActiveArtifactCatalog, ArtifactCatalog, ArtifactCatalogBuilder, SealInventoryBuilder,
+    active_artifact_catalog, artifact_catalog, seal_inventory, verify_seal_inventory_snapshot,
 };
 
 mod source_scopes;

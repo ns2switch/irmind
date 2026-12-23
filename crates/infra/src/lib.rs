@@ -20,6 +20,9 @@ pub use clock::SystemClock;
 pub use config_toml::TomlConfigurationStore;
 use irmind_fs::{private_dir, private_file};
 pub use parquet_store::ParquetStore;
+pub use parquet_store::scan::event_query::cloudtrail_hourly::{
+    CloudTrailAggregateRequest, PreparedCloudTrailAggregate,
+};
 pub use skill_package::{TomlSkillCompiler, bundled_skill_candidates, decode_skill_package};
 pub use skill_store::FileSkillPackageStore;
 
@@ -57,6 +60,7 @@ pub struct LocalStore {
     head_witness_configured: bool,
     query_dispatch_ready: bool,
     parquet: ParquetStore,
+    cloudtrail_inventory: Mutex<Option<graph_port::CloudTrailInventory>>,
     graph_catalog: Mutex<std::collections::HashMap<CaseId, graph_port::CachedCatalog>>,
     evidence_dir: PathBuf,
     seal_dir: PathBuf,

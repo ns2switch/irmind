@@ -294,6 +294,7 @@ impl Engine<'_> {
         }
         let bounds = model.case_request_bounds(&request)?;
         let accounting = self.admit_model_request(id, bounds, label).await?;
+        crate::diagnostics::model_input_size(&request);
         let started = std::time::Instant::now();
         let result = tokio::select! {
             biased;

@@ -17,6 +17,24 @@ pub(crate) fn tool_finished(tool: &Tool, succeeded: bool, elapsed: Duration) {
     );
 }
 
+pub(crate) fn model_input_size(request: &crate::CompletionRequest) {
+    if !tracing::enabled!(target: "irmind::operations", tracing::Level::DEBUG) {
+        return;
+    }
+    let message_bytes = request
+        .messages
+        .iter()
+        .map(|message| message.content.len())
+        .sum::<usize>();
+    let tool_result_bytes = request
+        .messages
+        .iter()
+        .filter(|message| message.role == crate::MessageRole::Tool)
+        .map(|message| message.content.len())
+        .sum::<usize>();
+    tracing::debug!(target: "irmind::operations", message_bytes, tool_result_bytes, "model input text");
+}
+
 pub(crate) fn model_finished(succeeded: bool, elapsed: Duration) {
     tracing::info!(
         target: "irmind::operations",

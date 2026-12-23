@@ -293,7 +293,7 @@ impl CaseWorkflow<'_, '_> {
             store,
             parser,
         };
-        let report = large.verify_sources(id, root, mode, cancel)?;
+        let (report, notices) = large.verify_sources_with_notices(id, root, mode, cancel)?;
         if !report.missing_or_changed.is_empty() {
             return Err(AppError::Policy(self.with_orphan_cleanup_notice(
                 id,
@@ -310,7 +310,7 @@ impl CaseWorkflow<'_, '_> {
         if report.original_authorization_limited {
             summary.push_str("\nThe session reached its original-view capacity. Indexed records remain available.");
         }
-        self.verify_with_query_notices(id, cancel, &summary)
+        Ok(self.with_verification_notices(id, summary, &notices))
     }
 
     pub(crate) fn with_orphan_cleanup_notice(&self, id: &CaseId, mut message: String) -> String {

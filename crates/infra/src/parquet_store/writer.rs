@@ -49,6 +49,7 @@ use profiled_file::ProfiledFile;
 pub(super) use row::RecordRow;
 pub(super) struct StagedArtifact {
     pub rows: Option<u64>,
+    pub cloudtrail_capture_slot: Option<u32>,
     pub temporary: PathBuf,
     pub manifest: irmind_domain::V3PhysicalManifest,
     pub(super) reservation: Option<super::mapped::ExtentLease>,
@@ -225,6 +226,7 @@ impl ArtifactSink {
         }
         let manifest = precise::manifest(&self, hash, parser, size, &digest)?;
         Ok(StagedArtifact {
+            cloudtrail_capture_slot: None,
             rows: Some(u64::try_from(metadata.file_metadata().num_rows()).map_err(storage)?),
             temporary: self.temporary.take().ok_or_else(invalid_source)?,
             manifest,

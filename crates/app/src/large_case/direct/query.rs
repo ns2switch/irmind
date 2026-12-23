@@ -188,6 +188,7 @@ impl QueryPublication<'_> {
                 relative_paths: &[filename.into()],
                 copy_original: true,
                 parser,
+                cloudtrail_guard: None,
                 committed_artifacts: CommittedArtifacts::Indexed(artifacts),
                 limits: PartitionLimits::default(),
             },

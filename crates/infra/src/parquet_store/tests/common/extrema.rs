@@ -26,6 +26,7 @@ fn homogeneous_and_many_scope_batches_keep_exact_counts_and_extrema() {
             relative_paths: &paths,
             copy_original: false,
             parser: &crate::parquet_store::fixtures::parser(),
+            cloudtrail_guard: None,
             committed_artifacts: irmind_app::mapped_ingest::CommittedArtifacts::Slice(&[]),
             limits: irmind_app::PartitionLimits::default(),
         },

@@ -237,6 +237,19 @@ impl Engine<'_> {
 }
 
 fn add_feedback(turn: &mut TurnContext, call: &ModelToolCall, feedback: &ToolFeedback) {
+    if call.proposal().tool == Tool::CloudTrailAggregate
+        && matches!(feedback.outcome, TurnToolOutcome::Completed(Some(_)))
+        && let Some((_, body)) = feedback.text.split_once('\n')
+        && let Ok(result) = serde_json::from_str::<serde_json::Value>(body)
+        && let Some(citation) = result["citations"]
+            .get(0)
+            .and_then(serde_json::Value::as_str)
+        && let Some(hash) = crate::citation_support::aggregate_citation_hash(citation)
+        && result["content_sha256"].as_str() == Some(hash)
+    {
+        turn.aggregate_results
+            .push((call.id().to_owned(), hash.to_owned()));
+    }
     turn.messages.push(CompletionMessage::tool_result(
         call.id().to_owned(),
         tool_feedback_message(feedback, &turn.nonce),

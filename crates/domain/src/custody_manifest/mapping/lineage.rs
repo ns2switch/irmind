@@ -138,6 +138,16 @@ impl MappingLineageV1 {
             .map(|id| self.all.get(id).ok_or_else(invalid))
             .collect()
     }
+    /// Hand off the validated active artifacts without retaining the lineage
+    /// inputs or cloning an artifact into both the full and active catalogs.
+    pub fn into_active(mut self) -> Result<Vec<ParquetArtifactV3>, DomainError> {
+        self.ensure_complete()?;
+        self.active
+            .into_iter()
+            .map(|id| self.all.remove(&id).ok_or_else(invalid))
+            .collect()
+    }
+
     fn idle(&self) -> Result<(), DomainError> {
         if self.pending.is_some() {
             return Err(invalid());

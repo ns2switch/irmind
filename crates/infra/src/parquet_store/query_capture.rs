@@ -46,6 +46,7 @@ impl ParquetStore {
             query_limits: self.query_limits.clone(),
             profile: self.profile.clone(),
             mapping_catalog: self.mapping_catalog.clone(),
+            cloudtrail_partials: self.cloudtrail_partials.clone(),
             capture_origin: Some(origin),
         }
     }

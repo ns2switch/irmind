@@ -432,6 +432,12 @@ impl WorkspaceIo for RootWorkspaceIo {
                 notice.message()
             );
         }
+        if result.cloudtrail_aggregates_local_only {
+            let _ = write!(
+                message,
+                "\nCloudTrail aggregate claims are verifiable only in the local case."
+            );
+        }
         Ok(message)
     }
     fn case_exporter(&self) -> &dyn irmind_app::CaseExporter {

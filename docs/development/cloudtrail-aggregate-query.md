@@ -1,0 +1,88 @@
+# CloudTrail aggregate query policy
+
+For an authorization-denial summary, the query includes the exact recorded
+codes below. It retains the code on each result row. The list identifies
+reported authorization failures and does not infer a denial from every HTTP
+403 or infer the missing IAM permission.
+
+| Code | AWS reference |
+|---|---|
+| `AccessDenied` | [IAM and EC2 troubleshooting](https://docs.aws.amazon.com/IAM/latest/UserGuide/troubleshoot_iam-ec2.html) |
+| `AccessDeniedException` | [CloudTrail API common errors](https://docs.aws.amazon.com/awscloudtrail/latest/APIReference/CommonErrors.html) |
+| `UnauthorizedOperation` | [EC2 API error codes](https://docs.aws.amazon.com/ec2/latest/devguide/errors-overview.html) |
+| `Client.UnauthorizedOperation` | [EC2 unauthorized operation](https://docs.aws.amazon.com/ec2/latest/devguide/query-api-troubleshooting.html) |
+
+The `cloudtrail_aggregate` tool takes an `operation` and flat parameters.
+
+| Operation | Parameters | Result |
+| --- | --- | --- |
+| `count` | `filter_field` and `filter_value` for an exact match, plus optional `missing_field`. Use matching numbered suffixes to add conditions. | Matching records and count bounds when coverage is incomplete. |
+| `rank` | `group_by` defaults to `event.action`. Add numbered grouping fields for a tuple. Set `distinct_by` to count another dimension within each group. Accepts the same filters as `count`. | Ranked groups with the selected metric and first and last observations. |
+| `denials` | `grain` is `day` or `hour`. Omit `codes` to include all the denial codes above, or supply a comma-separated subset. | Leading UTC bucket and total denials. |
+| `activity` | `pivot` is `source.address`, `aws.cloudtrail.user_identity.arn` or `aws.cloudtrail.user_identity.access_key_id`. Supply the exact `value`, using a case pseudonym for access keys. | First and last observed activity and matching values. |
+
+All operations accept `from` and `to` together for an inclusive start and
+exclusive end in RFC 3339 UTC. Omitting both covers all acquired events.
+The optional `limit` bounds rows in the response.
+
+An empty string remains a value. An uninterpretable field prevents an exact
+answer if the remaining conditions could match that record.
+
+The combination dimensions use ECS and the AWS CloudTrail integration's
+field names. The tools expose the following `event_query` selectors.
+
+| Dimension | Selector | Naming reference |
+| --- | --- | --- |
+| `event.action` | `source.eventName` | [ECS event](https://www.elastic.co/docs/reference/ecs/ecs-event) |
+| `cloud.service.name`, `cloud.region`, `cloud.account.id` | Corresponding `common.*` fields | [ECS cloud](https://www.elastic.co/docs/reference/ecs/ecs-cloud) |
+| `user.id` | `common.user.id` | [ECS user](https://www.elastic.co/docs/reference/ecs/ecs-user) |
+| `source.address` | `source.sourceIPAddress` | [ECS source](https://www.elastic.co/docs/reference/ecs/ecs-source) |
+| `error.code` | `source.errorCode` | [ECS error](https://www.elastic.co/docs/reference/ecs/ecs-error) |
+| `aws.cloudtrail.user_identity.arn`, `.type`, `.access_key_id` | `source.userIdentity.arn`, `source.userIdentity.type`, `source.userIdentity.accessKeyId` | [Elastic AWS CloudTrail integration](https://www.elastic.co/docs/reference/integrations/aws/cloudtrail) |
+
+Use the original address as the source-side selector when its spelling differs
+from the normalized IP in the derivative. Select access keys by case
+pseudonym. The AWS methods refer to native CloudTrail names when directing
+the analyst to the original records. The selector table links that vocabulary
+to the aggregate without changing the packages or the signed mapping.
+Changes to the signed mapping are tracked in [#542](https://github.com/ns2switch/irmind/issues/542).
+Narrowing row queries using the aggregate is tracked in [#543](https://github.com/ns2switch/irmind/issues/543).
+
+Use `common.source.ip` for a normalized IP when following a pivot back to
+`event_query`.
+
+Count and absence queries return the confirmed minimum and the possible upper
+bound when coverage allows one. A zero is conclusive only when both bounds are
+zero. Rankings distinguish a confirmed first place from a rank that could
+change because a value or boundary could not be evaluated.
+
+The case and effective policy must both permit local-only access. The current
+aggregate combines a case's CloudTrail artifacts and does not carry row-level
+organization grants. Reusing these counts in a narrower scope could reveal
+activity from outside that scope, including through a zero or distinct count.
+A query under an organization grant requires independently scoped inputs
+before aggregation and proof of which inputs it covered.
+
+Case format 9 builds the signed combination table after local ingestion.
+Its descriptor commits to the authenticated inventories and coverage. The
+temporary reduction database is private to the case and is discarded after
+publishing the ordered, dictionary-compressed Parquet.
+
+The model sees the effective operation, filters and time interval followed by
+the answer. Buckets are UTC dates or RFC 3339 hours, and observation endpoints
+use RFC 3339. A distinct ranking states its dimension and provides each
+group's confirmed event count separately from its distinct value count.
+
+Each aggregate result returns `[cloudtrail-aggregate:<content_sha256>]`
+before any row citations, including results with zero matches. For each
+aggregate citation in an answer, IRMind checks that the digest is registered
+in the case's authenticated audit chain and that the model received it as a
+tool result in the current turn. This check establishes the provenance of the
+citation. The result's filters, interval and coverage still determine whether
+it supports the claim.
+
+The signed report and V12 verification output identify aggregate claims as
+verifiable only in the local case. The package still verifies row coordinates
+and signatures. Independent aggregate recalculation in V12 is tracked in
+[#539](https://github.com/ns2switch/irmind/issues/539). Scope-aware aggregation is
+tracked in [#541](https://github.com/ns2switch/irmind/issues/541).

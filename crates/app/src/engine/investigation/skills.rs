@@ -59,8 +59,10 @@ impl Engine<'_> {
             .active
             .clone();
         if let Some(active) = active {
-            turn.catalog = self
-                .available_tools()
+            turn.catalog = turn
+                .cloudtrail_catalog
+                .clone()
+                .unwrap_or_else(|| self.available_tools())
                 .into_iter()
                 .filter(|tool| match tool.name {
                     "delegate_task" => turn.allow_delegation,

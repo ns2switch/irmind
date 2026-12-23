@@ -25,6 +25,7 @@ pub struct MappedIngestRequest<'a> {
     pub relative_paths: &'a [String],
     pub copy_original: bool,
     pub parser: &'a dyn StreamingEventParser,
+    pub cloudtrail_guard: Option<&'a dyn crate::ContentGuard>,
     pub committed_artifacts: CommittedArtifacts<'a>,
     pub limits: PartitionLimits,
 }

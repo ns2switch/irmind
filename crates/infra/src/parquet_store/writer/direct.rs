@@ -4,6 +4,10 @@ use super::{
     Path, RecordBatch, RecordRow, StagedArtifact, invalid_source, precise, table_batches,
 };
 use crate::parquet_store::partitioning::Allocator;
+use crate::parquet_store::scan::event_query::cloudtrail_hourly::{
+    capture::{Capture, Scratch},
+    filter::Filter,
+};
 mod finalize;
 mod rows;
 use rows::{bounded_rows, stable_rows};
@@ -81,9 +85,17 @@ struct Live {
     sink: ArtifactSink,
     sources: BTreeSet<EvidenceHash>,
     touched: u64,
+    capture_slot: Option<u32>,
+    captured_rows: u64,
 }
-pub(in crate::parquet_store) struct DirectWriting {
+pub(in crate::parquet_store) struct DirectWriting<'guard> {
     grouped: BTreeMap<Partition, Vec<RecordRow>>,
+    aggregate_guard: Option<&'guard dyn irmind_app::ContentGuard>,
+    aggregate_capture: Option<Capture>,
+    aggregate_filter: Option<Arc<Filter>>,
+    capture_failed: bool,
+    capture_slots: u32,
+    captured_files: BTreeMap<u32, (String, u64)>,
     buffered: usize,
     inflight: usize,
     profile: Option<Arc<crate::parquet_store::ParquetProfile>>,
@@ -102,7 +114,7 @@ pub(in crate::parquet_store) struct DirectWriting {
     sources: BTreeMap<String, String>,
     quota: Option<Arc<crate::parquet_store::mapped::CaptureQuota>>,
 }
-impl DirectWriting {
+impl<'guard> DirectWriting<'guard> {
     pub(in crate::parquet_store) fn new(
         hash: EvidenceHash,
         parser: irmind_app::ParserIdentity<'_>,
@@ -111,6 +123,12 @@ impl DirectWriting {
     ) -> Self {
         Self {
             grouped: BTreeMap::new(),
+            aggregate_guard: None,
+            aggregate_capture: None,
+            aggregate_filter: None,
+            capture_failed: false,
+            capture_slots: 0,
+            captured_files: BTreeMap::new(),
             buffered: 0,
             inflight: 0,
             profile,
@@ -130,6 +148,16 @@ impl DirectWriting {
             quota: None,
         }
     }
+    pub(in crate::parquet_store) fn with_cloudtrail_guard(
+        mut self,
+        guard: Option<&'guard dyn irmind_app::ContentGuard>,
+        filter: Option<Arc<Filter>>,
+    ) -> Self {
+        self.aggregate_guard = guard;
+        self.aggregate_filter = filter;
+        self
+    }
+
     pub(in crate::parquet_store) fn with_capture_quota(
         mut self,
         quota: Option<Arc<crate::parquet_store::mapped::CaptureQuota>>,
@@ -261,13 +289,14 @@ impl DirectWriting {
                 (ArtifactKind::Events, events),
                 (ArtifactKind::Entities, entities),
             ] {
-                self.append(dir, &partition, kind, &batch, cancel)?;
+                self.append(dir, &partition, kind, &batch, &rows, cancel)?;
             }
             self.append(
                 dir,
                 &partition,
                 ArtifactKind::Coobservations,
                 &coobs,
+                &rows,
                 cancel,
             )?;
         }
@@ -281,6 +310,7 @@ impl DirectWriting {
         partition: &Partition,
         kind: ArtifactKind,
         batch: &RecordBatch,
+        records: &[RecordRow],
         cancel: &CancellationToken,
     ) -> Result<(), AppError> {
         let started = Instant::now();
@@ -302,6 +332,7 @@ impl DirectWriting {
                 self.close(&key, cancel)?;
                 continue;
             }
+            let row_start = start;
             let slice = batch.slice(start, end - start);
             start = end;
             self.clock += 1;
@@ -309,6 +340,22 @@ impl DirectWriting {
             live.sources.extend(sources);
             live.touched = self.clock;
             live.sink.append(&slice)?;
+            if let Some(slot) = live.capture_slot
+                && self.aggregate_guard.is_some()
+                && !self.capture_failed
+            {
+                let capture = self.aggregate_capture.as_mut().ok_or_else(invalid_source);
+                let result = capture.and_then(|capture| {
+                    let rows = records.get(row_start..end).ok_or_else(invalid_source)?;
+                    capture.append(rows, slot, live.captured_rows, cancel)
+                });
+                if result.is_ok() {
+                    live.captured_rows += slice.num_rows() as u64;
+                } else {
+                    self.capture_failed = true;
+                    self.aggregate_capture = None;
+                }
+            }
             let writer = live.sink.writer.as_ref().ok_or_else(invalid_source)?;
             if writer.flushed_row_groups().len() >= FINAL_ROW_GROUPS
                 || writer.bytes_written() >= FINAL_FILE_BYTES
@@ -394,12 +441,35 @@ impl DirectWriting {
                 .as_ref()
                 .map(crate::parquet_store::mapped::CaptureQuota::lease),
         )?;
+        let cloudtrail = key.1 == ArtifactKind::Events
+            && self.aggregate_guard.is_some()
+            && !self.capture_failed
+            && self.parser.0 == "parser-json"
+            && key
+                .0
+                .mapping_route()
+                .and_then(|route| self.routes.get(route))
+                .and_then(Option::as_ref)
+                .is_some_and(|mapping| mapping.id() == "mapping-cloudtrail");
+        if cloudtrail && self.aggregate_capture.is_none() {
+            match Capture::new(dir, self.aggregate_filter.clone().unwrap_or_default()) {
+                Ok(capture) => self.aggregate_capture = Some(capture),
+                Err(_) => self.capture_failed = true,
+            }
+        }
+        let capture_slot = (cloudtrail && !self.capture_failed).then(|| {
+            let slot = self.capture_slots;
+            self.capture_slots += 1;
+            slot
+        });
         self.open.insert(
             key.clone(),
             Live {
                 sink,
                 sources: BTreeSet::new(),
                 touched: self.clock,
+                capture_slot,
+                captured_rows: 0,
             },
         );
         Ok(())
@@ -417,6 +487,11 @@ impl DirectWriting {
             .sum::<usize>()
             .saturating_add(self.buffered)
             .saturating_add(self.inflight)
+            .saturating_add(
+                self.aggregate_capture
+                    .as_ref()
+                    .map_or(0, Capture::memory_charge),
+            )
             > WRITER_MEMORY
         {
             self.evict(cancel)?;
@@ -491,12 +566,12 @@ impl DirectWriting {
         Ok(())
     }
 
-    pub(in crate::parquet_store) fn finish(
+    pub(in crate::parquet_store) fn finish_with_cloudtrail(
         mut self,
         dir: &Path,
         workers: usize,
         cancel: &CancellationToken,
-    ) -> Result<Vec<StagedArtifact>, AppError> {
+    ) -> Result<(Vec<StagedArtifact>, Option<Scratch>), AppError> {
         self.flush(dir, cancel)?;
         let started = Instant::now();
         self.finish_partitions(workers, cancel)?;
@@ -508,7 +583,20 @@ impl DirectWriting {
             profile.record_parquet(elapsed);
             profile.record_partition_finalize(elapsed);
         }
-        Ok(self.staged)
+        let scratch = if self.capture_failed {
+            None
+        } else {
+            for file in &self.staged {
+                if let Some(slot) = file.cloudtrail_capture_slot {
+                    let Some(rows) = file.rows else { continue };
+                    self.captured_files
+                        .insert(slot, (file.manifest.sha256.as_str().into(), rows));
+                }
+            }
+            self.aggregate_capture
+                .and_then(|capture| capture.finish(self.captured_files).ok())
+        };
+        Ok((self.staged, scratch))
     }
 }
 
@@ -551,6 +639,7 @@ mod allocation_tests {
         let prefix = partition.path_prefix().map_err(|_| invalid_source())?;
         let artifact = |ordinal| StagedArtifact {
             rows: Some(1),
+            cloudtrail_capture_slot: None,
             temporary: root.path().join(format!("{ordinal}.tmp")),
             reservation: None,
             manifest: irmind_domain::V3PhysicalManifest {

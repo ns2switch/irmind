@@ -2,11 +2,11 @@
 format = "irmind-skill-v1"
 name = "aws-s3-data-exfiltration"
 description = "Review S3 exposure, permission changes and unusual object reads without equating access with exfiltration."
-version = "0.1.1"
+version = "0.1.2"
 author = "IRMind contributors"
 license = "MIT OR Apache-2.0"
 target_schema = "irmind-common-event-v1"
-tools = ["graph_summary", "text_search", "entity_timeline", "raw_records", "case_add_finding"]
+tools = ["cloudtrail_aggregate", "event_query", "graph_summary", "text_search", "entity_timeline", "raw_records", "case_add_finding"]
 sources = ["parser-json", "parser-s3-access", "parser-vpc-flow", "parser-guardduty"]
 categories = ["api", "file", "configuration", "iam", "network"]
 invocable = true
@@ -21,29 +21,10 @@ Ask the analyst to export CloudTrail management events and the relevant S3 objec
 
 ## Investigate in order
 
-1. Establish which buckets, prefixes and periods actually have read data events. Use graph_summary and inspect a raw record before selecting filters. Record missing data-event coverage explicitly.
-
-2. Review PutBucketPolicy, PutBucketAcl, PutObjectAcl and public-access-block changes by exact original eventName. Separate the actor, resource owner, granted principal and affected prefix. Verify the effective policy or ACL with collected evidence; a change event alone does not prove public reachability.
-
-3. Compare GetObject activity with the identity baseline: source addresses, user agent, sessions, bucket/prefix, time and observed request volume. Use bounded timeline pages; a sampled page is not a whole-case count.
-
-4. Correlate new permission grants with subsequent successful reads. Inspect response/error fields and any recorded transfer bytes. Preserve failed attempts and alternate backup or replication explanations.
-
-5. Check whether the collected evidence supports unauthorized reading, staging or an actual transfer outside the approved boundary. State precisely which of these is established. Never claim exfiltration volume from request counts alone.
-
-## Bounded query starting points
-
-Example tool arguments, not a script to execute automatically:
-
-```text
-text_search({"query":"GetObject","event_category":"api","event_type":"access","event_outcome":"success","limit":20})
-```
-
-For mapped reads, entity_timeline on the source IP may use entity_role="source"; inspect the namespace before following the actor. For unmapped policy changes omit semantic and role filters and review raw_records.
-
-Start with graph_summary. Results can be sampled, partial or truncated; inspect
-those markers and narrow the UTC window rather than silently extrapolating.
-Use raw_records with the returned source hash and zero-based record index.
+1. Establish which buckets, prefixes and periods have object data events. Review management and data coverage separately. If `cloudtrail_aggregate` is offered, use `count` for exact activity, `rank` for identities or source addresses, and `denials` for a trend. A zero applies only to the acquired and evaluable records. State missing account, Region and data-event coverage.
+2. Use `activity` to narrow by an ARN, a case access-key pseudonym or an address and review the first and last observations. Bound subsequent queries to the relevant interval. Keep source addresses, sessions and acting identities separate.
+3. Use `event_query` to read specific records and select fields outside the aggregate, including bucket, object key, policy targets and response details. Review policy, ACL and public-access changes alongside the reads. Inspect a cited original when indexed fields do not show what changed.
+4. Copy the tool's row citations for the claims they support and retain the local verification marker for aggregate claims. Separate permissions, successful reads and any demonstrated transfer. Request counts give no byte total. Check for backup, replication and other routine activity.
 
 ## Confirm before proposing findings
 

@@ -126,12 +126,12 @@ impl Engine<'_> {
             crate::FixedAppError::AdapterPolicy(crate::AdapterPolicyError::InvalidRawRecordPointer)
         })?;
         let _lock = self.repo.lock_case(id)?;
-        let (entries, operations) =
+        let (entries, operation_head) =
             self.verify_indexed_read_prefix(id, &crate::CancellationToken::new())?;
         let verified = VerifiedIndexedCase {
             id,
             entries: &entries,
-            operations: &operations,
+            operation_head,
         };
         let rendered = self
             .graph

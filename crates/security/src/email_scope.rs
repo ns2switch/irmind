@@ -149,6 +149,40 @@ mod tests {
     }
 
     #[test]
+    fn cloudtrail_principal_id_only_exempts_phone_detection_for_valid_ids() {
+        let guard = MandatoryGuard::new().unwrap();
+        let screen = |principal: &str, agent: &str, schema| {
+            structured_v2::screen_case(
+                &guard,
+                &json!({"userIdentity":{"principalId":principal},"userAgent":agent}).to_string(),
+                schema,
+                &|_| None,
+                None,
+            )
+        };
+        let schema = GuardRecordSchema::CloudTrail;
+        let phone = "+1 202 555 0146";
+        for id in ["111122223333", "AROAEXAMPLE0000000000:111122223333"] {
+            let result = screen(id, phone, schema);
+            assert!(result.text.contains(id));
+            assert!(!result.text.contains(phone));
+        }
+        let invalid = "111122223333  ";
+        assert!(!screen(invalid, "", schema).text.contains("111122223333"));
+        assert!(
+            !screen("111122223333", "", GuardRecordSchema::Generic)
+                .text
+                .contains("111122223333")
+        );
+        let hostile = "AROAEXAMPLE0000000000:analyst@example.invalid";
+        assert!(
+            !screen(hostile, "", schema)
+                .text
+                .contains("analyst@example.invalid")
+        );
+    }
+
+    #[test]
     fn cloudtrail_material_never_mints_an_alias_from_an_untrusted_literal() {
         let guard = MandatoryGuard::new().unwrap();
         let credential = "AKIAX7C6Q4NWZB2V6J5K";

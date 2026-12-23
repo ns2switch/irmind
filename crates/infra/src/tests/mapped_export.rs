@@ -75,6 +75,7 @@ fn ingest(
                 relative_paths: &[name.into()],
                 copy_original: true,
                 parser: &parser,
+                cloudtrail_guard: None,
                 committed_artifacts: irmind_app::mapped_ingest::CommittedArtifacts::Slice(&[]),
                 limits: irmind_app::PartitionLimits::default(),
             },
@@ -619,22 +620,23 @@ fn historical_method_snapshots_keep_signed_cases_and_exports_verifiable() {
     )
     .unwrap();
     let skills = crate::bundled_skill_candidates().unwrap();
-    for (name, inventory) in [
+    let windows = skills
+        .iter()
+        .find(|skill| skill.metadata().name().as_str() == "windows-triage")
+        .unwrap();
+    let historical_aws = crate::skill_package::historical_aws_credential_compromise().unwrap();
+    for (method, inventory) in [
         (
-            "windows-triage",
+            windows,
             "e17107fb3cf931b47b9bc78aaed66c2e11ee9bd377d209747fecf97b7512610e",
         ),
         (
-            "aws-credential-compromise",
+            &historical_aws,
             "84096d15801b99b1926ced6856e861fb5f03b86a4b003a00bb66a222ca274a52",
         ),
     ] {
         let case = engine
             .create_case("Synthetic historical receipt", "local")
-            .unwrap();
-        let method = skills
-            .iter()
-            .find(|skill| skill.metadata().name().as_str() == name)
             .unwrap();
         let inventory = hex::decode(inventory).unwrap().try_into().unwrap();
         let snapshot = SkillSnapshotV2::new(method, SkillOrigin::Bundled, inventory);
@@ -648,7 +650,9 @@ fn historical_method_snapshots_keep_signed_cases_and_exports_verifiable() {
 
         engine.verify(&case.id).unwrap();
         engine.seal(&case.id).unwrap();
-        let export = root.path().join(format!("{name}.irmind"));
+        let export = root
+            .path()
+            .join(format!("{}.irmind", method.metadata().name().as_str()));
         let key =
             CaseExporter::export_case(store.as_ref(), &case.id, &export, &CancellationToken::new())
                 .unwrap();

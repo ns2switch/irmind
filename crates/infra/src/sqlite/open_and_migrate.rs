@@ -25,6 +25,7 @@ impl LocalStore {
             head_witness_configured: false,
             query_dispatch_ready,
             parquet,
+            cloudtrail_inventory: Mutex::new(None),
             graph_catalog: Mutex::new(std::collections::HashMap::new()),
             evidence_dir,
             seal_dir,

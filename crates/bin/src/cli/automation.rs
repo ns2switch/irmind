@@ -30,6 +30,21 @@ impl AutomationContext<'_, '_> {
             cmd @ (Command::Report { .. } | Command::Evidence { .. } | Command::Seal { .. }) => {
                 self.handle_custody(cmd)
             }
+            Command::CloudtrailAggregate { case_id, from, to } => {
+                use irmind_app::cloudtrail_aggregate::Interval;
+                let interval = match (from, to) {
+                    (Some(from), Some(to)) => Interval::from_utc(&from, &to)?,
+                    (None, None) => Interval::ALL_ACQUIRED,
+                    _ => return Err(anyhow::anyhow!("supply both interval bounds")),
+                };
+                let descriptor = self.engine.materialize_cloudtrail_aggregate(
+                    &parse_id(&case_id)?,
+                    interval,
+                    self.cancel,
+                )?;
+                println!("{}", String::from_utf8(descriptor.encode()?)?);
+                Ok(false)
+            }
             cmd @ Command::Verify { .. } => self.handle_verify(cmd),
             cmd @ (Command::Graph { .. }
             | Command::VerifyGraph { .. }

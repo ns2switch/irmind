@@ -5,11 +5,6 @@ use serde::Deserialize;
 #[derive(Default)]
 pub(super) struct ScopeReplay(Option<String>);
 #[derive(Deserialize)]
-struct Created {
-    version: u8,
-    scope: String,
-}
-#[derive(Deserialize)]
 struct Changed {
     version: u8,
     previous_scope: String,
@@ -20,13 +15,10 @@ impl ScopeReplay {
         let invalid = || AppError::InvalidChain(entry.seq);
         match entry.kind {
             AuditEventKind::CaseCreated => {
-                let value: Created = serde_json::from_str(&entry.payload).map_err(|_| invalid())?;
-                if self.0.is_some()
-                    || value.version != crate::engine::CASE_CREATION_VERSION
-                    || entry.actor != Actor::Analyst
-                {
+                if self.0.is_some() {
                     return Err(invalid());
                 }
+                let value = crate::engine::current_case_creation(entry)?;
                 CaseScope::parse(&value.scope).map_err(|_| invalid())?;
                 self.0 = Some(value.scope);
             }

@@ -52,7 +52,8 @@ impl LargeCaseStore for ParquetStore {
     }
 
     fn clean_orphan_spools(&self, case_id: &CaseId) -> Result<usize, AppError> {
-        self.remove_orphaned_object_spools(case_id)
+        let removed = self.remove_orphaned_object_spools(case_id)?;
+        Ok(removed + self.remove_orphan_cloudtrail_partials(case_id)?)
     }
 
     fn compact_artifacts(

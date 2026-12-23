@@ -62,6 +62,7 @@ pub enum ReportLimitation<'a> {
         receipt: &'a EvidenceHash,
     },
     SigmaSourceClasses(&'a crate::v10_proofs::SigmaV3Notice),
+    LocalCloudTrailAggregates,
     UnconfirmedModelCost(&'a crate::CaseBudgetUsage),
 }
 
@@ -233,6 +234,10 @@ impl Document {
         language: ReportDocumentLanguage,
     ) -> Result<(), AppError> {
         let text = match limitation {
+            ReportLimitation::LocalCloudTrailAggregates => language.text(
+                "CloudTrail aggregate claims are verifiable only in the local case. Individual row coordinates can still be checked in the export.",
+                "Las afirmaciones basadas en agregados de CloudTrail son verificables solo en el caso local. Las coordenadas de filas concretas se pueden verificar en el export.",
+            ).into(),
             ReportLimitation::FolderOutcome(notice) => {
                 return self.folder_outcome(language, notice);
             }

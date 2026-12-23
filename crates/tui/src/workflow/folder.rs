@@ -86,6 +86,7 @@ pub struct FolderPass {
     invalid_paths: usize,
     pub(crate) pending: Vec<PendingFile>,
     details: Vec<String>,
+    aggregation_notice: Option<&'static str>,
 }
 
 impl FolderPass {
@@ -146,10 +147,15 @@ impl FolderPass {
         if self.failed > self.details.len() {
             result.push_str("\nSee /evidence and /verify for additional signed dispositions.");
         }
+        if let Some(notice) = self.aggregation_notice {
+            result.push('\n');
+            result.push_str(notice);
+        }
         result
     }
 
     pub(crate) fn accumulate(&mut self, pass: Self) {
+        self.aggregation_notice = pass.aggregation_notice.or(self.aggregation_notice);
         self.ingested += pass.ingested;
         self.skipped += pass.skipped;
         self.failed += pass.failed;
@@ -228,6 +234,7 @@ pub fn import_folder(
         .io
         .large_case_store()
         .ok_or_else(|| AppError::Policy("signed Parquet ingestion is unavailable".into()))?;
+    let _cloudtrail = engine.cloudtrail_ingest_cleanup(req.id);
     let entries = engine.audit_log.entries(req.id)?;
     let first_seq = entries.last().map_or(0, |entry| entry.seq);
     let known = manifests(&entries)?;
@@ -410,6 +417,7 @@ pub fn import_folder(
     for outcome in &outcomes {
         result.add(outcome, &decoder_errors);
     }
+    result.aggregation_notice = engine.finish_cloudtrail_ingest(req.id, first_seq, req.cancel)?;
     Ok(result)
 }
 

@@ -4,6 +4,8 @@ use crate::{
     SignedOperation, hex, seal_challenge, sha256, summarize_usage, verify_case_metadata,
 };
 
+type IndexedReadPrefix = (Vec<SignedEntry>, Option<(u64, [u8; 32])>);
+
 pub(crate) struct VerifiedCase {
     pub case: Case,
     pub entries: Vec<SignedEntry>,
@@ -13,6 +15,12 @@ pub(crate) struct VerifiedCase {
     pub findings: Vec<crate::Finding>,
     pub budget: crate::CaseBudgetStatus,
     pub(crate) report_catalog: crate::v10_proofs::ReportCheckpointCatalog,
+}
+
+#[derive(Clone, Copy)]
+enum AggregateVerification {
+    AuthenticatedContent,
+    Recalculate,
 }
 
 struct SealState {
@@ -389,6 +397,14 @@ impl Engine<'_> {
         cancel: &CancellationToken,
     ) -> Result<VerifiedCaseNotices, AppError> {
         let _case_lock = self.repo.lock_case(id)?;
+        self.verify_with_mapping_and_query_notices_unlocked(id, cancel)
+    }
+
+    pub(crate) fn verify_with_mapping_and_query_notices_unlocked(
+        &self,
+        id: &CaseId,
+        cancel: &CancellationToken,
+    ) -> Result<VerifiedCaseNotices, AppError> {
         if let Some(verified) = self.verify_bounded_case_unlocked(id, false, false, cancel)? {
             let (provisional_mappings, release_mappings) = verified.mapping_builds;
             return Ok(VerifiedCaseNotices {
@@ -533,7 +549,7 @@ impl Engine<'_> {
         &self,
         id: &CaseId,
         cancel: &CancellationToken,
-    ) -> Result<(Vec<SignedEntry>, Vec<SignedOperation>), AppError> {
+    ) -> Result<IndexedReadPrefix, AppError> {
         let case = self.repo.get_case(id)?;
         let entries = self.checked_case_entries(id, cancel)?;
         verify_case_metadata(&case.title, case.severity, &case.scope, &entries)?;
@@ -542,8 +558,11 @@ impl Engine<'_> {
         if case.sealed {
             self.verify_seal_head(id, last)?;
         }
-        let operations = self.verify_operations_unlocked(id, cancel)?;
-        Ok((entries, operations))
+        let mut operation_head = None;
+        self.visit_verified_operations(id, cancel, |entry| {
+            operation_head = Some((entry.seq, entry.hash));
+        })?;
+        Ok((entries, operation_head))
     }
 
     fn checked_case_entries(
@@ -578,6 +597,37 @@ impl Engine<'_> {
         &self,
         id: &CaseId,
         cancel: &CancellationToken,
+    ) -> Result<VerifiedCase, AppError> {
+        self.verified_case_with_aggregates(id, cancel, AggregateVerification::Recalculate)
+    }
+
+    pub(crate) fn verified_open_case_unlocked(
+        &self,
+        id: &CaseId,
+        cancel: &CancellationToken,
+    ) -> Result<VerifiedCase, AppError> {
+        self.verified_case_with_aggregates(id, cancel, AggregateVerification::AuthenticatedContent)
+    }
+
+    pub(crate) fn verify_investigation_unlocked(
+        &self,
+        id: &CaseId,
+        cancel: &CancellationToken,
+    ) -> Result<(), AppError> {
+        if self
+            .verify_bounded_case_unlocked(id, false, false, cancel)?
+            .is_none()
+        {
+            self.verified_open_case_unlocked(id, cancel)?;
+        }
+        Ok(())
+    }
+
+    fn verified_case_with_aggregates(
+        &self,
+        id: &CaseId,
+        cancel: &CancellationToken,
+        aggregate_verification: AggregateVerification,
     ) -> Result<VerifiedCase, AppError> {
         self.clear_verified_checkpoint(id)?;
         let case = self.repo.get_case(id)?;
@@ -625,6 +675,19 @@ impl Engine<'_> {
         };
         summarize_usage(&entries)?;
         let operations = self.verify_operations_unlocked(id, cancel)?;
+        let verified = crate::VerifiedIndexedCase {
+            id,
+            entries: &entries,
+            operation_head: operations.last().map(|entry| (entry.seq, entry.hash)),
+        };
+        match aggregate_verification {
+            AggregateVerification::AuthenticatedContent => {
+                self.check_cloudtrail_aggregates(&verified)?;
+            }
+            AggregateVerification::Recalculate => {
+                self.verify_cloudtrail_aggregates(&verified, cancel)?;
+            }
+        }
         self.remember_verified_checkpoint(id, entries.last())?;
         Ok(VerifiedCase {
             case,

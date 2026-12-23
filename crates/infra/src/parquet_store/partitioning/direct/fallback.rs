@@ -25,7 +25,7 @@ impl Replay<'_, '_> {
         prefix: Vec<MappedSourceAcquisition>,
         first_disordered: (&str, &EvidenceHash),
         workers: usize,
-        writing: &mut DirectWriting,
+        writing: &mut DirectWriting<'_>,
         allocator: &mut Allocator,
     ) -> Result<Vec<MappedSourceAcquisition>, AppError> {
         let ordered = prefix
@@ -54,7 +54,7 @@ impl Replay<'_, '_> {
     pub(super) fn staged_group(
         &self,
         workers: usize,
-        writing: &mut DirectWriting,
+        writing: &mut DirectWriting<'_>,
         allocator: &mut Allocator,
     ) -> Result<Vec<MappedSourceAcquisition>, AppError> {
         let paths = self.request.relative_paths;
@@ -165,7 +165,7 @@ impl Replay<'_, '_> {
     fn write_capture(
         &self,
         batch: CaptureRows,
-        writing: &mut DirectWriting,
+        writing: &mut DirectWriting<'_>,
         allocator: &mut Allocator,
         cancel: &CancellationToken,
     ) -> Result<MappedSourceAcquisition, AppError> {
@@ -213,7 +213,7 @@ impl Replay<'_, '_> {
     fn replay_plan(
         &self,
         plan: Vec<Plan>,
-        writing: &mut DirectWriting,
+        writing: &mut DirectWriting<'_>,
         allocator: &mut Allocator,
         sources: &mut Vec<MappedSourceAcquisition>,
     ) -> Result<(), AppError> {
@@ -274,7 +274,7 @@ impl Replay<'_, '_> {
     fn stream(
         &self,
         group: Vec<(Input, EvidenceHash)>,
-        writing: &mut DirectWriting,
+        writing: &mut DirectWriting<'_>,
         allocator: &mut Allocator,
     ) -> Result<Vec<MappedSourceAcquisition>, AppError> {
         let (inputs, expected): (Vec<_>, Vec<_>) = group.into_iter().unzip();

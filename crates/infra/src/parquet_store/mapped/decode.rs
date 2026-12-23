@@ -20,6 +20,7 @@ impl ParquetStore {
         &self,
         case: &CaseId,
         input: &mut VerifiedInput<'_>,
+        guard: Option<&dyn irmind_app::ContentGuard>,
         emit: &mut dyn FnMut(RecordRow) -> Result<(), AppError>,
     ) -> Result<(irmind_app::ParseReport, DecodedSourceCommitmentV1), AppError> {
         let catalog = self.mapping_catalog.as_deref().ok_or_else(invalid_source)?;
@@ -63,12 +64,21 @@ impl ParquetStore {
             bytes: 0,
             disk: &mut tuple_disk,
         };
+        let aggregate = guard.and_then(|guard| {
+            self.cloudtrail_operation_filter(case).map(|filter| {
+                crate::parquet_store::scan::event_query::cloudtrail_hourly::filter::Preparation {
+                    filter,
+                    guard,
+                }
+            })
+        });
         let report = super::prepare::decode_projected(
             self,
             input,
             decoder,
             metadata,
             &routes,
+            aggregate.as_ref(),
             super::prepare::OrderedOutput {
                 acc: &mut acc,
                 spool: &mut tuple_spool,

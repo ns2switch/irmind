@@ -13,6 +13,32 @@ impl LargeCaseUseCases<'_, '_> {
     ) -> Result<SourceCheckReport, AppError> {
         let _case_lock = self.engine.repo.lock_case(id)?;
         self.engine.verify_unlocked_cancelable(id, cancel)?;
+        self.verify_sources_unlocked(id, source_root, mode, cancel)
+    }
+
+    /// Keep original checks, custody verification and notices in one critical section.
+    pub fn verify_sources_with_notices(
+        &self,
+        id: &CaseId,
+        source_root: &Path,
+        mode: SourceCheckMode,
+        cancel: &CancellationToken,
+    ) -> Result<(SourceCheckReport, crate::VerifiedCaseNotices), AppError> {
+        let _case_lock = self.engine.repo.lock_case(id)?;
+        let notices = self
+            .engine
+            .verify_with_mapping_and_query_notices_unlocked(id, cancel)?;
+        let report = self.verify_sources_unlocked(id, source_root, mode, cancel)?;
+        Ok((report, notices))
+    }
+
+    fn verify_sources_unlocked(
+        &self,
+        id: &CaseId,
+        source_root: &Path,
+        mode: SourceCheckMode,
+        cancel: &CancellationToken,
+    ) -> Result<SourceCheckReport, AppError> {
         let index = read_manifest_index(&self.engine.audit_log.entries(id)?)?;
         let total = index.sources.len();
         let selected = select_sources(index.sources, mode)?;

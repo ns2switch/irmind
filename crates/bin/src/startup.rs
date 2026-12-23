@@ -678,6 +678,9 @@ fn run_verify_export(path: &std::path::Path, expected_key: Option<&str>) -> Resu
     for notice in &result.source_query_limits {
         println!("{} — {}", notice.capture_sha256(), notice.message());
     }
+    if result.cloudtrail_aggregates_local_only {
+        println!("CloudTrail aggregate claims are verifiable only in the local case.");
+    }
     if result.source_manifests > 0 {
         println!(
             "signed source manifests: {}; original bytes verified: {}; originals unavailable in package: {}",

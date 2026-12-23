@@ -92,42 +92,63 @@ pub enum EventMatch {
     Unavailable,
 }
 
+fn parse_predicates(
+    raw: Option<&str>,
+    parser: Option<&str>,
+) -> Result<Vec<Predicate>, &'static str> {
+    let predicates: Vec<Predicate> = bounded_json(raw, 8 * 1024).map_err(|_| "predicates must be a JSON array with objects using field, op and the corresponding value or min/max.")?;
+    if predicates.len() > MAX_PREDICATES {
+        return Err("predicates accepts at most four conditions. Remove extra conditions.");
+    }
+    for predicate in &predicates {
+        predicate.validate(parser).map_err(|_| "predicates has an unsupported field, operator or value. For CloudTrail use source.userIdentity.arn with eq and the exact ARN, or a common.* field from the schema. Do not copy CloudTrail aggregate dimension names into predicates.")?;
+    }
+    Ok(predicates)
+}
+
 impl EventQuery {
     pub fn parse(args: &BTreeMap<String, String>) -> Result<Self, AppError> {
+        Self::parse_with_argument_feedback(args).map_err(|_| invalid())
+    }
+
+    pub(crate) fn parse_with_argument_feedback(
+        args: &BTreeMap<String, String>,
+    ) -> Result<Self, &'static str> {
         if args.keys().any(|name| !ARGS.contains(&name.as_str())) {
-            return Err(invalid());
+            return Err("Use only event_query arguments listed in its schema.");
         }
         let get = |key| args.get(key).map(String::as_str);
-        let time = parse_interval(get("from"), get("to"))?;
-        let source = get("source_sha256").map(parse_source).transpose()?;
-        let parser = get("parser").map(parse_parser).transpose()?;
+        let time = parse_interval(get("from"), get("to")).map_err(|_| "from and to require increasing RFC 3339 UTC timestamps ending in Z, at most seven days apart.")?;
+        let source = get("source_sha256")
+            .map(parse_source)
+            .transpose()
+            .map_err(|_| "source_sha256 must be the full 64-character hexadecimal source hash.")?;
+        let parser = get("parser").map(parse_parser).transpose().map_err(
+            |_| "parser must name an admitted parser, such as parser-json for CloudTrail.",
+        )?;
         let category = get("category")
             .map(EventCategory::parse)
             .transpose()
-            .map_err(|_| invalid())?;
+            .map_err(|_| "Use a category allowed by the event_query schema.")?;
         let event_type = get("type")
             .map(EventType::parse)
             .transpose()
-            .map_err(|_| invalid())?;
+            .map_err(|_| "Use a type allowed by the event_query schema.")?;
         let outcome = get("outcome")
             .map(EventOutcome::parse)
             .transpose()
-            .map_err(|_| invalid())?;
-        let entity = parse_entity(get("entity_kind"), get("entity_value"), get("entity_role"))?;
+            .map_err(|_| "Use an outcome allowed by the event_query schema.")?;
+        let entity = parse_entity(get("entity_kind"), get("entity_value"), get("entity_role")).map_err(|_| "entity_kind and entity_value must be supplied together. Choose an allowed entity_kind and an optional valid entity_role.")?;
         let observe_bounds = parse_observation(
             get("observation"),
             get("order"),
             get("limit"),
             entity.as_ref(),
+        ).map_err(|_| "observation=first or last requires an entity selector and consistent order and limit.")?;
+        let predicates = parse_predicates(get("predicates"), parser.as_deref())?;
+        let fields = parse_display_fields(get("fields")).map_err(
+            |_| "fields must be a JSON array of at most eight distinct common.* or source.* names.",
         )?;
-        let predicates: Vec<Predicate> = bounded_json(get("predicates"), 8 * 1024)?;
-        if predicates.len() > MAX_PREDICATES {
-            return Err(invalid());
-        }
-        for predicate in &predicates {
-            predicate.validate(parser.as_deref())?;
-        }
-        let fields = parse_display_fields(get("fields"))?;
         if source.is_none()
             && parser.is_none()
             && category.is_none()
@@ -136,19 +157,23 @@ impl EventQuery {
             && entity.is_none()
             && predicates.is_empty()
         {
-            return Err(invalid());
+            return Err(
+                "Select at least one source, parser, category, type, outcome, entity, or predicate.",
+            );
         }
         let descending = match get("order") {
             Some("desc") => true,
             Some("asc") | None => false,
-            _ => return Err(invalid()),
+            _ => return Err("order must be asc or desc."),
         };
         let limit = match get("limit") {
             None => 20,
             Some(value) => {
-                let limit: usize = value.parse().map_err(|_| invalid())?;
+                let limit: usize = value
+                    .parse()
+                    .map_err(|_| "limit must be an integer from 1 to 50.")?;
                 if !(1..=MAX_ROWS).contains(&limit) || limit.to_string() != value {
-                    return Err(invalid());
+                    return Err("limit must be an integer from 1 to 50.");
                 }
                 limit
             }
@@ -653,7 +678,13 @@ pub fn default_projection(event: &CommonEventV1) -> Map<String, Value> {
 #[allow(clippy::unwrap_used)]
 mod tests;
 
-pub(crate) const CLOUDTRAIL_DESCRIPTION: &str = "Query verified CloudTrail events in a narrow UTC interval. Select only needed fields, use exact names and cite the source hash and record index. Use eq with a case AWSKEY_V1 pseudonym for source.userIdentity.accessKeyId, source.requestParameters.accessKeyId, source.responseElements.accessKey.accessKeyId or source.responseElements.credentials.accessKeyId. Partial results cannot establish absence or totals.";
+pub(crate) const CLOUDTRAIL_DESCRIPTION: &str = concat!(
+    "Read CloudTrail rows and original fields. Set parser=parser-json and provide both UTC bounds (at most seven days). Always set the parser, including queries without predicates. ",
+    "Use source.eventName, source.sourceIPAddress, source.userIdentity.arn, source.errorCode, common.cloud.region or common.cloud.service.name. Prefix aggregate ECS names with common. only for fields in the CommonEvent registry. For CloudTrail ARN use source.userIdentity.arn. ",
+    "Pass fields and predicates as JSON-array strings. Omit both to get the default summary. Use eq with a case AWSKEY_V1 pseudonym for access key fields. ",
+    "Use cloudtrail_aggregate for totals and absence when offered. Cite returned rows. Example:\n",
+    r#"{"parser":"parser-json","from":"2025-01-02T03:00:00Z","to":"2025-01-02T04:00:00Z","predicates":"[{\"field\":\"source.eventName\",\"op\":\"eq\",\"value\":\"DescribeInstances\"}]","fields":"[\"source.sourceIPAddress\",\"source.errorCode\"]"}"#,
+);
 
 pub fn model_spec() -> crate::tool_catalog::ToolSpec {
     crate::tool_catalog::ToolSpec {

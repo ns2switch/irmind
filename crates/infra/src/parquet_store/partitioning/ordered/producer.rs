@@ -89,6 +89,7 @@ impl ParquetStore {
                     parser: request.parser,
                     decode_budget: input.decode_budget,
                 },
+                request.cloudtrail_guard,
                 &mut |row| rows.emit(row, &mut stopped_for_restart),
             )
             .and_then(|(report, decoded)| {

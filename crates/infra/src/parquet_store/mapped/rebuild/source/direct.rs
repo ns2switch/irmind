@@ -159,6 +159,7 @@ impl ParquetStore {
                     relative_paths: &paths,
                     copy_original: false,
                     parser,
+                    cloudtrail_guard: None,
                     committed_artifacts: irmind_app::mapped_ingest::CommittedArtifacts::Slice(seed),
                     limits: crate::parquet_store::partitioning::replay_limits(seed)?,
                 },

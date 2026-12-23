@@ -17,6 +17,7 @@ pub struct ResolvedReportCoverage {
     skill_gaps: Vec<ResolvedReportSkillGap>,
     query_limits: Vec<EvidenceHash>,
     partial_sigma: Vec<SigmaV3Notice>,
+    has_local_cloudtrail_aggregates: bool,
     folder: crate::ingest_outcome::FileOutcomeReview,
 }
 
@@ -68,6 +69,10 @@ impl ResolvedReportCoverage {
                     .iter()
                     .map(ReportLimitation::SigmaSourceClasses),
             )
+            .chain(
+                self.has_local_cloudtrail_aggregates
+                    .then_some(ReportLimitation::LocalCloudTrailAggregates),
+            )
             .collect()
     }
 }
@@ -80,6 +85,7 @@ pub(super) struct CoverageReplay {
     uncopied: Vec<(V10SourceReference, String)>,
     query_limits: Vec<EvidenceHash>,
     partial_sigma: Vec<SigmaV3Notice>,
+    has_local_cloudtrail_aggregates: bool,
     folder: crate::ingest_outcome::FileOutcomeReplay,
 }
 
@@ -91,6 +97,13 @@ impl CoverageReplay {
     ) -> Result<Option<EvidenceHash>, AppError> {
         self.folder.accept(entry)?;
         match entry.kind {
+            AuditEventKind::CloudTrailAggregateV1 => {
+                crate::cloudtrail_aggregate::CombinationDescriptor::decode(
+                    entry.payload.as_bytes(),
+                )
+                .map_err(|_| AppError::InvalidChain(entry.seq))?;
+                self.has_local_cloudtrail_aggregates = true;
+            }
             AuditEventKind::SigmaRunV2 => {
                 let run = crate::v10_proofs::sigma_execution(entry)?;
                 if run.status != crate::v10_proofs::SigmaRunStatusV1::Complete {
@@ -167,6 +180,7 @@ impl CoverageReplay {
             skill_gaps,
             query_limits: self.query_limits.clone(),
             partial_sigma: self.partial_sigma.clone(),
+            has_local_cloudtrail_aggregates: self.has_local_cloudtrail_aggregates,
             folder: self.folder.snapshot(),
         })
     }

@@ -26,6 +26,13 @@ pub fn catalog() -> Vec<ToolSpec> {
     tools
 }
 
+/// A methodology may name an available-on-scope tool without adding it to
+/// the default model catalog. Runtime admission still applies independently.
+pub fn known_skill_tool(name: &str) -> bool {
+    name == irmind_domain::Tool::CloudTrailAggregate.as_str()
+        || catalog().iter().any(|spec| spec.name == name)
+}
+
 pub(crate) fn mcp_call() -> ToolSpec {
     ToolSpec {
         name: "mcp_call",
@@ -294,12 +301,103 @@ fn remote_catalog() -> Vec<ToolSpec> {
     ]
 }
 
+pub(crate) fn cloudtrail_aggregate() -> ToolSpec {
+    ToolSpec {
+        name: "cloudtrail_aggregate",
+        description: crate::dispatch::cloudtrail_aggregate::DESCRIPTION,
+        parameters: crate::dispatch::cloudtrail_aggregate::parameters(),
+    }
+}
+
 #[cfg(test)]
 #[allow(clippy::unwrap_used)]
 mod tests {
     use super::*;
     use irmind_domain::Tool;
     use std::collections::BTreeSet;
+
+    #[test]
+    #[allow(clippy::panic)]
+    fn parser_required_arguments_are_advertised_for_every_tool() {
+        let mut specs = catalog();
+        specs.extend([cloudtrail_aggregate(), mcp_call()]);
+        for spec in specs {
+            // Mirror each parser's minimum input, including alternatives and
+            // grouped selectors. These expectations are independent of the schema.
+            let fields: &[&str] = match spec.name {
+                "case_add_finding" => &["kind", "value", "evidence_hash"],
+                "cloud_audit_events" => {
+                    &["source", "account", "project", "from", "to", "event_name"]
+                }
+                "cloud_identity" => &["source", "account", "kind", "name"],
+                "cloudtrail_aggregate" => &[
+                    "operation",
+                    "pivot",
+                    "value",
+                    "group_by",
+                    "filter_field",
+                    "filter_value",
+                ],
+                "delegate_task" => &["tasks"],
+                "edr_detections" | "edr_host_info" | "edr_process_tree" => &["source", "host"],
+                "entity_lookup" | "entity_timeline" | "neighbors" => &["kind", "value"],
+                "event_query" => &[
+                    "from",
+                    "to",
+                    "entity_kind",
+                    "entity_value",
+                    "predicates",
+                    "fields",
+                ],
+                "evidence_read" => &["hash"],
+                "evidence_search" | "text_search" => &["query"],
+                "evtx_query" => &[
+                    "from",
+                    "to",
+                    "system_field",
+                    "system_op",
+                    "system_value",
+                    "data_field",
+                    "data_op",
+                    "data_value",
+                ],
+                "graph_summary" => &[],
+                "mcp_call" => &["admission", "name", "source", "row"],
+                "object_list" => &["source", "scheme", "container", "prefix", "from", "to"],
+                "object_read" => &[
+                    "source",
+                    "scheme",
+                    "container",
+                    "key",
+                    "from",
+                    "to",
+                    "max_bytes",
+                    "version",
+                    "etag",
+                ],
+                "path" => &["from_kind", "from_value", "to_kind", "to_value"],
+                "raw_records" => &["hash", "index"],
+                "siem_get_alert" => &["source", "account", "from", "to", "alert_id"],
+                "siem_search" => &[
+                    "source", "account", "from", "to", "field", "operator", "value",
+                ],
+                "skill_read" => &["name"],
+                "source_query" => &[
+                    "version", "source", "dataset", "from", "to", "filters", "fields", "result",
+                    "limit",
+                ],
+                "ti_lookup_internal" | "ti_lookup_external" => &["ioc"],
+                name => panic!("missing parser expectations for {name}"),
+            };
+            for field in fields {
+                assert!(
+                    spec.parameters["properties"].get(*field).is_some(),
+                    "{} missing {field}",
+                    spec.name
+                );
+            }
+        }
+    }
 
     #[test]
     fn provider_neutral_catalog_matches_policy_tools() {

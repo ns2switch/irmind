@@ -116,7 +116,7 @@ pub(super) fn replay(
     store: &ParquetStore,
     request: &MappedIngestRequest<'_>,
     source: &StagedSource,
-    writing: &mut DirectWriting,
+    writing: &mut DirectWriting<'_>,
     allocator: &mut super::super::Allocator,
     cancel: &CancellationToken,
 ) -> Result<(), AppError> {

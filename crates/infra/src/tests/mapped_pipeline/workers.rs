@@ -75,21 +75,44 @@ fn mixed_order_and_rejected_sources_keep_the_same_chain_at_each_worker_cap() {
     compare_worker_counts(root.path(), &inputs, &paths, paths.len() - 2);
 }
 
+#[expect(
+    clippy::too_many_lines,
+    reason = "keep all byte-level comparisons against a single shared baseline"
+)]
 fn compare_worker_counts(root: &Path, inputs: &Path, paths: &[String], accepted: usize) {
     let seed = root.join("seed");
-    let (_, engine, catalog) = fixture(&seed);
+    let is_cloudtrail = paths.iter().all(|path| path.ends_with(".json.gz"));
+    let (_, engine, catalog) = if is_cloudtrail {
+        fixture_catalog(
+            &seed,
+            Arc::new(
+                MappingCatalog::freeze(
+                    vec![Arc::new(JsonSourceDecoder)],
+                    vec![Arc::new(
+                        irmind_mod_mapping_cloudtrail::CloudTrailMapping::new().unwrap(),
+                    )],
+                )
+                .unwrap(),
+            ),
+        )
+    } else {
+        fixture(&seed)
+    };
     let case = engine
         .create_case("Synthetic concurrency", "local only")
         .unwrap();
     drop(engine);
     let clock = Arc::new(FixedClock::new(1_793_491_200));
     let mut expected = None;
-    for cap in [1, 2, 4, 256] {
-        let run = root.join(format!("workers-{cap}"));
+    for cap in [Some(1u16), None, Some(2), Some(4), Some(256)] {
+        let run = root.join(format!(
+            "workers-{}",
+            cap.map_or_else(|| "default".into(), |cap| cap.to_string())
+        ));
         fs::create_dir(&run).unwrap();
         fs::copy(seed.join("irmind.db"), run.join("irmind.db")).unwrap();
         let (store, engine, catalog) = fixture_with_clock(&run, catalog.clone(), clock.clone());
-        store.set_parallel_worker_limit(NonZeroU16::new(cap));
+        store.set_parallel_worker_limit(cap.and_then(NonZeroU16::new));
         let parser = catalog
             .decoder_selection("parser-json", "json-source-v1")
             .unwrap();
@@ -98,6 +121,7 @@ fn compare_worker_counts(root: &Path, inputs: &Path, paths: &[String], accepted:
             store: store.as_ref(),
             parser: &parser,
         };
+        let _cloudtrail = engine.cloudtrail_ingest_cleanup(&case.id);
         let cancel = CancellationToken::new();
         assert_eq!(
             ingest
@@ -105,6 +129,12 @@ fn compare_worker_counts(root: &Path, inputs: &Path, paths: &[String], accepted:
                 .unwrap()
                 .len(),
             accepted
+        );
+        assert_eq!(
+            engine
+                .finish_cloudtrail_ingest(&case.id, 0, &cancel)
+                .unwrap(),
+            None
         );
         engine.verify(&case.id).unwrap();
         assert_eq!(
@@ -122,10 +152,27 @@ fn compare_worker_counts(root: &Path, inputs: &Path, paths: &[String], accepted:
                 .iter()
                 .all(|artifact| matches!(artifact, ParquetArtifact::V3(_)))
         );
+        let derivative = irmind_app::cloudtrail_aggregate::current_descriptors(&entries)
+            .unwrap()
+            .first()
+            .map(|descriptor| {
+                fs::read(
+                    store
+                        .parquet
+                        .owned_case_path(&case.id)
+                        .join("cloudtrail-combinations-v2")
+                        .join(format!("{}.parquet", descriptor.content_sha256)),
+                )
+                .unwrap()
+            });
+        if is_cloudtrail {
+            assert!(derivative.is_some());
+        }
+        let result = (hashes, inventory, derivative);
         if let Some(expected) = &expected {
-            assert_eq!(&(hashes, inventory), expected);
+            assert_eq!(&result, expected);
         } else {
-            expected = Some((hashes, inventory));
+            expected = Some(result);
         }
     }
 }

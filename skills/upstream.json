@@ -1,10 +1,10 @@
 {
   "format_version": 1,
   "repository": "https://github.com/ns2switch/irmind-skills",
-  "commit": "430fcf7a9cede792d7447f5735e34e7a29adfc4a",
+  "commit": "d582a5d6e7008b1e1b2d7a00e50c16b4ae2b05c7",
   "packages": {
-    "aws-credential-compromise": "185f37d03208992b97a402bcca022b12f1f688799f4478bae7b17e6d3e014e05",
-    "aws-s3-data-exfiltration": "7a48e5e9cc5f59c0c8f44bd2cc997d14e4485605a16b4bc54ea9f8b0a742822d",
+    "aws-credential-compromise": "f9cda5f90d4e42420c657cbb7702bc71908b97f794271069ee80b5dc4cc396b8",
+    "aws-s3-data-exfiltration": "94997110e802468ce70ab0b24901c350499b7bcab0283b8c11d63e1bb568083c",
     "azure-entra-identity-compromise": "155e80dd8a14f15dd4b1407e18847ce4ddeb97a7bed5f3832b589792bbe24cbf",
     "endpoint-edr-triage": "9c8eb91dc6fce08646f6da39142d7d385f957bd2f42d53859c9b3c71638be60b",
     "gcp-service-account-abuse": "a2c6b031ef0c21c659065b0e2701d66e7d801e7dca76fce238aacd0b8c9c702f",
@@ -31,7 +31,7 @@
     {
       "source": "core/aws-credential-compromise/SKILL.md",
       "path": "skills/aws-credential-compromise/SKILL.md",
-      "sha256": "0ff25ef776e6d9c399f78fcf9b074e8894ff77996a20bd54504a8f8c7857175c"
+      "sha256": "1368bb77f816a0cb50379143d4b46dc15fa783ff423d8025af3937d310b57dda"
     },
     {
       "source": "core/aws-credential-compromise/references/operations.csv",
@@ -41,7 +41,7 @@
     {
       "source": "core/aws-s3-data-exfiltration/SKILL.md",
       "path": "skills/aws-s3-data-exfiltration/SKILL.md",
-      "sha256": "d7175e0b951f2ae843c4c46613f8002fc9a4e287f09af013ab1d3b2fa507796d"
+      "sha256": "a4039af1f5784bae7894d3cd32aaba0a17067cd33632ce7fe6bf22ca372bc277"
     },
     {
       "source": "core/aws-s3-data-exfiltration/references/coverage.csv",

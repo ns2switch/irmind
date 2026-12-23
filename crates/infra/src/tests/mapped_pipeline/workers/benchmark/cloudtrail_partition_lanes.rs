@@ -188,6 +188,7 @@ fn stage_group(
         relative_paths: paths,
         copy_original: false,
         parser,
+        cloudtrail_guard: None,
         committed_artifacts: CommittedArtifacts::Slice(&[]),
         limits: PartitionLimits::default(),
     };

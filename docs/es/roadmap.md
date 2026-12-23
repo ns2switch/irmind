@@ -193,6 +193,11 @@ La fase 0 consolida el [formato de caso 7 y la exportación V11](development/cas
   consultas de entidades.
 - **v0.8.10** añade el testigo de la cabeza del caso
   tras cualificar su durabilidad y su coste de escritura.
+- **v0.8.13** incorporó agregados firmados de CloudTrail al formato de caso 9.
+  Las citas de agregados se verifican en el caso local. La adquisición por
+  lotes conserva el formato de caso 10 y el export V13 reservados.
+- **v0.8.14** se centra en normalizar los eventos Windows EVTX al esquema
+  común de eventos.
 - Un parche posterior añade la ingesta de PCAP y PCAPNG desde fichero con el
   formato de caso 8 y la exportación V12 tras completar la cualificación.
   [PCAP #479](https://github.com/ns2switch/irmind/pull/479).

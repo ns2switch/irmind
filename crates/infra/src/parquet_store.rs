@@ -32,7 +32,7 @@ pub(crate) use profile::ParquetProfile;
 use profile::PartitionPhase;
 mod query;
 pub(crate) use query::QueryStore;
-mod scan;
+pub(crate) mod scan;
 pub(crate) use scan::MAX_QUERY_FILES;
 mod spool;
 mod store_bridge;
@@ -71,6 +71,7 @@ pub struct ParquetStore {
     query_limits: Arc<query::QueryLimits>,
     profile: Option<Arc<ParquetProfile>>,
     mapping_catalog: Option<Arc<irmind_app::source_mapping::MappingCatalog>>,
+    cloudtrail_partials: Arc<scan::event_query::cloudtrail_hourly::capture::CommittedPartials>,
     capture_origin: Option<query_capture::CaptureOrigin>,
 }
 
@@ -90,6 +91,7 @@ impl ParquetStore {
             query_limits: Arc::default(),
             profile: None,
             mapping_catalog: None,
+            cloudtrail_partials: Arc::default(),
             capture_origin: None,
         })
     }

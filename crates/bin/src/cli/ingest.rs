@@ -30,11 +30,10 @@ fn invalid_argument(error: impl std::fmt::Display) -> clap::Error {
     clap::Error::raw(clap::error::ErrorKind::ValueValidation, error.to_string())
 }
 
-#[derive(Clone, Copy)]
 struct PlanExecution<'a> {
     id: &'a CaseId,
     source_root: &'a Path,
-    plan: &'a [(String, ResolvedParserSelection)],
+    plan: Vec<(String, ResolvedParserSelection)>,
     copy_original: bool,
     engine: &'a Engine<'a>,
     store: &'a dyn LargeCaseStore,
@@ -167,10 +166,12 @@ impl AutomationContext<'_, '_> {
                     time_context,
                     cluster_context: cluster_context.as_ref(),
                 })?;
+                drop(indexed);
+                drop(files);
                 perform_ingest_plan(PlanExecution {
                     id: &id,
                     source_root,
-                    plan: &plan,
+                    plan,
                     copy_original,
                     engine,
                     store: store.as_ref(),
@@ -195,6 +196,7 @@ fn perform_ingest_plan(args: PlanExecution<'_>) -> Result<()> {
         cancel,
         catalog,
     } = args;
+    let _cloudtrail = engine.cloudtrail_ingest_cleanup(id);
     let start_seq = engine
         .audit_log
         .last_entry(id)?
@@ -239,6 +241,12 @@ fn perform_ingest_plan(args: PlanExecution<'_>) -> Result<()> {
         }
         cursor = end;
     }
+    drop(plan);
+    irmind_app::cloudtrail_aggregate::record_memory_phase("ingest_before_aggregate");
+    if let Some(notice) = engine.finish_cloudtrail_ingest(id, start_seq, cancel)? {
+        eprintln!("{notice}");
+    }
+    irmind_app::cloudtrail_aggregate::record_memory_phase("ingest_after_aggregate");
     report_rejected_sources(engine, id, start_seq)?;
     Ok(())
 }

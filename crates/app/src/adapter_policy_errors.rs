@@ -2,6 +2,13 @@ use thiserror::Error;
 
 #[derive(Clone, Copy, Debug, Eq, Error, PartialEq)]
 pub enum AdapterPolicyError {
+    #[error("policy denied: CloudTrail aggregate read deadline reached")]
+    CloudTrailAggregateDeadline,
+    #[error("policy denied: CloudTrail aggregate query memory limit reached")]
+    CloudTrailAggregateMemory,
+    #[error("policy denied: invalid CloudTrail aggregate arguments")]
+    CloudTrailAggregateArguments,
+
     #[error("policy denied: tool approval is required")]
     ToolApprovalRequired,
     #[error("policy denied: the tool's source decoder is unavailable")]

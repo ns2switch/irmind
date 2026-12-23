@@ -154,6 +154,7 @@ impl Engine<'_> {
                     relative_paths: &[path],
                     copy_original: true,
                     parser: &routed,
+                    cloudtrail_guard: None,
                     committed_artifacts: crate::mapped_ingest::CommittedArtifacts::Slice(
                         &index.artifacts,
                     ),
