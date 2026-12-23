@@ -85,7 +85,7 @@ impl Engine<'_> {
 }
 
 use crate::cloudtrail_aggregate::{AggregateRow, DenialGrain, TupleRow};
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 #[derive(Serialize)]
 struct PresentedRow<'a> {
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -136,7 +136,7 @@ fn bucket(hour: i64, grain: DenialGrain) -> Option<String> {
 }
 
 fn describe_query(query: &InvestigationQuery, interval: Option<Interval>) -> String {
-    use InvestigationQuery::*;
+    use InvestigationQuery::{AbsenceWhere, Activity, DenialTrend, DistinctTuple};
     let (operation, filters, missing) = match query {
         AbsenceWhere { filters, missing } => ("count".to_owned(), filters.clone(), missing.clone()),
         DistinctTuple {
@@ -161,7 +161,7 @@ fn describe_query(query: &InvestigationQuery, interval: Option<Interval>) -> Str
         Activity { pivot, value } => (
             "activity".to_owned(),
             [(*pivot, value.clone())].into(),
-            Default::default(),
+            BTreeSet::default(),
         ),
         DenialTrend { grain, codes } => (
             format!(
@@ -172,8 +172,8 @@ fn describe_query(query: &InvestigationQuery, interval: Option<Interval>) -> Str
                 },
                 codes.iter().cloned().collect::<Vec<_>>().join(", ")
             ),
-            Default::default(),
-            Default::default(),
+            BTreeMap::default(),
+            BTreeSet::default(),
         ),
         _ => return String::new(),
     };
@@ -247,13 +247,8 @@ fn present_bounds(bounds: Option<&crate::cloudtrail_aggregate::CountBounds>) -> 
         })
     })
 }
-fn render(
-    answer: AggregateAnswer<'_>,
-    max_bytes: usize,
-    query: &InvestigationQuery,
-    requested: Option<Interval>,
-) -> Result<Vec<u8>, AppError> {
-    let absence_statement = if answer.absence_in_acquired_sources {
+fn describe_absence(answer: &AggregateAnswer<'_>, query: &InvestigationQuery) -> Option<String> {
+    if answer.absence_in_acquired_sources {
         Some(format!(
             "0 matches in the requested interval across {} acquired records. The observed endpoints are event timestamps. This does not establish absence in the account.",
             answer.descriptor.observed.records
@@ -268,11 +263,14 @@ fn render(
         })
     } else {
         None
-    };
-    let coverage = match answer.status {
-        CoverageStatus::CompleteAcquiredSources => "complete_acquired_sources",
-        CoverageStatus::Partial => "partial",
-    };
+    }
+}
+
+fn summarize_answer(
+    answer: &AggregateAnswer<'_>,
+    query: &InvestigationQuery,
+    tuple_distinct_by: Option<Dimension>,
+) -> String {
     let covered = if answer.status == CoverageStatus::CompleteAcquiredSources {
         "acquired sources read completely; account coverage is unattested"
     } else {
@@ -290,13 +288,7 @@ fn render(
         "no verified total".to_owned()
     };
     let instant = |value: (i64, u32)| timestamp(value.0, value.1);
-    let tuple_distinct_by = match query {
-        InvestigationQuery::DistinctTuple {
-            rank_by_distinct, ..
-        } => *rank_by_distinct,
-        _ => None,
-    };
-    let summary = if let InvestigationQuery::DenialTrend { grain, .. } = query {
+    if let InvestigationQuery::DenialTrend { grain, .. } = query {
         let leader = answer.rows.first().and_then(|row| {
             Some((
                 bucket(row.hour_utc?, *grain)?,
@@ -326,36 +318,66 @@ fn render(
             last.as_deref().unwrap_or("none")
         )
     } else if let Some(top) = answer.tuple_rows.first() {
-        let group = top
-            .values
-            .iter()
-            .map(|(d, v)| format!("{} = {}", d.name(), serde_json::json!(v)))
-            .collect::<Vec<_>>()
-            .join(", ");
-        let position = if answer.leading_rank_certain == Some(true) {
-            "Leading group"
-        } else {
-            "Highest observed group"
-        };
-        let unit = tuple_distinct_by.map_or_else(
-            || "events".to_owned(),
-            |d| format!("distinct {} values in this group", d.name()),
-        );
-        let event_total = tuple_distinct_by.map_or_else(String::new, |_| {
-            format!(" The group contains {} confirmed events.", top.event_count)
-        });
-        let minimum = top.count;
-        top.maximum_possible.map_or_else(
-            || format!("{position} ({group}): {minimum} confirmed {unit}; no verified upper bound ({covered}).{event_total}"),
-            |maximum| if minimum == maximum {
-                format!("{position} ({group}): {minimum} {unit} ({covered}).{event_total}")
-            } else {
-                format!("{position} ({group}): {minimum} to {maximum} {unit} ({covered}).{event_total}")
-            },
-        )
+        summarize_rank(top, answer.leading_rank_certain, tuple_distinct_by, covered)
     } else {
         format!("{total} ({covered}).")
+    }
+}
+
+fn summarize_rank(
+    top: &TupleRow,
+    leading_rank_certain: Option<bool>,
+    tuple_distinct_by: Option<Dimension>,
+    covered: &str,
+) -> String {
+    let group = top
+        .values
+        .iter()
+        .map(|(d, v)| format!("{} = {}", d.name(), serde_json::json!(v)))
+        .collect::<Vec<_>>()
+        .join(", ");
+    let position = if leading_rank_certain == Some(true) {
+        "Leading group"
+    } else {
+        "Highest observed group"
     };
+    let unit = tuple_distinct_by.map_or_else(
+        || "events".to_owned(),
+        |d| format!("distinct {} values in this group", d.name()),
+    );
+    let event_total = tuple_distinct_by.map_or_else(String::new, |_| {
+        format!(" The group contains {} confirmed events.", top.event_count)
+    });
+    let minimum = top.count;
+    top.maximum_possible.map_or_else(
+        || format!("{position} ({group}): {minimum} confirmed {unit}; no verified upper bound ({covered}).{event_total}"),
+        |maximum| if minimum == maximum {
+            format!("{position} ({group}): {minimum} {unit} ({covered}).{event_total}")
+        } else {
+            format!("{position} ({group}): {minimum} to {maximum} {unit} ({covered}).{event_total}")
+        },
+    )
+}
+
+fn render(
+    answer: AggregateAnswer<'_>,
+    max_bytes: usize,
+    query: &InvestigationQuery,
+    requested: Option<Interval>,
+) -> Result<Vec<u8>, AppError> {
+    let absence_statement = describe_absence(&answer, query);
+    let coverage = match answer.status {
+        CoverageStatus::CompleteAcquiredSources => "complete_acquired_sources",
+        CoverageStatus::Partial => "partial",
+    };
+    let instant = |value: (i64, u32)| timestamp(value.0, value.1);
+    let tuple_distinct_by = match query {
+        InvestigationQuery::DistinctTuple {
+            rank_by_distinct, ..
+        } => *rank_by_distinct,
+        _ => None,
+    };
+    let summary = summarize_answer(&answer, query, tuple_distinct_by);
     let observed = answer.descriptor.observed;
     let outside = observed.outside(answer.coverage.requested);
     let grain = match query {

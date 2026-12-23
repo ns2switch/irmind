@@ -92,6 +92,20 @@ pub enum EventMatch {
     Unavailable,
 }
 
+fn parse_predicates(
+    raw: Option<&str>,
+    parser: Option<&str>,
+) -> Result<Vec<Predicate>, &'static str> {
+    let predicates: Vec<Predicate> = bounded_json(raw, 8 * 1024).map_err(|_| "predicates must be a JSON array with objects using field, op and the corresponding value or min/max.")?;
+    if predicates.len() > MAX_PREDICATES {
+        return Err("predicates accepts at most four conditions. Remove extra conditions.");
+    }
+    for predicate in &predicates {
+        predicate.validate(parser).map_err(|_| "predicates has an unsupported field, operator or value. For CloudTrail use source.userIdentity.arn with eq and the exact ARN, or a common.* field from the schema. Do not copy CloudTrail aggregate dimension names into predicates.")?;
+    }
+    Ok(predicates)
+}
+
 impl EventQuery {
     pub fn parse(args: &BTreeMap<String, String>) -> Result<Self, AppError> {
         Self::parse_with_argument_feedback(args).map_err(|_| invalid())
@@ -131,13 +145,7 @@ impl EventQuery {
             get("limit"),
             entity.as_ref(),
         ).map_err(|_| "observation=first or last requires an entity selector and consistent order and limit.")?;
-        let predicates: Vec<Predicate> = bounded_json(get("predicates"), 8 * 1024).map_err(|_| "predicates must be a JSON array with objects using field, op and the corresponding value or min/max.")?;
-        if predicates.len() > MAX_PREDICATES {
-            return Err("predicates accepts at most four conditions. Remove extra conditions.");
-        }
-        for predicate in &predicates {
-            predicate.validate(parser.as_deref()).map_err(|_| "predicates has an unsupported field, operator or value. For CloudTrail use source.userIdentity.arn with eq and the exact ARN, or a common.* field from the schema. Do not copy CloudTrail aggregate dimension names into predicates.")?;
-        }
+        let predicates = parse_predicates(get("predicates"), parser.as_deref())?;
         let fields = parse_display_fields(get("fields")).map_err(
             |_| "fields must be a JSON array of at most eight distinct common.* or source.* names.",
         )?;

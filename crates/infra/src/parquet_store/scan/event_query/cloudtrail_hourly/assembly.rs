@@ -34,32 +34,7 @@ impl LocalStore {
                 .entries()
                 .partition_point(|entry| entry.seq <= checkpoint.seq);
             let expected = artifacts.keys().cloned().collect::<BTreeSet<_>>();
-            let coverage = checked_coverage(
-                &case.entries()[..length],
-                artifacts.values().copied(),
-                Coverage {
-                    requested: Interval::ALL_ACQUIRED,
-                    unavailable_files: 0,
-                    sources: artifacts
-                        .values()
-                        .flat_map(|artifact| artifact.source_hashes())
-                        .map(|hash| {
-                            (
-                                hash.as_str().into(),
-                                SourceCoverage {
-                                    windows: Vec::new(),
-                                    rejected_records: 0,
-                                    known_limitations: BTreeSet::from([
-                                        SourceLimitation::DataEventSelectorsUnknown,
-                                        SourceLimitation::TrailStartUnknown,
-                                        SourceLimitation::TrailContinuityUnverified,
-                                    ]),
-                                },
-                            )
-                        })
-                        .collect(),
-                },
-            )?;
+            let coverage = captured_coverage(&case.entries()[..length], &artifacts)?;
             irmind_app::cloudtrail_aggregate::record_memory_phase("aggregate_coverage");
             let root = self.parquet.case_dir(case.id())?;
             let file_indexes = expected.iter().map(String::as_str).collect::<Vec<_>>();
@@ -80,27 +55,14 @@ impl LocalStore {
             } else {
                 (BTreeSet::new(), ObservedRecords::default())
             };
-            for part in &scratch {
-                for (digest, rows) in part.files.values() {
-                    let Some(ParquetArtifact::V3(artifact)) = artifacts.get(digest).copied() else {
-                        return Err(incomplete());
-                    };
-                    if artifact.pipeline().rows() != *rows || !included.insert(digest.clone()) {
-                        return Err(incomplete());
-                    }
-                }
-                part.visit(&root, cancel, |key, extents| {
-                    let first = (extents.first.0, extents.first.1);
-                    let last = (extents.last.0, extents.last.1);
-                    observed.records = observed
-                        .records
-                        .checked_add(extents.count)
-                        .ok_or_else(invalid_source)?;
-                    observed.first = Some(observed.first.map_or(first, |old| old.min(first)));
-                    observed.last = Some(observed.last.map_or(last, |old| old.max(last)));
-                    input.observe_captured(&key, &extents)
-                })?;
-            }
+            reduce_partials(
+                &scratch,
+                &artifacts,
+                &root,
+                (&mut included, &mut observed),
+                &mut input,
+                cancel,
+            )?;
             if included != expected || included.is_empty() {
                 return Err(incomplete());
             }
@@ -183,4 +145,68 @@ impl LocalStore {
         }
         Ok(())
     }
+}
+
+fn captured_coverage(
+    entries: &[irmind_app::SignedEntry],
+    artifacts: &BTreeMap<String, &ParquetArtifact>,
+) -> Result<Coverage, AppError> {
+    checked_coverage(
+        entries,
+        artifacts.values().copied(),
+        Coverage {
+            requested: Interval::ALL_ACQUIRED,
+            unavailable_files: 0,
+            sources: artifacts
+                .values()
+                .flat_map(|artifact| artifact.source_hashes())
+                .map(|hash| {
+                    (
+                        hash.as_str().into(),
+                        SourceCoverage {
+                            windows: Vec::new(),
+                            rejected_records: 0,
+                            known_limitations: BTreeSet::from([
+                                SourceLimitation::DataEventSelectorsUnknown,
+                                SourceLimitation::TrailStartUnknown,
+                                SourceLimitation::TrailContinuityUnverified,
+                            ]),
+                        },
+                    )
+                })
+                .collect(),
+        },
+    )
+}
+
+fn reduce_partials(
+    scratch: &[super::capture::Scratch],
+    artifacts: &BTreeMap<String, &ParquetArtifact>,
+    root: &Path,
+    (included, observed): (&mut BTreeSet<String>, &mut ObservedRecords),
+    input: &mut combinations::CombinationInput<'_>,
+    cancel: &CancellationToken,
+) -> Result<(), AppError> {
+    for part in scratch {
+        for (digest, rows) in part.files.values() {
+            let Some(ParquetArtifact::V3(artifact)) = artifacts.get(digest).copied() else {
+                return Err(incomplete());
+            };
+            if artifact.pipeline().rows() != *rows || !included.insert(digest.clone()) {
+                return Err(incomplete());
+            }
+        }
+        part.visit(root, cancel, |key, extents| {
+            let first = (extents.first.0, extents.first.1);
+            let last = (extents.last.0, extents.last.1);
+            observed.records = observed
+                .records
+                .checked_add(extents.count)
+                .ok_or_else(invalid_source)?;
+            observed.first = Some(observed.first.map_or(first, |old| old.min(first)));
+            observed.last = Some(observed.last.map_or(last, |old| old.max(last)));
+            input.observe_captured(&key, &extents)
+        })?;
+    }
+    Ok(())
 }

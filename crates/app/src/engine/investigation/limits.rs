@@ -105,13 +105,7 @@ impl Engine<'_> {
                 .finish_answer(id, &format!("{summary}\n\n{notice} {hint}"), cancel)
                 .await;
         }
-        let mut messages = turn.messages.clone();
-        messages.push(CompletionMessage::text(MessageRole::System,
-            format!("The {reason} was reached. Summarize verified findings and pending work. Do not use tools. End with: {hint}")));
-        let request = CompletionRequest {
-            messages,
-            tools: Vec::new(),
-        };
+        let request = limit_summary_request(turn, reason, hint);
         let sent_aggregates = turn.aggregates_in_request(&request);
         on_text(ModelProgress::RoundStarted {
             round: self.policy.max_model_rounds_per_turn,
@@ -159,5 +153,15 @@ impl Engine<'_> {
         }
         self.finish_turn_answer(id, &format!("{summary}\n\n{notice} {hint}"), turn, cancel)
             .await
+    }
+}
+
+fn limit_summary_request(turn: &TurnContext, reason: &str, hint: &str) -> CompletionRequest {
+    let mut messages = turn.messages.clone();
+    messages.push(CompletionMessage::text(MessageRole::System,
+        format!("The {reason} was reached. Summarize verified findings and pending work. Do not use tools. End with: {hint}")));
+    CompletionRequest {
+        messages,
+        tools: Vec::new(),
     }
 }

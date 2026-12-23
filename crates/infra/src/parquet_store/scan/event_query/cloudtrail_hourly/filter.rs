@@ -1,4 +1,4 @@
-//! Screen the CloudTrail dimensions together and retain only screened values.
+//! Screen the `CloudTrail` dimensions together and retain only screened values.
 use super::{
     AppError, Dimension, GuardRecordSchema, GuardedDimensions, OriginalField, Value,
     dimension_pointer, dimension_value, projection, source_at, storage,

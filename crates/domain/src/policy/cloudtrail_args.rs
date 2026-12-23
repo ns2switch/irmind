@@ -1,4 +1,4 @@
-//! Shared argument envelope for the local-only CloudTrail aggregate read.
+//! Shared argument envelope for the local-only `CloudTrail` aggregate read.
 use crate::BTreeMap;
 
 pub const OPERATIONS: [&str; 4] = ["count", "rank", "denials", "activity"];

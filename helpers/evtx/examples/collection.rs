@@ -85,6 +85,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                     relative_paths: &[format!("synthetic-{index:03}.evtx")],
                     copy_original: false,
                     parser: &selected,
+                    cloudtrail_guard: None,
                     committed_artifacts: CommittedArtifacts::Slice(&[]),
                     limits: PartitionLimits::default(),
                 },

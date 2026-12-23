@@ -38,6 +38,20 @@ pub(super) struct Planned {
     sample_hash: [u8; 32],
 }
 
+fn compact_source_metadata<'a>(
+    source: &'a SourceReferenceV1,
+    evidence_hash: [u8; 32],
+    cancel: &'a CancellationToken,
+) -> SourceMetadata<'a> {
+    SourceMetadata {
+        source,
+        evidence_hash,
+        time_context: None,
+        cluster_context: None,
+        cancel,
+    }
+}
+
 fn compact_id(id: irmind_app::ParserIdentity<'_>) -> bool {
     (id.name, id.version) == ("parser-azure-flow", "azure-flow-source-v1")
 }
@@ -71,13 +85,7 @@ pub(super) fn plan(
         .map(|p| p.measure(PartitionPhase::Stage));
     let logical = request.parser.logical_source(&input.path);
     let reference = SourceReferenceV1::file(logical).map_err(|_| invalid_source())?;
-    let metadata = SourceMetadata {
-        source: &reference,
-        evidence_hash: initial.1,
-        time_context: None,
-        cluster_context: None,
-        cancel,
-    };
+    let metadata = compact_source_metadata(&reference, initial.1, cancel);
     let sample_hash = irmind_app::sha256(&input.source_sample()?);
     input.file.rewind().map_err(storage)?;
     let mut reader = HashingReader::new(&mut input.file);
@@ -220,13 +228,7 @@ pub(super) fn replay(
     let hash = EvidenceHash::from_bytes(digest);
     let logical = request.parser.logical_source(&input.path);
     let reference = SourceReferenceV1::file(logical).map_err(|_| invalid_source())?;
-    let metadata = SourceMetadata {
-        source: &reference,
-        evidence_hash: digest,
-        time_context: None,
-        cluster_context: None,
-        cancel,
-    };
+    let metadata = compact_source_metadata(&reference, digest, cancel);
     let catalog = store
         .mapping_catalog
         .as_ref()
@@ -235,16 +237,7 @@ pub(super) fn replay(
     let decoder = catalog.decoder(id.name, id.version)?;
     let ordering = decoder.compact_ordering().ok_or_else(invalid_source)?;
     let routes = mapped::projection_routes_for_direct(&catalog)?;
-    let aggregate = request.cloudtrail_guard.and_then(|guard| {
-        store
-            .cloudtrail_operation_filter(request.case_id)
-            .map(|filter| {
-                crate::parquet_store::scan::event_query::cloudtrail_hourly::filter::Preparation {
-                    filter,
-                    guard,
-                }
-            })
-    });
+    let aggregate = replay_aggregate(store, request);
     let (run, mut receipts, _disk) = prepare_replay(store, request.case_id, runs, count, cancel)?;
     let mut account = ReorderedRecords::new(
         SourceRecordAccumulator::new(metadata, id, size, &catalog)?,
@@ -287,23 +280,69 @@ pub(super) fn replay(
         }
     }
     verify_replayed_source(&mut input, &snapshot, &hash, size, cancel)?;
+    finish_replay(
+        &input,
+        ReplayManifest {
+            snapshot: &snapshot,
+            size,
+            hash,
+            copy_original: request.copy_original,
+            sample_hash,
+        },
+        count,
+        account,
+        receipts.as_file_mut(),
+    )
+}
+
+fn replay_aggregate<'a>(
+    store: &ParquetStore,
+    request: &MappedIngestRequest<'a>,
+) -> Option<crate::parquet_store::scan::event_query::cloudtrail_hourly::filter::Preparation<'a>> {
+    request.cloudtrail_guard.and_then(|guard| {
+        store
+            .cloudtrail_operation_filter(request.case_id)
+            .map(|filter| {
+                crate::parquet_store::scan::event_query::cloudtrail_hourly::filter::Preparation {
+                    filter,
+                    guard,
+                }
+            })
+    })
+}
+
+struct ReplayManifest<'a> {
+    snapshot: &'a std::fs::Metadata,
+    size: u64,
+    hash: EvidenceHash,
+    copy_original: bool,
+    sample_hash: [u8; 32],
+}
+
+fn finish_replay(
+    input: &Input,
+    details: ReplayManifest<'_>,
+    count: u64,
+    account: ReorderedRecords<'_>,
+    receipts: &mut std::fs::File,
+) -> Result<MappedSourceAcquisition, AppError> {
     let report = ParseReport {
         accepted: usize::try_from(count).map_err(storage)?,
         rejected: 0,
         samples: vec![],
         evtx: None,
     };
-    let record_set = account.finish(receipts.as_file_mut(), &report)?;
+    let record_set = account.finish(receipts, &report)?;
     Ok(MappedSourceAcquisition {
         manifest: ParquetStore::source_manifest(
             &input.path,
-            &snapshot,
-            size,
-            hash,
-            request.copy_original,
+            details.snapshot,
+            details.size,
+            details.hash,
+            details.copy_original,
         )?,
         report,
-        format_sample_sha256: sample_hash,
+        format_sample_sha256: details.sample_hash,
         decoded: record_set,
     })
 }

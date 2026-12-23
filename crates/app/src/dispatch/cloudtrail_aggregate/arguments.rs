@@ -115,10 +115,31 @@ fn value(dimension: Dimension, raw: &str) -> Result<String, &'static str> {
 pub(super) fn parse(
     args: &BTreeMap<String, String>,
 ) -> Result<(Option<Interval>, InvestigationQuery, usize), &'static str> {
-    let get = |key| args.get(key).map(String::as_str);
+    let get = |key: &str| args.get(key).map(String::as_str);
     let operation = get("operation").filter(|op| OPERATIONS.contains(op)).ok_or(
         r#"operation is required and must be count, rank, denials, or activity. Example {"operation":"count","filter_field":"event.action","filter_value":"DescribeRegions"}."#,
     )?;
+    validate_arguments(args, operation)?;
+    let interval = parse_interval(get("from"), get("to"))?;
+    let limit = get("limit").map_or(Some(8), |raw| raw.parse::<usize>().ok())
+        .filter(|value| (1..=20).contains(value))
+        .ok_or(r#"limit must be an integer from 1 to 20. Example {"operation":"rank","group_by":"event.action","limit":5}."#)?;
+    if args.values().map(String::len).sum::<usize>() > 4096 {
+        return Err(FILTER_ERROR);
+    }
+    let query = match operation {
+        "activity" => activity_query(get)?,
+        "denials" => denial_query(get)?,
+        "count" | "rank" => filtered_query(operation, get)?,
+        _ => return Err(COUNT_EXAMPLE),
+    };
+    Ok((interval, query, limit))
+}
+
+fn validate_arguments(
+    args: &BTreeMap<String, String>,
+    operation: &str,
+) -> Result<(), &'static str> {
     if let Some(key) = args.keys().find(|key| !accepts_field(operation, key)) {
         if matches!(operation, "activity" | "denials")
             && FILTERS
@@ -141,8 +162,12 @@ pub(super) fn parse(
             _ => COUNT_EXAMPLE,
         });
     }
+    Ok(())
+}
+
+fn parse_interval(from: Option<&str>, to: Option<&str>) -> Result<Option<Interval>, &'static str> {
     let interval_error = r#"from and to must both be valid RFC 3339 UTC timestamps in increasing order. Example {"operation":"count","from":"2025-03-01T00:00:00Z","to":"2025-03-02T00:00:00Z"}."#;
-    let interval = match (get("from"), get("to")) {
+    Ok(match (from, to) {
         (None, None) => None,
         (Some(from), Some(to))
             if [from, to]
@@ -152,100 +177,106 @@ pub(super) fn parse(
             Some(Interval::from_utc(from, to).map_err(|_| interval_error)?)
         }
         _ => return Err(interval_error),
+    })
+}
+
+fn activity_query<'a>(
+    get: impl Fn(&str) -> Option<&'a str>,
+) -> Result<InvestigationQuery, &'static str> {
+    let pivot = get("pivot")
+        .and_then(dimension)
+        .filter(|d| PIVOTS.contains(d))
+        .ok_or(ACTIVITY_EXAMPLE)?;
+    let value =
+        value(pivot, get("value").ok_or(ACTIVITY_EXAMPLE)?).map_err(|_| ACTIVITY_EXAMPLE)?;
+    Ok(InvestigationQuery::Activity { pivot, value })
+}
+
+fn denial_query<'a>(
+    get: impl Fn(&str) -> Option<&'a str>,
+) -> Result<InvestigationQuery, &'static str> {
+    let grain = match get("grain").unwrap_or("day") {
+        "day" => DenialGrain::Day,
+        "hour" => DenialGrain::Hour,
+        _ => return Err(DENIALS_EXAMPLE),
     };
-    let limit = get("limit").map_or(Some(8), |raw| raw.parse::<usize>().ok())
-        .filter(|value| (1..=20).contains(value))
-        .ok_or(r#"limit must be an integer from 1 to 20. Example {"operation":"rank","group_by":"event.action","limit":5}."#)?;
-    if args.values().map(String::len).sum::<usize>() > 4096 {
+    let codes = match get("codes") {
+        None => DENIAL_CODES.into_iter().map(str::to_owned).collect(),
+        Some(codes) => codes
+            .split(',')
+            .map(str::trim)
+            .map(|code| {
+                DENIAL_CODES
+                    .contains(&code)
+                    .then(|| code.to_owned())
+                    .ok_or(DENIALS_EXAMPLE)
+            })
+            .collect::<Result<_, _>>()?,
+    };
+    Ok(InvestigationQuery::DenialTrend { grain, codes })
+}
+
+fn filtered_query<'a>(
+    operation: &str,
+    get: impl Fn(&str) -> Option<&'a str>,
+) -> Result<InvestigationQuery, &'static str> {
+    let mut filters = BTreeMap::new();
+    for (field, filter_value) in FILTERS {
+        match (get(field), get(filter_value)) {
+            (Some(field), Some(raw)) => {
+                let field = dimension(field).ok_or(DIMENSION_ERROR)?;
+                if filters.insert(field, value(field, raw)?).is_some() {
+                    return Err(FILTER_ERROR);
+                }
+            }
+            (None, None) => {}
+            _ => return Err(FILTER_ERROR),
+        }
+    }
+    let missing = MISSING
+        .into_iter()
+        .filter_map(&get)
+        .map(|raw| dimension(raw).ok_or(DIMENSION_ERROR))
+        .collect::<Result<BTreeSet<_>, _>>()?;
+    if missing.iter().any(|field| filters.contains_key(field)) {
         return Err(FILTER_ERROR);
     }
-    let query = match operation {
-        "activity" => {
-            let pivot = get("pivot")
-                .and_then(dimension)
-                .filter(|d| PIVOTS.contains(d))
-                .ok_or(ACTIVITY_EXAMPLE)?;
-            let value = value(pivot, get("value").ok_or(ACTIVITY_EXAMPLE)?)
-                .map_err(|_| ACTIVITY_EXAMPLE)?;
-            InvestigationQuery::Activity { pivot, value }
-        }
-        "denials" => {
-            let grain = match get("grain").unwrap_or("day") {
-                "day" => DenialGrain::Day,
-                "hour" => DenialGrain::Hour,
-                _ => return Err(DENIALS_EXAMPLE),
-            };
-            let codes = match get("codes") {
-                None => DENIAL_CODES.into_iter().map(str::to_owned).collect(),
-                Some(codes) => codes
-                    .split(',')
-                    .map(str::trim)
-                    .map(|code| {
-                        DENIAL_CODES
-                            .contains(&code)
-                            .then(|| code.to_owned())
-                            .ok_or(DENIALS_EXAMPLE)
-                    })
-                    .collect::<Result<_, _>>()?,
-            };
-            InvestigationQuery::DenialTrend { grain, codes }
-        }
-        "count" | "rank" => {
-            let mut filters = BTreeMap::new();
-            for (field, filter_value) in FILTERS {
-                match (get(field), get(filter_value)) {
-                    (Some(field), Some(raw)) => {
-                        let field = dimension(field).ok_or(DIMENSION_ERROR)?;
-                        if filters.insert(field, value(field, raw)?).is_some() {
-                            return Err(FILTER_ERROR);
-                        }
-                    }
-                    (None, None) => {}
-                    _ => return Err(FILTER_ERROR),
-                }
-            }
-            let missing = MISSING
-                .into_iter()
-                .filter_map(get)
-                .map(|raw| dimension(raw).ok_or(DIMENSION_ERROR))
-                .collect::<Result<BTreeSet<_>, _>>()?;
-            if missing.iter().any(|field| filters.contains_key(field)) {
-                return Err(FILTER_ERROR);
-            }
-            if operation == "count" {
-                InvestigationQuery::AbsenceWhere { filters, missing }
-            } else {
-                let mut requested = GROUPS.into_iter().filter_map(get).collect::<Vec<_>>();
-                if get("group_by").is_none() {
-                    requested.insert(0, Dimension::EventName.name());
-                }
-                let dimensions = requested
-                    .iter()
-                    .map(|raw| dimension(raw).ok_or(RANK_EXAMPLE))
-                    .collect::<Result<BTreeSet<_>, _>>()?;
-                let rank_by_distinct = get("distinct_by")
-                    .map(|raw| dimension(raw).ok_or(RANK_EXAMPLE))
-                    .transpose()?;
-                if dimensions.len() != requested.len() {
-                    return Err(
-                        "group_by fields must be distinct. Remove the duplicate grouping field.",
-                    );
-                }
-                if rank_by_distinct.is_some_and(|field| dimensions.contains(&field)) {
-                    return Err(
-                        "distinct_by cannot also be a group_by field. Choose a different field to count within each group, or omit distinct_by to rank by event count.",
-                    );
-                }
-                InvestigationQuery::DistinctTuple {
-                    dimensions,
-                    ranked: true,
-                    rank_by_distinct,
-                    filters,
-                    missing,
-                }
-            }
-        }
-        _ => return Err(COUNT_EXAMPLE),
-    };
-    Ok((interval, query, limit))
+    if operation == "count" {
+        Ok(InvestigationQuery::AbsenceWhere { filters, missing })
+    } else {
+        rank_query(get, filters, missing)
+    }
+}
+
+fn rank_query<'a>(
+    get: impl Fn(&str) -> Option<&'a str>,
+    filters: BTreeMap<Dimension, String>,
+    missing: BTreeSet<Dimension>,
+) -> Result<InvestigationQuery, &'static str> {
+    let mut requested = GROUPS.into_iter().filter_map(&get).collect::<Vec<_>>();
+    if get("group_by").is_none() {
+        requested.insert(0, Dimension::EventName.name());
+    }
+    let dimensions = requested
+        .iter()
+        .map(|raw| dimension(raw).ok_or(RANK_EXAMPLE))
+        .collect::<Result<BTreeSet<_>, _>>()?;
+    let rank_by_distinct = get("distinct_by")
+        .map(|raw| dimension(raw).ok_or(RANK_EXAMPLE))
+        .transpose()?;
+    if dimensions.len() != requested.len() {
+        return Err("group_by fields must be distinct. Remove the duplicate grouping field.");
+    }
+    if rank_by_distinct.is_some_and(|field| dimensions.contains(&field)) {
+        return Err(
+            "distinct_by cannot also be a group_by field. Choose a different field to count within each group, or omit distinct_by to rank by event count.",
+        );
+    }
+    Ok(InvestigationQuery::DistinctTuple {
+        dimensions,
+        ranked: true,
+        rank_by_distinct,
+        filters,
+        missing,
+    })
 }

@@ -4,6 +4,8 @@ use crate::{
     SignedOperation, hex, seal_challenge, sha256, summarize_usage, verify_case_metadata,
 };
 
+type IndexedReadPrefix = (Vec<SignedEntry>, Option<(u64, [u8; 32])>);
+
 pub(crate) struct VerifiedCase {
     pub case: Case,
     pub entries: Vec<SignedEntry>,
@@ -547,7 +549,7 @@ impl Engine<'_> {
         &self,
         id: &CaseId,
         cancel: &CancellationToken,
-    ) -> Result<(Vec<SignedEntry>, Option<(u64, [u8; 32])>), AppError> {
+    ) -> Result<IndexedReadPrefix, AppError> {
         let case = self.repo.get_case(id)?;
         let entries = self.checked_case_entries(id, cancel)?;
         verify_case_metadata(&case.title, case.severity, &case.scope, &entries)?;

@@ -267,6 +267,12 @@ struct CloudTrailScan<'a> {
 
 type GroupBatch = BTreeMap<capture::GroupKey, capture::Extents>;
 
+enum ScanMessage {
+    Groups(GroupBatch),
+    FileDone(ObservedRecords),
+    Failed(AppError),
+}
+
 // The verified row-group sizes govern concurrency. Small files can use all
 // configured workers; large files wait for room instead of using a fixed cap.
 const SCAN_READER_BUDGET: usize = 96 * 1024 * 1024;
@@ -329,11 +335,6 @@ impl CloudTrailScan<'_> {
         mut visit: impl FnMut(capture::GroupKey, capture::Extents) -> Result<(), AppError>,
     ) -> Result<ObservedRecords, AppError> {
         use std::sync::atomic::{AtomicUsize, Ordering};
-        enum ScanMessage {
-            Groups(GroupBatch),
-            FileDone(ObservedRecords),
-            Failed(AppError),
-        }
         let total = inputs.len();
         irmind_app::cloudtrail_aggregate::record_recalculation_progress(0, total);
         let workers = store.workers.count().min(total);
@@ -352,44 +353,15 @@ impl CloudTrailScan<'_> {
                     .spawn_scoped(scope, move || {
                         while let Some(artifact) = inputs.get(next.fetch_add(1, Ordering::Relaxed))
                         {
-                            let mut groups = GroupBatch::new();
-                            let mut retained = 0usize;
-                            let mut observed = ObservedRecords::default();
-                            let result = self.read_file(
-                                store,
-                                root,
-                                artifact,
-                                memory,
-                                |row: Option<LoadedRow>| {
-                                    if let Some(row) = row {
-                                        observed.record((row.1, row.2)).map_err(storage)?;
-                                        if (interval.start..interval.end).contains(&row.1) {
-                                            capture::accumulate_group(
-                                                &mut groups,
-                                                &mut retained,
-                                                0,
-                                                row,
-                                            )?;
-                                        }
-                                    } else {
-                                        // Send the final batch before releasing the reader's memory slot.
-                                        retained = capture::PARTIAL_BUFFER_BYTES;
-                                    }
-                                    if retained >= capture::PARTIAL_BUFFER_BYTES
-                                        && !groups.is_empty()
-                                    {
-                                        output
-                                            .send(ScanMessage::Groups(std::mem::take(&mut groups)))
-                                            .map_err(|_| AppError::Cancelled)?;
-                                        retained = 0;
-                                    }
-                                    Ok(())
-                                },
-                            );
-                            if let Err(error) = result {
-                                let _ = output.send(ScanMessage::Failed(error));
-                                return;
-                            }
+                            let observed = match self
+                                .scan_file_batches(store, root, artifact, memory, interval, &output)
+                            {
+                                Ok(observed) => observed,
+                                Err(error) => {
+                                    let _ = output.send(ScanMessage::Failed(error));
+                                    return;
+                                }
+                            };
                             if output.send(ScanMessage::FileDone(observed)).is_err() {
                                 return;
                             }
@@ -435,6 +407,39 @@ impl CloudTrailScan<'_> {
         if done != total {
             return Err(incomplete());
         }
+        Ok(observed)
+    }
+
+    fn scan_file_batches(
+        &self,
+        store: &crate::ParquetStore,
+        root: &std::path::Path,
+        artifact: &ParquetArtifact,
+        memory: &ScanMemory,
+        interval: Interval,
+        output: &std::sync::mpsc::SyncSender<ScanMessage>,
+    ) -> Result<ObservedRecords, AppError> {
+        let mut groups = GroupBatch::new();
+        let mut retained = 0usize;
+        let mut observed = ObservedRecords::default();
+        self.read_file(store, root, artifact, memory, |row: Option<LoadedRow>| {
+            if let Some(row) = row {
+                observed.record((row.1, row.2)).map_err(storage)?;
+                if (interval.start..interval.end).contains(&row.1) {
+                    capture::accumulate_group(&mut groups, &mut retained, 0, row)?;
+                }
+            } else {
+                // Send the final batch before releasing the reader's memory slot.
+                retained = capture::PARTIAL_BUFFER_BYTES;
+            }
+            if retained >= capture::PARTIAL_BUFFER_BYTES && !groups.is_empty() {
+                output
+                    .send(ScanMessage::Groups(std::mem::take(&mut groups)))
+                    .map_err(|_| AppError::Cancelled)?;
+                retained = 0;
+            }
+            Ok(())
+        })?;
         Ok(observed)
     }
 
@@ -489,16 +494,7 @@ impl CloudTrailScan<'_> {
             }
             let batch = batch.map_err(storage)?;
             for row in 0..batch.num_rows() {
-                let loaded = load_row(
-                    &batch,
-                    row,
-                    self.catalog,
-                    artifact,
-                    ordinal,
-                    self.dimensions,
-                    self.guard,
-                    &self.filter,
-                )?;
+                let loaded = self.load_row(&batch, row, artifact, ordinal)?;
                 visit(Some(loaded))?;
                 ordinal += 1;
             }
@@ -508,6 +504,47 @@ impl CloudTrailScan<'_> {
             return Err(incomplete());
         }
         visit(None)
+    }
+    fn load_row(
+        &self,
+        batch: &arrow_array::RecordBatch,
+        row: usize,
+        artifact: &ParquetArtifact,
+        ordinal: u64,
+    ) -> Result<LoadedRow, AppError> {
+        let hash = EvidenceHash::parse(query::text(batch, "source_hash", row)?)
+            .map_err(|_| invalid_source())?;
+        let record = query::number(batch, "record_index", row)?;
+        let ParquetArtifact::V3(signed) = artifact;
+        if !self.catalog.contains_record_ordinal(&hash, record)
+            || signed
+                .bindings()
+                .binary_search_by(|binding| binding.input().source().cmp(&hash))
+                .is_err()
+        {
+            return Err(AppError::Policy(
+                "CloudTrail row is outside its signed source binding".into(),
+            ));
+        }
+        project_row(
+            batch,
+            row,
+            &ProjectionBinding {
+                hash,
+                record,
+                parser: &signed.core().parser_id,
+                version: artifact.parser_version(),
+            },
+            Coordinate {
+                parquet_sha256: artifact.sha256().as_str().into(),
+                row: ordinal,
+                original_sha256: query::text(batch, "source_hash", row)?.into(),
+                record,
+            },
+            self.dimensions,
+            self.guard,
+            &self.filter,
+        )
     }
 }
 
@@ -625,51 +662,6 @@ type LoadedRow = (
     BTreeSet<Dimension>,
 );
 
-fn load_row(
-    batch: &arrow_array::RecordBatch,
-    row: usize,
-    catalog: &QueryCatalog,
-    artifact: &ParquetArtifact,
-    ordinal: u64,
-    selected: &BTreeSet<Dimension>,
-    guard: &dyn ContentGuard,
-    filter: &filter::Filter,
-) -> Result<LoadedRow, AppError> {
-    let hash = EvidenceHash::parse(query::text(batch, "source_hash", row)?)
-        .map_err(|_| invalid_source())?;
-    let record = query::number(batch, "record_index", row)?;
-    let ParquetArtifact::V3(signed) = artifact;
-    if !catalog.contains_record_ordinal(&hash, record)
-        || signed
-            .bindings()
-            .binary_search_by(|binding| binding.input().source().cmp(&hash))
-            .is_err()
-    {
-        return Err(AppError::Policy(
-            "CloudTrail row is outside its signed source binding".into(),
-        ));
-    }
-    project_row(
-        batch,
-        row,
-        ProjectionBinding {
-            hash,
-            record,
-            parser: &signed.core().parser_id,
-            version: artifact.parser_version(),
-        },
-        Coordinate {
-            parquet_sha256: artifact.sha256().as_str().into(),
-            row: ordinal,
-            original_sha256: query::text(batch, "source_hash", row)?.into(),
-            record,
-        },
-        selected,
-        guard,
-        filter,
-    )
-}
-
 struct ProjectionBinding<'a> {
     hash: EvidenceHash,
     record: u64,
@@ -680,7 +672,7 @@ struct ProjectionBinding<'a> {
 fn project_row(
     batch: &arrow_array::RecordBatch,
     row: usize,
-    binding: ProjectionBinding<'_>,
+    binding: &ProjectionBinding<'_>,
     coordinate: Coordinate,
     selected: &BTreeSet<Dimension>,
     guard: &dyn ContentGuard,
@@ -819,10 +811,10 @@ fn reconcile_common_dimensions(
     if let Some(CommonValue::Ip(ip)) = event.context().get(CommonField::SourceIp) {
         let signed = ip.to_string();
         absent.remove(&Dimension::SourceIp);
-        if values.get(&Dimension::SourceIp) != Some(&signed) {
-            values.remove(&Dimension::SourceIp);
-        } else {
+        if values.get(&Dimension::SourceIp) == Some(&signed) {
             values.insert(Dimension::SourceIp, signed);
+        } else {
+            values.remove(&Dimension::SourceIp);
         }
     } else if values
         .get(&Dimension::SourceIp)

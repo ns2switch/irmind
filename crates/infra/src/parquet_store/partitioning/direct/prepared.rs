@@ -206,10 +206,9 @@ impl PreparedMappedIngest for Prepared {
         self.retained = true;
         if let Some((case, registry, scratch)) = self.cloudtrail_scratch.take()
             && let Ok(mut registry) = registry.lock()
+            && let Some(operation) = registry.get_mut(&case)
         {
-            if let Some(operation) = registry.get_mut(&case) {
-                operation.scratch.push(scratch);
-            }
+            operation.scratch.push(scratch);
         }
     }
 }

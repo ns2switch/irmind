@@ -45,7 +45,7 @@ pub fn record_query_phase(phase: &'static str, elapsed: std::time::Duration) {
     tracing::debug!(target: "irmind::operations", phase, micros = elapsed.as_micros(), "CloudTrail aggregate query phase");
 }
 
-/// Sample only process memory for local CloudTrail qualification.
+/// Sample only process memory for local `CloudTrail` qualification.
 pub fn record_memory_phase(phase: &'static str) {
     if cfg!(target_os = "linux")
         && std::env::var_os("IRMIND_PROFILE_CLOUDTRAIL_MEMORY").is_some()

@@ -90,6 +90,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                 relative_paths: &["synthetic.evtx".into()],
                 copy_original: false,
                 parser: &selected,
+                cloudtrail_guard: None,
                 committed_artifacts: CommittedArtifacts::Slice(&[]),
                 limits: PartitionLimits::default(),
             },

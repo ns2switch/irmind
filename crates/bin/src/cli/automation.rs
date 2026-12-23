@@ -40,7 +40,7 @@ impl AutomationContext<'_, '_> {
                 let descriptor = self.engine.materialize_cloudtrail_aggregate(
                     &parse_id(&case_id)?,
                     interval,
-                    &self.cancel,
+                    self.cancel,
                 )?;
                 println!("{}", String::from_utf8(descriptor.encode()?)?);
                 Ok(false)

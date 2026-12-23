@@ -165,6 +165,17 @@ fn prior_message(message: &CompletionMessage, nonce: &uuid::Uuid) -> CompletionM
     untrusted_user_message(&format!("{label}: {}", message.content), nonce)
 }
 
+fn describe_original_access(copied_sources: &[String], has_readable_sources: bool) -> String {
+    if has_readable_sources {
+        format!(
+            "Copied originals eligible for evidence_read (first 32 hashes): {}",
+            copied_sources.join(", ")
+        )
+    } else {
+        "No source original is eligible for evidence_read in this case.".into()
+    }
+}
+
 impl Engine<'_> {
     pub fn investigate(
         &self,
@@ -366,14 +377,7 @@ impl Engine<'_> {
         } = prepared;
         let nonce = uuid::Uuid::new_v4();
         let has_readable_sources = !copied_sources.is_empty();
-        let original_access = if has_readable_sources {
-            format!(
-                "Copied originals eligible for evidence_read (first 32 hashes): {}",
-                copied_sources.join(", ")
-            )
-        } else {
-            "No source original is eligible for evidence_read in this case.".into()
-        };
+        let original_access = describe_original_access(&copied_sources, has_readable_sources);
         let case_context = format!(
             "Scope: {}\nCase: {}\nTimeline:\n{}\nConfirmed findings:\n{}\n{original_access}",
             scope.text, title.text, timeline.text, findings
@@ -491,9 +495,8 @@ impl Engine<'_> {
         let request = turn.request();
         if used_tokens >= turn.budget.model_tokens {
             return self
-                .finish_limited_turn(id, model, turn, TurnLimit::ModelTokens, cancel, on_text)
-                .await
-                .map(Some);
+                .finish_round_token_limit(id, model, turn, cancel, on_text)
+                .await;
         }
         model.output_profile().parameter_value()?;
         on_text(ModelProgress::RoundStarted {
@@ -508,9 +511,8 @@ impl Engine<'_> {
         {
             Err(AppError::Fixed(crate::FixedAppError::PolicyModelRequestExceedsBudget)) => {
                 return self
-                    .finish_limited_turn(id, model, turn, TurnLimit::ModelTokens, cancel, on_text)
-                    .await
-                    .map(Some);
+                    .finish_round_token_limit(id, model, turn, cancel, on_text)
+                    .await;
             }
             Err(AppError::ProviderRejectedWithUsage {
                 reason: crate::AdapterModelError::UnknownProviderTool,
@@ -553,6 +555,19 @@ impl Engine<'_> {
             on_text,
         )
         .await
+    }
+
+    async fn finish_round_token_limit(
+        &self,
+        id: &CaseId,
+        model: &dyn LlmPort,
+        turn: &mut TurnContext,
+        cancel: &CancellationToken,
+        on_text: &(dyn Fn(ModelProgress) + Send + Sync),
+    ) -> Result<Option<String>, AppError> {
+        self.finish_limited_turn(id, model, turn, TurnLimit::ModelTokens, cancel, on_text)
+            .await
+            .map(Some)
     }
 
     async fn record_round_response(
@@ -614,16 +629,7 @@ impl Engine<'_> {
                 .map(Some);
         }
         if answer.truncated {
-            if answer
-                .text
-                .contains(crate::ports::model::output::SECURITY_NOTICE)
-            {
-                return self
-                    .finish_turn_answer(id, &answer.text, turn, cancel)
-                    .await
-                    .map(Some);
-            }
-            return self.finish_turn_answer(id, &format!("{}\n\n{} Automatic continuation stopped at the available budget or round limit, or was already attempted once.", answer.text, crate::ports::model::output::PROVIDER_NOTICE), turn, cancel).await.map(Some);
+            return self.finish_truncated_round(id, &answer, turn, cancel).await;
         }
         if answer.calls.is_empty() {
             return self
@@ -670,6 +676,25 @@ impl Engine<'_> {
         Ok(None)
     }
 
+    async fn finish_truncated_round(
+        &self,
+        id: &CaseId,
+        answer: &ModelResponse,
+        turn: &TurnContext,
+        cancel: &CancellationToken,
+    ) -> Result<Option<String>, AppError> {
+        if answer
+            .text
+            .contains(crate::ports::model::output::SECURITY_NOTICE)
+        {
+            return self
+                .finish_turn_answer(id, &answer.text, turn, cancel)
+                .await
+                .map(Some);
+        }
+        self.finish_turn_answer(id, &format!("{}\n\n{} Automatic continuation stopped at the available budget or round limit, or was already attempted once.", answer.text, crate::ports::model::output::PROVIDER_NOTICE), turn, cancel).await.map(Some)
+    }
+
     async fn execute_turn_proposal(
         &self,
         case: &Case,
@@ -712,7 +737,7 @@ impl Engine<'_> {
         text: &str,
         cancel: &CancellationToken,
     ) -> Result<String, AppError> {
-        self.finish_reviewed_answer(id, text, Default::default(), cancel)
+        self.finish_reviewed_answer(id, text, std::collections::BTreeSet::default(), cancel)
             .await
     }
 

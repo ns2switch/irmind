@@ -349,12 +349,11 @@ impl<'guard> DirectWriting<'guard> {
                     let rows = records.get(row_start..end).ok_or_else(invalid_source)?;
                     capture.append(rows, slot, live.captured_rows, cancel)
                 });
-                match result {
-                    Ok(()) => live.captured_rows += slice.num_rows() as u64,
-                    Err(_) => {
-                        self.capture_failed = true;
-                        self.aggregate_capture = None;
-                    }
+                if result.is_ok() {
+                    live.captured_rows += slice.num_rows() as u64;
+                } else {
+                    self.capture_failed = true;
+                    self.aggregate_capture = None;
                 }
             }
             let writer = live.sink.writer.as_ref().ok_or_else(invalid_source)?;
