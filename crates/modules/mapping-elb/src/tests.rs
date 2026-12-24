@@ -25,3 +25,19 @@ fn source_mapping_contract_for_both_load_balancer_layouts() {
         .unwrap();
     }
 }
+
+#[test]
+fn malformed_optional_field_keeps_the_rest_of_the_event() {
+    irmind_testkit::assert_optional_mapping_field_preserves_projection(
+        &ElbMapping::new().unwrap(),
+        &ElbSourceDecoder,
+        (
+            "alb.log",
+            include_bytes!("../../../testkit/fixtures/parser-elb/source/alb.log"),
+        ),
+        None,
+        "user_agent",
+        "user_agent.original",
+    )
+    .unwrap();
+}

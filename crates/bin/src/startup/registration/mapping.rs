@@ -148,30 +148,35 @@ fn register_web_and_identity_exports(registry: &mut ModuleRegistry) -> Result<()
         registry.add_retired_bundled_mapper(std::sync::Arc::new(S3AccessMapping::retired()?));
     }
     #[cfg(feature = "mapping-elb")]
-    registry.register(
-        Box::new(irmind_mod_mapping_elb::ElbMapping::new()?),
-        &ModuleConfig::new(),
-    )?;
+    {
+        use irmind_mod_mapping_elb::ElbMapping;
+        registry.register(Box::new(ElbMapping::new()?), &ModuleConfig::new())?;
+        registry.add_retired_bundled_mapper(std::sync::Arc::new(ElbMapping::retired()?));
+    }
     #[cfg(feature = "mapping-iis-w3c")]
-    registry.register(
-        Box::new(irmind_mod_mapping_iis_w3c::IisW3cMapping::new()?),
-        &ModuleConfig::new(),
-    )?;
+    {
+        use irmind_mod_mapping_iis_w3c::IisW3cMapping;
+        registry.register(Box::new(IisW3cMapping::new()?), &ModuleConfig::new())?;
+        registry.add_retired_bundled_mapper(std::sync::Arc::new(IisW3cMapping::retired()?));
+    }
     #[cfg(feature = "mapping-windows-dns")]
-    registry.register(
-        Box::new(irmind_mod_mapping_windows_dns::WindowsDnsMapping::new()?),
-        &ModuleConfig::new(),
-    )?;
+    {
+        use irmind_mod_mapping_windows_dns::WindowsDnsMapping;
+        registry.register(Box::new(WindowsDnsMapping::new()?), &ModuleConfig::new())?;
+        registry.add_retired_bundled_mapper(std::sync::Arc::new(WindowsDnsMapping::retired()?));
+    }
     #[cfg(feature = "mapping-route53")]
-    registry.register(
-        Box::new(irmind_mod_mapping_route53::Route53Mapping::new()?),
-        &ModuleConfig::new(),
-    )?;
+    {
+        use irmind_mod_mapping_route53::Route53Mapping;
+        registry.register(Box::new(Route53Mapping::new()?), &ModuleConfig::new())?;
+        registry.add_retired_bundled_mapper(std::sync::Arc::new(Route53Mapping::retired()?));
+    }
     #[cfg(feature = "mapping-github-audit")]
-    registry.register(
-        Box::new(irmind_mod_mapping_github_audit::GitHubAuditMapping::new()?),
-        &ModuleConfig::new(),
-    )?;
+    {
+        use irmind_mod_mapping_github_audit::GitHubAuditMapping;
+        registry.register(Box::new(GitHubAuditMapping::new()?), &ModuleConfig::new())?;
+        registry.add_retired_bundled_mapper(std::sync::Arc::new(GitHubAuditMapping::retired()?));
+    }
     #[cfg(feature = "mapping-google-workspace")]
     registry.register(
         Box::new(irmind_mod_mapping_google_workspace::GoogleWorkspaceMapping::new()?),

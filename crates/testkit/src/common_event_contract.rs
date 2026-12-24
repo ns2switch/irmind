@@ -145,3 +145,79 @@ fn projection(
 fn invalid() -> AppError {
     AppError::Policy("source mapping contract failed".into())
 }
+
+/// Mutate one optional source field while preserving selector and custody input.
+pub fn assert_optional_mapping_field_preserves_projection(
+    mapper: &dyn SourceMapper,
+    decoder: &dyn SourceDecoder,
+    fixture: (&str, &[u8]),
+    time_context: Option<&irmind_app::ParserTimeContext>,
+    source_field: &str,
+    common_field: &str,
+) -> Result<(), String> {
+    use irmind_domain::{CommonField, SourceNumber, SourceValue};
+
+    let omitted = CommonField::parse(common_field).map_err(|error| error.to_string())?;
+    let (name, bytes) = fixture;
+    let mut baseline = None;
+    crate::decode_source(
+        decoder,
+        name,
+        &mut Cursor::new(bytes),
+        irmind_app::sha256(bytes),
+        &CancellationToken::new(),
+        time_context,
+        &mut |record| {
+            if baseline.is_none() {
+                record.inspect(|row| match mapper.map(row) {
+                    Ok(output) if output.record().common.context().get(omitted).is_some() => {
+                        baseline = Some(Ok((row.clone(), output)));
+                    }
+                    Err(error) => baseline = Some(Err(error.to_string())),
+                    Ok(_) => {}
+                });
+            }
+            Ok(())
+        },
+    )
+    .map_err(|error| error.to_string())?;
+    let (baseline, expected) =
+        baseline.ok_or_else(|| format!("fixture has no projected {source_field}"))??;
+    for value in [
+        SourceValue::Text("x".repeat(9000)),
+        SourceValue::Text("invalid\0value".into()),
+        SourceValue::Number(SourceNumber::try_new("-1").map_err(|error| error.to_string())?),
+        SourceValue::object(vec![("value".into(), SourceValue::Null)])
+            .map_err(|error| error.to_string())?,
+        SourceValue::Array(vec![SourceValue::Null]),
+        SourceValue::Null,
+    ] {
+        let SourceValue::Object(mut fields) = baseline.fields().clone() else {
+            return Err("fixture source fields must be an object".into());
+        };
+        fields.insert(source_field.into(), value);
+        let source = irmind_domain::SourceRecordV1::try_from_source(
+            baseline.origin().clone(),
+            baseline.reference().clone(),
+            baseline.timestamp(),
+            baseline.format().clone(),
+            SourceValue::Object(fields),
+            baseline.annotations().clone(),
+        )
+        .map_err(|error| error.to_string())?;
+        let actual = mapper.map(&source).map_err(|error| error.to_string())?;
+        let common = &actual.record().common;
+        let expected = &expected.record().common;
+        if common.event() != expected.event() || common.context().get(omitted).is_some() {
+            return Err(format!(
+                "projection changed beyond omission of {source_field}"
+            ));
+        }
+        for field in irmind_domain::CommonField::all().filter(|field| *field != omitted) {
+            if common.context().get(field) != expected.context().get(field) {
+                return Err(format!("omitting {source_field} erased {field:?}"));
+            }
+        }
+    }
+    Ok(())
+}

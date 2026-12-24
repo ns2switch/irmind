@@ -31,7 +31,42 @@ fn responses_and_remote_packet_roles_match_at_one_and_four_workers() {
                 }),
                 DecodeBudget::new(NonZeroUsize::new(workers).unwrap(), 64 * 1024 * 1024),
                 &mut |record| {
-                    record.inspect(|row| output.push(mapping.map(row).unwrap().into_record()));
+                    record.inspect(|row| {
+                        let mapped = mapping.map(row).unwrap().into_record();
+                        if mapped
+                            .common
+                            .context()
+                            .get(CommonField::DnsQuestionName)
+                            .is_some()
+                        {
+                            use irmind_mapping_contracts::source_mapping::SourceValue;
+                            let SourceValue::Object(mut fields) = row.fields().clone() else {
+                                panic!("Windows DNS source fields must be an object");
+                            };
+                            fields.insert(
+                                "query_name".into(),
+                                SourceValue::Array(vec![SourceValue::Null]),
+                            );
+                            let malformed = SourceRecordV1::try_from_source(
+                                row.origin().clone(),
+                                row.reference().clone(),
+                                row.timestamp(),
+                                row.format().clone(),
+                                SourceValue::Object(fields),
+                                row.annotations().clone(),
+                            )
+                            .unwrap();
+                            let output = mapping.map(&malformed).unwrap();
+                            let common = &output.record().common;
+                            assert_eq!(common.event(), mapped.common.event());
+                            assert!(common.context().get(CommonField::DnsQuestionName).is_none());
+                            assert_eq!(
+                                common.context().get(CommonField::SourceIp),
+                                mapped.common.context().get(CommonField::SourceIp)
+                            );
+                        }
+                        output.push(mapped);
+                    });
                     Ok(())
                 },
             )

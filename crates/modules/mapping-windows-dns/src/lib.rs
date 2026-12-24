@@ -10,7 +10,14 @@ pub struct WindowsDnsMapping(TableMapping);
 
 impl WindowsDnsMapping {
     pub fn new() -> Result<Self, MappingError> {
-        let definition = include_str!("events.toml");
+        Self::bundled(include_str!("events.toml"))
+    }
+
+    pub fn retired() -> Result<Self, MappingError> {
+        Self::bundled(include_str!("events-retired.toml"))
+    }
+
+    fn bundled(definition: &str) -> Result<Self, MappingError> {
         let reviewed = TableMapping::review(definition)?;
         TableMapping::bundled(definition, reviewed.identity().implementation()).map(Self)
     }

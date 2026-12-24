@@ -1,6 +1,6 @@
 interpreter = "irmind-mapping-tables-v2"
 id = "mapping-windows-dns"
-version = "windows-dns-tables-v2"
+version = "windows-dns-tables-v3"
 target_schema = "irmind-common-event-v1"
 source_contract = "irmind-source-record-v1"
 parser = "parser-windows-dns"
@@ -10,17 +10,20 @@ format_version = "windows-dns-source-v1"
 action = ["opcode"]
 
 [[fields]]
+omit_invalid = true
 source = ["query_name"]
 target = "dns.question.name"
 omit_text = [".", ""]
 observation = { kind = "domain", role = "subject", scope = { kind = "global" } }
 
 [[fields]]
+omit_invalid = true
 source = ["query_type"]
 target = "dns.question.type"
 omit_text = [""]
 
 [[fields]]
+omit_invalid = true
 source = ["response_code"]
 target = "dns.response_code"
 omit_text = [""]
@@ -29,11 +32,13 @@ path = ["message"]
 predicate = { op = "text", value = "R" }
 
 [[fields]]
+omit_invalid = true
 source = ["transport"]
 target = "network.transport"
 omit_text = [""]
 
 [[fields]]
+omit_invalid = true
 source = ["remote_ip"]
 target = "source.ip"
 omit_text = [""]
@@ -44,6 +49,7 @@ path = ["direction"]
 predicate = { op = "text", value = "Rcv" }
 
 [[fields]]
+omit_invalid = true
 source = ["remote_ip"]
 target = "destination.ip"
 omit_text = [""]

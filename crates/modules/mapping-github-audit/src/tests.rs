@@ -97,3 +97,16 @@ fn roles_and_operation_classification_use_only_native_audit_fields() {
             .contains("original-field-preserved")
     );
 }
+
+#[test]
+fn malformed_optional_field_keeps_the_rest_of_the_event() {
+    irmind_testkit::assert_optional_mapping_field_preserves_projection(
+        &GitHubAuditMapping::new().unwrap(),
+        &GitHubAuditSourceDecoder,
+        ("stream.ndjson", STREAM),
+        None,
+        "actor_ip",
+        "source.ip",
+    )
+    .unwrap();
+}
