@@ -10,7 +10,14 @@ pub struct S3AccessMapping(TableMapping);
 
 impl S3AccessMapping {
     pub fn new() -> Result<Self, MappingError> {
-        let definition = include_str!("events.toml");
+        Self::bundled(include_str!("events.toml"))
+    }
+
+    pub fn retired() -> Result<Self, MappingError> {
+        Self::bundled(include_str!("events-v1.toml"))
+    }
+
+    fn bundled(definition: &str) -> Result<Self, MappingError> {
         let reviewed = TableMapping::review(definition)?;
         TableMapping::bundled(definition, reviewed.identity().implementation()).map(Self)
     }

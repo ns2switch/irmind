@@ -142,10 +142,11 @@ fn register_export_mappings(registry: &mut ModuleRegistry) -> Result<()> {
 fn register_web_and_identity_exports(registry: &mut ModuleRegistry) -> Result<()> {
     let _ = &registry;
     #[cfg(feature = "mapping-s3-access")]
-    registry.register(
-        Box::new(irmind_mod_mapping_s3_access::S3AccessMapping::new()?),
-        &ModuleConfig::new(),
-    )?;
+    {
+        use irmind_mod_mapping_s3_access::S3AccessMapping;
+        registry.register(Box::new(S3AccessMapping::new()?), &ModuleConfig::new())?;
+        registry.add_retired_bundled_mapper(std::sync::Arc::new(S3AccessMapping::retired()?));
+    }
     #[cfg(feature = "mapping-elb")]
     registry.register(
         Box::new(irmind_mod_mapping_elb::ElbMapping::new()?),
