@@ -216,6 +216,38 @@ fn stable_common_field_name(
         ("System", "EventID") => "event.code",
         ("System", "Provider") => CommonField::EventProvider.as_str(),
         ("System", "Channel") => CommonField::WinlogChannel.as_str(),
+        ("System", "Computer") if security || service_manager || scheduler => {
+            CommonField::HostName.as_str()
+        }
+        ("EventData", "TargetLogonId") if security && matches!(id, Some(4624 | 4634)) => {
+            CommonField::WinlogLogonId.as_str()
+        }
+        ("EventData", "SubjectLogonId") if security && matches!(id, Some(4647 | 4648)) => {
+            CommonField::WinlogLogonId.as_str()
+        }
+        ("EventData", "LogonID") if security && matches!(id, Some(4778 | 4779)) => {
+            CommonField::WinlogLogonId.as_str()
+        }
+        ("EventData", "param1") if service_manager && matches!(id, Some(7034 | 7036)) => {
+            CommonField::WinlogServiceName.as_str()
+        }
+        ("EventData", "param4") if service_manager && id == Some(7040) => {
+            CommonField::WinlogServiceName.as_str()
+        }
+        ("EventData", "NewProcessName") if security && id == Some(4688) => {
+            CommonField::ProcessExecutable.as_str()
+        }
+        ("EventData", "CommandLine") if security && id == Some(4688) => {
+            CommonField::ProcessCommandLine.as_str()
+        }
+        ("EventData", "IpPort")
+            if security && matches!(id, Some(4624 | 4625 | 4768 | 4769 | 4771 | 5140 | 5145)) =>
+        {
+            CommonField::SourcePort.as_str()
+        }
+        ("EventData", "TargetUserName") if security && matches!(id, Some(4624 | 4625 | 4634)) => {
+            CommonField::UserName.as_str()
+        }
         ("EventData", "IpAddress")
             if security && matches!(id, Some(4624 | 4625 | 4768 | 4769 | 4771 | 5140 | 5145)) =>
         {
