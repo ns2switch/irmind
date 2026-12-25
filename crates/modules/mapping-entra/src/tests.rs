@@ -271,8 +271,9 @@ fn contradictory_reported_status_is_unknown_with_a_visible_coverage_diagnostic()
 }
 
 #[test]
-fn encoded_dynamic_values_are_single_bounded_json_values() {
+fn malformed_optional_json_is_omitted_but_dynamic_limits_remain_strict() {
     let mut value: Value = serde_json::from_str(AUDIT_TABLE).unwrap();
+    let expected = map(&value);
     value["InitiatedBy"] = json!("{\"user\":{\"id\":\"synthetic-actor\"}},\"extra\":{}");
     let source = decode(&value);
     let mapper = EntraMapping::all()
@@ -280,8 +281,22 @@ fn encoded_dynamic_values_are_single_bounded_json_values() {
         .into_iter()
         .find(|m| m.format == "entra-audit-table")
         .unwrap();
-    assert!(mapper.map(&source).is_err());
+    let output = mapper.map(&source).unwrap();
+    assert_eq!(
+        output.record().common.event(),
+        expected.record().common.event()
+    );
+    assert!(output.record().common.context().get(F::UserId).is_none());
+    assert!(
+        output
+            .diagnostics()
+            .contains(&MappingDiagnostic::UnsupportedValue)
+    );
+
     value["InitiatedBy"] = json!(" ".repeat(65537));
+    assert!(mapper.map(&decode(&value)).is_err());
+
+    value["InitiatedBy"] = json!("{\"user\":{},\"user\":{}}");
     assert!(mapper.map(&decode(&value)).is_err());
 }
 #[test]
