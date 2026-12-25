@@ -347,11 +347,66 @@ fn cloudtrail_key_selectors_only_compare_guarded_authenticated_witnesses() {
 }
 
 #[test]
-fn the_advertised_cross_source_query_is_valid_without_a_parser() {
+fn the_advertised_query_uses_the_same_ip_field_for_windows_linux_and_cloudtrail() {
+    use irmind_domain::CommonEventSchema;
+
     let spec = model_spec();
     let (_, example) = spec.description.rsplit_once("Example: ").unwrap();
     let args: BTreeMap<String, String> = serde_json::from_str(example).unwrap();
     let query = EventQuery::parse(&args).unwrap();
     assert!(query.parser.is_none());
-    assert_eq!(query.predicates.len(), 1);
+    for (parser, version, guard) in [
+        (
+            "parser-evtx",
+            CommonEventSchema::V2,
+            crate::GuardRecordSchema::Evtx,
+        ),
+        (
+            "parser-linux",
+            CommonEventSchema::V1,
+            crate::GuardRecordSchema::Generic,
+        ),
+        (
+            "parser-json",
+            CommonEventSchema::V1,
+            crate::GuardRecordSchema::CloudTrail,
+        ),
+    ] {
+        let origin = EventOrigin::try_new(
+            EvidenceHash::from_bytes([7; 32]),
+            0,
+            None,
+            parser,
+            "fixture-1",
+        )
+        .unwrap();
+        let mut context = EventContextV1::default();
+        context
+            .try_insert(
+                CommonField::SourceIp,
+                irmind_domain::CommonValue::Ip("203.0.113.8".parse().unwrap()),
+            )
+            .unwrap();
+        let encoded = crate::encode_common_event(
+            &CommonEventV1::try_new_versioned(
+                version,
+                origin,
+                None,
+                EventHeaderV1::default(),
+                context,
+                BoundedObservations::default(),
+            )
+            .unwrap(),
+        )
+        .unwrap();
+        let record = json!({"common": serde_json::from_str::<Value>(&encoded).unwrap()["context"]});
+        assert_eq!(
+            query.matches_fields(parser, &record, &record, guard),
+            EventMatch::Match
+        );
+        assert_eq!(
+            query.projection(parser, &record, guard).0["common.source.ip"],
+            "203.0.113.8"
+        );
+    }
 }
