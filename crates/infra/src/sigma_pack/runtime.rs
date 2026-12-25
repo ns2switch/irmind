@@ -653,13 +653,12 @@ impl Workset {
         let entries = scope.view.entries();
         let (artifacts, chosen) = select_artifacts(entries, table, |binding| {
             binding.mapping().is_some_and(|mapping| {
-                catalog.manifests().any(|manifest| {
-                    manifest.identity() == mapping
-                        && matches!(
-                            manifest.provenance(),
-                            MappingProvenance::NativeBuild { .. }
-                                | MappingProvenance::BundledDefinition { .. }
-                        )
+                catalog.exact_mapper(mapping).is_ok_and(|mapper| {
+                    matches!(
+                        mapper.manifest().provenance(),
+                        MappingProvenance::NativeBuild { .. }
+                            | MappingProvenance::BundledDefinition { .. }
+                    )
                 })
             })
         })?;
