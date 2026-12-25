@@ -10,7 +10,7 @@ ROOT = Path(__file__).resolve().parents[2]
 WINDOWS = ROOT / "crates/modules/mapping-evtx/src/tables"
 SUPPLEMENT = ROOT / "crates/bin/src/startup/registration/mapping/evtx"
 REVIEW = ROOT / "docs/development/windows-event-rules.md"
-ECS = json.loads((Path(__file__).parent / "ecs-9.5.0.json").read_text())
+ECS = json.loads((Path(__file__).parent / "ecs-9.5.0.json").read_text(encoding="utf-8"))
 # These published classifications carry an earlier meaning. Changing them
 # would alter the Windows compatibility projection for unrelated events.
 PUBLISHED_TABLE_EXCEPTIONS = {
@@ -47,7 +47,7 @@ def classifications():
         (path.name, category, event_type)
         for path in (*WINDOWS.rglob("*.toml"), *SUPPLEMENT.glob("*.toml"))
         if not path.stem.endswith(("-retired", "-v1"))
-        for rule in tomllib.loads(path.read_text())["rules"]
+        for rule in tomllib.loads(path.read_text(encoding="utf-8"))["rules"]
         for category in rule["categories"]
         for event_type in rule["types"]
         if event_type not in ECS["category_types"][category]
@@ -55,7 +55,7 @@ def classifications():
 
 
 def native_operation_exceptions():
-    source = (WINDOWS.parent / "operations.rs").read_text()
+    source = (WINDOWS.parent / "operations.rs").read_text(encoding="utf-8")
     definitions = source.split("const EVENTS:", 1)[1].split("pub struct", 1)[0]
     assert "CategorySet::new([EventCategory::Configuration])" in source
     return {
@@ -67,7 +67,7 @@ def native_operation_exceptions():
 
 
 def render_review(document):
-    proposed = {p.stem: tomllib.loads(p.read_text()) for p in (WINDOWS / "windows").glob("*.toml")}
+    proposed = {p.stem: tomllib.loads(p.read_text(encoding="utf-8")) for p in (WINDOWS / "windows").glob("*.toml")}
     seen = set()
     output = []
     for line in document.splitlines():
@@ -107,10 +107,10 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--write", action="store_true")
     args = parser.parse_args()
-    original = REVIEW.read_text()
+    original = REVIEW.read_text(encoding="utf-8")
     generated = render_review(original)
     if args.write:
-        REVIEW.write_text(generated)
+        REVIEW.write_text(generated, encoding="utf-8")
     elif original != generated:
         parser.exit(1, "The Windows review table differs from the active rules.\n")
 

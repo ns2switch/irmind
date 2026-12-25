@@ -14,7 +14,7 @@ from windows_rule_review import (
 
 HERE = Path(__file__).resolve().parent
 COMMON = HERE.parents[1] / "crates/domain/src/common_event"
-ECS = json.loads((HERE / "ecs-9.5.0.json").read_text())
+ECS = json.loads((HERE / "ecs-9.5.0.json").read_text(encoding="utf-8"))
 
 # IRMind adds bounds and validation to these ECS wire types.
 TYPES = {
@@ -68,7 +68,7 @@ FIELD_ROW = re.compile(r'\(\s*\w+,\s*"([^"]+)",\s*\d+,\s*(\w+)\s*\)')
 
 class CommonEventEcsTest(unittest.TestCase):
     def test_field_set_and_types(self):
-        source = (COMMON / "fields.rs").read_text()
+        source = (COMMON / "fields.rs").read_text(encoding="utf-8")
         rows = FIELD_ROW.findall(source.split("\nfields!(", 1)[1])
         fields = dict(rows)
         self.assertEqual(len(fields), len(rows))
@@ -84,18 +84,18 @@ class CommonEventEcsTest(unittest.TestCase):
         self.assertEqual(native_operation_exceptions(), PUBLISHED_OPERATION_EXCEPTIONS)
 
     def test_windows_review_matches_the_proposed_tables(self):
-        original = REVIEW.read_text()
+        original = REVIEW.read_text(encoding="utf-8")
         self.assertEqual(render_review(original), original)
 
     def test_network_direction(self):
-        source = (COMMON / "value.rs").read_text()
+        source = (COMMON / "value.rs").read_text(encoding="utf-8")
         body = re.search(r"impl NetworkDirection \{(.*?)\n\}", source, re.S)[1]
         render, parse = body.split("pub fn parse")
         for method in (render, parse):
             self.assertEqual(set(re.findall(r'"([^"]+)"', method)), set(ECS["values"]["network.direction"]))
 
     def test_category_type_outcome_and_kind(self):
-        source = (COMMON / "codes.rs").read_text()
+        source = (COMMON / "codes.rs").read_text(encoding="utf-8")
         for field, enum in {
             "event.category": "EventCategory",
             "event.type": "EventType",
