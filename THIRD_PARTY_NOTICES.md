@@ -394,3 +394,16 @@ license texts.
 
 spin 0.9.9 is distributed under the MIT license. Copyright (c) 2014 Mathijs
 van de Nes.
+
+## Windows field-location references and ECS schema check
+
+`scripts/schema/ecs-9.5.0.json` extracts field names, types and allowed values
+from [Elastic Common Schema v9.5.0](https://github.com/elastic/ecs/tree/v9.5.0),
+copyright Elasticsearch B.V. and contributors, under Apache-2.0. The snapshot
+records the URL and SHA-256 of the upstream file.
+
+The development-only EVTX draft converter reads
+[Eric Zimmerman's EvtxECmd maps](https://github.com/EricZimmerman/evtx/tree/d1364c1e59cc124d24643106cae7615476946372/evtx/Maps)
+under the upstream [MIT license](https://github.com/EricZimmerman/evtx/blob/d1364c1e59cc124d24643106cae7615476946372/LICENSE).
+Each draft retains its map URL and author, where present. The converter does
+not embed the upstream rules or their example records.

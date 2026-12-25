@@ -121,6 +121,14 @@ jobs:
         with: {persist-credentials: false, fetch-depth: 0}
       - name: Test documented command ownership
         run: python3 -B .github/scripts/test_check_docs.py
+      - name: Check the common event schema against ECS
+        run: |
+          if python3 -B scripts/schema/test_common_event_ecs.py >"$RUNNER_TEMP/ecs-schema.log" 2>&1; then
+            echo "Common event schema check passed."
+          else
+            echo "::error::Common event schema check failed."
+            exit 1
+          fi
       - name: Download the compatible CLI from a successful main push
         if: needs.dco.outputs.docs_only == 'true' && needs.dco.outputs.docs_binary_run != ''
         uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
