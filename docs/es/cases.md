@@ -132,7 +132,16 @@ agregados desde el export se sigue en [#539](https://github.com/ns2switch/irmind
 
 ## Casos y exportaciones de una versión anterior
 
-A partir de v0.8.13, los casos nuevos usan el formato de caso 9. IRMind
+Los casos nuevos usan el formato 11, que admite los campos de Windows de
+`irmind-common-event-v2` junto a los eventos V1. IRMind sigue abriendo y
+verificando los formatos 8 y 9. Si se ingieren eventos de Windows en uno de
+esos casos, se aplican las reglas actuales y se omiten los campos exclusivos
+de V2. Para consultarlos, hay que ingerir los originales en un caso nuevo.
+La cabecera firmada identifica el formato del caso y el contenedor de
+exportación sigue siendo V12. IRMind v0.8.13 rechaza los casos y las
+exportaciones de formato 11.
+
+A partir de v0.8.13, los casos nuevos usaban el formato de caso 9. IRMind
 v0.8.13 abre y verifica casos en formato 8. Para esos casos, recalcula los
 agregados de CloudTrail a petición del analista y registra la operación sin
 reescribir la evidencia firmada. IRMind v0.8.12 rechaza los casos en formato 9.

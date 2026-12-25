@@ -30,6 +30,12 @@ struct ParserBinding {
 }
 
 impl ManifestIndexBuilder {
+    pub(crate) fn take_batch(&mut self) -> Self {
+        let finished = std::mem::take(self);
+        self.catalog.windows_common_v2 = finished.catalog.windows_common_v2;
+        finished
+    }
+
     pub(crate) fn accept(&mut self, entry: &crate::SignedEntry) -> Result<(), AppError> {
         self.catalog.accept(entry)?;
         let invalid = || AppError::InvalidChain(entry.seq);

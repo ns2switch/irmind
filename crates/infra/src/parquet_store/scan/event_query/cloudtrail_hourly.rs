@@ -689,6 +689,7 @@ fn project_row(
         binding.parser,
         binding.version,
         Some(time),
+        irmind_domain::CommonEventSchema::V1.as_str(),
     )
     .map_err(|error| {
         label_policy_error(

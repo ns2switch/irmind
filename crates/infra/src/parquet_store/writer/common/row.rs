@@ -15,6 +15,7 @@ pub(super) struct ObservationRow {
 #[serde(try_from = "super::spool::StoredCommonRow")]
 pub(in crate::parquet_store) struct CommonRow {
     pub(super) payload: String,
+    pub(super) schema_v2: bool,
     pub(super) categories: u32,
     pub(super) types: u32,
     pub(super) outcome: u8,
@@ -79,7 +80,9 @@ impl CommonRow {
         let types = header.types().bits();
         let outcome = u8::try_from(header.outcome().code()).map_err(|_| invalid_source())?;
         let kind = u8::try_from(header.kind().code()).map_err(|_| invalid_source())?;
+        let schema_v2 = common.schema() == irmind_domain::CommonEventSchema::V2;
         Ok(Self {
+            schema_v2,
             payload: checked.into_encoded(),
             categories,
             types,

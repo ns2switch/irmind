@@ -21,6 +21,8 @@ pub(super) struct ArtifactFrame {
     #[serde(skip)]
     common_rows: Option<u64>,
     #[serde(skip)]
+    common_target: Option<&'static str>,
+    #[serde(skip)]
     cluster: bool,
 }
 impl ArtifactFrame {
@@ -32,6 +34,7 @@ impl ArtifactFrame {
             size: artifact.size(),
             common_schema: Some(value.core().schema),
             common_rows: Some(value.pipeline().rows()),
+            common_target: Some(value.common_schema()),
             cluster: value
                 .core()
                 .partition
@@ -114,6 +117,9 @@ pub(super) fn verify_artifact_frames(
                 schema,
                 artifact.common_rows,
                 artifact.cluster,
+                artifact
+                    .common_target
+                    .ok_or_else(|| storage_reason("missing signed common schema"))?,
             )?;
         } else {
             verify_raw(input, frame.size, &frame.sha256)?;

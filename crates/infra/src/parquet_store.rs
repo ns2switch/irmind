@@ -64,6 +64,7 @@ fn invalid_source() -> AppError {
     AppError::Policy("source path or content is invalid".into())
 }
 
+#[derive(Clone)]
 pub struct ParquetStore {
     root: PathBuf,
     finish_lock: Arc<std::sync::Mutex<()>>,

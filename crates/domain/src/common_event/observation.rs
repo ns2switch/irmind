@@ -115,7 +115,7 @@ fn compatible(kind: &str, role: EntityRole, field: &str) -> bool {
         F::IrmindResourceId => ("resource", None),
         F::IrmindIamRoleId => ("role", None),
         F::IrmindKeyId => ("key", None),
-        F::IrmindSessionId => ("session", None),
+        F::IrmindSessionId | F::WinlogLogonId => ("session", None),
         F::IrmindFlowRef => ("flow", None),
         F::IrmindSourceEventId => ("event", None),
         F::IrmindCollectorArtifact => ("artifact", None),

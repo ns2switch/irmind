@@ -1,5 +1,7 @@
 use irmind_domain::{
-    CommonEventSchema, CommonEventV1, CommonField, CommonValue, EventText, SourceDiscriminator,
+    BoundedObservations, CommonEventSchema, CommonEventV1, CommonField, CommonValue,
+    EntityIdentityScope, EntityObservation, EntityRole, EventText, ObservedEntity,
+    ObservedEntityKind, SourceDiscriminator,
 };
 use irmind_mapping_contracts::source_mapping::{
     MappingError, MappingOutput, SourceRecordV1, SourceValue, insert_optional_field,
@@ -23,6 +25,7 @@ pub(super) fn project(
             .map_err(|_| MappingError::InvalidOutput)?;
     }
     let mut context = record.common.context().clone();
+    let mut observations = record.common.observations().values().to_vec();
     if extra {
         for (discriminator, field) in [
             (SourceDiscriminator::Provider, CommonField::EventProvider),
@@ -43,6 +46,30 @@ pub(super) fn project(
         let id = native
             .get(&SourceDiscriminator::RecordType)
             .map(String::as_str);
+        if let Some(value) = data.and_then(|data| data.field("LogonType"))
+            && matches!(id, Some("4624" | "4625" | "4634"))
+            && !matches!(value, SourceValue::Null)
+        {
+            let name = match value {
+                SourceValue::Text(value) => logon_type(value),
+                SourceValue::Number(value) => logon_type(value.as_str()),
+                _ => None,
+            };
+            let parsed = name
+                .and_then(|name| EventText::new(name).ok())
+                .ok_or(MappingError::UnsupportedSourceValue);
+            if let Some(name) = optional_projection(parsed, &mut diagnostics)? {
+                insert_optional_field(
+                    &mut context,
+                    CommonField::WinlogLogonType,
+                    CommonValue::Text(name),
+                    &mut diagnostics,
+                )?;
+            }
+        }
+        if let Some(observation) = project_logon_id(data, id, &mut context, &mut diagnostics)? {
+            observations.push(observation);
+        }
         for (key, field) in metadata_fields(id) {
             let Some(value) = data.and_then(|data| data.field(key)) else {
                 continue;
@@ -71,7 +98,7 @@ pub(super) fn project(
         source.timestamp(),
         header,
         context,
-        record.common.observations().clone(),
+        BoundedObservations::try_new(observations).map_err(|_| MappingError::InvalidOutput)?,
     )
     .map_err(|_| MappingError::InvalidOutput)?;
     MappingOutput::try_new(
@@ -83,12 +110,102 @@ pub(super) fn project(
     )
 }
 
+fn project_logon_id(
+    data: Option<&SourceValue>,
+    id: Option<&str>,
+    context: &mut irmind_domain::EventContextV1,
+    diagnostics: &mut Vec<irmind_mapping_contracts::source_mapping::MappingDiagnostic>,
+) -> Result<Option<EntityObservation>, MappingError> {
+    let Some(key) = (match id {
+        Some("4624" | "4634") => Some("TargetLogonId"),
+        Some("4647" | "4648") => Some("SubjectLogonId"),
+        Some("4778" | "4779") => Some("LogonID"),
+        _ => None,
+    }) else {
+        return Ok(None);
+    };
+    let Some(value) = data.and_then(|data| data.field(key)) else {
+        return Ok(None);
+    };
+    let candidate = match value {
+        SourceValue::Null => return Ok(None),
+        SourceValue::Text(value) if super::super::optional::missing_identifier(value) => {
+            return Ok(None);
+        }
+        SourceValue::Text(value) => {
+            let digits = value
+                .strip_prefix("0x")
+                .or_else(|| value.strip_prefix("0X"));
+            digits
+                .filter(|digits| (1..=16).contains(&digits.len()))
+                .and_then(|digits| u64::from_str_radix(digits, 16).ok())
+                .filter(|value| *value != 0)
+                .and_then(|value| EventText::identifier(&format!("0x{value:x}")).ok())
+        }
+        _ => None,
+    }
+    .ok_or(MappingError::UnsupportedSourceValue);
+    let Some(logon_id) = optional_projection(candidate, diagnostics)? else {
+        return Ok(None);
+    };
+    let field = CommonField::WinlogLogonId;
+    insert_optional_field(
+        context,
+        field,
+        CommonValue::Text(logon_id.clone()),
+        diagnostics,
+    )?;
+    let observed = match context.get(CommonField::HostName) {
+        Some(CommonValue::Text(host)) => ObservedEntity::try_new(
+            ObservedEntityKind::Session,
+            logon_id.as_str(),
+            EntityIdentityScope::Host(host.clone()),
+        )
+        .and_then(|entity| EntityObservation::try_new(entity, EntityRole::Subject, field))
+        .map_err(|_| MappingError::UnsupportedSourceValue),
+        _ => Err(MappingError::UnsupportedSourceValue),
+    };
+    optional_projection(observed, diagnostics)
+}
+
 fn metadata_fields(id: Option<&str>) -> &'static [(&'static str, CommonField)] {
     use CommonField as F;
     match id {
         Some("4698" | "4699" | "4700" | "4701" | "4702") => &[("TaskName", F::WinlogTaskName)],
-        Some("7034") => &[("param1", F::WinlogServiceName)],
+        Some("4697") => &[
+            ("ServiceName", F::WinlogServiceName),
+            ("ServiceFileName", F::WinlogServiceFileName),
+        ],
+        Some("7034" | "7036") => &[("param1", F::WinlogServiceName)],
         Some("7040") => &[("param4", F::WinlogServiceName)],
+        Some("7045") => &[
+            ("ServiceName", F::WinlogServiceName),
+            ("ImagePath", F::WinlogServiceFileName),
+        ],
+        Some("106" | "140" | "141") => &[("TaskName", F::WinlogTaskName)],
+        Some("200" | "201") => &[
+            ("TaskName", F::WinlogTaskName),
+            ("ActionName", F::WinlogActionName),
+        ],
         _ => &[],
     }
+}
+
+// Microsoft Windows audit logon ordinals. Winlogbeat uses the descriptive name.
+fn logon_type(ordinal: &str) -> Option<&'static str> {
+    Some(match ordinal {
+        "0" => "System",
+        "2" => "Interactive",
+        "3" => "Network",
+        "4" => "Batch",
+        "5" => "Service",
+        "7" => "Unlock",
+        "8" => "NetworkCleartext",
+        "9" => "NewCredentials",
+        "10" => "RemoteInteractive",
+        "11" => "CachedInteractive",
+        "12" => "CachedRemoteInteractive",
+        "13" => "CachedUnlock",
+        _ => return None,
+    })
 }

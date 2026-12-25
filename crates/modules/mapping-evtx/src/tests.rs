@@ -673,21 +673,23 @@ fn task_fields_are_versioned_and_the_xml_stays_in_the_original() {
             }
         }
     });
-    let groups = WindowsChannelMapping::all().unwrap();
     let row = source(0, &raw);
-    let mapping = groups
-        .iter()
-        .find(|group| {
-            group
-                .manifest()
-                .selectors()
-                .iter()
-                .any(|selector| selector.matches(&row))
-        })
-        .unwrap();
-
-    let old = mapping.map_for_schema(&row, CommonEventSchema::V1).unwrap();
-    let new = mapping.map_for_schema(&row, CommonEventSchema::V2).unwrap();
+    let mapping = |schema| {
+        WindowsChannelMapping::group(&[], schema)
+            .unwrap()
+            .into_iter()
+            .find(|group| {
+                group
+                    .manifest()
+                    .selectors()
+                    .iter()
+                    .any(|selector| selector.matches(&row))
+            })
+            .unwrap()
+    };
+    let old = mapping(CommonEventSchema::V1).map(&row).unwrap();
+    let v2 = mapping(CommonEventSchema::V2);
+    let new = v2.map(&row).unwrap();
     assert_eq!(old.record().common.event(), new.record().common.event());
     assert_eq!(new.record().common.event().code(), Some("4698"));
     assert!(
@@ -713,9 +715,7 @@ fn task_fields_are_versioned_and_the_xml_stays_in_the_original() {
     );
 
     raw["Event"]["EventData"]["TaskName"] = json!(["wrong type"]);
-    let malformed = mapping
-        .map_for_schema(&source(0, &raw), CommonEventSchema::V2)
-        .unwrap();
+    let malformed = v2.map(&source(0, &raw)).unwrap();
     assert_eq!(
         malformed.record().common.event(),
         new.record().common.event()

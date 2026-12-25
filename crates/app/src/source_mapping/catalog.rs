@@ -8,6 +8,7 @@ use std::{collections::BTreeMap, sync::Arc};
 pub struct MappingCatalog {
     decoders: BTreeMap<(String, String), Arc<dyn SourceDecoder>>,
     mappings: BTreeMap<String, Arc<dyn SourceMapper>>,
+    windows_v2: BTreeMap<String, Arc<dyn SourceMapper>>,
     retired_bundled: BTreeMap<MappingIdentityV1, Arc<dyn SourceMapper>>,
     proofs: BTreeMap<irmind_domain::EvidenceHash, crate::SignedOperation>,
     pub(crate) definition_history: Option<Arc<crate::definitions::history::DefinitionHistory>>,
@@ -57,6 +58,46 @@ impl MappingCatalog {
         Ok(result)
     }
 
+    /// Register the schema-specific variant of a locally compiled EVTX group.
+    pub(crate) fn add_windows_v2_mapper(
+        &mut self,
+        mapper: Arc<dyn SourceMapper>,
+    ) -> Result<(), MappingError> {
+        use irmind_domain::CommonEventSchema;
+
+        let manifest = mapper.manifest();
+        let identity = manifest.identity();
+        let id = identity.id();
+        let Some(active) = self.mappings.get(id).map(|mapper| mapper.manifest()) else {
+            return Err(MappingError::InvalidDefinition);
+        };
+        if !matches!(
+            manifest.provenance(),
+            super::MappingProvenance::NativeBuild { .. }
+        ) || active.identity().target() != CommonEventSchema::V1.as_str()
+            || identity.target() != CommonEventSchema::V2.as_str()
+            || identity.implementation() != active.identity().implementation()
+            || manifest.selectors() != active.selectors()
+            || manifest
+                .selectors()
+                .iter()
+                .any(|selector| selector.parser() != "parser-evtx")
+            || self.windows_v2.contains_key(id)
+        {
+            return Err(MappingError::InvalidDefinition);
+        }
+        self.windows_v2.insert(id.into(), mapper);
+        Ok(())
+    }
+
+    /// The caller obtains the case format from the authenticated case root.
+    #[must_use]
+    pub fn for_common_event_v2_case(&self) -> Self {
+        let mut catalog = self.clone();
+        catalog.mappings.extend(self.windows_v2.clone());
+        catalog
+    }
+
     /// Admit a compiled-in historical definition for exact signed-profile replay.
     pub(crate) fn add_retired_bundled_mapper(
         &mut self,
@@ -67,10 +108,22 @@ impl MappingCatalog {
         if !matches!(
             manifest.provenance(),
             super::MappingProvenance::BundledDefinition { .. }
-        ) || !self.mappings.get(identity.id()).is_some_and(|active| {
+        ) || !(self.mappings.get(identity.id()).is_some_and(|active| {
             active.manifest().identity() != identity
                 && active.manifest().selectors() == manifest.selectors()
-        }) || self.retired_bundled.contains_key(identity)
+        }) || (identity.id().starts_with("mapping-evtx-")
+            && manifest.selectors().iter().all(|selector| {
+                selector.parser() == "parser-evtx"
+                    && self.mappings.values().any(|active| {
+                        active
+                            .manifest()
+                            .identity()
+                            .id()
+                            .starts_with("mapping-evtx-windows-")
+                            && active.manifest().selectors().contains(selector)
+                    })
+            })))
+            || self.retired_bundled.contains_key(identity)
         {
             return Err(MappingError::InvalidDefinition);
         }
@@ -169,7 +222,9 @@ impl MappingCatalog {
     ) -> Result<&dyn SourceMapper, MappingError> {
         self.mappings
             .get(identity.id())
-            .filter(|mapper| mapper.manifest().identity() == identity)
+            .into_iter()
+            .chain(self.windows_v2.get(identity.id()))
+            .find(|mapper| mapper.manifest().identity() == identity)
             .map(AsRef::as_ref)
             .ok_or(MappingError::UnsupportedVersion)
     }

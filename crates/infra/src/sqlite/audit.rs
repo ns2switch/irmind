@@ -283,6 +283,10 @@ impl AuditLog for LocalStore {
 
 impl LocalStore {
     pub(crate) fn check_stored_case_format(&self, id: &CaseId) -> Result<Vec<u8>, AppError> {
+        self.checked_case_root(id).map(|entry| entry.public_key)
+    }
+
+    pub(crate) fn checked_case_root(&self, id: &CaseId) -> Result<SignedEntry, AppError> {
         let first = self
             .conn()?
             .query_row(
@@ -300,7 +304,7 @@ impl LocalStore {
             .map_err(storage)?
             .ok_or(AppError::InvalidChain(1))?;
         check_root(&first)?;
-        Ok(first.public_key)
+        Ok(first)
     }
 
     pub(crate) fn for_each_audit_entry(

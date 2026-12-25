@@ -28,7 +28,7 @@ impl ParquetArtifactV3 {
             &self.core().time_semantics,
             &self.core().stable_order,
             crate::SOURCE_RECORD_V1,
-            crate::COMMON_EVENT_V1,
+            self.common_schema(),
             crate::COMMON_DOMAIN_LOOKUP_POLICY,
         ] {
             put(bytes, value.as_bytes());

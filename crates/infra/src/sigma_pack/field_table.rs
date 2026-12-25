@@ -10,7 +10,7 @@ pub struct ReviewedSigmaFieldTable {
     pub variants: Vec<SigmaSourceVariant>,
 }
 
-#[derive(Deserialize, Serialize)]
+#[derive(Clone, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct SigmaSourceVariant {
     pub product: Option<String>,
@@ -26,7 +26,7 @@ pub struct SigmaSourceVariant {
     pub fields: Vec<SigmaFieldBinding>,
 }
 
-#[derive(Deserialize, Serialize)]
+#[derive(Clone, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct SigmaEventFilter {
     pub column: Option<String>,
@@ -43,7 +43,7 @@ pub enum SigmaLiteral {
     Boolean(bool),
 }
 
-#[derive(Deserialize, Serialize)]
+#[derive(Clone, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct SigmaFieldBinding {
     pub name: String,
@@ -86,7 +86,7 @@ pub enum SigmaBindingType {
     PairList,
 }
 
-#[derive(Deserialize, Serialize)]
+#[derive(Clone, Deserialize, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum SigmaNullPolicy {
     Absent,
@@ -144,6 +144,7 @@ impl ReviewedSigmaFieldTable {
                 .clone_into(&mut variant.mapping_version);
             resolved.push(variant);
         }
+        changed |= append_grouped_windows_variants(&mut resolved, catalog)?;
         table.variants = resolved;
         if changed {
             object.toml = toml::to_string(&table).map_err(|_| invalid())?;
@@ -182,6 +183,74 @@ impl ReviewedSigmaFieldTable {
         }
         Ok(table)
     }
+}
+
+#[cfg(feature = "sigma")]
+fn append_grouped_windows_variants(
+    variants: &mut Vec<SigmaSourceVariant>,
+    catalog: &irmind_app::source_mapping::MappingCatalog,
+) -> Result<bool, AppError> {
+    use irmind_app::source_mapping::MappingProvenance;
+    use irmind_domain::SourceDiscriminator;
+
+    let mut grouped = Vec::new();
+    let mut emitted = BTreeSet::new();
+    for variant in variants
+        .iter()
+        .filter(|variant| variant.parser_id == "parser-evtx")
+    {
+        let Some(channel) = &variant.channel else {
+            continue;
+        };
+        let Some(filter) = variant.events.iter().find(|event| {
+            event
+                .path
+                .as_deref()
+                .is_some_and(|path| path == ["Event", "System", "EventID"])
+        }) else {
+            continue;
+        };
+        let events = filter.values();
+        let mut candidates = catalog.manifests().filter(|manifest| {
+            matches!(manifest.provenance(), MappingProvenance::NativeBuild { .. })
+                && manifest
+                    .identity()
+                    .id()
+                    .starts_with("mapping-evtx-windows-")
+                && events.iter().all(|id| {
+                    let SigmaLiteral::Text(id) = id else {
+                        return false;
+                    };
+                    manifest.selectors().iter().any(|selector| {
+                        let keys = selector.discriminators();
+                        selector.parser() == variant.parser_id
+                            && selector.versions().contains(&variant.parser_version)
+                            && keys.get(&SourceDiscriminator::Channel) == Some(channel)
+                            && keys
+                                .get(&SourceDiscriminator::RecordType)
+                                .is_none_or(|record_type| record_type == id)
+                    })
+                })
+        });
+        let Some(manifest) = candidates.next() else {
+            continue;
+        };
+        if candidates.next().is_some() {
+            return Err(invalid());
+        }
+        let mut exact = variant.clone();
+        let identity = manifest.identity();
+        identity.id().clone_into(&mut exact.mapping_id);
+        identity.version().clone_into(&mut exact.mapping_version);
+        // Both prior revisions remain in the signed table. They can resolve
+        // to the same group when their event and field contracts are identical.
+        if emitted.insert(toml::to_string(&exact).map_err(|_| invalid())?) {
+            grouped.push(exact);
+        }
+    }
+    let changed = !grouped.is_empty();
+    variants.extend(grouped);
+    Ok(changed)
 }
 
 impl SigmaSourceVariant {

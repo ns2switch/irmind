@@ -3,6 +3,32 @@ use super::{
     StreamingEventParser,
 };
 
+impl crate::LocalStore {
+    fn mapped_ingestion_store(
+        &self,
+        request: &irmind_app::MappedIngestRequest<'_>,
+    ) -> Result<std::borrow::Cow<'_, super::ParquetStore>, AppError> {
+        use irmind_app::case_format::{COMMON_EVENT_V2_CASE_VERSION, case_root_version};
+        use std::{borrow::Cow, sync::Arc};
+
+        let Some(catalog) = self.parquet.mapping_catalog.as_ref() else {
+            return Ok(Cow::Borrowed(&self.parquet));
+        };
+        let Some(first) = request.relative_paths.first() else {
+            return Ok(Cow::Borrowed(&self.parquet));
+        };
+        if request.parser.identity_for_source(first)?.name != "parser-evtx"
+            || case_root_version(&self.checked_case_root(request.case_id)?)?
+                != COMMON_EVENT_V2_CASE_VERSION
+        {
+            return Ok(Cow::Borrowed(&self.parquet));
+        }
+        let mut store = self.parquet.clone();
+        store.mapping_catalog = Some(Arc::new(catalog.for_common_event_v2_case()));
+        Ok(Cow::Owned(store))
+    }
+}
+
 impl LargeCaseStore for crate::LocalStore {
     fn commit_report_proofs(
         &self,
@@ -104,7 +130,8 @@ impl LargeCaseStore for crate::LocalStore {
         request: irmind_app::MappedIngestRequest<'_>,
         cancel: &CancellationToken,
     ) -> Result<Option<Box<dyn irmind_app::PreparedMappedIngest>>, AppError> {
-        self.parquet.prepare_mapped_ingest(request, cancel)
+        self.mapped_ingestion_store(&request)?
+            .prepare_mapped_ingest(request, cancel)
     }
 
     fn prepare_mapped_window(
@@ -112,7 +139,8 @@ impl LargeCaseStore for crate::LocalStore {
         request: irmind_app::MappedIngestRequest<'_>,
         cancel: &CancellationToken,
     ) -> Result<irmind_app::mapped_ingest::PreparedMappedWindow, AppError> {
-        self.parquet.prepare_mapped_window(request, cancel)
+        self.mapped_ingestion_store(&request)?
+            .prepare_mapped_window(request, cancel)
     }
 
     fn create_object_spool(

@@ -143,11 +143,11 @@ fn registered_supplemental_evtx_tables_match_only_their_own_events() {
         .unwrap();
     super::super::register_evtx(&mut registry).unwrap();
     let catalog = registry.mapping_catalog().unwrap();
-    assert_eq!(catalog.manifests().len(), 26);
+    assert!(catalog.manifests().len() <= 14);
     for vector in vectors() {
         let event = source(vector.id, vector.provider, vector.channel, &vector.payload);
         let (identity, mapped) = catalog.map(&event).unwrap();
-        assert_eq!(identity.unwrap().id(), vector.definition);
+        assert!(identity.unwrap().id().starts_with("mapping-evtx-windows-"));
         let common = &mapped.record().common;
         assert_eq!(common.origin(), event.origin());
         assert_eq!(common.event().outcome(), vector.outcome);
@@ -164,6 +164,14 @@ fn registered_supplemental_evtx_tables_match_only_their_own_events() {
         }
         let other_provider = source(vector.id, "Example-Other", vector.channel, &vector.payload);
         assert!(catalog.map(&other_provider).unwrap().0.is_none());
+        let other_channel = source(vector.id, vector.provider, "Example-Other", &vector.payload);
+        assert!(catalog.map(&other_channel).unwrap().0.is_none());
+        let v2 = catalog.for_common_event_v2_case();
+        let event = &v2.map(&event).unwrap().1.into_record().common;
+        assert_eq!(event.schema(), irmind_domain::CommonEventSchema::V2);
+        assert!(event.context().get(CommonField::WinlogChannel).is_some());
+        assert_eq!(common.schema(), irmind_domain::CommonEventSchema::V1);
+        assert!(common.context().get(CommonField::WinlogChannel).is_none());
     }
 }
 

@@ -251,6 +251,7 @@ fields!(
         129,
         LongText
     ),
+    (WinlogLogonId, "winlog.logon.id", 130, Text),
 );
 
 impl CommonField {

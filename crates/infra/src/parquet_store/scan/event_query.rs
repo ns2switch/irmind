@@ -637,7 +637,10 @@ impl<'case> Scan<'case> {
         }
         let common = query::text(batch, "common_payload", row)?;
         self.decoded_bytes = self.decoded_bytes.saturating_add(common.len() + 128);
-        let event = read_bound_event(common, &hash, index, parser, version, time)?;
+        let target = binding
+            .mapping()
+            .map_or(irmind_domain::COMMON_EVENT_V1, |identity| identity.target());
+        let event = read_bound_event(common, &hash, index, parser, version, time, target)?;
         if !within_row_scope(self.scope, &event, parser)
             || self
                 .context
@@ -932,6 +935,7 @@ fn read_bound_event(
     parser: &str,
     version: &str,
     time: Option<IndexedTime>,
+    target: &str,
 ) -> Result<CommonEventV1, AppError> {
     let event = irmind_app::decode_common_event(encoded)?;
     let origin = event.origin();
@@ -940,6 +944,7 @@ fn read_bound_event(
         || origin.parser() != parser
         || origin.parser_version() != version
         || event.timestamp() != time
+        || event.schema().as_str() != target
     {
         return Err(invalid_source());
     }
