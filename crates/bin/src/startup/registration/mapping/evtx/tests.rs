@@ -205,6 +205,91 @@ fn registered_supplemental_evtx_tables_match_only_their_own_events() {
 }
 
 #[test]
+fn existing_windows_rules_split_qualified_accounts_and_preserve_unqualified_observations() {
+    use irmind_domain::{EntityIdentityScope, EntityRole};
+
+    let mut registry = ModuleRegistry::new();
+    let root = tempfile::tempdir().unwrap();
+    registry
+        .add_source_decoder(Arc::new(irmind_mod_parser_evtx::EvtxParser::new(
+            &root.path().join("unused"),
+            root.path(),
+        )))
+        .unwrap();
+    super::super::register_evtx(&mut registry).unwrap();
+    let catalog = registry
+        .mapping_catalog()
+        .unwrap()
+        .for_common_event_v2_case();
+    let task_provider = "Microsoft-Windows-TaskScheduler";
+    let task_channel = "Microsoft-Windows-TaskScheduler/Operational";
+    let wmi_channel = "Microsoft-Windows-WMI-Activity/Operational";
+
+    for (id, template, key) in [
+        ("106", "TaskRegisteredEvent", "UserContext"),
+        ("140", "TaskUpdated", "UserName"),
+        ("141", "TaskDeleted", "UserName"),
+        ("5858", "", "User"),
+    ] {
+        for (raw, expected, scope) in [
+            (r"EXAMPLE\operator", Some("operator"), Some("EXAMPLE")),
+            ("operator", Some("operator"), None),
+            (
+                r"EXAMPLE\other\operator",
+                Some(r"EXAMPLE\other\operator"),
+                None,
+            ),
+            ("S-1-0-0", None, None),
+            ("NULL SID", None, None),
+        ] {
+            let record = if id == "5858" {
+                source(
+                    id,
+                    WMI,
+                    wmi_channel,
+                    &json!({
+                        "UserData": {"Operation_ClientFailure": {"User":raw,"ClientProcessId":42}}
+                    }),
+                )
+            } else {
+                source(
+                    id,
+                    task_provider,
+                    task_channel,
+                    &json!({
+                        "EventData": {"#attributes": {"Name":template}, (key):raw}
+                    }),
+                )
+            };
+            let (identity, output) = catalog.map(&record).unwrap();
+            assert!(identity.is_some(), "{id}");
+            assert!(
+                output.diagnostics().is_empty(),
+                "{id}: {:?}",
+                output.diagnostics()
+            );
+            let common = &output.record().common;
+            let name = common
+                .observations()
+                .values()
+                .iter()
+                .find(|obs| obs.field() == CommonField::UserName);
+            assert_eq!(name.map(|obs| obs.entity().value()), expected, "{id}");
+            if let Some(obs) = name {
+                assert_eq!(obs.role(), EntityRole::Actor, "{id}");
+                match (obs.entity().scope(), scope) {
+                    (EntityIdentityScope::Account(domain), Some(value)) => {
+                        assert_eq!(domain.as_str(), value)
+                    }
+                    (EntityIdentityScope::SourceRecord { .. }, None) => {}
+                    (actual, _) => panic!("{id}: unexpected account scope {actual:?}"),
+                }
+            }
+        }
+    }
+}
+
+#[test]
 fn missing_account_namespace_and_placeholder_pid_keep_the_audit_change() {
     let mapper = DEFINITIONS[1].compile().unwrap();
     let event = source(
