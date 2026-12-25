@@ -272,70 +272,64 @@ fn stable_common_field_name(
     let service_manager = channel == Some("System") && provider == Some("Service Control Manager");
     let scheduler = channel == Some("Microsoft-Windows-TaskScheduler/Operational")
         && provider == Some("Microsoft-Windows-TaskScheduler");
-    Some(match (field.section, field.name.as_str()) {
-        ("System", "EventID") => "event.code",
-        ("System", "Provider") => CommonField::EventProvider.as_str(),
-        ("System", "Channel") => CommonField::WinlogChannel.as_str(),
-        ("System", "Computer") if security || service_manager || scheduler => {
-            CommonField::HostName.as_str()
+    let name = field.name.as_str();
+    if field.section == "System" {
+        return match name {
+            "EventID" => Some("event.code"),
+            "Provider" => Some(CommonField::EventProvider.as_str()),
+            "Channel" => Some(CommonField::WinlogChannel.as_str()),
+            "Computer" if security || service_manager || scheduler => {
+                Some(CommonField::HostName.as_str())
+            }
+            _ => None,
+        };
+    }
+    if field.section != "EventData" {
+        return None;
+    }
+    let id = id?;
+    let field = if security {
+        security_event_field(id, name)?
+    } else if service_manager {
+        service_event_field(id, name)?
+    } else if scheduler {
+        match (id, name) {
+            (106 | 140 | 141 | 200 | 201, "TaskName") => CommonField::WinlogTaskName,
+            (200 | 201, "ActionName") => CommonField::WinlogActionName,
+            _ => return None,
         }
-        ("EventData", "TargetLogonId") if security && matches!(id, Some(4624 | 4634)) => {
-            CommonField::WinlogLogonId.as_str()
+    } else {
+        return None;
+    };
+    Some(field.as_str())
+}
+
+fn security_event_field(id: u64, name: &str) -> Option<irmind_domain::CommonField> {
+    use irmind_domain::CommonField as Field;
+    Some(match (id, name) {
+        (4624 | 4634, "TargetLogonId")
+        | (4647 | 4648, "SubjectLogonId")
+        | (4778 | 4779, "LogonID") => Field::WinlogLogonId,
+        (4688, "NewProcessName") => Field::ProcessExecutable,
+        (4688, "CommandLine") => Field::ProcessCommandLine,
+        (4624 | 4625 | 4768 | 4769 | 4771 | 5140 | 5145, "IpPort") => Field::SourcePort,
+        (4624 | 4625 | 4634, "TargetUserName") => Field::UserName,
+        (4624 | 4625 | 4768 | 4769 | 4771 | 5140 | 5145, "IpAddress") => Field::SourceIp,
+        (4624 | 4625 | 4634, "LogonType") => Field::WinlogLogonType,
+        (4697, "ServiceName") => Field::WinlogServiceName,
+        (4697, "ServiceFileName") => Field::WinlogServiceFileName,
+        (4698..=4702, "TaskName") => Field::WinlogTaskName,
+        _ => return None,
+    })
+}
+
+fn service_event_field(id: u64, name: &str) -> Option<irmind_domain::CommonField> {
+    use irmind_domain::CommonField as Field;
+    Some(match (id, name) {
+        (7034 | 7036, "param1") | (7040, "param4") | (7045, "ServiceName") => {
+            Field::WinlogServiceName
         }
-        ("EventData", "SubjectLogonId") if security && matches!(id, Some(4647 | 4648)) => {
-            CommonField::WinlogLogonId.as_str()
-        }
-        ("EventData", "LogonID") if security && matches!(id, Some(4778 | 4779)) => {
-            CommonField::WinlogLogonId.as_str()
-        }
-        ("EventData", "param1") if service_manager && matches!(id, Some(7034 | 7036)) => {
-            CommonField::WinlogServiceName.as_str()
-        }
-        ("EventData", "param4") if service_manager && id == Some(7040) => {
-            CommonField::WinlogServiceName.as_str()
-        }
-        ("EventData", "NewProcessName") if security && id == Some(4688) => {
-            CommonField::ProcessExecutable.as_str()
-        }
-        ("EventData", "CommandLine") if security && id == Some(4688) => {
-            CommonField::ProcessCommandLine.as_str()
-        }
-        ("EventData", "IpPort")
-            if security && matches!(id, Some(4624 | 4625 | 4768 | 4769 | 4771 | 5140 | 5145)) =>
-        {
-            CommonField::SourcePort.as_str()
-        }
-        ("EventData", "TargetUserName") if security && matches!(id, Some(4624 | 4625 | 4634)) => {
-            CommonField::UserName.as_str()
-        }
-        ("EventData", "IpAddress")
-            if security && matches!(id, Some(4624 | 4625 | 4768 | 4769 | 4771 | 5140 | 5145)) =>
-        {
-            CommonField::SourceIp.as_str()
-        }
-        ("EventData", "LogonType") if security && matches!(id, Some(4624 | 4625 | 4634)) => {
-            CommonField::WinlogLogonType.as_str()
-        }
-        ("EventData", "ServiceName")
-            if (security && id == Some(4697)) || (service_manager && id == Some(7045)) =>
-        {
-            CommonField::WinlogServiceName.as_str()
-        }
-        ("EventData", "ServiceFileName") if security && id == Some(4697) => {
-            CommonField::WinlogServiceFileName.as_str()
-        }
-        ("EventData", "ImagePath") if service_manager && id == Some(7045) => {
-            CommonField::WinlogServiceFileName.as_str()
-        }
-        ("EventData", "TaskName")
-            if (security && matches!(id, Some(4698..=4702)))
-                || (scheduler && matches!(id, Some(106 | 140 | 141 | 200 | 201))) =>
-        {
-            CommonField::WinlogTaskName.as_str()
-        }
-        ("EventData", "ActionName") if scheduler && matches!(id, Some(200 | 201)) => {
-            CommonField::WinlogActionName.as_str()
-        }
+        (7045, "ImagePath") => Field::WinlogServiceFileName,
         _ => return None,
     })
 }
