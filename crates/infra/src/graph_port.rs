@@ -29,9 +29,9 @@ impl QueryCatalog {
             artifacts,
             evtx_sources: record_limits.keys().cloned().collect(),
             record_limits,
-            empty_evtx_sources: Default::default(),
-            source_decoders: Default::default(),
-            source_names: Default::default(),
+            empty_evtx_sources: std::collections::BTreeSet::new(),
+            source_decoders: std::collections::BTreeMap::new(),
+            source_names: std::collections::BTreeMap::new(),
         }
     }
 
