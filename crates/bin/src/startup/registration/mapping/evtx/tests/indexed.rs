@@ -44,7 +44,17 @@ impl SourceDecoder for FixtureDecoder {
             accepted,
             rejected: 0,
             samples: vec![],
-            evtx: None,
+            evtx: Some(irmind_app::EvtxDecodeSummary {
+                counts: irmind_domain::EvtxRecoveryCounts {
+                    flags: 0,
+                    header_crc_valid: true,
+                    valid_chunks: 1,
+                    unallocated_chunks: 0,
+                    rejected_chunks: 0,
+                    truncated_tail: false,
+                },
+                inactive: vec![],
+            }),
         })
     }
 }
@@ -176,10 +186,11 @@ fn signed_windows_rows_can_be_queried_by_entity_and_followed_by_logon_id() {
     let root = tempfile::tempdir().unwrap();
     let (store, engine, catalog) = open(&root.path().join("store"));
     let case = engine
-        .create_case("Synthetic Windows activity", "local")
+        .create_case("Synthetic Windows activity", "local only")
         .unwrap();
     let source = "synthetic.evtx";
-    let raw = b"Synthetic fixture for the Windows mapping port";
+    // The decoder fixture represents one complete chunk after the EVTX header.
+    let raw = &[0_u8; 4096 + 65_536];
     std::fs::write(root.path().join(source), raw).unwrap();
     let parser = catalog
         .decoder_selection("parser-evtx", "evtx-source-v1")
@@ -204,7 +215,7 @@ fn signed_windows_rows_can_be_queried_by_entity_and_followed_by_logon_id() {
                 mode: ParserSelectionMode::Analyst,
                 timestamp_context: None,
                 cluster_context: None,
-                format_sample_sha256: sha256(raw),
+                format_sample_sha256: sha256(&raw[..65_536]),
             },
         )]),
         &cancel,
