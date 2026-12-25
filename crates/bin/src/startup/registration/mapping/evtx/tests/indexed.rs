@@ -190,8 +190,8 @@ fn signed_windows_rows_can_be_queried_by_entity_and_followed_by_logon_id() {
         .unwrap();
     let source = "synthetic.evtx";
     // The decoder fixture represents one complete chunk after the EVTX header.
-    let raw = &[0_u8; 4096 + 65_536];
-    std::fs::write(root.path().join(source), raw).unwrap();
+    let raw = vec![0_u8; 4096 + 65_536];
+    std::fs::write(root.path().join(source), &raw).unwrap();
     let parser = catalog
         .decoder_selection("parser-evtx", "evtx-source-v1")
         .unwrap();
@@ -230,42 +230,55 @@ fn signed_windows_rows_can_be_queried_by_entity_and_followed_by_logon_id() {
     ] {
         let result = store.entity_timeline(&case.id, kind, value, 20).unwrap();
         assert!(
-            result.contains(&irmind_app::hex(&sha256(raw))),
+            result.contains(&irmind_app::hex(&sha256(&raw))),
             "{kind} {value}: {result}"
         );
     }
-    let run_query = |predicates: Value| {
-        let query = EventQuery::parse(&BTreeMap::from([
-            ("from".into(), "2026-01-02T03:04:00Z".into()),
-            ("to".into(), "2026-01-02T03:05:00Z".into()),
-            ("predicates".into(), predicates.to_string()),
-            ("fields".into(), json!(["common.event.code"]).to_string()),
-        ]))
-        .unwrap();
-        store
-            .query_indexed_events(
-                &case.id,
-                &query,
-                EventReadContext {
-                    guard: engine.guard.as_ref(),
-                    decoders: None,
-                    organization_scope: None,
-                },
-                &cancel,
-            )
-            .unwrap()
-    };
     let session_filter = json!([
         {"field":"common.host.name","op":"eq","value":"observer.example.invalid"},
         {"field":"common.winlog.logon.id","op":"eq","value":"0x2a"},
     ]);
-    let result = run_query(session_filter);
+    let result = run_query(&store, &engine, &case.id, &cancel, session_filter);
     let codes = result
         .rows
         .iter()
         .map(|row| row.fields["common.event.code"].as_str().unwrap())
         .collect::<std::collections::BTreeSet<_>>();
     assert_eq!(codes, ["4624", "4634", "4647", "4778", "4779"].into());
-    let result = run_query(json!([{"field":"common.event.code","op":"eq","value":"1116"}]));
+    let result = run_query(
+        &store,
+        &engine,
+        &case.id,
+        &cancel,
+        json!([{"field":"common.event.code","op":"eq","value":"1116"}]),
+    );
     assert_eq!(result.rows.len(), 1);
+}
+
+fn run_query(
+    store: &LocalStore,
+    engine: &Engine<'_>,
+    case_id: &irmind_domain::CaseId,
+    cancel: &CancellationToken,
+    predicates: Value,
+) -> irmind_app::event_query::EventQueryAnswer {
+    let query = EventQuery::parse(&BTreeMap::from([
+        ("from".into(), "2026-01-02T03:04:00Z".into()),
+        ("to".into(), "2026-01-02T03:05:00Z".into()),
+        ("predicates".into(), predicates.to_string()),
+        ("fields".into(), json!(["common.event.code"]).to_string()),
+    ]))
+    .unwrap();
+    store
+        .query_indexed_events(
+            case_id,
+            &query,
+            EventReadContext {
+                guard: engine.guard.as_ref(),
+                decoders: None,
+                organization_scope: None,
+            },
+            cancel,
+        )
+        .unwrap()
 }
