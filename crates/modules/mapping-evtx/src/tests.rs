@@ -872,14 +872,7 @@ fn reviewed_windows_rules_keep_the_observer_and_scope_named_accounts() {
                         && matches!(obs.entity().scope(), EntityIdentityScope::Host(host) if host.as_str() == "review-host.invalid")
                 }), "{id}");
             }
-            let action = match id {
-                "23" => Some("session-logoff"),
-                "4647" => Some("session-logoff-request"),
-                "24" | "39" | "40" | "4779" => Some("session-disconnect"),
-                "25" | "4778" => Some("session-reconnect"),
-                _ => None,
-            };
-            assert_eq!(event.event().action(), action, "{id}");
+            check_session_action(id, event.event().action());
             assert_eq!(
                 serde_json::from_str::<Value>(&output.record().indexed.record.text).unwrap(),
                 raw
@@ -893,4 +886,15 @@ fn reviewed_windows_rules_keep_the_observer_and_scope_named_accounts() {
             }
         }
     }
+}
+
+fn check_session_action(id: &str, action: Option<&str>) {
+    let expected = match id {
+        "23" => Some("session-logoff"),
+        "4647" => Some("session-logoff-request"),
+        "24" | "39" | "40" | "4779" => Some("session-disconnect"),
+        "25" | "4778" => Some("session-reconnect"),
+        _ => None,
+    };
+    assert_eq!(action, expected, "{id}");
 }
