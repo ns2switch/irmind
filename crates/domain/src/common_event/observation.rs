@@ -17,6 +17,8 @@ impl EntityObservation {
     ) -> Result<Self, EventSchemaError> {
         if !compatible(entity.kind().as_str(), role, field.as_str())
             || !kind_role(entity.kind(), role)
+            || (field == CommonField::WinlogLogonId
+                && !matches!(entity.scope(), EntityIdentityScope::Host(_)))
             || (matches!(entity.scope(), EntityIdentityScope::ProviderProcess { .. })
                 && !matches!(
                     field,
