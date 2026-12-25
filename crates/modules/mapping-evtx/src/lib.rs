@@ -54,8 +54,10 @@ macro_rules! table_module {
 }
 mod operations;
 mod security;
+mod windows;
 pub use operations::OperationsMapping;
 pub use security::SecurityMapping;
+pub use windows::WindowsChannelMapping;
 table_module!(
     SystemMapping,
     "mapping-evtx-system",

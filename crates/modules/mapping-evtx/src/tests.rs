@@ -618,3 +618,39 @@ fn operations_keep_classification_when_optional_identifiers_are_unavailable() {
         );
     }
 }
+
+#[test]
+fn grouped_rules_require_the_exact_channel_provider_and_event() {
+    for mapper in WindowsChannelMapping::all().unwrap() {
+        for selector in mapper.manifest().selectors() {
+            let native = selector.discriminators();
+            let id = native[&SourceDiscriminator::RecordType].as_str();
+            let channel = native[&SourceDiscriminator::Channel].as_str();
+            let provider = native[&SourceDiscriminator::Provider].as_str();
+            let mut raw = json!({
+                "Event": {
+                    "System": {
+                        "Computer": "synthetic-host.invalid",
+                        "EventID": id,
+                        "Channel": channel,
+                        "Provider": {"#attributes": {"Name": provider}},
+                    },
+                    "EventData": {},
+                }
+            });
+            let expected = mapper.map(&source(0, &raw)).unwrap();
+            assert_ne!(expected.record().common.event().categories().bits(), 0);
+
+            for (field, wrong, valid) in [
+                ("EventID", "65535", id),
+                ("Channel", "Application", channel),
+            ] {
+                raw["Event"]["System"][field] = json!(wrong);
+                assert!(mapper.map(&source(0, &raw)).is_err());
+                raw["Event"]["System"][field] = json!(valid);
+            }
+            raw["Event"]["System"]["Provider"]["#attributes"]["Name"] = json!("Synthetic provider");
+            assert!(mapper.map(&source(0, &raw)).is_err());
+        }
+    }
+}

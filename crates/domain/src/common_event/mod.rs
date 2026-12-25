@@ -114,6 +114,36 @@ impl CommonEventV1 {
             observations,
         })
     }
+    /// Keep a projection in V1 for cases that predate the Windows extension.
+    pub fn into_v1(self) -> Result<Self, EventSchemaError> {
+        if self.schema == CommonEventSchema::V1 {
+            return Ok(self);
+        }
+        let mut context = EventContextV1::default();
+        for (field, value) in self
+            .context
+            .fields()
+            .filter(|(field, _)| field.belongs_to_v1())
+        {
+            context.try_insert(field, value.clone())?;
+        }
+        let observations = BoundedObservations::try_new(
+            self.observations
+                .values()
+                .iter()
+                .filter(|value| value.field().belongs_to_v1())
+                .cloned()
+                .collect(),
+        )?;
+        Self::try_new(
+            self.origin,
+            self.timestamp,
+            self.event,
+            context,
+            observations,
+        )
+    }
+
     pub const fn schema(&self) -> CommonEventSchema {
         self.schema
     }

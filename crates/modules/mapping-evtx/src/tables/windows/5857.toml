@@ -1,0 +1,36 @@
+# Field locations: https://github.com/EricZimmerman/evtx/blob/d1364c1e59cc124d24643106cae7615476946372/evtx/Maps/Microsoft-Windows-WMI-Activity-Operational_Microsoft-Windows-WMI-Activity_5857.map
+
+interpreter = "irmind-mapping-tables-v2"
+id = "mapping-evtx-windows-5857"
+version = "evtx-windows-5857-v1"
+target_schema = "irmind-common-event-v1"
+source_contract = "irmind-source-record-v1"
+parser = "parser-evtx"
+parser_versions = ["evtx-source-v1"]
+format = "evtx"
+format_version = "evtx-source-v1"
+provider = "Microsoft-Windows-WMI-Activity"
+channel = "Microsoft-Windows-WMI-Activity/Operational"
+native_type = "5857"
+
+[partition]
+host = ["Event", "System", "Computer"]
+
+[[fields]]
+source = ["Event", "UserData", "Operation_StartedOperational", "ProcessID"]
+target = "process.pid"
+omit_invalid = true
+omit_text = ["", "-", "N/A", "%%1793"]
+conversion = "decimal"
+
+[[fields]]
+source = ["Event", "UserData", "Operation_StartedOperational", "ProviderPath"]
+target = "file.path"
+omit_invalid = true
+omit_text = ["", "-", "N/A", "%%1793"]
+
+[[rules]]
+categories = ["process"]
+types = ["start"]
+outcome = "unknown"
+kind = "event"

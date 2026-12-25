@@ -1,0 +1,24 @@
+# Field locations: https://github.com/EricZimmerman/evtx/blob/d1364c1e59cc124d24643106cae7615476946372/evtx/Maps/Microsoft-Windows-Windows-Defender-Operational_Microsoft-Windows-Windows-Defender_5007.map
+# Event meaning: https://learn.microsoft.com/en-us/defender-endpoint/troubleshoot-microsoft-defender-antivirus
+
+interpreter = "irmind-mapping-tables-v2"
+id = "mapping-evtx-windows-5007"
+version = "evtx-windows-5007-v1"
+target_schema = "irmind-common-event-v1"
+source_contract = "irmind-source-record-v1"
+parser = "parser-evtx"
+parser_versions = ["evtx-source-v1"]
+format = "evtx"
+format_version = "evtx-source-v1"
+provider = "Microsoft-Windows-Windows Defender"
+channel = "Microsoft-Windows-Windows Defender/Operational"
+native_type = "5007"
+
+[partition]
+host = ["Event", "System", "Computer"]
+
+[[rules]]
+categories = ["configuration"]
+types = ["change"]
+outcome = "unknown"
+kind = "event"

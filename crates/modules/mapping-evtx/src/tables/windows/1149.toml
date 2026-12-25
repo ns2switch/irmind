@@ -1,0 +1,42 @@
+# Field locations and channel semantics (MIT): https://github.com/EricZimmerman/evtx/blob/d1364c1e59cc124d24643106cae7615476946372/evtx/Maps/Microsoft-Windows-TerminalServices-RemoteConnectionManager-Operational_Microsoft-Windows-TerminalServices-RemoteConnectionManager_1149.map
+
+interpreter = "irmind-mapping-tables-v2"
+id = "mapping-evtx-rdp-1149"
+version = "evtx-rdp-1149-v1"
+target_schema = "irmind-common-event-v1"
+source_contract = "irmind-source-record-v1"
+parser = "parser-evtx"
+parser_versions = ["evtx-source-v1"]
+format = "evtx"
+format_version = "evtx-source-v1"
+provider = "Microsoft-Windows-TerminalServices-RemoteConnectionManager"
+channel = "Microsoft-Windows-TerminalServices-RemoteConnectionManager/Operational"
+native_type = "1149"
+
+[partition]
+host = ["Event", "System", "Computer"]
+
+[[fields]]
+source = ["Event", "UserData", "EventXML", "Param1"]
+target = "user.name"
+omit_invalid = true
+omit_text = ["", "-", "N/A", "%%1793"]
+
+[[fields]]
+source = ["Event", "UserData", "EventXML", "Param2"]
+target = "user.domain"
+omit_invalid = true
+omit_text = ["", "-", "N/A", "%%1793"]
+
+[[fields]]
+source = ["Event", "UserData", "EventXML", "Param3"]
+target = "source.ip"
+omit_invalid = true
+omit_text = ["", "-", "N/A", "%%1793"]
+conversion = "ip"
+observation = { kind = "ip", role = "source", scope = { kind = "global" } }
+
+[[rules]]
+categories = ["network"]
+types = ["connection"]
+outcome = "unknown"

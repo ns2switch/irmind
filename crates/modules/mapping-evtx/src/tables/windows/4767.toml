@@ -1,0 +1,60 @@
+# Semantics: https://learn.microsoft.com/en-us/windows/security/threat-protection/auditing/event-4767
+
+interpreter = "irmind-mapping-tables-v2"
+id = "mapping-evtx-security-4767"
+version = "evtx-security-4767-v1"
+target_schema = "irmind-common-event-v1"
+source_contract = "irmind-source-record-v1"
+parser = "parser-evtx"
+parser_versions = ["evtx-source-v1"]
+format = "evtx"
+format_version = "evtx-source-v1"
+provider = "Microsoft-Windows-Security-Auditing"
+channel = "Security"
+native_type = "4767"
+
+[partition]
+host = ["Event", "System", "Computer"]
+
+[[fields]]
+source = ["Event", "EventData", "SubjectUserSid"]
+target = "user.id"
+omit_invalid = true
+omit_text = ["", "-", "N/A", "%%1793"]
+observation = { kind = "user", role = "actor", scope = { kind = "source_record" } }
+
+[[fields]]
+source = ["Event", "EventData", "SubjectUserName"]
+target = "user.name"
+omit_invalid = true
+omit_text = ["", "-", "N/A", "%%1793"]
+
+[[fields]]
+source = ["Event", "EventData", "SubjectDomainName"]
+target = "user.domain"
+omit_invalid = true
+omit_text = ["", "-", "N/A", "%%1793"]
+
+[[fields]]
+source = ["Event", "EventData", "TargetSid"]
+target = "user.target.id"
+omit_invalid = true
+omit_text = ["", "-", "N/A", "%%1793"]
+observation = { kind = "user", role = "target", scope = { kind = "source_record" } }
+
+[[fields]]
+source = ["Event", "EventData", "TargetUserName"]
+target = "user.target.name"
+omit_invalid = true
+omit_text = ["", "-", "N/A", "%%1793"]
+
+[[fields]]
+source = ["Event", "EventData", "TargetDomainName"]
+target = "user.target.domain"
+omit_invalid = true
+omit_text = ["", "-", "N/A", "%%1793"]
+
+[[rules]]
+categories = ["iam"]
+types = ["change"]
+outcome = "success"

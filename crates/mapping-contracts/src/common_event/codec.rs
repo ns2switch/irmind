@@ -249,6 +249,10 @@ mod tests {
         let v2 = event(CommonEventSchema::V2, fields);
         let bytes = encode_common_event(&v2).unwrap();
         assert_eq!(decode_common_event(&bytes).unwrap(), v2);
+        assert_eq!(
+            encode_common_event(&v2.into_v1().unwrap()).unwrap(),
+            v1_bytes
+        );
         assert!(decode_common_event(&bytes.replace(COMMON_EVENT_V2, COMMON_EVENT_V1)).is_err());
     }
 }
