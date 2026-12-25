@@ -457,7 +457,7 @@ fn investigation_captures_absence_in_acquired_cloudtrail_without_account_coverag
     clippy::too_many_lines,
     reason = "exercise acquisition, report and export, then alteration on the same signed case"
 )]
-fn signed_case_nine_cloudtrail_derivative_is_recalculated_before_sealing() {
+fn signed_new_case_cloudtrail_derivative_is_recalculated_before_sealing() {
     let root = tempfile::tempdir().unwrap();
     let catalog = Arc::new(
         MappingCatalog::freeze(
@@ -476,7 +476,7 @@ fn signed_case_nine_cloudtrail_derivative_is_recalculated_before_sealing() {
     let root_entry = store.entries(&case.id).unwrap().remove(0);
     assert_eq!(
         irmind_app::case_format::case_root_version(&root_entry).unwrap(),
-        9
+        irmind_app::case_format::COMMON_EVENT_V2_CASE_VERSION
     );
     let parser = catalog
         .decoder_selection("parser-json", "json-source-v1")

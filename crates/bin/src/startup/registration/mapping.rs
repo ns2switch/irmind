@@ -564,7 +564,7 @@ mod tests {
                 + usize::from(cfg!(feature = "parser-plaso"))
                 + usize::from(cfg!(feature = "parser-eztools"))
                 + usize::from(cfg!(feature = "mapping-ocsf"))
-                + 26 * usize::from(cfg!(feature = "mapping-evtx"))
+                + 13 * usize::from(cfg!(feature = "mapping-evtx"))
         );
     }
 }
