@@ -101,8 +101,9 @@ impl Engine<'_> {
         let max = self.policy.max_model_result_bytes;
         let from = call.arg("from").ok_or_else(invalid_result)?;
         let to = call.arg("to").ok_or_else(invalid_result)?;
-        let mut lines = String::new();
-        let mut visible = 0;
+        let mut rendered = Vec::new();
+        let mut used = 0;
+        let row_budget = max.saturating_sub(256);
         let mut status = result.status;
         let scoped = self.guard.case_evidence_guard(id);
         let guard = scoped.as_deref().unwrap_or(self.guard.as_ref());
@@ -118,20 +119,17 @@ impl Engine<'_> {
                 Some(hash),
                 &screened,
             )?;
-            let body = if query.fields.is_empty() {
-                screened.text
-            } else {
-                project_screened_fields(&screened.text, &query.fields)?
-            };
-            let line = format!(
-                "{} source={}#{} {}\n",
+            let (body, with_aliases) = evtx_row_view(&screened.text, &query.fields)?;
+            let prefix = format!(
+                "{} source={}#{} ",
                 time.to_rfc3339(),
                 source.as_str(),
                 row.record_index,
-                body
             );
-            // Reserve the fixed metadata and keep each row and coordinate intact.
-            if lines.len() + line.len() > max.saturating_sub(256) {
+            let necessary = prefix.len() + body.len() + 1;
+            // Keep the original rows and their coordinates before spending
+            // any bytes on optional common field names.
+            if used + necessary > row_budget {
                 if matches!(
                     status,
                     EvtxQueryStatus::Complete | EvtxQueryStatus::RowLimit
@@ -140,9 +138,10 @@ impl Engine<'_> {
                 }
                 break;
             }
-            lines.push_str(&line);
-            visible += 1;
+            used += necessary;
+            rendered.push((prefix, body, with_aliases));
         }
+        let visible = rendered.len();
         let header = format!(
             "EVTX [{from}, {to}): {}; {} files and {} rows inspected; {} unavailable rows; {visible} hits returned.\n",
             status.label(),
@@ -153,42 +152,103 @@ impl Engine<'_> {
         if header.len() > max {
             return Ok(crate::ports::model::output::utf8_prefix("EVTX response limit", max).into());
         }
-        Ok(format!("{header}{lines}"))
+        let mut output = header;
+        let mut available = row_budget.saturating_sub(used);
+        for (prefix, body, annotated) in rendered {
+            let body = annotated
+                .filter(|annotated| {
+                    let extra = annotated.len().saturating_sub(body.len());
+                    if extra <= available {
+                        available -= extra;
+                        true
+                    } else {
+                        false
+                    }
+                })
+                .unwrap_or(body);
+            output.push_str(&prefix);
+            output.push_str(&body);
+            output.push('\n');
+        }
+        Ok(output)
     }
 }
 
-fn project_screened_fields(text: &str, fields: &[EvtxProjectionField]) -> Result<String, AppError> {
+fn evtx_row_view(
+    text: &str,
+    fields: &[EvtxProjectionField],
+) -> Result<(String, Option<String>), AppError> {
     let (body, notice) = text.split_once("\nContentGuard: ").unwrap_or((text, ""));
     let Ok(value) = serde_json::from_str::<serde_json::Value>(body) else {
         // The guard can omit a whole row. Never select fields from raw input.
-        return Ok(match body {
-            "[UNTRUSTED_INSTRUCTION_REMOVED]" | "[STRUCTURED_RECORD_LIMIT]" => body,
-            _ => "[STRUCTURED_RECORD_FORMAT_UNAVAILABLE]",
-        }
-        .into());
+        return Ok(if fields.is_empty() {
+            (text.into(), None)
+        } else {
+            (
+                match body {
+                    "[UNTRUSTED_INSTRUCTION_REMOVED]" | "[STRUCTURED_RECORD_LIMIT]" => body,
+                    _ => "[STRUCTURED_RECORD_FORMAT_UNAVAILABLE]",
+                }
+                .into(),
+                None,
+            )
+        });
     };
+    if fields.is_empty() {
+        let mut aliases = serde_json::Map::new();
+        for section in ["System", "EventData", "UserData"] {
+            if let Some(fields) = value["Event"][section].as_object() {
+                for name in fields.keys() {
+                    let field = EvtxProjectionField {
+                        section,
+                        name: name.clone(),
+                    };
+                    if let Some(common) = stable_common_field_name(&field, &value) {
+                        aliases.insert(format!("{section}.{name}"), common.into());
+                    }
+                }
+            }
+        }
+        let annotated = annotate_row(value, aliases, notice)?;
+        return Ok((text.into(), annotated));
+    }
+
     let mut projection = serde_json::Map::new();
     let mut aliases = serde_json::Map::new();
     for field in fields {
         let key = format!("{}.{}", field.section, field.name);
-        let selected = value
-            .get("Event")
-            .and_then(|event| event.get(field.section))
-            .and_then(|section| section.get(&field.name))
-            .cloned()
-            .unwrap_or(serde_json::Value::Null);
+        let selected = value["Event"][field.section][&field.name].clone();
         if let Some(alias) = stable_common_field_name(field, &value) {
             aliases.insert(key.clone(), alias.into());
         }
         projection.insert(key, selected);
     }
-    if !aliases.is_empty() {
-        projection.insert(
-            "common_field_names".into(),
-            serde_json::Value::Object(aliases),
-        );
+    let projection = serde_json::Value::Object(projection);
+    let unchanged = encode_evtx_view(&projection, notice)?;
+    let annotated = annotate_row(projection, aliases, notice)?;
+    Ok((unchanged, annotated))
+}
+
+fn annotate_row(
+    mut body: serde_json::Value,
+    aliases: serde_json::Map<String, serde_json::Value>,
+    notice: &str,
+) -> Result<Option<String>, AppError> {
+    let Some(object) = body.as_object_mut() else {
+        return Ok(None);
+    };
+    if aliases.is_empty() || object.contains_key("common_field_names") {
+        return Ok(None);
     }
-    let mut body = serde_json::to_string(&projection).map_err(|_| invalid_result())?;
+    object.insert(
+        "common_field_names".into(),
+        serde_json::Value::Object(aliases),
+    );
+    encode_evtx_view(&body, notice).map(Some)
+}
+
+fn encode_evtx_view(value: &serde_json::Value, notice: &str) -> Result<String, AppError> {
+    let mut body = serde_json::to_string(value).map_err(|_| invalid_result())?;
     if !notice.is_empty() {
         use std::fmt::Write as _;
         let _ = write!(body, "\nContentGuard: {notice}");
@@ -289,6 +349,26 @@ mod tests {
     use super::*;
 
     #[test]
+    fn default_view_keeps_native_values_and_adds_only_known_aliases() {
+        let rendered = r##"{"Event":{"System":{"EventID":"4624","Channel":"Security","Provider":{"#attributes":{"Name":"Microsoft-Windows-Security-Auditing"}}},"EventData":{"IpAddress":"192.0.2.1","Generic":"keep"}}}"##;
+        let (original, with_aliases) = evtx_row_view(rendered, &[]).unwrap_or_default();
+        assert_eq!(original, rendered);
+        let value: serde_json::Value =
+            serde_json::from_str(&with_aliases.unwrap_or_default()).unwrap_or_default();
+        assert_eq!(value["Event"]["EventData"]["IpAddress"], "192.0.2.1");
+        assert_eq!(value["Event"]["EventData"]["Generic"], "keep");
+        assert_eq!(
+            value["common_field_names"]["EventData.IpAddress"],
+            "source.ip"
+        );
+        assert!(
+            value["common_field_names"]
+                .get("EventData.Generic")
+                .is_none()
+        );
+    }
+
+    #[test]
     fn projection_keeps_guard_decision_and_returns_only_requested_fields() {
         let fields = [EvtxProjectionField {
             section: "EventData",
@@ -296,7 +376,8 @@ mod tests {
         }];
         let guard_output = r##"{"Event":{"System":{"EventID":200,"Channel":"Microsoft-Windows-TaskScheduler/Operational","Provider":{"#attributes":{"Name":"Microsoft-Windows-TaskScheduler"}}},"EventData":{"TaskName":"ExampleTask","Other":"unused"}}}
 ContentGuard: Event record.Event.attributes.xmlns · instruction-in-evidence · 1"##;
-        let result = project_screened_fields(guard_output, &fields).unwrap_or_default();
+        let (body, annotated) = evtx_row_view(guard_output, &fields).unwrap_or_default();
+        let result = annotated.unwrap_or(body);
         let (body, _) = result.split_once("\nContentGuard: ").unwrap_or_default();
         let body: serde_json::Value = serde_json::from_str(body).unwrap_or_default();
         assert_eq!(body["EventData.TaskName"], "ExampleTask");
@@ -307,7 +388,9 @@ ContentGuard: Event record.Event.attributes.xmlns · instruction-in-evidence · 
         assert!(result.contains("instruction-in-evidence"));
         assert!(!result.contains("Other"));
         assert_eq!(
-            project_screened_fields("[UNTRUSTED_INSTRUCTION_REMOVED]", &fields).unwrap_or_default(),
+            evtx_row_view("[UNTRUSTED_INSTRUCTION_REMOVED]", &fields)
+                .unwrap_or_default()
+                .0,
             "[UNTRUSTED_INSTRUCTION_REMOVED]"
         );
     }
