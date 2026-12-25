@@ -15,7 +15,36 @@ const SECURITY: &str = "Microsoft-Windows-Security-Auditing";
 const RDP: &str = "Microsoft-Windows-TerminalServices-RemoteConnectionManager";
 const WMI: &str = "Microsoft-Windows-WMI-Activity";
 
+#[path = "tests/indexed.rs"]
+mod indexed;
+
 fn source(id: &str, provider: &str, channel: &str, payload: &Value) -> SourceRecordV1 {
+    fixture(
+        id,
+        provider,
+        channel,
+        payload,
+        &FixtureOrigin {
+            evidence: [7; 32],
+            index: 17,
+            file: "synthetic.evtx",
+        },
+    )
+}
+
+struct FixtureOrigin<'a> {
+    evidence: [u8; 32],
+    index: u64,
+    file: &'a str,
+}
+
+fn fixture(
+    id: &str,
+    provider: &str,
+    channel: &str,
+    payload: &Value,
+    origin: &FixtureOrigin<'_>,
+) -> SourceRecordV1 {
     let mut event = json!({
         "System": {
             "Computer": "observer.example.invalid",
@@ -30,14 +59,14 @@ fn source(id: &str, provider: &str, channel: &str, payload: &Value) -> SourceRec
         .extend(payload.as_object().unwrap().clone());
     SourceRecordV1::try_new(
         EventOrigin::try_new(
-            EvidenceHash::from_bytes([7; 32]),
-            17,
+            EvidenceHash::from_bytes(origin.evidence),
+            origin.index,
             None,
             "parser-evtx",
             "evtx-source-v1",
         )
         .unwrap(),
-        "synthetic.evtx",
+        origin.file,
         Some(IndexedTime::from_rfc3339("2026-01-02T03:04:05.1234567Z", false).unwrap()),
         SourceFormatV1::try_new(
             "evtx",

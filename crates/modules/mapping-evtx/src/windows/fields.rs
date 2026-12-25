@@ -1,3 +1,5 @@
+mod accounts;
+
 use irmind_domain::{
     BoundedObservations, CommonEventSchema, CommonEventV1, CommonField, CommonValue,
     EntityIdentityScope, EntityObservation, EntityRole, EventText, ObservedEntity,
@@ -12,6 +14,7 @@ pub(super) fn project(
     source: &SourceRecordV1,
     output: MappingOutput,
     schema: CommonEventSchema,
+    proposed: bool,
 ) -> Result<MappingOutput, MappingError> {
     let extra = schema == CommonEventSchema::V2;
     let partition = output.partition().clone();
@@ -24,8 +27,13 @@ pub(super) fn project(
             .with_code(code)
             .map_err(|_| MappingError::InvalidOutput)?;
     }
-    let mut context = record.common.context().clone();
-    let mut observations = record.common.observations().values().to_vec();
+    if proposed && let Some(action) = session_action(source) {
+        header = header
+            .with_action(action)
+            .map_err(|_| MappingError::InvalidOutput)?;
+        record.indexed.record.event = action.into();
+    }
+    let (mut context, mut observations) = accounts::project(source, &record.common, proposed)?;
     if extra {
         project_metadata(source, &mut context, &mut observations, &mut diagnostics)?;
     }
@@ -45,6 +53,35 @@ pub(super) fn project(
         partition,
         diagnostics,
     )
+}
+
+fn session_action(source: &SourceRecordV1) -> Option<&'static str> {
+    let id = source
+        .format()
+        .discriminators()
+        .get(&SourceDiscriminator::RecordType)?;
+    match id.as_str() {
+        "23" => Some("session-logoff"),
+        "4647" => Some("session-logoff-request"),
+        "24" | "39" | "4779" => Some("session-disconnect"),
+        "25" | "4778" => Some("session-reconnect"),
+        "40" => {
+            let reason = source
+                .fields()
+                .field("Event")?
+                .field("UserData")?
+                .field("EventXML")?
+                .field("Reason")?;
+            let reason = match reason {
+                SourceValue::Number(number) => number.as_str(),
+                value => value.as_text()?,
+            };
+            // Explicit disconnect or timeout. Replacement, logoff and
+            // unidentified reasons don't establish a standalone disconnect.
+            matches!(reason, "1" | "3" | "4" | "11").then_some("session-disconnect")
+        }
+        _ => None,
+    }
 }
 
 fn project_metadata(
@@ -142,6 +179,7 @@ fn project_logon_id(
         SourceValue::Text(value) if super::super::optional::missing_identifier(value) => {
             return Ok(None);
         }
+        SourceValue::Text(value) if matches!(value.as_str(), "0x0" | "0X0") => return Ok(None),
         SourceValue::Text(value) => {
             let digits = value
                 .strip_prefix("0x")

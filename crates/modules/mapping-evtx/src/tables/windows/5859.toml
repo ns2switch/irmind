@@ -16,6 +16,13 @@ native_type = "5859"
 [partition]
 host = ["Event", "System", "Computer"]
 
+[[fields]]
+source = ["Event", "System", "Computer"]
+target = "host.name"
+omit_invalid = true
+omit_text = ["", "-", "N/A", "%%1793"]
+observation = { kind = "host", role = "observer", scope = { kind = "host", path = ["Event", "System", "Computer"] } }
+
 [[rules]]
 categories = ["api"]
 types = ["info"]

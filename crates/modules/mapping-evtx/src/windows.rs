@@ -15,7 +15,7 @@ use std::sync::Arc;
 
 const BUILD: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/native-mapping-manifest.bin"));
 
-type Rule = (SourceSelector, Arc<dyn SourceMapper>);
+type Rule = (SourceSelector, Arc<dyn SourceMapper>, bool);
 type ChannelRules = BTreeMap<Option<String>, Rule>;
 
 pub struct WindowsChannelMapping {
@@ -40,7 +40,12 @@ impl WindowsChannelMapping {
             let table = TableMapping::bundled(definition, reviewed.identity().implementation())?;
             Ok::<Arc<dyn SourceMapper>, MappingError>(Arc::new(table))
         });
-        for mapper in existing.iter().cloned().map(Ok).chain(reviewed) {
+        for (mapper, proposed) in existing
+            .iter()
+            .cloned()
+            .map(|mapper| (Ok(mapper), false))
+            .chain(reviewed.map(|mapper| (mapper, true)))
+        {
             let mapper = mapper?;
             if mapper.manifest().compatibility_projection() {
                 return Err(MappingError::InvalidDefinition);
@@ -61,7 +66,10 @@ impl WindowsChannelMapping {
                 if groups
                     .entry((channel.clone(), provider.clone()))
                     .or_default()
-                    .insert(native_event, (selector.clone(), Arc::clone(&mapper)))
+                    .insert(
+                        native_event,
+                        (selector.clone(), Arc::clone(&mapper), proposed),
+                    )
                     .is_some()
                 {
                     return Err(MappingError::DuplicateIdentity);
@@ -86,7 +94,7 @@ impl WindowsChannelMapping {
         let hash = EvidenceHash::from_bytes(irmind_mapping_contracts::sha256(BUILD));
         // Also bind definitions supplied by the executable, outside this crate.
         let mut dependencies = hash.as_str().as_bytes().to_vec();
-        for (_, mapper) in rules.values() {
+        for (_, mapper, _) in rules.values() {
             let identity = mapper.manifest().identity();
             for component in [
                 identity.id(),
@@ -109,7 +117,7 @@ impl WindowsChannelMapping {
             identity,
             rules
                 .values()
-                .map(|(selector, _)| selector.clone())
+                .map(|(selector, _, _)| selector.clone())
                 .collect(),
             MappingProvenance::NativeBuild {
                 manifest: BUILD.to_vec(),
@@ -134,10 +142,10 @@ impl SourceMapper for WindowsChannelMapping {
             .format()
             .discriminators()
             .get(&SourceDiscriminator::RecordType);
-        let (_, mapper) = self
+        let (_, mapper, proposed) = self
             .rules
             .iter()
-            .find(|(id, (selector, _))| {
+            .find(|(id, (selector, _, _))| {
                 (id.is_none() || id.as_ref() == event_id) && selector.matches(source)
             })
             .map(|(_, rule)| rule)
@@ -150,7 +158,7 @@ impl SourceMapper for WindowsChannelMapping {
             )?,
             Err(error) => return Err(error),
         };
-        fields::project(source, output, self.schema)
+        fields::project(source, output, self.schema, *proposed)
     }
 }
 

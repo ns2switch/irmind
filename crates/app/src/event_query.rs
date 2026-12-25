@@ -357,6 +357,16 @@ impl EventQuery {
         !self.fields.is_empty()
     }
 
+    pub fn requests_event_code(&self) -> bool {
+        self.fields
+            .iter()
+            .any(|field| field.0 == "common.event.code")
+            || self
+                .predicates
+                .iter()
+                .any(|predicate| predicate.field() == "common.event.code")
+    }
+
     pub fn requests_fields(&self) -> bool {
         !self.fields.is_empty() || !self.predicates.is_empty()
     }

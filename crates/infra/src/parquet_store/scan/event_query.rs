@@ -749,7 +749,7 @@ impl<'case> Scan<'case> {
         let raw = json!({
             "source": source,
             "unstructured": source.is_none().then_some(raw),
-            "common": common_values(event),
+            "common": common_values(event, self.query.requests_event_code()),
             "entities": event.observations().values().iter().map(|observation| observation.entity().value()).collect::<Vec<_>>(),
         });
         let screened = self

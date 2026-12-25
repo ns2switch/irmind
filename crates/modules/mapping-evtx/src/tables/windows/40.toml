@@ -17,6 +17,13 @@ native_type = "40"
 host = ["Event", "System", "Computer"]
 
 [[fields]]
+source = ["Event", "System", "Computer"]
+target = "host.name"
+omit_invalid = true
+omit_text = ["", "-", "N/A", "%%1793"]
+observation = { kind = "host", role = "observer", scope = { kind = "host", path = ["Event", "System", "Computer"] } }
+
+[[fields]]
 source = ["Event", "UserData", "EventXML", "Session"]
 target = "irmind.session.id"
 omit_invalid = true
@@ -25,6 +32,6 @@ observation = { kind = "session", role = "subject", scope = { kind = "host", pat
 
 [[rules]]
 categories = ["session"]
-types = ["connection"]
-outcome = "success"
+types = ["info"]
+outcome = "unknown"
 kind = "event"

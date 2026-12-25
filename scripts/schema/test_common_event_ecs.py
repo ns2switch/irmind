@@ -6,6 +6,11 @@ from pathlib import Path
 import re
 import unittest
 
+from windows_rule_review import (
+    PUBLISHED_OPERATION_EXCEPTIONS, PUBLISHED_TABLE_EXCEPTIONS, REVIEW,
+    classifications, native_operation_exceptions, render_review,
+)
+
 
 HERE = Path(__file__).resolve().parent
 COMMON = HERE.parents[1] / "crates/domain/src/common_event"
@@ -73,6 +78,14 @@ class CommonEventEcsTest(unittest.TestCase):
                 continue
             with self.subTest(field=name):
                 self.assertIn(ECS["types"][name], TYPES[kind])
+
+    def test_windows_category_type_pairs(self):
+        self.assertEqual(classifications(), PUBLISHED_TABLE_EXCEPTIONS)
+        self.assertEqual(native_operation_exceptions(), PUBLISHED_OPERATION_EXCEPTIONS)
+
+    def test_windows_review_matches_the_proposed_tables(self):
+        original = REVIEW.read_text()
+        self.assertEqual(render_review(original), original)
 
     def test_network_direction(self):
         source = (COMMON / "value.rs").read_text()
