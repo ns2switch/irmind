@@ -13,7 +13,7 @@ use irmind_mapping_contracts::{
     IndexedGraphRecord, PartitionProfile,
     source_mapping::{
         MappingDiagnostic, MappingPartition, MappingProvenance, SourceDiscriminator,
-        SourceSelector, SourceValue,
+        SourceSelector, SourceValue, insert_optional_field, optional_projection,
     },
 };
 use std::collections::{BTreeMap, BTreeSet};
@@ -70,15 +70,18 @@ impl SourceMapper for AuditMapping {
             return Err(invalid());
         }
         let exec = rows.iter().any(|r| text(r, "type") == Some("EXECVE"));
-        let header = header(source, syscall, exec)?;
         let mut mapped = Context::new(source);
+        let header = header(source, syscall, exec, &mut mapped.diagnostics)?;
         if let Some(row) = syscall {
             mapped.syscall(row)?;
         }
-        let host = text(source.fields(), "node").unwrap_or("");
+        let host = match source.fields().field("node") {
+            None | Some(SourceValue::Null) => "",
+            Some(value) => value.as_text().ok_or_else(invalid)?,
+        };
         mapped.text(
             F::HostName,
-            Some(host),
+            source.fields().field("node"),
             Some((ObservedEntityKind::Host, R::Observer)),
         )?;
         let common = CommonEventV1::try_new(
@@ -96,7 +99,7 @@ impl SourceMapper for AuditMapping {
             indexed,
             common,
             MappingPartition::try_new(PartitionProfile::EndpointHost, "", "", host)?,
-            vec![],
+            mapped.diagnostics,
         )?;
         Ok(output)
     }
@@ -105,6 +108,7 @@ fn header(
     source: &SourceRecordV1,
     syscall: Option<&SourceValue>,
     exec: bool,
+    diagnostics: &mut Vec<MappingDiagnostic>,
 ) -> Result<EventHeaderV1, MappingError> {
     if syscall.is_none() && !exec {
         return Ok(EventHeaderV1::default());
@@ -132,8 +136,12 @@ fn header(
         outcome,
         EventKind::Event,
     );
-    if let Some(action) = syscall.and_then(|s| text(s, "syscall")) {
-        header = header.with_action(action).map_err(|_| invalid())?;
+    let action = optional_text(syscall.and_then(|row| row.field("syscall")), diagnostics)?;
+    if let Some(action) = action {
+        let projected = header.clone().with_action(action).map_err(|_| invalid());
+        if let Some(projected) = optional_projection(projected, diagnostics)? {
+            header = projected;
+        }
     }
     Ok(header)
 }
@@ -141,6 +149,7 @@ struct Context<'a> {
     source: &'a SourceRecordV1,
     fields: EventContextV1,
     observations: Vec<EntityObservation>,
+    diagnostics: Vec<MappingDiagnostic>,
 }
 impl<'a> Context<'a> {
     fn new(source: &'a SourceRecordV1) -> Self {
@@ -148,36 +157,40 @@ impl<'a> Context<'a> {
             source,
             fields: EventContextV1::default(),
             observations: vec![],
+            diagnostics: vec![],
         }
     }
     fn syscall(&mut self, row: &SourceValue) -> Result<(), MappingError> {
         self.text(
             F::UserId,
-            text(row, "uid"),
+            row.field("uid"),
             Some((ObservedEntityKind::User, R::Actor)),
         )?;
         self.text(
             F::UserEffectiveId,
-            text(row, "euid"),
+            row.field("euid"),
             Some((ObservedEntityKind::User, R::Actor)),
         )?;
         self.text(
             F::UserTargetId,
-            text(row, "obj_uid"),
+            row.field("obj_uid"),
             Some((ObservedEntityKind::User, R::Target)),
         )?;
         self.text(
             F::ProcessName,
-            text(row, "comm"),
+            row.field("comm"),
             Some((ObservedEntityKind::Process, R::Subject)),
         )?;
-        self.text(F::ProcessExecutable, text(row, "exe"), None)?;
+        self.text(F::ProcessExecutable, row.field("exe"), None)?;
         for (name, field, role) in [
             ("pid", F::ProcessPid, R::Subject),
             ("ppid", F::ProcessParentPid, R::Parent),
         ] {
-            if let Some(pid) = text(row, name) {
-                let pid = pid.parse().map_err(|_| invalid())?;
+            let raw = optional_text(row.field(name), &mut self.diagnostics)?;
+            if let Some(raw) = raw
+                && let Some(pid) =
+                    optional_projection(raw.parse().map_err(|_| invalid()), &mut self.diagnostics)?
+            {
                 self.value(
                     field,
                     CommonValue::Unsigned(pid),
@@ -190,17 +203,19 @@ impl<'a> Context<'a> {
     fn text(
         &mut self,
         field: F,
-        value: Option<&str>,
+        value: Option<&SourceValue>,
         observation: Option<(ObservedEntityKind, R)>,
     ) -> Result<(), MappingError> {
-        let Some(value) = value.filter(|s| !s.is_empty() && *s != "-" && *s != "(null)") else {
-            return Ok(());
-        };
-        self.value(
-            field,
-            CommonValue::Text(EventText::new(value).map_err(|_| invalid())?),
-            observation,
-        )
+        let raw = optional_text(value, &mut self.diagnostics)?;
+        if let Some(raw) = raw.filter(|value| !matches!(*value, "" | "-" | "(null)"))
+            && let Some(value) = optional_projection(
+                EventText::new(raw).map_err(|_| invalid()),
+                &mut self.diagnostics,
+            )?
+        {
+            self.value(field, CommonValue::Text(value), observation)?;
+        }
+        Ok(())
     }
     fn value(
         &mut self,
@@ -208,21 +223,35 @@ impl<'a> Context<'a> {
         value: CommonValue,
         observation: Option<(ObservedEntityKind, R)>,
     ) -> Result<(), MappingError> {
+        let field_value = match &value {
+            CommonValue::Text(text) => text.as_str().to_owned(),
+            CommonValue::Unsigned(value) => value.to_string(),
+            _ => return Err(MappingError::InvalidOutput),
+        };
+        if !insert_optional_field(&mut self.fields, field, value, &mut self.diagnostics)? {
+            return Ok(());
+        }
         if let Some((kind, role)) = observation {
-            let text = match &value {
-                CommonValue::Text(t) => t.as_str().to_owned(),
-                CommonValue::Unsigned(v) => v.to_string(),
-                _ => return Err(invalid()),
-            };
             let scope = EntityIdentityScope::SourceRecord {
                 source: self.source.origin().source().clone(),
                 record: self.source.origin().record(),
             };
-            let entity = ObservedEntity::try_new(kind, &text, scope).map_err(|_| invalid())?;
+            let projected = ObservedEntity::try_new(kind, &field_value, scope)
+                .and_then(|entity| EntityObservation::try_new(entity, role, field))
+                .map_err(|_| invalid());
             self.observations
-                .push(EntityObservation::try_new(entity, role, field).map_err(|_| invalid())?);
+                .extend(optional_projection(projected, &mut self.diagnostics)?);
         }
-        self.fields.try_insert(field, value).map_err(|_| invalid())
+        Ok(())
+    }
+}
+fn optional_text<'a>(
+    value: Option<&'a SourceValue>,
+    diagnostics: &mut Vec<MappingDiagnostic>,
+) -> Result<Option<&'a str>, MappingError> {
+    match value {
+        None | Some(SourceValue::Null) => Ok(None),
+        Some(value) => optional_projection(value.as_text().ok_or_else(invalid), diagnostics),
     }
 }
 fn text<'a>(row: &'a SourceValue, key: &str) -> Option<&'a str> {

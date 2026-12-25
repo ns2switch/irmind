@@ -42,8 +42,9 @@ impl ReadJob {
         let mut file = self.open(&source.manifest)?;
         authenticate(&mut file, &source.manifest.source, &self.cancel)?;
         let catalog = self.replay_catalog(&source, &entries)?;
-        let decoder = catalog.decoder(source.set.decoder().id(), source.set.decoder().version())
-            .map_err(|_| unavailable("The signed source decoder is unavailable; use the IRMind version that created this case"))?;
+        let decoder = catalog
+            .decoder(source.set.decoder().id(), source.set.decoder().version())
+            .map_err(irmind_app::source_mapping::reconstruction_error)?;
         let time = source
             .set
             .time_context()
@@ -106,7 +107,9 @@ impl ReadJob {
         {
             catalog.as_ref().clone()
         } else {
-            catalog.frozen_for_profile(&source.profile).map_err(|_| unavailable("The signed source decoder is unavailable; use the IRMind version that created this case"))?
+            catalog
+                .frozen_for_profile(&source.profile)
+                .map_err(irmind_app::source_mapping::reconstruction_error)?
         };
         Ok(if source.manifest.parser_id == "parser-evtx" {
             let partial = irmind_app::evtx_inactive::signed_partial_sources(entries)?;

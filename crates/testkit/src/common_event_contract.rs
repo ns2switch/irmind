@@ -155,7 +155,7 @@ pub fn assert_optional_mapping_field_preserves_projection(
     source_field: &str,
     common_field: &str,
 ) -> Result<(), String> {
-    use irmind_domain::{CommonField, SourceNumber, SourceValue};
+    use irmind_domain::CommonField;
 
     let omitted = CommonField::parse(common_field).map_err(|error| error.to_string())?;
     let (name, bytes) = fixture;
@@ -183,6 +183,20 @@ pub fn assert_optional_mapping_field_preserves_projection(
     .map_err(|error| error.to_string())?;
     let (baseline, expected) =
         baseline.ok_or_else(|| format!("fixture has no projected {source_field}"))??;
+    check_optional_mapping_field(mapper, &baseline, &[source_field], omitted, &expected)
+}
+
+pub fn check_optional_mapping_field(
+    mapper: &dyn SourceMapper,
+    baseline: &irmind_domain::SourceRecordV1,
+    path: &[&str],
+    omitted: irmind_domain::CommonField,
+    expected: &irmind_app::source_mapping::MappingOutput,
+) -> Result<(), String> {
+    use irmind_domain::{CommonField, SourceNumber, SourceValue};
+
+    let (key, parents) = path.split_last().ok_or("missing source field path")?;
+    let source_field = path.join(".");
     for value in [
         SourceValue::Text("x".repeat(9000)),
         SourceValue::Text("invalid\0value".into()),
@@ -192,16 +206,26 @@ pub fn assert_optional_mapping_field_preserves_projection(
         SourceValue::Array(vec![SourceValue::Null]),
         SourceValue::Null,
     ] {
-        let SourceValue::Object(mut fields) = baseline.fields().clone() else {
-            return Err("fixture source fields must be an object".into());
+        let mut fields = baseline.fields().clone();
+        let mut parent = &mut fields;
+        for segment in parents {
+            let SourceValue::Object(entries) = parent else {
+                return Err(format!("invalid parent of {source_field}"));
+            };
+            parent = entries
+                .get_mut(*segment)
+                .ok_or_else(|| format!("missing parent of {source_field}"))?;
+        }
+        let SourceValue::Object(entries) = parent else {
+            return Err(format!("invalid parent of {source_field}"));
         };
-        fields.insert(source_field.into(), value);
+        entries.insert((*key).into(), value);
         let source = irmind_domain::SourceRecordV1::try_from_source(
             baseline.origin().clone(),
             baseline.reference().clone(),
             baseline.timestamp(),
             baseline.format().clone(),
-            SourceValue::Object(fields),
+            fields,
             baseline.annotations().clone(),
         )
         .map_err(|error| error.to_string())?;
@@ -213,10 +237,20 @@ pub fn assert_optional_mapping_field_preserves_projection(
                 "projection changed beyond omission of {source_field}"
             ));
         }
-        for field in irmind_domain::CommonField::all().filter(|field| *field != omitted) {
+        for field in CommonField::all().filter(|field| *field != omitted) {
             if common.context().get(field) != expected.context().get(field) {
                 return Err(format!("omitting {source_field} erased {field:?}"));
             }
+        }
+        if common.observations().values().iter().ne(expected
+            .observations()
+            .values()
+            .iter()
+            .filter(|value| value.field() != omitted))
+        {
+            return Err(format!(
+                "omitting {source_field} changed unrelated observations"
+            ));
         }
     }
     Ok(())

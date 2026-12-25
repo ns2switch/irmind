@@ -3,7 +3,9 @@ use irmind_domain::{
     CommonField as F, CommonFieldType, CommonValue, EntityIdentityScope, EntityObservation,
     EntityRole as R, EventContextV1, EventText, ObservedEntity, ObservedEntityKind as K,
 };
-use irmind_mapping_contracts::source_mapping::{MappingDiagnostic, MappingError, SourceRecordV1};
+use irmind_mapping_contracts::source_mapping::{
+    MappingDiagnostic, MappingError, SourceRecordV1, insert_optional_field, optional_projection,
+};
 type Field = (&'static str, F, Option<(K, R)>);
 const ZEEK: &[Field] = &[
     ("id.orig_h", F::SourceIp, Some((K::Ip, R::Source))),
@@ -100,14 +102,15 @@ pub(super) fn project(
         let Some(text) = view.get(path) else {
             continue;
         };
-        if let Err(error) = insert(source, text, field, observation, context, observations) {
-            if error != MappingError::UnsupportedSourceValue {
-                return Err(error);
-            }
-            if !diagnostics.contains(&MappingDiagnostic::UnsupportedValue) {
-                diagnostics.push(MappingDiagnostic::UnsupportedValue);
-            }
-        }
+        insert(
+            source,
+            text,
+            field,
+            observation,
+            context,
+            observations,
+            diagnostics,
+        )?;
     }
     if !zeek && kind == "dns" {
         dns_questions(source, view, context, observations, diagnostics)?;
@@ -123,6 +126,7 @@ pub(super) fn project(
             Some((K::Domain, R::Destination)),
             context,
             observations,
+            diagnostics,
         )?;
     }
     Ok(())
@@ -134,15 +138,25 @@ fn insert(
     observation: Option<(K, R)>,
     context: &mut EventContextV1,
     observations: &mut Vec<EntityObservation>,
+    diagnostics: &mut Vec<MappingDiagnostic>,
 ) -> Result<(), MappingError> {
-    let value = match field.value_type() {
-        CommonFieldType::Ip => CommonValue::Ip(text.parse().map_err(bad)?),
+    let converted = match field.value_type() {
+        CommonFieldType::Ip => text.parse().map(CommonValue::Ip).map_err(bad),
         CommonFieldType::Port | CommonFieldType::HttpStatus => {
-            CommonValue::Unsigned(text.parse().map_err(bad)?)
+            text.parse().map(CommonValue::Unsigned).map_err(bad)
         }
-        _ => CommonValue::Text(EventText::new(text).map_err(bad)?),
+        _ => EventText::new(text).map(CommonValue::Text).map_err(bad),
     };
-    let entity = if let Some((kind, role)) = observation {
+    let Some(value) = optional_projection(converted, diagnostics)? else {
+        return Ok(());
+    };
+    let entity_text = match &value {
+        CommonValue::Ip(ip) => ip.to_string(),
+        _ => text.into(),
+    };
+    if insert_optional_field(context, field, value, diagnostics)?
+        && let Some((kind, role)) = observation
+    {
         let scope = if matches!(kind, K::Ip | K::Domain) {
             EntityIdentityScope::Global
         } else {
@@ -151,24 +165,10 @@ fn insert(
                 record: source.origin().record(),
             }
         };
-        let text = match &value {
-            CommonValue::Ip(ip) => ip.to_string(),
-            _ => text.into(),
-        };
-        Some(
-            EntityObservation::try_new(
-                ObservedEntity::try_new(kind, &text, scope).map_err(bad)?,
-                role,
-                field,
-            )
-            .map_err(bad)?,
-        )
-    } else {
-        None
-    };
-    context.try_insert(field, value).map_err(bad)?;
-    if let Some(entity) = entity {
-        observations.push(entity);
+        let entity = ObservedEntity::try_new(kind, &entity_text, scope)
+            .and_then(|entity| EntityObservation::try_new(entity, role, field))
+            .map_err(bad);
+        observations.extend(optional_projection(entity, diagnostics)?);
     }
     Ok(())
 }
@@ -207,6 +207,7 @@ fn dns_questions(
             Some((K::Domain, R::Subject)),
             context,
             observations,
+            diagnostics,
         )?;
     }
     if let Some(kind) = question
@@ -220,6 +221,7 @@ fn dns_questions(
             None,
             context,
             observations,
+            diagnostics,
         )?;
     }
     Ok(())

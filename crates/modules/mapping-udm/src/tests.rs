@@ -141,15 +141,22 @@ fn unsupported_repeated_values_remain_original_with_a_coverage_diagnostic() {
     }
 }
 #[test]
-fn malformed_typed_values_fail_mapping_instead_of_removing_a_filter() {
+fn malformed_typed_values_omit_only_the_affected_field() {
     let sample = std::str::from_utf8(SAMPLE)
         .unwrap()
         .replace("203.0.113.77", "not-an-ip");
+    let mapping = UdmMapping::new().unwrap();
+    let expected = mapping.map(&records(SAMPLE)[0]).unwrap();
+    let actual = mapping.map(&records(sample.as_bytes())[0]).unwrap();
+    assert_eq!(
+        actual.record().common.event(),
+        expected.record().common.event()
+    );
+    assert!(actual.record().common.context().get(F::SourceIp).is_none());
     assert!(
-        UdmMapping::new()
-            .unwrap()
-            .map(&records(sample.as_bytes())[0])
-            .is_err()
+        actual
+            .diagnostics()
+            .contains(&irmind_app::source_mapping::MappingDiagnostic::UnsupportedValue)
     );
 }
 #[test]

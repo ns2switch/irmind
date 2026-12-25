@@ -155,7 +155,7 @@ fn explicit_realm_and_record_scope_prevent_user_and_pid_aliasing() {
     }
 }
 #[test]
-fn invalid_typed_fields_are_rejected_and_all_six_classes_are_explicit() {
+fn invalid_optional_fields_are_omitted_and_all_six_classes_are_explicit() {
     let text = std::str::from_utf8(SAMPLE).unwrap();
     let mapper = OcsfMapping::new().unwrap();
     for bad in [
@@ -164,7 +164,13 @@ fn invalid_typed_fields_are_rejected_and_all_six_classes_are_explicit() {
             .replace("\"class_uid\":3002", "\"class_uid\":1007")
             .replace("\"category_uid\":3", "\"category_uid\":1"),
     ] {
-        assert!(mapper.map(&records(bad.as_bytes()).remove(0)).is_err());
+        let output = mapper.map(&records(bad.as_bytes()).remove(0)).unwrap();
+        assert_ne!(output.record().common.event().categories().bits(), 0);
+        assert!(
+            output
+                .diagnostics()
+                .contains(&MappingDiagnostic::UnsupportedValue)
+        );
     }
     for (class, category, expected) in [
         (1001, 1, EventCategory::File),

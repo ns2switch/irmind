@@ -32,8 +32,8 @@ pub use skill_contract::{run_skill_compiler_contract, run_skill_store_contract};
 pub use source_file_contract::run_source_file_mapping_contract;
 mod contract_support;
 pub use common_event_contract::{
-    assert_optional_mapping_field_preserves_projection, run_cluster_source_mapping_contract,
-    run_source_mapping_contract,
+    assert_optional_mapping_field_preserves_projection, check_optional_mapping_field,
+    run_cluster_source_mapping_contract, run_source_mapping_contract,
 };
 mod edr_contract;
 mod fakes;

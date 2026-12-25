@@ -2,7 +2,7 @@
 
 [Español](es/previous-versions.md)
 
-The current format is case 8 and export V12. Cases from v0.8.0-alpha.1
+The current format is case 9 and export V12. Cases from v0.8.0-alpha.1
 use case 7 and export V11 and need the exact alpha binary. To open, verify,
 export or delete a case from 0.7.x, use the exact 0.7.x binary that created
 it. Homebrew upgrades can remove older binaries. Before upgrading an open
@@ -13,6 +13,8 @@ The v0.8.0 and v0.8.1 tags exist without published releases. Two serde_json secu
 Its serde_json security update changes the
 19 native mapping identities. Keep the exact creating binary when a
 case requires exact artifact reconstruction.
+
+To reconstruct a case with its original native mappings, keep the exact version that created it. See [reconstructing older cases](cases.md#reconstructing-older-cases) for the checks available in a newer version.
 
 ## Download and verify a specific tag
 

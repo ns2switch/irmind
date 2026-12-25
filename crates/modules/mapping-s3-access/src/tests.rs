@@ -60,17 +60,7 @@ fn s3_mapping_preserves_status_and_measures_response_bytes_independently_of_obje
     assert!(rows[2].indexed.record.text.contains("REST.FUTURE.EXAMPLE"));
 }
 
-#[test]
-fn malformed_optional_values_preserve_other_fields_and_the_header() {
-    use irmind_mapping_contracts::source_mapping::{MappingDiagnostic, SourceNumber, SourceValue};
-
-    let mapper = S3AccessMapping::new().unwrap();
-    let retired = S3AccessMapping::retired().unwrap();
-    assert_ne!(mapper.manifest().identity(), retired.manifest().identity());
-    assert_eq!(
-        mapper.manifest().selectors(),
-        retired.manifest().selectors()
-    );
+fn first_s3_record() -> SourceRecordV1 {
     let source = SourceReferenceV1::file("access.log").unwrap();
     let cancel = CancellationToken::new();
     let mut baseline = None;
@@ -94,10 +84,22 @@ fn malformed_optional_values_preserve_other_fields_and_the_header() {
             },
         )
         .unwrap();
-    let baseline = baseline.unwrap();
+    baseline.unwrap()
+}
+
+#[test]
+fn the_retired_s3_projection_is_only_available_to_a_matching_profile() {
     use irmind_app::modules::ModuleRegistry;
     use irmind_domain::{MappingInputRefV1, MappingProfileV1, MappingSnapshotRefV1};
 
+    let mapper = S3AccessMapping::new().unwrap();
+    let retired = S3AccessMapping::retired().unwrap();
+    let baseline = first_s3_record();
+    assert_ne!(mapper.manifest().identity(), retired.manifest().identity());
+    assert_eq!(
+        mapper.manifest().selectors(),
+        retired.manifest().selectors()
+    );
     let expected = retired.map(&baseline).unwrap().into_record().common;
     let previous = retired.manifest().snapshot().unwrap().reference().unwrap();
     let mut registry = ModuleRegistry::new();
@@ -133,69 +135,27 @@ fn malformed_optional_values_preserve_other_fields_and_the_header() {
         expected,
         mapper.map(&baseline).unwrap().into_record().common
     );
-    for name in [
-        "remote_ip",
-        "requester",
-        "request_method",
-        "key",
-        "user_agent",
-        "host_header",
-        "bytes_sent",
+}
+
+#[test]
+fn malformed_optional_values_preserve_other_fields_and_the_header() {
+    let mapper = S3AccessMapping::new().unwrap();
+    for (native, common) in [
+        ("remote_ip", "source.ip"),
+        ("requester", "user.id"),
+        ("request_method", "http.request.method"),
+        ("key", "file.path"),
+        ("user_agent", "user_agent.original"),
+        ("bytes_sent", "http.response.bytes"),
     ] {
-        for value in [
-            SourceValue::Text("x".repeat(9000)),
-            SourceValue::Text("value\0".into()),
-            SourceValue::Number(SourceNumber::try_new("-1").unwrap()),
-            SourceValue::object(vec![("unexpected".into(), SourceValue::Null)]).unwrap(),
-            SourceValue::Array(vec![SourceValue::Null]),
-            SourceValue::Null,
-        ] {
-            let SourceValue::Object(mut fields) = baseline.fields().clone() else {
-                panic!("S3 source fields must be an object");
-            };
-            let null_value = matches!(value, SourceValue::Null);
-            fields.insert(name.into(), value);
-            let record = SourceRecordV1::try_from_source(
-                baseline.origin().clone(),
-                baseline.reference().clone(),
-                baseline.timestamp(),
-                baseline.format().clone(),
-                SourceValue::Object(fields),
-                baseline.annotations().clone(),
-            )
-            .unwrap();
-            let output = mapper.map(&record).unwrap();
-            assert_eq!(output.record().common.event(), expected.event(), "{name}");
-            assert_eq!(
-                output
-                    .record()
-                    .common
-                    .context()
-                    .get(CommonField::IrmindResourceId),
-                expected.context().get(CommonField::IrmindResourceId),
-                "{name}",
-            );
-            if !null_value && name == "remote_ip" {
-                assert!(
-                    historical
-                        .map(&record)
-                        .unwrap()
-                        .1
-                        .record()
-                        .common
-                        .event()
-                        .action()
-                        .is_none()
-                );
-            }
-            if !null_value {
-                assert!(
-                    output
-                        .diagnostics()
-                        .contains(&MappingDiagnostic::UnsupportedValue),
-                    "{name}",
-                );
-            }
-        }
+        irmind_testkit::assert_optional_mapping_field_preserves_projection(
+            &mapper,
+            &S3AccessSourceDecoder,
+            ("access.log", LOG),
+            None,
+            native,
+            common,
+        )
+        .unwrap();
     }
 }

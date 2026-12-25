@@ -76,12 +76,12 @@ impl SourceMapper for GuardDutyMapping {
     fn map(&self, source: &SourceRecordV1) -> Result<MappingOutput, MappingError> {
         let sdk = source.format().id() == "guardduty-sdk";
         let table = &self.tables[usize::from(sdk)];
-        let output = table.map(source)?;
+        let output = table.project_native(source)?;
         let partition = output.partition().clone();
+        let mut diagnostics = output.diagnostics().to_vec();
         let mut record = output.into_record();
         let mut context = record.common.context().clone();
         let mut observations = record.common.observations().values().to_vec();
-        let mut diagnostics = Vec::new();
         if let Some(SourceValue::Number(number)) =
             source
                 .fields()

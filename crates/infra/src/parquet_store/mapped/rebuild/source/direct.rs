@@ -29,13 +29,11 @@ impl ParquetStore {
         if first.0.reference().kind() == irmind_domain::SourceKind::ToolResult
             && !active.supports_decoder(decoder.id(), decoder.version())
         {
-            return Err(AppError::Policy(format!(
-                "Capture reconstruction requires source decoder {} {}. Use an IRMind build that includes that version",
-                decoder.id(),
-                decoder.version()
-            )));
+            return Err(AppError::ReconstructionUnavailable);
         }
-        let catalog = active.frozen_for_profile(profile).map_err(AppError::from)?;
+        let catalog = active
+            .frozen_for_profile(profile)
+            .map_err(irmind_app::source_mapping::reconstruction_error)?;
         let catalog = if decoder.id() == "parser-evtx" {
             catalog.for_signed_evtx_replay(&inputs.partial_evtx)
         } else {
@@ -43,7 +41,7 @@ impl ParquetStore {
         };
         let selection = catalog
             .decoder_selection(first.0.decoder().id(), first.0.decoder().version())
-            .map_err(AppError::from)?;
+            .map_err(irmind_app::source_mapping::reconstruction_error)?;
         let mut selection: Arc<dyn LogParser> = Arc::new(selection);
         if let Some(context) = first.0.time_context() {
             selection = selection

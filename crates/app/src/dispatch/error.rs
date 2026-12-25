@@ -59,6 +59,7 @@ pub(crate) fn public_tool_error(error: AppError) -> AppError {
         | AppError::ParserTimeUnsupported
         | AppError::InvalidCaseId
         | AppError::Sealed
+        | AppError::ReconstructionUnavailable
         | AppError::InvalidChain(_)
         | AppError::EvidenceMismatch(_) => error,
     }

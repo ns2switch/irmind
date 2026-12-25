@@ -88,7 +88,7 @@ impl SourceMapper for MacosMapping {
                 second: other.manifest().identity().id().to_owned(),
             });
         }
-        table.map(source)
+        table.project_native(source)
     }
 }
 

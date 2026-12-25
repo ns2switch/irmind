@@ -58,7 +58,7 @@ impl SourceMapper for EmailMapping {
         &self.manifest
     }
     fn map(&self, source: &SourceRecordV1) -> Result<MappingOutput, MappingError> {
-        let output = match self.table.map(source) {
+        let output = match self.table.project_native(source) {
             Ok(output) => output,
             Err(MappingError::UnsupportedSourceValue) => {
                 return MappingOutput::unclassified(source, MappingDiagnostic::UnsupportedValue);

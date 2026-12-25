@@ -64,7 +64,7 @@ impl SourceMapper for GoogleWorkspaceMapping {
     }
 
     fn map(&self, source: &SourceRecordV1) -> Result<MappingOutput, MappingError> {
-        parameters::project(source, self.table.map(source)?)
+        parameters::project(source, self.table.project_native(source)?)
     }
 }
 

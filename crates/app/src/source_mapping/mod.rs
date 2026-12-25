@@ -41,3 +41,14 @@ impl From<MappingError> for crate::AppError {
         Self::Policy(error.to_string())
     }
 }
+
+/// Report an unavailable historical implementation only on a replay path.
+/// Integrity, selector and catalog validation errors retain their own diagnosis.
+pub fn reconstruction_error(error: MappingError) -> crate::AppError {
+    match error {
+        MappingError::UnsupportedVersion | MappingError::UnsupportedDecoder => {
+            crate::AppError::ReconstructionUnavailable
+        }
+        other => other.into(),
+    }
+}

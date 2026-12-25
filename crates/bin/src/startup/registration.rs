@@ -192,6 +192,10 @@ pub(super) fn configured_registry(
             irmind_mod_mapping_gcp_audit::CloudAuditMapping::for_capture()
                 .map_err(irmind_app::AppError::from)?,
         ))?;
+        registry.add_retired_bundled_mapper(std::sync::Arc::new(
+            irmind_mod_mapping_gcp_audit::CloudAuditMapping::retired_for_capture()
+                .map_err(irmind_app::AppError::from)?,
+        ));
     }
     #[cfg(feature = "query-athena")]
     register_athena_capture(&mut registry)?;

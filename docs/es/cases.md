@@ -236,3 +236,15 @@ registra que la suma concuerda con los bytes originales. Las sumas no
 autorizan la ingesta ni el acceso fuera de la carpeta. Las discrepancias se
 destacan en el resumen y en `/verify`. La auditoría firmada conserva cada
 disposición y cada resultado de integridad.
+
+## Reconstrucción de casos antiguos
+
+`verify-graph --source-root` reconstruye las proyecciones Parquet firmadas y
+las compara byte a byte. Necesita el decodificador y los mappings exactos
+registrados en el caso. Si falta una implementación, el CLI informa de un
+problema de compatibilidad con el código de salida 4. Usa la versión de
+IRMind que creó el caso con su helper de EVTX correspondiente. Este aviso
+no indica una alteración de la evidencia. Puedes seguir consultando las
+proyecciones firmadas, comprobar la cadena y los originales con
+`verify --source-root` y verificar un export existente con `verify-export`.
+Las discrepancias de integridad se notifican por separado.

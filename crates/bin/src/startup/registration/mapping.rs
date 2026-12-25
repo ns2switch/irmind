@@ -202,28 +202,37 @@ fn register_contextual(registry: &mut ModuleRegistry) -> Result<()> {
             Box::new(irmind_mod_mapping_gcp_audit::CloudAuditMapping::new()?),
             &ModuleConfig::new(),
         )?;
+        registry.add_retired_bundled_mapper(std::sync::Arc::new(
+            irmind_mod_mapping_gcp_audit::CloudAuditMapping::retired()?,
+        ));
         registry.register(
             Box::new(irmind_mod_mapping_gcp_audit::GkeMapping::new()?),
             &ModuleConfig::new(),
         )?;
     }
     #[cfg(feature = "mapping-kubernetes")]
-    for mapper in irmind_mod_mapping_kubernetes::KubernetesMapping::all()? {
-        registry.register(Box::new(mapper), &ModuleConfig::new())?;
+    {
+        use irmind_mod_mapping_kubernetes::KubernetesMapping;
+        for mapper in KubernetesMapping::all()? {
+            registry.register(Box::new(mapper), &ModuleConfig::new())?;
+        }
+        for mapper in KubernetesMapping::retired()? {
+            registry.add_retired_bundled_mapper(std::sync::Arc::new(mapper));
+        }
     }
     #[cfg(feature = "mapping-falco")]
     {
-        registry.register(
-            Box::new(irmind_mod_mapping_falco::AuditPluginMapping::new()?),
-            &ModuleConfig::new(),
+        use irmind_mod_mapping_falco::{AuditPluginMapping, HostMapping, KubernetesMapping};
+        register_table(
+            registry,
+            AuditPluginMapping::new()?,
+            AuditPluginMapping::retired()?,
         )?;
-        registry.register(
-            Box::new(irmind_mod_mapping_falco::HostMapping::new()?),
-            &ModuleConfig::new(),
-        )?;
-        registry.register(
-            Box::new(irmind_mod_mapping_falco::KubernetesMapping::new()?),
-            &ModuleConfig::new(),
+        register_table(registry, HostMapping::new()?, HostMapping::retired()?)?;
+        register_table(
+            registry,
+            KubernetesMapping::new()?,
+            KubernetesMapping::retired()?,
         )?;
     }
     Ok(())
@@ -235,27 +244,52 @@ fn register_evtx(registry: &mut ModuleRegistry) -> Result<()> {
         SystemMapping,
     };
     for &event_id in SecurityMapping::EVENT_IDS {
-        registry.register(
-            Box::new(SecurityMapping::new(event_id)?),
-            &ModuleConfig::new(),
+        register_table(
+            registry,
+            SecurityMapping::new(event_id)?,
+            SecurityMapping::retired(event_id)?,
         )?;
     }
-    registry.register(Box::new(SystemMapping::new()?), &ModuleConfig::new())?;
+    register_table(registry, SystemMapping::new()?, SystemMapping::retired()?)?;
     registry.register(Box::new(OperationsMapping::new()?), &ModuleConfig::new())?;
-    registry.register(Box::new(PowerShellMapping::new()?), &ModuleConfig::new())?;
-    registry.register(Box::new(SysmonMapping::new()?), &ModuleConfig::new())?;
-    registry.register(Box::new(DnsAnalyticalMapping::new()?), &ModuleConfig::new())?;
+    register_table(
+        registry,
+        PowerShellMapping::new()?,
+        PowerShellMapping::retired()?,
+    )?;
+    register_table(registry, SysmonMapping::new()?, SysmonMapping::retired()?)?;
+    register_table(
+        registry,
+        DnsAnalyticalMapping::new()?,
+        DnsAnalyticalMapping::retired()?,
+    )?;
     evtx::register(registry)
 }
+#[cfg(any(
+    feature = "mapping-evtx",
+    feature = "mapping-falco",
+    feature = "mapping-linux"
+))]
+fn register_table<T>(registry: &mut ModuleRegistry, active: T, retired: Option<T>) -> Result<()>
+where
+    T: irmind_app::modules::Module + irmind_app::SourceMapper + 'static,
+{
+    registry.register(Box::new(active), &ModuleConfig::new())?;
+    if let Some(retired) = retired {
+        registry.add_retired_bundled_mapper(std::sync::Arc::new(retired));
+    }
+    Ok(())
+}
+
 #[cfg(feature = "mapping-linux")]
 fn register_linux(registry: &mut ModuleRegistry) -> Result<()> {
     use irmind_mod_mapping_linux::{
         AuditMapping, AuthExtractionMapping, HttpMapping, SshdMapping, SuMapping, SudoMapping,
     };
-    registry.register(Box::new(SshdMapping::new()?), &ModuleConfig::new())?;
-    registry.register(Box::new(SudoMapping::new()?), &ModuleConfig::new())?;
-    registry.register(Box::new(SuMapping::new()?), &ModuleConfig::new())?;
-    registry.register(Box::new(HttpMapping::new()?), &ModuleConfig::new())?;
+    register_table(registry, SshdMapping::new()?, SshdMapping::retired()?)?;
+    register_table(registry, SudoMapping::new()?, SudoMapping::retired()?)?;
+    register_table(registry, SuMapping::new()?, SuMapping::retired()?)?;
+    register_table(registry, HttpMapping::new()?, HttpMapping::retired()?)?;
     registry.register(Box::new(AuditMapping::new()?), &ModuleConfig::new())?;
     registry.register(
         Box::new(AuthExtractionMapping::new()?),

@@ -3,7 +3,9 @@ use irmind_domain::{
     CategorySet, EventCategory as C, EventHeaderV1, EventKind, EventOutcome as O, EventType as T,
     EventTypeSet,
 };
-use irmind_mapping_contracts::source_mapping::{MappingDiagnostic, MappingError};
+use irmind_mapping_contracts::source_mapping::{
+    MappingDiagnostic, MappingError, optional_projection,
+};
 pub(super) fn project(
     view: &View<'_>,
 ) -> Result<(EventHeaderV1, Vec<MappingDiagnostic>), MappingError> {
@@ -28,7 +30,10 @@ pub(super) fn project(
     let (categories, types, outcome) = if supported {
         (
             CategorySet::new(known.into_iter().map(|(_, c)| c)),
-            EventTypeSet::new(types(class, view.uint("activity_id")?)),
+            EventTypeSet::new(types(
+                class,
+                optional_projection(view.uint("activity_id"), &mut diagnostics)?.flatten(),
+            )),
             outcome(view, &mut diagnostics)?,
         )
     } else {
@@ -49,10 +54,16 @@ pub(super) fn project(
         EventKind::Event
     };
     let mut header = EventHeaderV1::new(categories, types, outcome, kind);
-    if let Some(action) = view.text("activity_name")?.or(view.text("api.operation")?) {
-        header = header
+    let activity = optional_projection(view.text("activity_name"), &mut diagnostics)?.flatten();
+    let operation = optional_projection(view.text("api.operation"), &mut diagnostics)?.flatten();
+    if let Some(action) = activity.or(operation) {
+        let projected = header
+            .clone()
             .with_action(action)
-            .map_err(|_| MappingError::UnsupportedSourceValue)?;
+            .map_err(|_| MappingError::UnsupportedSourceValue);
+        if let Some(projected) = optional_projection(projected, &mut diagnostics)? {
+            header = projected;
+        }
     }
     header = header
         .with_code(&class.to_string())
@@ -60,7 +71,7 @@ pub(super) fn project(
     Ok((header, diagnostics))
 }
 fn outcome(view: &View<'_>, diagnostics: &mut Vec<MappingDiagnostic>) -> Result<O, MappingError> {
-    let from_id = match view.uint("status_id")? {
+    let from_id = match optional_projection(view.uint("status_id"), diagnostics)?.flatten() {
         Some(1) => Some(O::Success),
         Some(2) => Some(O::Failure),
         Some(0 | 99) => Some(O::Unknown),
@@ -70,7 +81,7 @@ fn outcome(view: &View<'_>, diagnostics: &mut Vec<MappingDiagnostic>) -> Result<
             Some(O::Unknown)
         }
     };
-    let from_text = match view.text("status")? {
+    let from_text = match optional_projection(view.text("status"), diagnostics)?.flatten() {
         Some("Success") => Some(O::Success),
         Some("Failure") => Some(O::Failure),
         Some("Unknown" | "Other") => Some(O::Unknown),

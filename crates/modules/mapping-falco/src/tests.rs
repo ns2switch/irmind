@@ -2,14 +2,14 @@ use super::*;
 use std::sync::Arc;
 #[test]
 fn bundled_definitions_have_pinned_identities() {
-    let host = TableMapping::review(include_str!("host.toml")).unwrap();
-    let kube = TableMapping::review(include_str!("kubernetes.toml")).unwrap();
+    let host = HostMapping::retired().unwrap().unwrap();
+    let kube = KubernetesMapping::retired().unwrap().unwrap();
     assert_eq!(
-        host.identity().implementation().as_str(),
+        host.manifest().identity().implementation().as_str(),
         "a3799688d4a7e9720071c2a58a40dea5eddcc6ae4f51b34a994adb00a4967682"
     );
     assert_eq!(
-        kube.identity().implementation().as_str(),
+        kube.manifest().identity().implementation().as_str(),
         "b914098b40a7dba917312e55fefa096887c6862dd11e60a3f2bb28f9dd12246c"
     );
     HostMapping::new().unwrap();

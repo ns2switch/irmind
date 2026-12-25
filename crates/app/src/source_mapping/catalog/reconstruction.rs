@@ -64,7 +64,7 @@ fn check_reference(
         .map_err(|_| MappingError::InvalidManifest)?
         != *reference
     {
-        return Err(MappingError::UnsupportedVersion);
+        return Err(MappingError::InvalidManifest);
     }
     Ok(())
 }

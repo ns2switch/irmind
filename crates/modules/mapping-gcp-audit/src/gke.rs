@@ -10,7 +10,9 @@ use irmind_domain::{
 };
 use irmind_mapping_contracts::{
     common_event::cluster_audit::{self, AuditExactField},
-    source_mapping::{MappingIdentityV1, MappingProvenance},
+    source_mapping::{
+        MappingDiagnostic, MappingIdentityV1, MappingProvenance, optional_projection,
+    },
 };
 const BUILD: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/native-mapping-manifest.bin"));
 const BASE: &str = include_str!("gke.toml");
@@ -49,17 +51,24 @@ impl SourceMapper for GkeMapping {
         &self.manifest
     }
     fn map(&self, source: &SourceRecordV1) -> Result<MappingOutput, MappingError> {
-        let output = self.base.project_cluster_audit(source)?;
+        let output = self.base.project_native(source)?;
+        let mut diagnostics = output.diagnostics().to_vec();
         let partition = output.partition().clone();
         let mut record = output.into_record();
         let mut context = record.common.context().clone();
         let mut observations = record.common.observations().values().to_vec();
-        omit_invalid_enrichment(&mut context, &mut observations, |context, _| {
-            regional_location(source, context)
-        })?;
-        omit_invalid_enrichment(&mut context, &mut observations, |context, observations| {
-            resource(source, context, observations)
-        })?;
+        omit_invalid_enrichment(
+            &mut context,
+            &mut observations,
+            &mut diagnostics,
+            |context, _| regional_location(source, context),
+        )?;
+        omit_invalid_enrichment(
+            &mut context,
+            &mut observations,
+            &mut diagnostics,
+            |context, observations| resource(source, context, observations),
+        )?;
         let header = record.common.event();
         let header = if header.categories().iter().next().is_none() {
             let fallback = EventHeaderV1::new(
@@ -86,27 +95,30 @@ impl SourceMapper for GkeMapping {
         record.indexed.record.text =
             cluster_audit::encode(&record.common, source.fields(), AuditExactField::GkeStatus)
                 .map_err(bad)?;
-        MappingOutput::try_new(source, record.indexed, record.common, partition, vec![])
+        MappingOutput::try_new(
+            source,
+            record.indexed,
+            record.common,
+            partition,
+            diagnostics,
+        )
     }
 }
 fn omit_invalid_enrichment(
     context: &mut EventContextV1,
     observations: &mut Vec<EntityObservation>,
+    diagnostics: &mut Vec<MappingDiagnostic>,
     enrich: impl FnOnce(&mut EventContextV1, &mut Vec<EntityObservation>) -> Result<(), MappingError>,
 ) -> Result<(), MappingError> {
     let mut candidate_context = context.clone();
     let count = observations.len();
-    match enrich(&mut candidate_context, observations) {
-        Ok(()) => {
-            *context = candidate_context;
-            Ok(())
-        }
-        Err(MappingError::UnsupportedSourceValue) => {
-            observations.truncate(count);
-            Ok(())
-        }
-        Err(error) => Err(error),
+    let projected = enrich(&mut candidate_context, observations);
+    if optional_projection(projected, diagnostics)?.is_some() {
+        *context = candidate_context;
+    } else {
+        observations.truncate(count);
     }
+    Ok(())
 }
 
 fn resource(

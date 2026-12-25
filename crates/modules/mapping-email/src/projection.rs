@@ -13,6 +13,7 @@ pub(super) fn project(
     output: MappingOutput,
 ) -> Result<MappingOutput, MappingError> {
     let partition = output.partition().clone();
+    let mut diagnostics = output.diagnostics().to_vec();
     let mut record = output.into_record();
     record.indexed.record.entities.push((
         "email_message".into(),
@@ -20,7 +21,6 @@ pub(super) fn project(
     ));
     let mut context = record.common.context().clone();
     let mut observations = record.common.observations().values().to_vec();
-    let mut diagnostics = Vec::new();
     header_projection(
         source,
         &mut record.indexed.record,
