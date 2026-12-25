@@ -168,6 +168,7 @@ fn project_screened_fields(text: &str, fields: &[EvtxProjectionField]) -> Result
         .into());
     };
     let mut projection = serde_json::Map::new();
+    let mut aliases = serde_json::Map::new();
     for field in fields {
         let key = format!("{}.{}", field.section, field.name);
         let selected = value
@@ -176,7 +177,16 @@ fn project_screened_fields(text: &str, fields: &[EvtxProjectionField]) -> Result
             .and_then(|section| section.get(&field.name))
             .cloned()
             .unwrap_or(serde_json::Value::Null);
+        if let Some(alias) = stable_common_field_name(field) {
+            aliases.insert(key.clone(), alias.into());
+        }
         projection.insert(key, selected);
+    }
+    if !aliases.is_empty() {
+        projection.insert(
+            "common_field_names".into(),
+            serde_json::Value::Object(aliases),
+        );
     }
     let mut body = serde_json::to_string(&projection).map_err(|_| invalid_result())?;
     if !notice.is_empty() {
@@ -184,6 +194,22 @@ fn project_screened_fields(text: &str, fields: &[EvtxProjectionField]) -> Result
         let _ = write!(body, "\nContentGuard: {notice}");
     }
     Ok(body)
+}
+
+fn stable_common_field_name(field: &EvtxProjectionField) -> Option<&'static str> {
+    use irmind_domain::CommonField;
+    let alias = match (field.section, field.name.as_str()) {
+        ("System", "EventID") => "event.code",
+        ("System", "Provider") => CommonField::EventProvider.as_str(),
+        ("System", "Channel") => CommonField::WinlogChannel.as_str(),
+        ("EventData", "LogonType") => CommonField::WinlogLogonType.as_str(),
+        ("EventData", "ServiceName") => CommonField::WinlogServiceName.as_str(),
+        ("EventData", "ServiceFileName") => CommonField::WinlogServiceFileName.as_str(),
+        ("EventData", "TaskName") => CommonField::WinlogTaskName.as_str(),
+        ("EventData", "ActionName") => CommonField::WinlogActionName.as_str(),
+        _ => return None,
+    };
+    Some(alias)
 }
 
 fn invalid_result() -> AppError {
@@ -203,7 +229,13 @@ mod tests {
         let guard_output = r#"{"Event":{"EventData":{"TaskName":"ExampleTask","Other":"unused"}}}
 ContentGuard: Event record.Event.attributes.xmlns · instruction-in-evidence · 1"#;
         let result = project_screened_fields(guard_output, &fields).unwrap_or_default();
-        assert!(result.starts_with(r#"{"EventData.TaskName":"ExampleTask"}"#));
+        let (body, _) = result.split_once("\nContentGuard: ").unwrap_or_default();
+        let body: serde_json::Value = serde_json::from_str(body).unwrap_or_default();
+        assert_eq!(body["EventData.TaskName"], "ExampleTask");
+        assert_eq!(
+            body["common_field_names"]["EventData.TaskName"],
+            "winlog.event_data.TaskName"
+        );
         assert!(result.contains("instruction-in-evidence"));
         assert!(!result.contains("Other"));
         assert_eq!(

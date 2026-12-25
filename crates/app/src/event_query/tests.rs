@@ -345,3 +345,13 @@ fn cloudtrail_key_selectors_only_compare_guarded_authenticated_witnesses() {
         );
     }
 }
+
+#[test]
+fn the_advertised_cross_source_query_is_valid_without_a_parser() {
+    let spec = model_spec();
+    let (_, example) = spec.description.rsplit_once("Example: ").unwrap();
+    let args: BTreeMap<String, String> = serde_json::from_str(example).unwrap();
+    let query = EventQuery::parse(&args).unwrap();
+    assert!(query.parser.is_none());
+    assert_eq!(query.predicates.len(), 1);
+}
