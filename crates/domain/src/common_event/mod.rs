@@ -32,10 +32,34 @@ pub use value::*;
 use crate::IndexedTime;
 pub const COMMON_DOMAIN_LOOKUP_POLICY: &str = "ascii-dns-lowercase-strip-root-v1";
 pub const COMMON_EVENT_V1: &str = "irmind-common-event-v1";
+pub const COMMON_EVENT_V2: &str = "irmind-common-event-v2";
 pub const COMMON_EVENT_MAX_BYTES: usize = 64 * 1024;
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum CommonEventSchema {
+    V1,
+    V2,
+}
+
+impl CommonEventSchema {
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::V1 => COMMON_EVENT_V1,
+            Self::V2 => COMMON_EVENT_V2,
+        }
+    }
+
+    pub const fn admits(self, field: CommonField) -> bool {
+        match self {
+            Self::V1 => field.belongs_to_v1(),
+            Self::V2 => true,
+        }
+    }
+}
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct CommonEventV1 {
+    schema: CommonEventSchema,
     origin: EventOrigin,
     timestamp: Option<IndexedTime>,
     event: EventHeaderV1,
@@ -50,6 +74,27 @@ impl CommonEventV1 {
         context: EventContextV1,
         observations: BoundedObservations,
     ) -> Result<Self, EventSchemaError> {
+        Self::try_new_versioned(
+            CommonEventSchema::V1,
+            origin,
+            timestamp,
+            event,
+            context,
+            observations,
+        )
+    }
+
+    pub fn try_new_versioned(
+        schema: CommonEventSchema,
+        origin: EventOrigin,
+        timestamp: Option<IndexedTime>,
+        event: EventHeaderV1,
+        context: EventContextV1,
+        observations: BoundedObservations,
+    ) -> Result<Self, EventSchemaError> {
+        if context.fields().any(|(field, _)| !schema.admits(field)) {
+            return Err(EventSchemaError::UnknownCode);
+        }
         observations.validate_origin(&origin)?;
         observations.validate_context(&context)?;
         let bytes = 512
@@ -61,12 +106,16 @@ impl CommonEventV1 {
             return Err(EventSchemaError::LimitExceeded);
         }
         Ok(Self {
+            schema,
             origin,
             timestamp,
             event,
             context,
             observations,
         })
+    }
+    pub const fn schema(&self) -> CommonEventSchema {
+        self.schema
     }
     pub const fn origin(&self) -> &EventOrigin {
         &self.origin

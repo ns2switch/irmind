@@ -5,7 +5,16 @@ use std::fmt;
 use std::io::Read;
 
 pub const CLOUDTRAIL_AGGREGATE_CASE_VERSION: u32 = 9;
-pub(crate) const CASE_VERSION: u8 = 9;
+// Format 10 remains reserved for the batch-acquisition protocol.
+pub const COMMON_EVENT_V2_CASE_VERSION: u32 = 11;
+pub(crate) const CASE_VERSION: u8 = 11;
+
+pub const fn permits_cloudtrail_aggregate(version: u32) -> bool {
+    matches!(
+        version,
+        CLOUDTRAIL_AGGREGATE_CASE_VERSION | COMMON_EVENT_V2_CASE_VERSION
+    )
+}
 const LEGACY_CASE_VERSION: u32 = 8;
 pub const EXPORT_VERSION: u32 = 12;
 pub const EXPORT_MAGIC: &[u8] = b"IRMIND-EXPORT-V12\0";
@@ -111,7 +120,7 @@ pub fn case_root_version(first: &SignedEntry) -> Result<u32, AppError> {
     }
     if !matches!(
         marker.version,
-        LEGACY_CASE_VERSION | CLOUDTRAIL_AGGREGATE_CASE_VERSION
+        LEGACY_CASE_VERSION | CLOUDTRAIL_AGGREGATE_CASE_VERSION | COMMON_EVENT_V2_CASE_VERSION
     ) {
         return Err(unsupported(CaseFormatError::Case(Some(marker.version))));
     }

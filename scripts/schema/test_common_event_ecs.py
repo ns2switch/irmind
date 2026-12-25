@@ -47,6 +47,12 @@ NON_ECS_FIELDS = {
     "irmind.resource.id": "Provider resource identifier with scoped observations.",
     "irmind.session.id": "Source-scoped session identity.",
     "irmind.source_event.id": "Identifier carried by the source rather than assigned by IRMind.",
+    "winlog.channel": "Native Windows event log channel in the public Winlogbeat field list.",
+    "winlog.logon.type": "Windows logon type name in the public Winlogbeat Security field list.",
+    "winlog.event_data.ServiceName": "Service affected by a Windows event, not the event producer.",
+    "winlog.event_data.ServiceFileName": "Windows service binary path in the public Elastic Defend field list.",
+    "winlog.event_data.TaskName": "Native Task Scheduler task name under winlog.event_data.",
+    "winlog.event_data.ActionName": "Native Task Scheduler action name under winlog.event_data.",
 }
 KIND_EXCLUDED = {
     "asset", "enrichment", "metric", "pipeline_error", "signal",

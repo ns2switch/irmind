@@ -78,9 +78,9 @@ impl LocalStore {
             guard,
         };
         let first = case.entries().first().ok_or(AppError::InvalidChain(0))?;
-        if irmind_app::case_format::case_root_version(first)?
-            == irmind_app::case_format::CLOUDTRAIL_AGGREGATE_CASE_VERSION
-        {
+        if irmind_app::case_format::permits_cloudtrail_aggregate(
+            irmind_app::case_format::case_root_version(first)?,
+        ) {
             self.prepare_cloudtrail_aggregate_v9(case, request)?
                 .publish()
         } else {

@@ -14,9 +14,9 @@ pub fn registered_descriptors(entries: &[SignedEntry]) -> Result<Vec<Descriptor>
     {
         let invalid = || AppError::InvalidChain(entry.seq);
         let first = entries.first().ok_or_else(invalid)?;
-        if crate::case_format::case_root_version(first)?
-            != crate::case_format::CLOUDTRAIL_AGGREGATE_CASE_VERSION
-            || entry.actor != Actor::Analyst
+        if !crate::case_format::permits_cloudtrail_aggregate(crate::case_format::case_root_version(
+            first,
+        )?) || entry.actor != Actor::Analyst
             || entry.origin != AuditOrigin::Analyst.as_str()
             || entry.evidence.is_some()
         {
@@ -160,8 +160,9 @@ impl Engine<'_> {
         }
         let entries = self.audit_log.entries(id)?;
         let root = entries.first().ok_or(AppError::InvalidChain(0))?;
-        Ok(crate::case_format::case_root_version(root)?
-            == crate::case_format::CLOUDTRAIL_AGGREGATE_CASE_VERSION)
+        Ok(crate::case_format::permits_cloudtrail_aggregate(
+            crate::case_format::case_root_version(root)?,
+        ))
     }
 
     /// Update the local derivative only after the operation has committed its
@@ -186,9 +187,9 @@ impl Engine<'_> {
         if !self.allows_cloudtrail_aggregate(&case) {
             return Ok(Some(REMOTE_AGGREGATE_NOTICE));
         }
-        if crate::case_format::case_root_version(root)?
-            != crate::case_format::CLOUDTRAIL_AGGREGATE_CASE_VERSION
-        {
+        if !crate::case_format::permits_cloudtrail_aggregate(crate::case_format::case_root_version(
+            root,
+        )?) {
             return Ok(Some(
                 "This case format supports CloudTrail aggregation on demand.",
             ));
@@ -222,7 +223,7 @@ impl Engine<'_> {
             return Ok(None);
         };
         let version = crate::case_format::case_root_version(root)?;
-        if local && version == crate::case_format::CLOUDTRAIL_AGGREGATE_CASE_VERSION {
+        if local && crate::case_format::permits_cloudtrail_aggregate(version) {
             let exists = current_descriptors(entries)?
                 .iter()
                 .any(|descriptor| descriptor.coverage.requested == super::Interval::ALL_ACQUIRED);
@@ -274,8 +275,9 @@ impl Engine<'_> {
         let (entries, operation_head) = self.verify_indexed_read_prefix(id, cancel)?;
         super::record_memory_phase("aggregate_verified_prefix");
         let first = entries.first().ok_or(AppError::InvalidChain(0))?;
-        let persists = crate::case_format::case_root_version(first)?
-            == crate::case_format::CLOUDTRAIL_AGGREGATE_CASE_VERSION;
+        let persists = crate::case_format::permits_cloudtrail_aggregate(
+            crate::case_format::case_root_version(first)?,
+        );
         let verified = VerifiedIndexedCase {
             id,
             entries: &entries,

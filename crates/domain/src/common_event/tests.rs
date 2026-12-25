@@ -49,7 +49,9 @@ fn all_wire_codes_match_the_frozen_table() {
     rows!(EventKind);
     rows!(EntityRole);
     for field in CommonField::all() {
-        rows.push(format!("CommonField\t{}\t{}", field.code(), field.as_str()));
+        if field.belongs_to_v1() {
+            rows.push(format!("CommonField\t{}\t{}", field.code(), field.as_str()));
+        }
         assert_eq!(CommonField::from_code(field.code()).unwrap(), field);
         assert_eq!(CommonField::parse(field.as_str()).unwrap(), field);
     }

@@ -3,9 +3,9 @@ pub(super) mod time;
 use super::{invalid, values};
 use crate::InvalidCommonEvent;
 use irmind_domain::{
-    BoundedObservations, COMMON_EVENT_MAX_BYTES, COMMON_EVENT_V1, CategorySet, CommonEventV1,
-    CommonField, EventCategory, EventContextV1, EventHeaderV1, EventKind, EventOrigin,
-    EventOutcome, EventType, EventTypeSet, EvidenceHash,
+    BoundedObservations, COMMON_EVENT_MAX_BYTES, COMMON_EVENT_V1, COMMON_EVENT_V2, CategorySet,
+    CommonEventSchema, CommonEventV1, CommonField, EventCategory, EventContextV1, EventHeaderV1,
+    EventKind, EventOrigin, EventOutcome, EventType, EventTypeSet, EvidenceHash,
 };
 use observation::WireObservation;
 pub(super) use observation::{decode_scope, encode_scope};
@@ -71,7 +71,7 @@ pub fn encode_common_event(event: &CommonEventV1) -> Result<String, InvalidCommo
     let origin = event.origin();
     let header = event.event();
     let wire = WireCommon {
-        schema: COMMON_EVENT_V1.to_owned(),
+        schema: event.schema().as_str().to_owned(),
         origin: WireOrigin {
             source: origin.source().as_str().into(),
             record: origin.record(),
@@ -121,10 +121,12 @@ pub fn decode_common_event(input: &str) -> Result<CommonEventV1, InvalidCommonEv
         return Err(invalid());
     }
     let wire: WireCommon = serde_json::from_str(input).map_err(|_| invalid())?;
-    if wire.schema != COMMON_EVENT_V1
-        || wire.observations.len() > 32
-        || wire.context.len() > CommonField::ALL.len()
-    {
+    let schema = match wire.schema.as_str() {
+        COMMON_EVENT_V1 => CommonEventSchema::V1,
+        COMMON_EVENT_V2 => CommonEventSchema::V2,
+        _ => return Err(invalid()),
+    };
+    if wire.observations.len() > 32 || wire.context.len() > CommonField::ALL.len() {
         return Err(invalid());
     }
     let origin = EventOrigin::try_new(
@@ -149,7 +151,8 @@ pub fn decode_common_event(input: &str) -> Result<CommonEventV1, InvalidCommonEv
         .into_iter()
         .map(WireObservation::checked)
         .collect::<Result<_, _>>()?;
-    let event = CommonEventV1::try_new(
+    let event = CommonEventV1::try_new_versioned(
+        schema,
         origin,
         timestamp,
         header,
@@ -198,4 +201,54 @@ fn checked_header(wire: WireHeader) -> Result<EventHeaderV1, InvalidCommonEvent>
         event = event.with_dataset(&value).map_err(|_| invalid())?;
     }
     Ok(event)
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used)]
+mod tests {
+    use super::*;
+    use irmind_domain::{CommonValue, EventText};
+
+    fn event(schema: CommonEventSchema, context: EventContextV1) -> CommonEventV1 {
+        CommonEventV1::try_new_versioned(
+            schema,
+            EventOrigin::try_new(
+                EvidenceHash::from_bytes([1; 32]),
+                1,
+                None,
+                "parser-evtx",
+                "evtx-source-v1",
+            )
+            .unwrap(),
+            None,
+            EventHeaderV1::default(),
+            context,
+            BoundedObservations::default(),
+        )
+        .unwrap()
+    }
+
+    #[test]
+    fn v2_uses_the_same_fields_and_rejects_v2_fields_under_a_v1_tag() {
+        let v1 = event(CommonEventSchema::V1, EventContextV1::default());
+        let v1_bytes = encode_common_event(&v1).unwrap();
+        assert_eq!(decode_common_event(&v1_bytes).unwrap(), v1);
+        let empty_v2 = event(CommonEventSchema::V2, EventContextV1::default());
+        assert_eq!(
+            encode_common_event(&empty_v2).unwrap(),
+            v1_bytes.replace(COMMON_EVENT_V1, COMMON_EVENT_V2)
+        );
+
+        let mut fields = EventContextV1::default();
+        fields
+            .try_insert(
+                CommonField::WinlogChannel,
+                CommonValue::Text(EventText::new("Security").unwrap()),
+            )
+            .unwrap();
+        let v2 = event(CommonEventSchema::V2, fields);
+        let bytes = encode_common_event(&v2).unwrap();
+        assert_eq!(decode_common_event(&bytes).unwrap(), v2);
+        assert!(decode_common_event(&bytes.replace(COMMON_EVENT_V2, COMMON_EVENT_V1)).is_err());
+    }
 }
