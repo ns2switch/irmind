@@ -20,6 +20,21 @@ pub(crate) struct QueryCatalog {
     pub(crate) source_names: std::collections::BTreeMap<String, String>,
 }
 impl QueryCatalog {
+    #[cfg(test)]
+    pub(crate) fn for_evtx_test(
+        artifacts: Vec<ParquetArtifact>,
+        record_limits: std::collections::BTreeMap<EvidenceHash, u64>,
+    ) -> Self {
+        Self {
+            artifacts,
+            evtx_sources: record_limits.keys().cloned().collect(),
+            record_limits,
+            empty_evtx_sources: Default::default(),
+            source_decoders: Default::default(),
+            source_names: Default::default(),
+        }
+    }
+
     pub(crate) fn contains_record_ordinal(&self, hash: &EvidenceHash, index: u64) -> bool {
         self.record_limits
             .get(hash)

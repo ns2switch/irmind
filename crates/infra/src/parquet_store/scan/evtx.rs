@@ -1,6 +1,6 @@
 use super::{
-    AppError, CaseId, ParquetStore, ScanSpec, partition_matches, projection, row_group_matches,
-    rules_for_artifact, storage,
+    AppError, CaseId, ParquetStore, ScanSpec, partition_matches, projection, storage,
+    time_bounds::{TimeBound, compare_event_rows},
 };
 use crate::graph_port::QueryCatalog;
 use crate::parquet_store::{format, invalid_source, query, time_cell};
@@ -35,6 +35,10 @@ const COLUMNS: &[&str] = &[
     "text",
 ];
 
+mod ordered;
+#[cfg(test)]
+mod tests;
+
 type RowKey = (IndexedInstant, EvidenceHash, u64);
 
 struct Scan<'a> {
@@ -46,6 +50,7 @@ struct Scan<'a> {
     decoded_bytes: usize,
     answer: EvtxQueryAnswer,
     hits: Vec<(RowKey, EvtxQueryRow)>,
+    incomplete: Option<TimeBound>,
 }
 
 impl ParquetStore {
@@ -64,8 +69,6 @@ impl ParquetStore {
                 .map(IndexedTime::instant)
                 .map_err(|_| invalid_source())
         };
-        let predicates = [super::Predicate::TimeRange(instant(from)?, instant(to)?)];
-        let case_dir = self.case_dir(id)?;
         let mut scan = Scan {
             query,
             scope,
@@ -76,7 +79,7 @@ impl ParquetStore {
                 filter: &query.time,
                 schema: "irmind-events-v4",
                 columns: COLUMNS,
-                predicates: &predicates,
+                predicates: &[],
                 deadline,
                 cancel,
             },
@@ -84,41 +87,9 @@ impl ParquetStore {
             decoded_bytes: 0,
             answer: EvtxQueryAnswer::default(),
             hits: Vec::new(),
+            incomplete: None,
         };
-        for artifact in catalog.iter() {
-            if scan.stop()? {
-                break;
-            }
-            if !format::same_family(artifact.schema_version(), scan.spec.schema)
-                || !partition_matches(artifact, &query.time)
-                || !artifact
-                    .source_hashes()
-                    .iter()
-                    .any(|hash| catalog.evtx_sources.contains(hash))
-            {
-                continue;
-            }
-            let Some(mut file) = self.verify_for_scan(&case_dir, artifact, &scan.spec)? else {
-                scan.answer.status = EvtxQueryStatus::Deadline;
-                break;
-            };
-            scan.answer.files_inspected += 1;
-            if artifact.precise_metadata().is_none() {
-                scan.answer.status = EvtxQueryStatus::Unavailable;
-                continue;
-            }
-            if !bounded_footer(&mut file)? {
-                scan.answer.status = EvtxQueryStatus::ScanLimit;
-                continue;
-            }
-            let builder =
-                ParquetRecordBatchReaderBuilder::try_new(file.try_clone().map_err(storage)?)
-                    .map_err(storage)?;
-            format::validate_schema(artifact, builder.schema().as_ref())?;
-            format::validate_row_count(artifact, builder.metadata().file_metadata().num_rows())?;
-            let rules = rules_for_artifact(&scan.spec, true, artifact)?;
-            scan.read_groups(&file, &builder, &rules, artifact.source_hashes())?;
-        }
+        scan.run(self)?;
         Ok(scan.finish())
     }
 }
@@ -139,59 +110,135 @@ impl Scan<'_> {
         Ok(false)
     }
 
-    fn read_groups(
+    fn read_group(
         &mut self,
-        file: &File,
-        builder: &ParquetRecordBatchReaderBuilder<File>,
-        rules: &[super::Predicate],
+        open: &mut ordered::OpenArtifact,
+        index: usize,
+        artifact: &irmind_domain::ParquetArtifact,
+    ) -> Result<bool, AppError> {
+        let bytes = projected_group_bytes(open.metadata.metadata().row_group(index), &open.mask)?;
+        if bytes <= self.remaining_group_bytes() {
+            let builder = open.reader(index, &open.metadata)?;
+            return self.read_rows(builder, bytes, artifact.source_hashes());
+        }
+        open.load_page_index(artifact.size())?;
+        let Some(metadata) = &open.pages else {
+            self.answer.status = EvtxQueryStatus::ScanLimit;
+            return Ok(false);
+        };
+        let planner = super::event_query::pages::Group {
+            file: &open.file,
+            metadata,
+            index,
+            time_column: open.time_column,
+            interval: self.interval,
+            deadline: self.spec.deadline,
+            cancel: self.spec.cancel,
+        };
+        self.read_pages(&planner, open, artifact.source_hashes())
+    }
+
+    fn remaining_group_bytes(&self) -> usize {
+        MAX_GROUP_PAGE_BYTES.min(MAX_DECODED_BYTES.saturating_sub(self.decoded_bytes))
+    }
+
+    fn read_pages(
+        &mut self,
+        planner: &super::event_query::pages::Group<'_>,
+        open: &ordered::OpenArtifact,
         sources: &[EvidenceHash],
-    ) -> Result<(), AppError> {
-        let mask = projection(builder, COLUMNS)?;
-        let metadata =
-            ArrowReaderMetadata::try_new(builder.metadata().clone(), ArrowReaderOptions::default())
-                .map_err(storage)?;
-        for (index, group) in builder.metadata().row_groups().iter().enumerate() {
+    ) -> Result<bool, AppError> {
+        use super::event_query::pages::Plan;
+        let capacity = self.remaining_group_bytes();
+        let Some(plan) = planner.select(&open.mask, capacity, &mut self.decoded_bytes)? else {
+            if !self.stop()? {
+                self.answer.status = EvtxQueryStatus::ScanLimit;
+            }
+            return Ok(false);
+        };
+        let mut parts = match plan {
+            Plan::Single(selection) => {
+                return self.read_page_selection(planner, open, selection, sources);
+            }
+            Plan::Parts(parts) => parts,
+        };
+        if self.query.descending {
+            parts.reverse();
+        }
+        let mut complete = true;
+        for part in parts {
+            if self.stop()? {
+                return Ok(false);
+            }
+            let Some(selection) =
+                planner.select_part(&open.mask, part, self.remaining_group_bytes())?
+            else {
+                self.answer.status = EvtxQueryStatus::ScanLimit;
+                complete = false;
+                continue;
+            };
+            complete &= self.read_page_selection(planner, open, selection, sources)?;
+        }
+        Ok(complete)
+    }
+
+    fn read_page_selection(
+        &mut self,
+        planner: &super::event_query::pages::Group<'_>,
+        open: &ordered::OpenArtifact,
+        selection: super::event_query::pages::Selection,
+        sources: &[EvidenceHash],
+    ) -> Result<bool, AppError> {
+        if selection.bytes == 0 {
+            return Ok(true);
+        }
+        let reader = open
+            .reader(planner.index, planner.metadata)?
+            .with_row_selection(selection.rows);
+        self.read_rows(reader, selection.bytes, sources)
+    }
+
+    fn read_rows(
+        &mut self,
+        builder: ParquetRecordBatchReaderBuilder<File>,
+        page_bytes: usize,
+        sources: &[EvidenceHash],
+    ) -> Result<bool, AppError> {
+        self.decoded_bytes += page_bytes;
+        let mut rows = builder.with_batch_size(1).build().map_err(storage)?;
+        while !self.stop()? {
+            // Reserve another expanded row before constructing a one-row batch.
+            if self.decoded_bytes.saturating_add(page_bytes + 128) > MAX_DECODED_BYTES {
+                self.answer.status = EvtxQueryStatus::ScanLimit;
+                break;
+            }
+            let Some(row) = rows.next().transpose().map_err(storage)? else {
+                return Ok(true);
+            };
             if self.stop()? {
                 break;
             }
-            if !row_group_matches(builder, group, rules) {
-                continue;
-            }
-            let page_bytes = projected_group_bytes(group, &mask)?;
-            let next = self.decoded_bytes.saturating_add(page_bytes);
-            if page_bytes > MAX_GROUP_PAGE_BYTES || next > MAX_DECODED_BYTES {
-                self.answer.status = EvtxQueryStatus::ScanLimit;
-                continue;
-            }
-            self.decoded_bytes = next;
-            let mut rows = ParquetRecordBatchReaderBuilder::new_with_metadata(
-                file.try_clone().map_err(storage)?,
-                metadata.clone(),
-            )
-            .with_projection(mask.clone())
-            .with_row_groups(vec![index])
-            .with_batch_size(1)
-            .build()
-            .map_err(storage)?;
-            while !self.stop()? {
-                // Dictionary expansion can repeat a value in each of the
-                // one-row batches. Reserve a full page bound before reading
-                // another row, then account for the actual emitted values.
-                if self.decoded_bytes.saturating_add(page_bytes + 128) > MAX_DECODED_BYTES {
-                    self.answer.status = EvtxQueryStatus::ScanLimit;
-                    break;
-                }
-                let Some(row) = rows.next().transpose().map_err(storage)? else {
-                    break;
-                };
-                if self.stop()? {
-                    break;
-                }
-                self.answer.rows_inspected += 1;
-                self.observe(&row, sources)?;
-            }
+            self.answer.rows_inspected += 1;
+            self.observe(&row, sources)?;
         }
-        Ok(())
+        Ok(false)
+    }
+
+    fn note_incomplete(&mut self, bound: TimeBound) {
+        if self
+            .incomplete
+            .is_none_or(|previous| bound.compare(previous, self.query.descending).is_lt())
+        {
+            self.incomplete = Some(bound);
+        }
+    }
+
+    fn cutoff(&self) -> Option<IndexedInstant> {
+        if self.hits.len() == self.query.limit {
+            self.hits.last().map(|(key, _)| key.0)
+        } else {
+            None
+        }
     }
 
     fn observe(
@@ -242,14 +289,10 @@ impl Scan<'_> {
             return Ok(());
         };
         let key = (time.instant(), hash.clone(), index);
-        if let Err(at) = self.hits.binary_search_by(|(old, _)| {
-            let order = old.cmp(&key);
-            if self.query.descending {
-                order.reverse()
-            } else {
-                order
-            }
-        }) {
+        if let Err(at) = self
+            .hits
+            .binary_search_by(|(old, _)| compare_event_rows(old, &key, self.query.descending))
+        {
             if self.hits.len() == self.query.limit {
                 if self.answer.status == EvtxQueryStatus::Complete {
                     self.answer.status = EvtxQueryStatus::RowLimit;
@@ -288,9 +331,13 @@ impl Scan<'_> {
     fn finish(mut self) -> EvtxQueryAnswer {
         // Reserve the encoded rows before returning, without a second output buffer.
         let mut reserved = 0usize;
-        for (_, row) in self.hits {
+        let mut last_visible = None;
+        let mut response_limited = false;
+        let row_limited = self.cutoff();
+        for (key, row) in self.hits {
             reserved += row.encoded_upper_bound();
             if reserved > MAX_RESULT_BYTES {
+                response_limited = true;
                 if matches!(
                     self.answer.status,
                     EvtxQueryStatus::Complete | EvtxQueryStatus::RowLimit
@@ -299,7 +346,24 @@ impl Scan<'_> {
                 }
                 break;
             }
+            last_visible = Some(key.0);
             self.answer.rows.push(row);
+        }
+        if self.answer.status != EvtxQueryStatus::Complete
+            && self.answer.unavailable_rows == 0
+            && !response_limited
+            && let Some(bound) = coverage_boundary(
+                self.incomplete,
+                row_limited,
+                last_visible,
+                self.interval,
+                self.query.descending,
+            )
+        {
+            self.answer.coverage_boundary =
+                IndexedTime::new(bound, irmind_domain::TimePrecision::Nanosecond, false)
+                    .ok()
+                    .map(IndexedTime::to_rfc3339);
         }
         self.answer
     }
@@ -333,4 +397,26 @@ pub(super) fn projected_group_bytes(
             total.checked_add(compressed)?.checked_add(decoded)
         })
         .ok_or_else(invalid_source)
+}
+
+fn coverage_boundary(
+    incomplete: Option<TimeBound>,
+    row_limit: Option<IndexedInstant>,
+    last_visible: Option<IndexedInstant>,
+    interval: (IndexedInstant, IndexedInstant),
+    newest: bool,
+) -> Option<IndexedInstant> {
+    let edge = match incomplete {
+        Some(TimeBound::Known(Some(value))) => value,
+        Some(_) => return None,
+        None => row_limit?,
+    };
+    // Report only the side of this instant already scanned. Ties at the
+    // frontier are not covered, even if some of them are in the result.
+    let boundary = match (last_visible, newest) {
+        (Some(cutoff), true) if row_limit.is_some() => edge.max(cutoff),
+        (Some(cutoff), false) if row_limit.is_some() => edge.min(cutoff),
+        _ => edge,
+    };
+    (interval.0 < boundary && boundary < interval.1).then_some(boundary)
 }

@@ -1,5 +1,5 @@
 pub(crate) mod cloudtrail_hourly;
-mod pages;
+pub(super) mod pages;
 
 use super::{AppError, CaseId, ParquetStore, ScanSpec, partition_matches, projection, storage};
 use crate::graph_port::QueryCatalog;
@@ -839,12 +839,7 @@ impl<'case> Scan<'case> {
             return;
         }
         let pos = self.hits.binary_search_by(|(existing, _, _)| {
-            let order = existing.cmp(&key);
-            if self.query.descending {
-                order.reverse()
-            } else {
-                order
-            }
+            super::time_bounds::compare_event_rows(existing, &key, self.query.descending)
         });
         let Err(pos) = pos else {
             return;
@@ -917,7 +912,7 @@ fn ssh_hints(visible: &Value, event: &CommonEventV1) -> Fields {
     hints
 }
 
-fn read_page_metadata(file: &File) -> Result<ArrowReaderMetadata, AppError> {
+pub(super) fn read_page_metadata(file: &File) -> Result<ArrowReaderMetadata, AppError> {
     let options = ArrowReaderOptions::new().with_page_index_policy(PageIndexPolicy::Optional);
     let builder = ParquetRecordBatchReaderBuilder::try_new_with_options(
         file.try_clone().map_err(storage)?,

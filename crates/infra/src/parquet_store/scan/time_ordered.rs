@@ -1,5 +1,5 @@
 //! Bounded top-N scanning also prunes groups inside a compacted event file.
-use super::time_bounds::{TimeBound, statistic_bound};
+use super::time_bounds::TimeBound;
 use super::{
     AppError, Instant, ParquetStore, RecordBatch, ScanSpec, ScanStatus, projection, row_filter,
     row_group_matches, rules_for_artifact, storage,
@@ -97,15 +97,7 @@ fn ordered_groups(
         .iter()
         .enumerate()
         .filter(|(_, group)| row_group_matches(builder, group, rules))
-        .map(|(i, group)| {
-            let bound = group
-                .column(index)
-                .statistics()
-                .map_or(TimeBound::Unbounded, |s| {
-                    statistic_bound(s, group.num_rows(), newest)
-                });
-            (bound, i)
-        })
+        .map(|(i, group)| (TimeBound::group(group, index, newest), i))
         .collect::<Vec<_>>();
     groups.sort_by(|(a, ia), (b, ib)| a.compare(*b, newest).then_with(|| ia.cmp(ib)));
     Ok(groups)

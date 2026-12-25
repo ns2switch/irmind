@@ -60,6 +60,8 @@ pub struct EvtxQueryAnswer {
     pub rows_inspected: usize,
     pub unavailable_rows: usize,
     pub status: EvtxQueryStatus,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub coverage_boundary: Option<String>,
     pub rows: Vec<EvtxQueryRow>,
 }
 
@@ -67,7 +69,7 @@ impl EvtxQueryStatus {
     fn label(self) -> &'static str {
         match self {
             Self::Complete => "complete",
-            Self::RowLimit => "truncated at the row limit; more matching rows exist",
+            Self::RowLimit => "stopped at the row limit",
             Self::ScanLimit => "partial due to the scan limit",
             Self::Deadline => "partial due to the time limit",
             Self::Unavailable => "partial because verified fields or sources are unavailable",
@@ -104,6 +106,7 @@ impl Engine<'_> {
         let mut lines = String::new();
         let mut visible = 0;
         let mut status = result.status;
+        let mut response_limited = false;
         let scoped = self.guard.case_evidence_guard(id);
         let guard = scoped.as_deref().unwrap_or(self.guard.as_ref());
         for row in result.rows {
@@ -132,6 +135,7 @@ impl Engine<'_> {
             );
             // Reserve the fixed metadata and keep each row and coordinate intact.
             if lines.len() + line.len() > max.saturating_sub(256) {
+                response_limited = true;
                 if matches!(
                     status,
                     EvtxQueryStatus::Complete | EvtxQueryStatus::RowLimit
@@ -143,7 +147,7 @@ impl Engine<'_> {
             lines.push_str(&line);
             visible += 1;
         }
-        let header = format!(
+        let mut header = format!(
             "EVTX [{from}, {to}): {}; {} files and {} rows inspected; {} unavailable rows; {visible} hits returned.\n",
             status.label(),
             result.files_inspected,
@@ -152,6 +156,22 @@ impl Engine<'_> {
         );
         if header.len() > max {
             return Ok(crate::ports::model::output::utf8_prefix("EVTX response limit", max).into());
+        }
+        if !response_limited
+            && status != EvtxQueryStatus::Complete
+            && let Some(boundary) = result.coverage_boundary
+            && let Ok(boundary) = IndexedTime::from_rfc3339(&boundary, false)
+        {
+            let comparison = if query.descending { "after" } else { "before" };
+            let coverage = format!(
+                " Coverage is complete strictly {comparison} {}.",
+                boundary.to_rfc3339()
+            );
+            if header.len() + coverage.len() <= 256 && header.len() + coverage.len() <= max {
+                header.pop();
+                header.push_str(&coverage);
+                header.push('\n');
+            }
         }
         Ok(format!("{header}{lines}"))
     }
