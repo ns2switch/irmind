@@ -6,7 +6,8 @@ use irmind_domain::{
     ObservedEntityKind,
 };
 use irmind_mapping_contracts::source_mapping::{
-    MappingDiagnostic, MappingError, SourceRecordV1, SourceValue,
+    MappingDiagnostic, MappingError, SourceRecordV1, SourceValue, insert_optional_field,
+    optional_projection,
 };
 use irmind_mapping_tables::TableMapping;
 use std::borrow::Cow;
@@ -79,47 +80,44 @@ fn insert(
     entity: Option<(ObservedEntityKind, EntityRole)>,
     context: &mut EventContextV1,
     observations: &mut Vec<EntityObservation>,
+    diagnostics: &mut Vec<MappingDiagnostic>,
 ) -> Result<(), MappingError> {
     if value.is_empty() || context.get(field).is_some() {
         return Ok(());
     }
-    let common = if field == F::SourceIp {
-        CommonValue::Ip(value.parse().map_err(bad)?)
+    let projected = if field == F::SourceIp {
+        value.parse().map(CommonValue::Ip).map_err(bad)
     } else {
-        CommonValue::Text(EventText::new(value).map_err(bad)?)
+        EventText::new(value).map(CommonValue::Text).map_err(bad)
     };
-    let observation = if let Some((kind, role)) = entity {
+    let Some(common) = optional_projection(projected, diagnostics)? else {
+        return Ok(());
+    };
+    let entity_text = if let CommonValue::Ip(ip) = &common {
+        ip.to_string()
+    } else {
+        value.into()
+    };
+    if insert_optional_field(context, field, common, diagnostics)?
+        && let Some((kind, role)) = entity
+    {
         let scope = if kind == ObservedEntityKind::Ip {
             EntityIdentityScope::Global
         } else {
             scope(source, context)
         };
-        let value = if let CommonValue::Ip(ip) = &common {
-            ip.to_string()
-        } else {
-            value.into()
-        };
-        Some(
-            EntityObservation::try_new(
-                ObservedEntity::try_new(kind, &value, scope).map_err(bad)?,
-                role,
-                field,
-            )
-            .map_err(bad)?,
-        )
-    } else {
-        None
-    };
-    context.try_insert(field, common).map_err(bad)?;
-    if let Some(observation) = observation {
-        observations.push(observation);
+        let observed = ObservedEntity::try_new(kind, &entity_text, scope)
+            .and_then(|entity| EntityObservation::try_new(entity, role, field))
+            .map_err(bad);
+        observations.extend(optional_projection(observed, diagnostics)?);
     }
     Ok(())
 }
+
 fn dynamic(value: &SourceValue) -> Result<Cow<'_, SourceValue>, MappingError> {
     if let SourceValue::Text(text) = value {
         if text.len() > 65536 {
-            return Err(bad(()));
+            return Err(MappingError::InvalidOutput);
         }
         irmind_mapping_contracts::source_mapping::json::decode_json_value(
             text.as_bytes(),
@@ -131,7 +129,17 @@ fn dynamic(value: &SourceValue) -> Result<Cow<'_, SourceValue>, MappingError> {
             },
         )
         .map(Cow::Owned)
-        .map_err(bad)
+        .map_err(|error| {
+            if matches!(
+                error,
+                irmind_domain::SourceRecordError::Limit
+                    | irmind_domain::SourceRecordError::DuplicateField
+            ) {
+                MappingError::InvalidOutput
+            } else {
+                MappingError::UnsupportedSourceValue
+            }
+        })
     } else {
         Ok(Cow::Borrowed(value))
     }

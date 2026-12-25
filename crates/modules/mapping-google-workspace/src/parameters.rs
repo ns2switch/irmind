@@ -4,7 +4,8 @@ use irmind_domain::{
     ObservedEntity, ObservedEntityKind,
 };
 use irmind_mapping_contracts::source_mapping::{
-    MappingError, MappingOutput, SourceRecordV1, SourceValue,
+    MappingError, MappingOutput, SourceRecordV1, SourceValue, insert_optional_field,
+    optional_projection,
 };
 
 type ParameterField = (&'static str, CommonField, Option<ObservedEntityKind>);
@@ -110,7 +111,7 @@ pub(super) fn project(
         _ => return Ok(output),
     };
     let partition = output.partition().clone();
-    let diagnostics = output.diagnostics().to_vec();
+    let mut diagnostics = output.diagnostics().to_vec();
     let mut record = output.into_record();
     let mut context = record.common.context().clone();
     let mut observations = record.common.observations().values().to_vec();
@@ -118,13 +119,17 @@ pub(super) fn project(
         let Some(raw) = parameter(event, name) else {
             continue;
         };
-        let Ok(value) = EventText::new(raw) else {
+        let parsed = EventText::new(raw).map_err(|_| MappingError::UnsupportedSourceValue);
+        let Some(value) = optional_projection(parsed, &mut diagnostics)? else {
             continue;
         };
-        context
-            .try_insert(field, CommonValue::Text(value))
-            .map_err(|_| MappingError::InvalidOutput)?;
-        if let Some(kind) = kind {
+        if insert_optional_field(
+            &mut context,
+            field,
+            CommonValue::Text(value),
+            &mut diagnostics,
+        )? && let Some(kind) = kind
+        {
             let entity = ObservedEntity::try_new(
                 kind,
                 raw,
@@ -132,13 +137,10 @@ pub(super) fn project(
                     source: source.origin().source().clone(),
                     record: source.origin().record(),
                 },
-            );
-            if let Ok(entity) = entity {
-                observations.push(
-                    EntityObservation::try_new(entity, EntityRole::Target, field)
-                        .map_err(|_| MappingError::InvalidOutput)?,
-                );
-            }
+            )
+            .and_then(|entity| EntityObservation::try_new(entity, EntityRole::Target, field))
+            .map_err(|_| MappingError::UnsupportedSourceValue);
+            observations.extend(optional_projection(entity, &mut diagnostics)?);
         }
     }
     let header = if app == "gmail" {

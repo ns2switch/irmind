@@ -10,7 +10,8 @@ use irmind_mapping_contracts::{
     modules::{MappingModule, ModuleManifest, ModulePort},
     source_mapping::{
         MappingDiagnostic, MappingError, MappingIdentityV1, MappingManifest, MappingOutput,
-        MappingProvenance, SourceMapper, SourceRecordV1, SourceValue,
+        MappingProvenance, SourceMapper, SourceRecordV1, SourceValue, insert_optional_field,
+        optional_projection,
     },
 };
 use irmind_mapping_tables::TableMapping;
@@ -82,17 +83,21 @@ impl SourceMapper for GuardDutyMapping {
         let mut record = output.into_record();
         let mut context = record.common.context().clone();
         let mut observations = record.common.observations().values().to_vec();
-        if let Some(SourceValue::Number(number)) =
-            source
-                .fields()
-                .field(if sdk { "Severity" } else { "severity" })
+        let severity = source
+            .fields()
+            .field(if sdk { "Severity" } else { "severity" });
+        if let Some(SourceValue::Number(number)) = severity
+            && let Some(value) = optional_projection(
+                EventText::new(number.as_str()).map_err(bad),
+                &mut diagnostics,
+            )?
         {
-            context
-                .try_insert(
-                    F::IrmindDetectionSourceSeverity,
-                    CommonValue::Text(EventText::new(number.as_str()).map_err(bad)?),
-                )
-                .map_err(bad)?;
+            insert_optional_field(
+                &mut context,
+                F::IrmindDetectionSourceSeverity,
+                CommonValue::Text(value),
+                &mut diagnostics,
+            )?;
         }
         project_endpoint(
             source.fields(),
