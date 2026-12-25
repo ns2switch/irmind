@@ -177,7 +177,7 @@ fn project_screened_fields(text: &str, fields: &[EvtxProjectionField]) -> Result
             .and_then(|section| section.get(&field.name))
             .cloned()
             .unwrap_or(serde_json::Value::Null);
-        if let Some(alias) = stable_common_field_name(field) {
+        if let Some(alias) = stable_common_field_name(field, &value) {
             aliases.insert(key.clone(), alias.into());
         }
         projection.insert(key, selected);
@@ -196,20 +196,56 @@ fn project_screened_fields(text: &str, fields: &[EvtxProjectionField]) -> Result
     Ok(body)
 }
 
-fn stable_common_field_name(field: &EvtxProjectionField) -> Option<&'static str> {
+fn stable_common_field_name(
+    field: &EvtxProjectionField,
+    record: &serde_json::Value,
+) -> Option<&'static str> {
     use irmind_domain::CommonField;
-    let alias = match (field.section, field.name.as_str()) {
+    let system = &record["Event"]["System"];
+    let provider = system["Provider"]["#attributes"]["Name"].as_str();
+    let channel = system["Channel"].as_str();
+    let code = &system["EventID"];
+    let code = code.get("#text").unwrap_or(code);
+    let id = code.as_u64().or_else(|| code.as_str()?.parse().ok());
+    let security =
+        channel == Some("Security") && provider == Some("Microsoft-Windows-Security-Auditing");
+    let service_manager = channel == Some("System") && provider == Some("Service Control Manager");
+    let scheduler = channel == Some("Microsoft-Windows-TaskScheduler/Operational")
+        && provider == Some("Microsoft-Windows-TaskScheduler");
+    Some(match (field.section, field.name.as_str()) {
         ("System", "EventID") => "event.code",
         ("System", "Provider") => CommonField::EventProvider.as_str(),
         ("System", "Channel") => CommonField::WinlogChannel.as_str(),
-        ("EventData", "LogonType") => CommonField::WinlogLogonType.as_str(),
-        ("EventData", "ServiceName") => CommonField::WinlogServiceName.as_str(),
-        ("EventData", "ServiceFileName") => CommonField::WinlogServiceFileName.as_str(),
-        ("EventData", "TaskName") => CommonField::WinlogTaskName.as_str(),
-        ("EventData", "ActionName") => CommonField::WinlogActionName.as_str(),
+        ("EventData", "IpAddress")
+            if security && matches!(id, Some(4624 | 4625 | 4768 | 4769 | 4771 | 5140 | 5145)) =>
+        {
+            CommonField::SourceIp.as_str()
+        }
+        ("EventData", "LogonType") if security && matches!(id, Some(4624 | 4625 | 4634)) => {
+            CommonField::WinlogLogonType.as_str()
+        }
+        ("EventData", "ServiceName")
+            if (security && id == Some(4697)) || (service_manager && id == Some(7045)) =>
+        {
+            CommonField::WinlogServiceName.as_str()
+        }
+        ("EventData", "ServiceFileName") if security && id == Some(4697) => {
+            CommonField::WinlogServiceFileName.as_str()
+        }
+        ("EventData", "ImagePath") if service_manager && id == Some(7045) => {
+            CommonField::WinlogServiceFileName.as_str()
+        }
+        ("EventData", "TaskName")
+            if (security && matches!(id, Some(4698..=4702)))
+                || (scheduler && matches!(id, Some(106 | 140 | 141 | 200 | 201))) =>
+        {
+            CommonField::WinlogTaskName.as_str()
+        }
+        ("EventData", "ActionName") if scheduler && matches!(id, Some(200 | 201)) => {
+            CommonField::WinlogActionName.as_str()
+        }
         _ => return None,
-    };
-    Some(alias)
+    })
 }
 
 fn invalid_result() -> AppError {
@@ -226,8 +262,8 @@ mod tests {
             section: "EventData",
             name: "TaskName".into(),
         }];
-        let guard_output = r#"{"Event":{"EventData":{"TaskName":"ExampleTask","Other":"unused"}}}
-ContentGuard: Event record.Event.attributes.xmlns · instruction-in-evidence · 1"#;
+        let guard_output = r##"{"Event":{"System":{"EventID":200,"Channel":"Microsoft-Windows-TaskScheduler/Operational","Provider":{"#attributes":{"Name":"Microsoft-Windows-TaskScheduler"}}},"EventData":{"TaskName":"ExampleTask","Other":"unused"}}}
+ContentGuard: Event record.Event.attributes.xmlns · instruction-in-evidence · 1"##;
         let result = project_screened_fields(guard_output, &fields).unwrap_or_default();
         let (body, _) = result.split_once("\nContentGuard: ").unwrap_or_default();
         let body: serde_json::Value = serde_json::from_str(body).unwrap_or_default();
