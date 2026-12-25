@@ -70,10 +70,14 @@ fn project_metadata(
         .field("Event")
         .ok_or(MappingError::InvalidOutput)?;
     let data = event.field("EventData");
-    let id = native
-        .get(&SourceDiscriminator::RecordType)
-        .map(String::as_str);
+    let discriminator = |key| native.get(&key).map(String::as_str);
+    let channel = discriminator(SourceDiscriminator::Channel);
+    let provider = discriminator(SourceDiscriminator::Provider);
+    let id = discriminator(SourceDiscriminator::RecordType);
+    let security =
+        channel == Some("Security") && provider == Some("Microsoft-Windows-Security-Auditing");
     if let Some(value) = data.and_then(|data| data.field("LogonType"))
+        && security
         && matches!(id, Some("4624" | "4625" | "4634"))
         && !matches!(value, SourceValue::Null)
     {
@@ -94,10 +98,10 @@ fn project_metadata(
             )?;
         }
     }
-    if let Some(observation) = project_logon_id(data, id, context, diagnostics)? {
+    if security && let Some(observation) = project_logon_id(data, id, context, diagnostics)? {
         observations.push(observation);
     }
-    for (key, field) in metadata_fields(id) {
+    for (key, field) in metadata_fields(channel, provider, id) {
         let Some(value) = data.and_then(|data| data.field(key)) else {
             continue;
         };
@@ -174,23 +178,42 @@ fn project_logon_id(
     optional_projection(observed, diagnostics)
 }
 
-fn metadata_fields(id: Option<&str>) -> &'static [(&'static str, CommonField)] {
+fn metadata_fields(
+    channel: Option<&str>,
+    provider: Option<&str>,
+    id: Option<&str>,
+) -> &'static [(&'static str, CommonField)] {
     use CommonField as F;
-    match id {
-        Some("4698" | "4699" | "4700" | "4701" | "4702" | "106" | "140" | "141") => {
-            &[("TaskName", F::WinlogTaskName)]
-        }
-        Some("4697") => &[
+    match (channel, provider, id) {
+        (
+            Some("Security"),
+            Some("Microsoft-Windows-Security-Auditing"),
+            Some("4698" | "4699" | "4700" | "4701" | "4702"),
+        )
+        | (
+            Some("Microsoft-Windows-TaskScheduler/Operational"),
+            Some("Microsoft-Windows-TaskScheduler"),
+            Some("106" | "140" | "141"),
+        ) => &[("TaskName", F::WinlogTaskName)],
+        (Some("Security"), Some("Microsoft-Windows-Security-Auditing"), Some("4697")) => &[
             ("ServiceName", F::WinlogServiceName),
             ("ServiceFileName", F::WinlogServiceFileName),
         ],
-        Some("7034" | "7036") => &[("param1", F::WinlogServiceName)],
-        Some("7040") => &[("param4", F::WinlogServiceName)],
-        Some("7045") => &[
+        (Some("System"), Some("Service Control Manager"), Some("7034" | "7036")) => {
+            &[("param1", F::WinlogServiceName)]
+        }
+        (Some("System"), Some("Service Control Manager"), Some("7040")) => {
+            &[("param4", F::WinlogServiceName)]
+        }
+        (Some("System"), Some("Service Control Manager"), Some("7045")) => &[
             ("ServiceName", F::WinlogServiceName),
             ("ImagePath", F::WinlogServiceFileName),
         ],
-        Some("200" | "201") => &[
+        (
+            Some("Microsoft-Windows-TaskScheduler/Operational"),
+            Some("Microsoft-Windows-TaskScheduler"),
+            Some("200" | "201"),
+        ) => &[
             ("TaskName", F::WinlogTaskName),
             ("ActionName", F::WinlogActionName),
         ],
