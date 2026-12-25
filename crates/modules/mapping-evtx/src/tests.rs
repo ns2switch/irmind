@@ -729,3 +729,76 @@ fn task_fields_are_versioned_and_the_xml_stays_in_the_original() {
             .is_none()
     );
 }
+
+#[test]
+fn logon_identifier_and_type_are_host_scoped_and_versioned() {
+    use irmind_domain::{CommonEventSchema, CommonValue};
+    use std::sync::Arc;
+
+    let security: Arc<dyn SourceMapper> = Arc::new(SecurityMapping::new(4624).unwrap());
+    let mut raw = json!({
+        "Event": {
+            "System": {
+                "Computer": "synthetic-host.invalid",
+                "EventID": 4624,
+                "Channel": "Security",
+                "Provider": {"#attributes": {"Name": "Microsoft-Windows-Security-Auditing"}},
+            },
+            "EventData": {
+                "TargetUserName": "synthetic-user", "TargetDomainName": "EXAMPLE",
+                "TargetLogonId": "0x0000ABC", "LogonType": 10
+            }
+        }
+    });
+    let row = source(0, &raw);
+    let select = |schema| {
+        WindowsChannelMapping::group(std::slice::from_ref(&security), schema)
+            .unwrap()
+            .into_iter()
+            .find(|group| {
+                group
+                    .manifest()
+                    .selectors()
+                    .iter()
+                    .any(|selector| selector.matches(&row))
+            })
+            .unwrap()
+    };
+    let v1 = select(CommonEventSchema::V1).map(&row).unwrap();
+    let mapping = select(CommonEventSchema::V2);
+    let v2 = mapping.map(&row).unwrap();
+    let common = &v2.record().common;
+    assert!(matches!(common.context().get(F::WinlogLogonType),
+        Some(CommonValue::Text(value)) if value.as_str() == "RemoteInteractive"));
+    assert!(matches!(common.context().get(F::WinlogLogonId),
+        Some(CommonValue::Text(value)) if value.as_str() == "0xabc"));
+    assert!(common.observations().values().iter().any(|observation| {
+        observation.field() == F::WinlogLogonId
+            && matches!(observation.entity().scope(),
+                EntityIdentityScope::Host(host) if host.as_str() == "synthetic-host.invalid")
+    }));
+    assert_eq!(common.clone().into_v1().unwrap(), v1.record().common);
+
+    for invalid in [
+        json!("x".repeat(5_000)),
+        json!("0x2\t"),
+        json!(42),
+        json!({"value": "0x1"}),
+        json!(["0x1"]),
+        json!(null),
+    ] {
+        raw["Event"]["EventData"]["TargetLogonId"] = invalid;
+        let result = mapping.map(&source(0, &raw)).unwrap();
+        let event = &result.record().common;
+        assert!(event.context().get(F::WinlogLogonId).is_none());
+        assert_eq!(event.event(), common.event());
+        assert_eq!(
+            event.context().get(F::WinlogLogonType),
+            common.context().get(F::WinlogLogonType)
+        );
+        assert_eq!(
+            event.context().get(F::UserName),
+            common.context().get(F::UserName)
+        );
+    }
+}
