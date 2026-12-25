@@ -190,6 +190,7 @@ static GROUPS: &[(&ModuleManifest, &[&str])] = &[
         &module("mapping-evtx-windows-wmi"),
         &[
             include_str!("tables/windows/5857.toml"),
+            include_str!("tables/windows/5859.toml"),
             include_str!("tables/windows/5860.toml"),
             include_str!("tables/windows/5861.toml"),
         ],
