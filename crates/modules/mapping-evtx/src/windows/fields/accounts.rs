@@ -73,25 +73,7 @@ pub(super) fn project(
             scopes.insert(name, scope);
         }
     }
-    let mut context = original.clone();
-    if !updates.is_empty() {
-        context = EventContextV1::default();
-        for (field, value) in original
-            .fields()
-            .filter(|(field, _)| !updates.contains_key(field))
-        {
-            context
-                .try_insert(field, value.clone())
-                .map_err(|_| MappingError::InvalidOutput)?;
-        }
-        for (field, value) in updates {
-            if let Some(value) = value {
-                context
-                    .try_insert(field, value)
-                    .map_err(|_| MappingError::InvalidOutput)?;
-            }
-        }
-    }
+    let context = project_context(original, updates)?;
     let mut observations = common
         .observations()
         .values()
@@ -135,6 +117,32 @@ pub(super) fn project(
         }
     }
     Ok((context, observations))
+}
+
+fn project_context(
+    original: &EventContextV1,
+    updates: BTreeMap<CommonField, Option<CommonValue>>,
+) -> Result<EventContextV1, MappingError> {
+    if updates.is_empty() {
+        return Ok(original.clone());
+    }
+    let mut context = EventContextV1::default();
+    for (field, value) in original
+        .fields()
+        .filter(|(field, _)| !updates.contains_key(field))
+    {
+        context
+            .try_insert(field, value.clone())
+            .map_err(|_| MappingError::InvalidOutput)?;
+    }
+    for (field, value) in updates {
+        if let Some(value) = value {
+            context
+                .try_insert(field, value)
+                .map_err(|_| MappingError::InvalidOutput)?;
+        }
+    }
+    Ok(context)
 }
 
 fn text(context: &EventContextV1, field: CommonField) -> Option<&str> {
