@@ -22,7 +22,7 @@ outcome. A completed logoff records the observed end of the session.
 The published credential-read audit, WMI failure and Task Scheduler action
 start and end keep their historical category and type combinations. They
 are explicit exceptions in the checked set of [ECS category and type pairs](https://github.com/elastic/ecs/blob/v9.5.0/schemas/event.yml).
-Run `python3 scripts/schema/windows_rule_review.py --write` to refresh the
+Use the write mode of `scripts/schema/windows_rule_review.py` to refresh the
 proposed rows when modifying a rule.
 
 V2 adds `event.code`, `event.provider` and `winlog.channel` from the exact

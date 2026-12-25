@@ -277,13 +277,13 @@ fn existing_windows_rules_split_qualified_accounts_and_preserve_unqualified_obse
             assert_eq!(name.map(|obs| obs.entity().value()), expected, "{id}");
             if let Some(obs) = name {
                 assert_eq!(obs.role(), EntityRole::Actor, "{id}");
-                match (obs.entity().scope(), scope) {
-                    (EntityIdentityScope::Account(domain), Some(value)) => {
-                        assert_eq!(domain.as_str(), value)
-                    }
-                    (EntityIdentityScope::SourceRecord { .. }, None) => {}
-                    (actual, _) => panic!("{id}: unexpected account scope {actual:?}"),
-                }
+                let actual = obs.entity().scope();
+                let correct_scope = match (actual, scope) {
+                    (EntityIdentityScope::Account(domain), Some(value)) => domain.as_str() == value,
+                    (EntityIdentityScope::SourceRecord { .. }, None) => true,
+                    _ => false,
+                };
+                assert!(correct_scope, "{id}: unexpected account scope {actual:?}");
             }
         }
     }
