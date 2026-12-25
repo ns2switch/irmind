@@ -27,70 +27,7 @@ pub(super) fn project(
     let mut context = record.common.context().clone();
     let mut observations = record.common.observations().values().to_vec();
     if extra {
-        for (discriminator, field) in [
-            (SourceDiscriminator::Provider, CommonField::EventProvider),
-            (SourceDiscriminator::Channel, CommonField::WinlogChannel),
-        ] {
-            if let Some(text) = native.get(&discriminator) {
-                let text = EventText::new(text).map_err(|_| MappingError::InvalidOutput)?;
-                context
-                    .try_insert(field, CommonValue::Text(text))
-                    .map_err(|_| MappingError::InvalidOutput)?;
-            }
-        }
-        let event = source
-            .fields()
-            .field("Event")
-            .ok_or(MappingError::InvalidOutput)?;
-        let data = event.field("EventData");
-        let id = native
-            .get(&SourceDiscriminator::RecordType)
-            .map(String::as_str);
-        if let Some(value) = data.and_then(|data| data.field("LogonType"))
-            && matches!(id, Some("4624" | "4625" | "4634"))
-            && !matches!(value, SourceValue::Null)
-        {
-            let name = match value {
-                SourceValue::Text(value) => logon_type(value),
-                SourceValue::Number(value) => logon_type(value.as_str()),
-                _ => None,
-            };
-            let parsed = name
-                .and_then(|name| EventText::new(name).ok())
-                .ok_or(MappingError::UnsupportedSourceValue);
-            if let Some(name) = optional_projection(parsed, &mut diagnostics)? {
-                insert_optional_field(
-                    &mut context,
-                    CommonField::WinlogLogonType,
-                    CommonValue::Text(name),
-                    &mut diagnostics,
-                )?;
-            }
-        }
-        if let Some(observation) = project_logon_id(data, id, &mut context, &mut diagnostics)? {
-            observations.push(observation);
-        }
-        for (key, field) in metadata_fields(id) {
-            let Some(value) = data.and_then(|data| data.field(key)) else {
-                continue;
-            };
-            let parsed = match value {
-                SourceValue::Null => continue,
-                value => value
-                    .as_text()
-                    .filter(|value| !super::super::optional::missing_identifier(value))
-                    .and_then(|value| EventText::new(value).ok())
-                    .ok_or(MappingError::UnsupportedSourceValue),
-            };
-            if let Some(value) = optional_projection(parsed, &mut diagnostics)? {
-                insert_optional_field(
-                    &mut context,
-                    *field,
-                    CommonValue::Text(value),
-                    &mut diagnostics,
-                )?;
-            }
-        }
+        project_metadata(source, &mut context, &mut observations, &mut diagnostics)?;
     }
     record.common = CommonEventV1::try_new_versioned(
         schema,
@@ -108,6 +45,75 @@ pub(super) fn project(
         partition,
         diagnostics,
     )
+}
+
+fn project_metadata(
+    source: &SourceRecordV1,
+    context: &mut irmind_domain::EventContextV1,
+    observations: &mut Vec<EntityObservation>,
+    diagnostics: &mut Vec<irmind_mapping_contracts::source_mapping::MappingDiagnostic>,
+) -> Result<(), MappingError> {
+    let native = source.format().discriminators();
+    for (discriminator, field) in [
+        (SourceDiscriminator::Provider, CommonField::EventProvider),
+        (SourceDiscriminator::Channel, CommonField::WinlogChannel),
+    ] {
+        if let Some(text) = native.get(&discriminator) {
+            let text = EventText::new(text).map_err(|_| MappingError::InvalidOutput)?;
+            context
+                .try_insert(field, CommonValue::Text(text))
+                .map_err(|_| MappingError::InvalidOutput)?;
+        }
+    }
+    let event = source
+        .fields()
+        .field("Event")
+        .ok_or(MappingError::InvalidOutput)?;
+    let data = event.field("EventData");
+    let id = native
+        .get(&SourceDiscriminator::RecordType)
+        .map(String::as_str);
+    if let Some(value) = data.and_then(|data| data.field("LogonType"))
+        && matches!(id, Some("4624" | "4625" | "4634"))
+        && !matches!(value, SourceValue::Null)
+    {
+        let name = match value {
+            SourceValue::Text(value) => logon_type(value),
+            SourceValue::Number(value) => logon_type(value.as_str()),
+            _ => None,
+        };
+        let parsed = name
+            .and_then(|name| EventText::new(name).ok())
+            .ok_or(MappingError::UnsupportedSourceValue);
+        if let Some(name) = optional_projection(parsed, diagnostics)? {
+            insert_optional_field(
+                context,
+                CommonField::WinlogLogonType,
+                CommonValue::Text(name),
+                diagnostics,
+            )?;
+        }
+    }
+    if let Some(observation) = project_logon_id(data, id, context, diagnostics)? {
+        observations.push(observation);
+    }
+    for (key, field) in metadata_fields(id) {
+        let Some(value) = data.and_then(|data| data.field(key)) else {
+            continue;
+        };
+        let parsed = match value {
+            SourceValue::Null => continue,
+            value => value
+                .as_text()
+                .filter(|value| !super::super::optional::missing_identifier(value))
+                .and_then(|value| EventText::new(value).ok())
+                .ok_or(MappingError::UnsupportedSourceValue),
+        };
+        if let Some(value) = optional_projection(parsed, diagnostics)? {
+            insert_optional_field(context, *field, CommonValue::Text(value), diagnostics)?;
+        }
+    }
+    Ok(())
 }
 
 fn project_logon_id(
@@ -171,7 +177,9 @@ fn project_logon_id(
 fn metadata_fields(id: Option<&str>) -> &'static [(&'static str, CommonField)] {
     use CommonField as F;
     match id {
-        Some("4698" | "4699" | "4700" | "4701" | "4702") => &[("TaskName", F::WinlogTaskName)],
+        Some("4698" | "4699" | "4700" | "4701" | "4702" | "106" | "140" | "141") => {
+            &[("TaskName", F::WinlogTaskName)]
+        }
         Some("4697") => &[
             ("ServiceName", F::WinlogServiceName),
             ("ServiceFileName", F::WinlogServiceFileName),
@@ -182,7 +190,6 @@ fn metadata_fields(id: Option<&str>) -> &'static [(&'static str, CommonField)] {
             ("ServiceName", F::WinlogServiceName),
             ("ImagePath", F::WinlogServiceFileName),
         ],
-        Some("106" | "140" | "141") => &[("TaskName", F::WinlogTaskName)],
         Some("200" | "201") => &[
             ("TaskName", F::WinlogTaskName),
             ("ActionName", F::WinlogActionName),
