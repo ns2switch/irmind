@@ -6,6 +6,8 @@ from pathlib import Path
 import re
 import unittest
 
+from generate_evtx_field_names import OUTPUT, field_names
+
 
 HERE = Path(__file__).resolve().parent
 COMMON = HERE.parents[1] / "crates/domain/src/common_event"
@@ -73,6 +75,15 @@ class CommonEventEcsTest(unittest.TestCase):
                 continue
             with self.subTest(field=name):
                 self.assertIn(ECS["types"][name], TYPES[kind])
+
+    def test_windows_view_aliases_follow_the_reviewed_definitions(self):
+        generated = field_names()
+        self.assertEqual(OUTPUT.read_text(encoding="utf-8"), generated)
+        source = (COMMON / "fields.rs").read_text()
+        known_fields = dict(FIELD_ROW.findall(source.split("\nfields!(", 1)[1]))
+        for row in generated.splitlines()[1:]:
+            target = row.rsplit("\t", 1)[-1]
+            self.assertIn(target, known_fields)
 
     def test_network_direction(self):
         source = (COMMON / "value.rs").read_text()

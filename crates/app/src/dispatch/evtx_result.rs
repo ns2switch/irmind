@@ -194,33 +194,16 @@ fn evtx_row_view(
             )
         });
     };
+    let aliases = evtx_field_aliases(&value, fields);
     if fields.is_empty() {
-        let mut aliases = serde_json::Map::new();
-        for section in ["System", "EventData", "UserData"] {
-            if let Some(fields) = value["Event"][section].as_object() {
-                for name in fields.keys() {
-                    let field = EvtxProjectionField {
-                        section,
-                        name: name.clone(),
-                    };
-                    if let Some(common) = stable_common_field_name(&field, &value) {
-                        aliases.insert(format!("{section}.{name}"), common.into());
-                    }
-                }
-            }
-        }
         let annotated = annotate_row(value, aliases, notice)?;
         return Ok((text.into(), annotated));
     }
 
     let mut projection = serde_json::Map::new();
-    let mut aliases = serde_json::Map::new();
     for field in fields {
         let key = format!("{}.{}", field.section, field.name);
         let selected = value["Event"][field.section][&field.name].clone();
-        if let Some(alias) = stable_common_field_name(field, &value) {
-            aliases.insert(key.clone(), alias.into());
-        }
         projection.insert(key, selected);
     }
     let projection = serde_json::Value::Object(projection);
@@ -256,82 +239,148 @@ fn encode_evtx_view(value: &serde_json::Value, notice: &str) -> Result<String, A
     Ok(body)
 }
 
-fn stable_common_field_name(
-    field: &EvtxProjectionField,
-    record: &serde_json::Value,
-) -> Option<&'static str> {
-    use irmind_domain::CommonField;
-    let system = &record["Event"]["System"];
+type FieldNames = serde_json::Map<String, serde_json::Value>;
+
+struct TableFieldName {
+    channel: &'static str,
+    provider: &'static str,
+    event_id: &'static str,
+    native: &'static str,
+    common: &'static str,
+}
+
+fn reviewed_table_fields() -> &'static [TableFieldName] {
+    use std::sync::OnceLock;
+    static FIELDS: OnceLock<Vec<TableFieldName>> = OnceLock::new();
+    FIELDS.get_or_init(|| {
+        include_str!("evtx_field_names.tsv")
+            .lines()
+            .filter_map(|line| {
+                let mut columns = line.split('\t');
+                Some(TableFieldName {
+                    channel: columns.next()?,
+                    provider: columns.next()?,
+                    event_id: columns.next()?,
+                    native: columns.next()?,
+                    common: columns.next()?,
+                })
+            })
+            .collect()
+    })
+}
+
+fn evtx_field_aliases(record: &serde_json::Value, fields: &[EvtxProjectionField]) -> FieldNames {
+    let event = &record["Event"];
+    let system = &event["System"];
     let provider = system["Provider"]["#attributes"]["Name"].as_str();
     let channel = system["Channel"].as_str();
     let code = &system["EventID"];
     let code = code.get("#text").unwrap_or(code);
     let id = code.as_u64().or_else(|| code.as_str()?.parse().ok());
-    let security =
-        channel == Some("Security") && provider == Some("Microsoft-Windows-Security-Auditing");
-    let service_manager = channel == Some("System") && provider == Some("Service Control Manager");
-    let scheduler = channel == Some("Microsoft-Windows-TaskScheduler/Operational")
-        && provider == Some("Microsoft-Windows-TaskScheduler");
-    let name = field.name.as_str();
-    if field.section == "System" {
-        return match name {
-            "EventID" => Some("event.code"),
-            "Provider" => Some(CommonField::EventProvider.as_str()),
-            "Channel" => Some(CommonField::WinlogChannel.as_str()),
-            "Computer" if security || service_manager || scheduler => {
-                Some(CommonField::HostName.as_str())
-            }
-            _ => None,
-        };
+    let mut aliases = FieldNames::new();
+    for (native, common) in [
+        ("System.EventID", "event.code"),
+        ("System.Channel", "winlog.channel"),
+        ("System.Provider", "event.provider"),
+    ] {
+        add_field_alias(&mut aliases, event, fields, native, common);
     }
-    if field.section != "EventData" {
-        return None;
-    }
-    let id = id?;
-    let field = if security {
-        security_event_field(id, name)?
-    } else if service_manager {
-        service_event_field(id, name)?
-    } else if scheduler {
-        match (id, name) {
-            (106 | 140 | 141 | 200 | 201, "TaskName") => CommonField::WinlogTaskName,
-            (200 | 201, "ActionName") => CommonField::WinlogActionName,
-            _ => return None,
-        }
-    } else {
-        return None;
+    let (Some(channel), Some(provider), Some(id)) = (channel, provider, id) else {
+        return aliases;
     };
-    Some(field.as_str())
+    let reviewed = reviewed_table_fields();
+    let first =
+        reviewed.partition_point(|entry| (entry.channel, entry.provider) < (channel, provider));
+    let event_id = id.to_string();
+    for entry in reviewed[first..]
+        .iter()
+        .take_while(|entry| (entry.channel, entry.provider) == (channel, provider))
+        .filter(|entry| entry.event_id == "*" || entry.event_id == event_id)
+    {
+        add_field_alias(&mut aliases, event, fields, entry.native, entry.common);
+    }
+    for (native, common) in windows_metadata_field_names(channel, provider, id) {
+        add_field_alias(&mut aliases, event, fields, native, common);
+    }
+    aliases
 }
 
-fn security_event_field(id: u64, name: &str) -> Option<irmind_domain::CommonField> {
-    use irmind_domain::CommonField as Field;
-    Some(match (id, name) {
-        (4624 | 4634, "TargetLogonId")
-        | (4647 | 4648, "SubjectLogonId")
-        | (4778 | 4779, "LogonID") => Field::WinlogLogonId,
-        (4688, "NewProcessName") => Field::ProcessExecutable,
-        (4688, "CommandLine") => Field::ProcessCommandLine,
-        (4624 | 4625 | 4768 | 4769 | 4771 | 5140 | 5145, "IpPort") => Field::SourcePort,
-        (4624 | 4625 | 4634, "TargetUserName") => Field::UserName,
-        (4624 | 4625 | 4768 | 4769 | 4771 | 5140 | 5145, "IpAddress") => Field::SourceIp,
-        (4624 | 4625 | 4634, "LogonType") => Field::WinlogLogonType,
-        (4697, "ServiceName") => Field::WinlogServiceName,
-        (4697, "ServiceFileName") => Field::WinlogServiceFileName,
-        (4698..=4702, "TaskName") => Field::WinlogTaskName,
-        _ => return None,
-    })
+fn add_field_alias(
+    aliases: &mut FieldNames,
+    event: &serde_json::Value,
+    fields: &[EvtxProjectionField],
+    native: &str,
+    common: &str,
+) {
+    let mut path = native.split('.');
+    let (Some(section), Some(name)) = (path.next(), path.next()) else {
+        return;
+    };
+    if !fields.is_empty()
+        && !fields
+            .iter()
+            .any(|field| field.section == section && field.name == name)
+    {
+        return;
+    }
+    let value = path.fold(&event[section][name], |value, component| &value[component]);
+    if !value.is_null() {
+        aliases.insert(native.into(), common.into());
+    }
 }
 
-fn service_event_field(id: u64, name: &str) -> Option<irmind_domain::CommonField> {
-    use irmind_domain::CommonField as Field;
-    Some(match (id, name) {
-        (7034 | 7036, "param1") | (7040, "param4") | (7045, "ServiceName") => {
-            Field::WinlogServiceName
+fn windows_metadata_field_names(
+    channel: &str,
+    provider: &str,
+    id: u64,
+) -> &'static [(&'static str, &'static str)] {
+    match (channel, provider, id) {
+        ("Security", "Microsoft-Windows-Security-Auditing", 4624 | 4634) => &[
+            ("EventData.LogonType", "winlog.logon.type"),
+            ("EventData.TargetLogonId", "winlog.logon.id"),
+        ],
+        ("Security", "Microsoft-Windows-Security-Auditing", 4625) => {
+            &[("EventData.LogonType", "winlog.logon.type")]
         }
-        (7045, "ImagePath") => Field::WinlogServiceFileName,
-        _ => return None,
-    })
+        ("Security", "Microsoft-Windows-Security-Auditing", 4647 | 4648) => {
+            &[("EventData.SubjectLogonId", "winlog.logon.id")]
+        }
+        ("Security", "Microsoft-Windows-Security-Auditing", 4778 | 4779) => {
+            &[("EventData.LogonID", "winlog.logon.id")]
+        }
+        ("Security", "Microsoft-Windows-Security-Auditing", 4697) => &[
+            ("EventData.ServiceName", "winlog.event_data.ServiceName"),
+            (
+                "EventData.ServiceFileName",
+                "winlog.event_data.ServiceFileName",
+            ),
+        ],
+        ("Security", "Microsoft-Windows-Security-Auditing", 4698..=4702)
+        | (
+            "Microsoft-Windows-TaskScheduler/Operational",
+            "Microsoft-Windows-TaskScheduler",
+            106 | 140 | 141,
+        ) => &[("EventData.TaskName", "winlog.event_data.TaskName")],
+        (
+            "Microsoft-Windows-TaskScheduler/Operational",
+            "Microsoft-Windows-TaskScheduler",
+            200 | 201,
+        ) => &[
+            ("EventData.TaskName", "winlog.event_data.TaskName"),
+            ("EventData.ActionName", "winlog.event_data.ActionName"),
+        ],
+        ("System", "Service Control Manager", 7034 | 7036) => {
+            &[("EventData.param1", "winlog.event_data.ServiceName")]
+        }
+        ("System", "Service Control Manager", 7040) => {
+            &[("EventData.param4", "winlog.event_data.ServiceName")]
+        }
+        ("System", "Service Control Manager", 7045) => &[
+            ("EventData.ServiceName", "winlog.event_data.ServiceName"),
+            ("EventData.ImagePath", "winlog.event_data.ServiceFileName"),
+        ],
+        _ => &[],
+    }
 }
 
 fn invalid_result() -> AppError {
@@ -360,6 +409,48 @@ mod tests {
                 .get("EventData.Generic")
                 .is_none()
         );
+    }
+
+    #[test]
+    fn nested_aliases_follow_the_reviewed_channel_provider_and_event() {
+        let input = r##"{"Event":{"System":{"EventID":{"#text":"21"},"Channel":"Microsoft-Windows-TerminalServices-LocalSessionManager/Operational","Provider":{"#attributes":{"Name":"Microsoft-Windows-TerminalServices-LocalSessionManager"}}},"UserData":{"EventXML":{"Address":"192.0.2.1","SessionID":"7","OtherField":"leave intact"}}}}"##;
+        let fields = [EvtxProjectionField {
+            section: "UserData",
+            name: "EventXML".into(),
+        }];
+        let (original, annotated) = evtx_row_view(input, &fields).unwrap_or_default();
+        let view: serde_json::Value =
+            serde_json::from_str(&annotated.unwrap_or_default()).unwrap_or_default();
+        let original: serde_json::Value = serde_json::from_str(&original).unwrap_or_default();
+        assert_eq!(view["UserData.EventXML"], original["UserData.EventXML"]);
+        assert_eq!(
+            view["common_field_names"]["UserData.EventXML.Address"],
+            "source.ip"
+        );
+        assert_eq!(
+            view["common_field_names"]["UserData.EventXML.SessionID"],
+            "irmind.session.id"
+        );
+        assert_eq!(
+            view["common_field_names"]
+                .as_object()
+                .map(serde_json::Map::len),
+            Some(2)
+        );
+        for wrong in [
+            input.replace(
+                "LocalSessionManager/Operational",
+                "LocalSessionManager/Analytic",
+            ),
+            input.replace(
+                "Name\":\"Microsoft-Windows-TerminalServices-LocalSessionManager",
+                "Name\":\"OtherProvider",
+            ),
+            input.replace("#text\":\"21", "#text\":\"999"),
+        ] {
+            let (_, annotated) = evtx_row_view(&wrong, &fields).unwrap_or_default();
+            assert!(annotated.is_none());
+        }
     }
 
     #[test]
