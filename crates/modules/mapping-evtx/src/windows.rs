@@ -1,10 +1,12 @@
 //! Exact event rules grouped under one identity per channel and provider.
 
+mod fields;
+
 use super::{
     EvidenceHash, MappingError, MappingManifest, MappingModule, MappingOutput, ModuleManifest,
     ModulePort, SourceMapper, SourceRecordV1, TableMapping,
 };
-use irmind_domain::{COMMON_EVENT_V1, SourceDiscriminator};
+use irmind_domain::{COMMON_EVENT_V1, CommonEventSchema, SourceDiscriminator};
 use irmind_mapping_contracts::source_mapping::{MappingIdentityV1, MappingProvenance};
 use std::collections::BTreeMap;
 
@@ -22,6 +24,14 @@ impl WindowsChannelMapping {
             .iter()
             .map(|(module, definitions)| Self::new(module, definitions))
             .collect()
+    }
+
+    pub fn map_for_schema(
+        &self,
+        source: &SourceRecordV1,
+        schema: CommonEventSchema,
+    ) -> Result<MappingOutput, MappingError> {
+        fields::project(source, self.map(source)?, schema)
     }
 
     fn new(module: &'static ModuleManifest, definitions: &[&str]) -> Result<Self, MappingError> {

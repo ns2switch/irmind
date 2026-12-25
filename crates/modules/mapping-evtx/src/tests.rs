@@ -654,3 +654,78 @@ fn grouped_rules_require_the_exact_channel_provider_and_event() {
         }
     }
 }
+
+#[test]
+fn task_fields_are_versioned_and_the_xml_stays_in_the_original() {
+    use irmind_domain::CommonEventSchema;
+
+    let mut raw = json!({
+        "Event": {
+            "System": {
+                "Computer": "synthetic-host.invalid",
+                "EventID": 4698,
+                "Channel": "Security",
+                "Provider": {"#attributes": {"Name": "Microsoft-Windows-Security-Auditing"}},
+            },
+            "EventData": {
+                "TaskName": "\\SyntheticTask",
+                "TaskContent": "<Task><Actions/></Task>",
+            }
+        }
+    });
+    let groups = WindowsChannelMapping::all().unwrap();
+    let row = source(0, &raw);
+    let mapping = groups
+        .iter()
+        .find(|group| {
+            group
+                .manifest()
+                .selectors()
+                .iter()
+                .any(|selector| selector.matches(&row))
+        })
+        .unwrap();
+
+    let old = mapping.map_for_schema(&row, CommonEventSchema::V1).unwrap();
+    let new = mapping.map_for_schema(&row, CommonEventSchema::V2).unwrap();
+    assert_eq!(old.record().common.event(), new.record().common.event());
+    assert_eq!(new.record().common.event().code(), Some("4698"));
+    assert!(
+        old.record()
+            .common
+            .context()
+            .get(F::WinlogTaskName)
+            .is_none()
+    );
+    assert!(
+        new.record()
+            .common
+            .context()
+            .get(F::WinlogTaskName)
+            .is_some()
+    );
+    assert!(
+        new.record()
+            .indexed
+            .record
+            .text
+            .contains("<Task><Actions/></Task>")
+    );
+
+    raw["Event"]["EventData"]["TaskName"] = json!(["wrong type"]);
+    let malformed = mapping
+        .map_for_schema(&source(0, &raw), CommonEventSchema::V2)
+        .unwrap();
+    assert_eq!(
+        malformed.record().common.event(),
+        new.record().common.event()
+    );
+    assert!(
+        malformed
+            .record()
+            .common
+            .context()
+            .get(F::WinlogTaskName)
+            .is_none()
+    );
+}
