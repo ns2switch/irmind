@@ -238,7 +238,7 @@ fn signed_windows_rows_can_be_queried_by_entity_and_followed_by_logon_id() {
         {"field":"common.host.name","op":"eq","value":"observer.example.invalid"},
         {"field":"common.winlog.logon.id","op":"eq","value":"0x2a"},
     ]);
-    let result = run_query(&store, &engine, &case.id, &cancel, session_filter);
+    let result = run_query(&store, &engine, &case.id, &cancel, &session_filter);
     let codes = result
         .rows
         .iter()
@@ -250,7 +250,7 @@ fn signed_windows_rows_can_be_queried_by_entity_and_followed_by_logon_id() {
         &engine,
         &case.id,
         &cancel,
-        json!([{"field":"common.event.code","op":"eq","value":"1116"}]),
+        &json!([{"field":"common.event.code","op":"eq","value":"1116"}]),
     );
     assert_eq!(result.rows.len(), 1);
 }
@@ -260,7 +260,7 @@ fn run_query(
     engine: &Engine<'_>,
     case_id: &irmind_domain::CaseId,
     cancel: &CancellationToken,
-    predicates: Value,
+    predicates: &Value,
 ) -> irmind_app::event_query::EventQueryAnswer {
     let query = EventQuery::parse(&BTreeMap::from([
         ("from".into(), "2026-01-02T03:04:00Z".into()),
