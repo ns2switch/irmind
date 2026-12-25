@@ -198,16 +198,20 @@ pub(super) fn known_field(field: &str) -> Option<Descriptor<'_>> {
 
 pub(super) fn lookup<'a>(parser: &str, name: &'a str) -> Option<Descriptor<'a>> {
     if let Some(field) = name.strip_prefix("common.") {
-        let kind = match CommonField::parse(field).ok()?.value_type() {
-            CommonFieldType::Boolean => Kind::Boolean,
-            CommonFieldType::Ip => Kind::Ip,
-            CommonFieldType::Port
-            | CommonFieldType::Pid
-            | CommonFieldType::Unsigned
-            | CommonFieldType::HttpStatus => Kind::Unsigned,
-            CommonFieldType::Time => Kind::Time,
-            CommonFieldType::TextList | CommonFieldType::DnsAnswers => return None,
-            _ => Kind::Text,
+        let kind = if field == "event.code" {
+            Kind::Text
+        } else {
+            match CommonField::parse(field).ok()?.value_type() {
+                CommonFieldType::Boolean => Kind::Boolean,
+                CommonFieldType::Ip => Kind::Ip,
+                CommonFieldType::Port
+                | CommonFieldType::Pid
+                | CommonFieldType::Unsigned
+                | CommonFieldType::HttpStatus => Kind::Unsigned,
+                CommonFieldType::Time => Kind::Time,
+                CommonFieldType::TextList | CommonFieldType::DnsAnswers => return None,
+                _ => Kind::Text,
+            }
         };
         return Some(Descriptor {
             root: "common",
@@ -271,7 +275,7 @@ pub(super) fn lookup<'a>(parser: &str, name: &'a str) -> Option<Descriptor<'a>> 
 }
 
 pub fn common_values(event: &CommonEventV1) -> Value {
-    let fields = event
+    let mut fields: serde_json::Map<String, Value> = event
         .context()
         .fields()
         .filter_map(|(name, value)| {
@@ -290,6 +294,11 @@ pub fn common_values(event: &CommonEventV1) -> Value {
             ))
         })
         .collect();
+    if event.schema() == irmind_domain::CommonEventSchema::V2
+        && let Some(code) = event.event().code()
+    {
+        fields.insert("event.code".into(), Value::String(code.into()));
+    }
     Value::Object(fields)
 }
 

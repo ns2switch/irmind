@@ -387,19 +387,28 @@ fn the_advertised_query_uses_the_same_ip_field_for_windows_linux_and_cloudtrail(
                 irmind_domain::CommonValue::Ip("203.0.113.8".parse().unwrap()),
             )
             .unwrap();
-        let encoded = crate::encode_common_event(
-            &CommonEventV1::try_new_versioned(
-                version,
-                origin,
-                None,
-                EventHeaderV1::default(),
-                context,
-                BoundedObservations::default(),
-            )
-            .unwrap(),
+        let header = EventHeaderV1::default();
+        let header = if version == CommonEventSchema::V2 {
+            header.with_code("4624").unwrap()
+        } else {
+            header
+        };
+        let event = CommonEventV1::try_new_versioned(
+            version,
+            origin,
+            None,
+            header,
+            context,
+            BoundedObservations::default(),
         )
         .unwrap();
-        let record = json!({"common": serde_json::from_str::<Value>(&encoded).unwrap()["context"]});
+        let encoded = crate::encode_common_event(&event).unwrap();
+        let decoded = crate::decode_common_event(&encoded).unwrap();
+        let record = json!({"common": common_values(&decoded)});
+        if version == CommonEventSchema::V2 {
+            let code = fields::known_field("common.event.code").unwrap();
+            assert_eq!(code.get(&record), Some(&json!("4624")));
+        }
         assert_eq!(
             query.matches_fields(parser, &record, &record, guard),
             EventMatch::Match
