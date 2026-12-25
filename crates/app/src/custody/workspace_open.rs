@@ -89,7 +89,7 @@ impl IngestionBatches {
 
     fn finish_group(&mut self, sequence: u64) -> Result<bool, AppError> {
         let mut independent = true;
-        let result = std::mem::take(&mut self.group).visit_complete_batch(
+        let result = self.group.take_batch().visit_complete_batch(
             sequence,
             |source| {
                 independent &= self.source_names.insert(source.source)

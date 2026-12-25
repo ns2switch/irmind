@@ -11,7 +11,9 @@ pub(super) fn project(
     diagnostics: &mut Vec<MappingDiagnostic>,
 ) -> Result<EventContextV1, MappingError> {
     let mut context = EventContextV1::default();
-    for field in CommonField::all().filter(|field| !field.as_str().starts_with("irmind.")) {
+    for field in CommonField::all()
+        .filter(|field| field.belongs_to_v1() && !field.as_str().starts_with("irmind."))
+    {
         let Some(value) = view.get(field.as_str())? else {
             continue;
         };

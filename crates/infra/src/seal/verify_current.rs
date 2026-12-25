@@ -406,6 +406,7 @@ fn verify_source_frames(input: &mut File, chain: &mut ChainState) -> Result<usiz
 }
 
 struct ChainState {
+    windows_common_v2: bool,
     skills: irmind_app::SkillReceiptVerifier,
     subagents: Option<irmind_app::subagents::SubagentJournal>,
     mapping_installations:
@@ -443,6 +444,7 @@ impl ChainState {
         let mut skills = irmind_app::SkillReceiptVerifier::default();
         skills.track_report_loads();
         Self {
+            windows_common_v2: false,
             skills,
             subagents: None,
             mapping_installations: BTreeMap::new(),
@@ -496,6 +498,8 @@ impl ChainState {
             .with_trusted_key(&entry.actor, &entry.public_key)
             .map_err(|_| AppError::InvalidChain(entry.seq))?;
         if index == 0 {
+            self.windows_common_v2 = irmind_app::case_format::case_root_version(&entry)?
+                == irmind_app::case_format::COMMON_EVENT_V2_CASE_VERSION;
             irmind_app::budget_status(
                 std::slice::from_ref(&entry),
                 &irmind_domain::PolicyRules::default(),
@@ -765,6 +769,10 @@ impl ChainState {
         let invalid = || AppError::InvalidChain(entry.seq);
         let artifact = irmind_domain::ParquetArtifact::decode(entry.kind, &entry.payload)
             .map_err(|_| invalid())?;
+        let irmind_domain::ParquetArtifact::V3(mapped) = &artifact;
+        if mapped.common_schema() == irmind_domain::COMMON_EVENT_V2 && !self.windows_common_v2 {
+            return Err(invalid());
+        }
         if artifact
             .source_hashes()
             .iter()

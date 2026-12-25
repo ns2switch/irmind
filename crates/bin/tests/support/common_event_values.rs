@@ -1,5 +1,5 @@
 use irmind_app::common_event::*;
-use irmind_domain::{EvidenceHash, IndexedInstant, IndexedTime, TimePrecision};
+use irmind_domain::{CommonEventSchema, EvidenceHash, IndexedInstant, IndexedTime, TimePrecision};
 use serde_json::Value;
 use std::collections::BTreeMap;
 
@@ -9,42 +9,57 @@ fn all_closed_field_types_round_trip_with_lexical_keys_in_both_map_modes() {
         include_str!("../../../app/src/common_event/goldens/network-v1.json").trim(),
     )
     .unwrap();
-    let mut context = EventContextV1::default();
-    for field in CommonField::all() {
-        context
-            .try_insert(
-                field,
-                if field == CommonField::IrmindClusterIdentity {
-                    CommonValue::Text(EventText::new("kubernetes:urn:k8s:synthetic").unwrap())
-                } else {
-                    value_for(field.value_type())
-                },
+    for schema in [CommonEventSchema::V1, CommonEventSchema::V2] {
+        let mut context = EventContextV1::default();
+        let fields = CommonField::all().filter(|field| schema.admits(*field));
+        let mut expected = 0;
+        for field in fields {
+            context
+                .try_insert(
+                    field,
+                    if field == CommonField::IrmindClusterIdentity {
+                        CommonValue::Text(EventText::new("kubernetes:urn:k8s:synthetic").unwrap())
+                    } else {
+                        value_for(field.value_type())
+                    },
+                )
+                .unwrap();
+            expected += 1;
+        }
+        let origin = if schema == CommonEventSchema::V2 {
+            EventOrigin::try_new(
+                base.origin().source().clone(),
+                base.origin().record(),
+                base.origin().offset(),
+                "parser-evtx",
+                "evtx-source-v1",
             )
-            .unwrap();
+            .unwrap()
+        } else {
+            base.origin().clone()
+        };
+        let event = CommonEventV1::try_new_versioned(
+            schema,
+            origin,
+            base.timestamp(),
+            base.event()
+                .clone()
+                .with_code("synthetic")
+                .unwrap()
+                .with_id("event-7")
+                .unwrap()
+                .with_dataset("synthetic.events")
+                .unwrap(),
+            context,
+            BoundedObservations::default(),
+        )
+        .unwrap();
+        let encoded = irmind_app::encode_common_event(&event).unwrap();
+        let parsed: Value = serde_json::from_str(&encoded).unwrap();
+        assert_eq!(parsed["context"].as_object().unwrap().len(), expected);
+        assert_eq!(encoded, serde_json::to_string(&lexical(parsed)).unwrap());
+        assert_eq!(irmind_app::decode_common_event(&encoded).unwrap(), event);
     }
-    let event = CommonEventV1::try_new(
-        base.origin().clone(),
-        base.timestamp(),
-        base.event()
-            .clone()
-            .with_code("synthetic")
-            .unwrap()
-            .with_id("event-7")
-            .unwrap()
-            .with_dataset("synthetic.events")
-            .unwrap(),
-        context,
-        BoundedObservations::default(),
-    )
-    .unwrap();
-    let encoded = irmind_app::encode_common_event(&event).unwrap();
-    let parsed: Value = serde_json::from_str(&encoded).unwrap();
-    assert_eq!(
-        parsed["context"].as_object().unwrap().len(),
-        CommonField::ALL.len()
-    );
-    assert_eq!(encoded, serde_json::to_string(&lexical(parsed)).unwrap());
-    assert_eq!(irmind_app::decode_common_event(&encoded).unwrap(), event);
 }
 
 fn value_for(kind: CommonFieldType) -> CommonValue {

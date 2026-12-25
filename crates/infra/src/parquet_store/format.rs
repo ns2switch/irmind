@@ -28,7 +28,12 @@ pub(super) fn validate_schema(artifact: &ParquetArtifact, schema: &Schema) -> Re
     if !super::partitioning::supported_builder(&v.builder_version) {
         return Err(invalid_source());
     }
-    super::common_format::validate_metadata(v.schema, schema, &v.builder_version)?;
+    super::common_format::validate_metadata(
+        v.schema,
+        schema,
+        &v.builder_version,
+        mapped.common_schema(),
+    )?;
     validate_cluster_extension(
         schema,
         v.partition
@@ -51,11 +56,12 @@ pub(crate) fn validate_common_export_schema(
     id: irmind_domain::ArtifactSchemaV2,
     schema: &Schema,
     cluster: bool,
+    target: &str,
 ) -> Result<(), AppError> {
     if !id.is_common() {
         return Err(invalid_source());
     }
-    super::common_format::validate_metadata(id, schema, super::common_format::BUILDER)?;
+    super::common_format::validate_metadata(id, schema, super::common_format::BUILDER, target)?;
     validate_cluster_extension(schema, cluster)?;
     validate_columns(id, schema)
 }

@@ -18,7 +18,10 @@ use std::{fs::File, ops::Range, time::Instant};
 
 const MAX_PAGE_INDEX_BYTES: u64 = 512 * 1024;
 
-pub(super) fn bounded_index(metadata: &ParquetMetaData, file_bytes: u64) -> bool {
+pub(in crate::parquet_store::scan) fn bounded_index(
+    metadata: &ParquetMetaData,
+    file_bytes: u64,
+) -> bool {
     let mut bounds = file_bytes..0;
     for column in metadata
         .row_groups()
@@ -45,17 +48,19 @@ pub(super) fn bounded_index(metadata: &ParquetMetaData, file_bytes: u64) -> bool
     bounds.end.saturating_sub(bounds.start) <= MAX_PAGE_INDEX_BYTES
 }
 
-pub(super) struct Selection {
+pub(in crate::parquet_store::scan) struct Selection {
     pub rows: RowSelection,
     pub bytes: usize,
 }
 
-pub(super) enum Plan {
+pub(in crate::parquet_store::scan) enum Plan {
     Single(Selection),
     Parts(Vec<Range<usize>>),
 }
 
-pub(super) fn selected_ranges(selection: &RowSelection) -> impl Iterator<Item = Range<usize>> + '_ {
+pub(in crate::parquet_store::scan) fn selected_ranges(
+    selection: &RowSelection,
+) -> impl Iterator<Item = Range<usize>> + '_ {
     selection
         .iter()
         .scan(0usize, |offset, selector| {
@@ -66,7 +71,7 @@ pub(super) fn selected_ranges(selection: &RowSelection) -> impl Iterator<Item = 
         .flatten()
 }
 
-pub(super) struct Group<'a> {
+pub(in crate::parquet_store::scan) struct Group<'a> {
     pub file: &'a File,
     pub metadata: &'a ArrowReaderMetadata,
     pub index: usize,
@@ -77,7 +82,7 @@ pub(super) struct Group<'a> {
 }
 
 impl Group<'_> {
-    pub(super) fn select(
+    pub(in crate::parquet_store::scan) fn select(
         &self,
         mask: &ProjectionMask,
         budget: usize,
@@ -150,7 +155,7 @@ impl Group<'_> {
         Ok(split_at_projected_pages(mask, offsets, group_rows, selected).map(Plan::Parts))
     }
 
-    pub(super) fn select_part(
+    pub(in crate::parquet_store::scan) fn select_part(
         &self,
         mask: &ProjectionMask,
         part: Range<usize>,
@@ -166,7 +171,7 @@ impl Group<'_> {
             .map(|bytes| Selection { rows, bytes }))
     }
 
-    pub(super) fn partition_selection(
+    pub(in crate::parquet_store::scan) fn partition_selection(
         &self,
         mask: &ProjectionMask,
         selection: &RowSelection,
@@ -234,7 +239,7 @@ impl Group<'_> {
         Ok(Some(filtered))
     }
 
-    pub(super) fn projected_bytes(
+    pub(in crate::parquet_store::scan) fn projected_bytes(
         &self,
         mask: &ProjectionMask,
         rows: &RowSelection,

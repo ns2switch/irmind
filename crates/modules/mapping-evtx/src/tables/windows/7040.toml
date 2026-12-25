@@ -1,0 +1,30 @@
+# Field locations: https://github.com/EricZimmerman/evtx/blob/d1364c1e59cc124d24643106cae7615476946372/evtx/Maps/System_Service-Control-Manager_7040.map
+
+interpreter = "irmind-mapping-tables-v2"
+id = "mapping-evtx-windows-7040"
+version = "evtx-windows-7040-v1"
+target_schema = "irmind-common-event-v1"
+source_contract = "irmind-source-record-v1"
+parser = "parser-evtx"
+parser_versions = ["evtx-source-v1"]
+format = "evtx"
+format_version = "evtx-source-v1"
+provider = "Service Control Manager"
+channel = "System"
+native_type = "7040"
+
+[partition]
+host = ["Event", "System", "Computer"]
+
+[[fields]]
+source = ["Event", "System", "Computer"]
+target = "host.name"
+omit_invalid = true
+omit_text = ["", "-", "N/A", "%%1793"]
+observation = { kind = "host", role = "observer", scope = { kind = "host", path = ["Event", "System", "Computer"] } }
+
+[[rules]]
+categories = ["configuration"]
+types = ["change"]
+outcome = "success"
+kind = "event"

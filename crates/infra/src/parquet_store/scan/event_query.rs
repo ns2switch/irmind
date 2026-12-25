@@ -1,5 +1,5 @@
 pub(crate) mod cloudtrail_hourly;
-mod pages;
+pub(super) mod pages;
 
 use super::{AppError, CaseId, ParquetStore, ScanSpec, partition_matches, projection, storage};
 use crate::graph_port::QueryCatalog;
@@ -637,7 +637,10 @@ impl<'case> Scan<'case> {
         }
         let common = query::text(batch, "common_payload", row)?;
         self.decoded_bytes = self.decoded_bytes.saturating_add(common.len() + 128);
-        let event = read_bound_event(common, &hash, index, parser, version, time)?;
+        let target = binding
+            .mapping()
+            .map_or(irmind_domain::COMMON_EVENT_V1, |identity| identity.target());
+        let event = read_bound_event(common, &hash, index, parser, version, time, target)?;
         if !within_row_scope(self.scope, &event, parser)
             || self
                 .context
@@ -746,7 +749,7 @@ impl<'case> Scan<'case> {
         let raw = json!({
             "source": source,
             "unstructured": source.is_none().then_some(raw),
-            "common": common_values(event),
+            "common": common_values(event, self.query.requests_event_code()),
             "entities": event.observations().values().iter().map(|observation| observation.entity().value()).collect::<Vec<_>>(),
         });
         let screened = self
@@ -836,12 +839,7 @@ impl<'case> Scan<'case> {
             return;
         }
         let pos = self.hits.binary_search_by(|(existing, _, _)| {
-            let order = existing.cmp(&key);
-            if self.query.descending {
-                order.reverse()
-            } else {
-                order
-            }
+            super::time_bounds::compare_event_rows(existing, &key, self.query.descending)
         });
         let Err(pos) = pos else {
             return;
@@ -914,7 +912,7 @@ fn ssh_hints(visible: &Value, event: &CommonEventV1) -> Fields {
     hints
 }
 
-fn read_page_metadata(file: &File) -> Result<ArrowReaderMetadata, AppError> {
+pub(super) fn read_page_metadata(file: &File) -> Result<ArrowReaderMetadata, AppError> {
     let options = ArrowReaderOptions::new().with_page_index_policy(PageIndexPolicy::Optional);
     let builder = ParquetRecordBatchReaderBuilder::try_new_with_options(
         file.try_clone().map_err(storage)?,
@@ -925,13 +923,14 @@ fn read_page_metadata(file: &File) -> Result<ArrowReaderMetadata, AppError> {
         .map_err(storage)
 }
 
-fn read_bound_event(
+pub(super) fn read_bound_event(
     encoded: &str,
     source: &EvidenceHash,
     record: u64,
     parser: &str,
     version: &str,
     time: Option<IndexedTime>,
+    target: &str,
 ) -> Result<CommonEventV1, AppError> {
     let event = irmind_app::decode_common_event(encoded)?;
     let origin = event.origin();
@@ -940,6 +939,7 @@ fn read_bound_event(
         || origin.parser() != parser
         || origin.parser_version() != version
         || event.timestamp() != time
+        || event.schema().as_str() != target
     {
         return Err(invalid_source());
     }

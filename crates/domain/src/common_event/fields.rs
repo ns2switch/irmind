@@ -229,4 +229,33 @@ fields!(
         122,
         LongText
     ),
+    (EventProvider, "event.provider", 123, Text),
+    (WinlogChannel, "winlog.channel", 124, Text),
+    (WinlogLogonType, "winlog.logon.type", 125, Text),
+    (
+        WinlogServiceName,
+        "winlog.event_data.ServiceName",
+        126,
+        Text
+    ),
+    (
+        WinlogServiceFileName,
+        "winlog.event_data.ServiceFileName",
+        127,
+        LongText
+    ),
+    (WinlogTaskName, "winlog.event_data.TaskName", 128, LongText),
+    (
+        WinlogActionName,
+        "winlog.event_data.ActionName",
+        129,
+        LongText
+    ),
+    (WinlogLogonId, "winlog.logon.id", 130, Text),
 );
+
+impl CommonField {
+    pub const fn belongs_to_v1(self) -> bool {
+        self.code() <= Self::IrmindClusterIdentity.code()
+    }
+}

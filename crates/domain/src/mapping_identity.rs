@@ -1,4 +1,4 @@
-use crate::{COMMON_EVENT_V1, EvidenceHash, SourceRecordError};
+use crate::{COMMON_EVENT_V1, COMMON_EVENT_V2, EvidenceHash, SourceRecordError};
 
 /// Identity of one immutable reviewed implementation, never a loadable path.
 #[derive(Clone, Debug, Eq, PartialEq, Ord, PartialOrd)]
@@ -24,7 +24,8 @@ impl MappingIdentityV1 {
             || version.is_empty()
             || version.len() > 128
             || !version.bytes().all(|b| b.is_ascii_graphic())
-            || target != COMMON_EVENT_V1
+            || !(target == COMMON_EVENT_V1
+                || (target == COMMON_EVENT_V2 && id.starts_with("mapping-evtx-")))
         {
             return Err(SourceRecordError::InvalidDescriptor);
         }

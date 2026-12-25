@@ -54,7 +54,7 @@ pub(in crate::parquet_store::writer) fn events(
             )) as ArrayRef,
         ),
     ]);
-    extend(&base, columns)
+    extend(&base, columns, rows)
 }
 
 pub(in crate::parquet_store::writer) fn entity_tables(
@@ -98,7 +98,7 @@ fn entities_for_pairs(
             )) as ArrayRef,
         ));
     }
-    extend(&base, columns)
+    extend(&base, columns, rows)
 }
 fn selected<'a>(rows: &'a [RecordRow], indices: &[usize]) -> Result<Vec<&'a CommonRow>, AppError> {
     indices
@@ -138,17 +138,35 @@ fn classification(rows: &[&CommonRow]) -> Vec<(&'static str, ArrayRef)> {
         ),
     ]
 }
-fn extend(batch: &RecordBatch, extra: Vec<(&str, ArrayRef)>) -> Result<RecordBatch, AppError> {
+fn extend(
+    batch: &RecordBatch,
+    extra: Vec<(&str, ArrayRef)>,
+    rows: &[RecordRow],
+) -> Result<RecordBatch, AppError> {
     let mut fields = batch.schema().fields().iter().cloned().collect::<Vec<_>>();
     let mut columns = batch.columns().to_vec();
     for (name, array) in extra {
         fields.push(Arc::new(Field::new(name, array.data_type().clone(), false)));
         columns.push(array);
     }
-    let mut metadata = std::collections::HashMap::from([(
-        "irmind.common.schema".into(),
-        irmind_domain::COMMON_EVENT_V1.into(),
-    )]);
+    let uses_v2 = rows
+        .first()
+        .and_then(|row| row.common.as_ref())
+        .is_some_and(|row| row.schema_v2);
+    if rows.iter().any(|row| {
+        row.common
+            .as_ref()
+            .is_none_or(|row| row.schema_v2 != uses_v2)
+    }) {
+        return Err(invalid_source());
+    }
+    let schema = if uses_v2 {
+        irmind_domain::COMMON_EVENT_V2
+    } else {
+        irmind_domain::COMMON_EVENT_V1
+    };
+    let mut metadata =
+        std::collections::HashMap::from([("irmind.common.schema".into(), schema.into())]);
     if batch.column_by_name("scope_cluster").is_some() {
         metadata.insert("irmind.cluster.context".into(), "source-cluster-v1".into());
     }

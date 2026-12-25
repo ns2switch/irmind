@@ -5,12 +5,24 @@ use super::{
 use crate::custody_manifest::mapping::{MappingBindingV1, wire};
 use crate::custody_manifest::{Reader, put};
 use crate::{
-    COMMON_DOMAIN_LOOKUP_POLICY, COMMON_EVENT_V1, EvidenceHash, SOURCE_RECORD_V1,
+    COMMON_DOMAIN_LOOKUP_POLICY, COMMON_EVENT_V1, COMMON_EVENT_V2, EvidenceHash, SOURCE_RECORD_V1,
     V3PhysicalManifest,
 };
 
 const CORE_TAG: &[u8] = b"irmind-parquet-artifact-v2\0";
 impl ParquetArtifactV3 {
+    pub fn common_schema(&self) -> &'static str {
+        if self.bindings().iter().any(|binding| {
+            binding
+                .mapping()
+                .is_some_and(|identity| identity.target() == COMMON_EVENT_V2)
+        }) {
+            COMMON_EVENT_V2
+        } else {
+            COMMON_EVENT_V1
+        }
+    }
+
     pub fn encode(&self) -> Result<String, DomainError> {
         let mut bytes = TAG.to_vec();
         let core = wire::decode(&self.core.encode()?, CORE_TAG, wire::MAX_SMALL)?;
@@ -25,7 +37,7 @@ impl ParquetArtifactV3 {
         );
         for value in [
             SOURCE_RECORD_V1,
-            COMMON_EVENT_V1,
+            self.common_schema(),
             COMMON_DOMAIN_LOOKUP_POLICY,
         ] {
             put(&mut bytes, value.as_bytes());
@@ -57,14 +69,14 @@ impl ParquetArtifactV3 {
             return Err(invalid());
         }
         let stage = r.string_limit(16)?;
-        for expected in [
-            SOURCE_RECORD_V1,
-            COMMON_EVENT_V1,
-            COMMON_DOMAIN_LOOKUP_POLICY,
-        ] {
-            if r.string_limit(128)? != expected {
-                return Err(invalid());
-            }
+        if r.string_limit(128)? != SOURCE_RECORD_V1 {
+            return Err(invalid());
+        }
+        let target = r.string_limit(128)?;
+        if !matches!(target.as_str(), COMMON_EVENT_V1 | COMMON_EVENT_V2)
+            || r.string_limit(128)? != COMMON_DOMAIN_LOOKUP_POLICY
+        {
+            return Err(invalid());
         }
         super::super::contracts::read(&mut r)?;
         let count = r.u64()?;
@@ -78,7 +90,11 @@ impl ParquetArtifactV3 {
         let rows = r.u64()?;
         let pipeline = read_pipeline(&mut r, &stage, bindings, rows)?;
         r.end()?;
-        Self::try_new(core, pipeline)
+        let artifact = Self::try_new(core, pipeline)?;
+        if target != artifact.common_schema() {
+            return Err(invalid());
+        }
+        Ok(artifact)
     }
 }
 fn read_pipeline(

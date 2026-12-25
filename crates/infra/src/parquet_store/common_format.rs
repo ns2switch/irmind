@@ -1,7 +1,7 @@
 //! Physical schemas are bound by their signed IDs and checked file metadata.
 use super::{AppError, invalid_source};
 use arrow_schema::Schema;
-use irmind_domain::{ArtifactSchemaV2, COMMON_EVENT_V1};
+use irmind_domain::ArtifactSchemaV2;
 
 pub(super) const BUILDER: &str = irmind_domain::COMMON_EVENT_BUILDER;
 pub(super) const CLASS_COLUMNS: [&str; 4] = [
@@ -34,6 +34,7 @@ pub(super) fn validate_metadata(
     id: ArtifactSchemaV2,
     schema: &Schema,
     builder: &str,
+    target: &str,
 ) -> Result<(), AppError> {
     if id.is_common() {
         if !matches!(
@@ -45,7 +46,7 @@ pub(super) fn validate_metadata(
             .metadata()
             .get("irmind.common.schema")
             .map(String::as_str)
-            != Some(COMMON_EVENT_V1)
+            != Some(target)
         {
             return Err(invalid_source());
         }

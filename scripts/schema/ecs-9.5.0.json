@@ -1,7 +1,129 @@
 {
-  "source": "https://github.com/elastic/ecs/blob/v9.5.0/generated/ecs/ecs_flat.yml",
-  "version": "9.5.0",
+  "category_types": {
+    "api": [
+      "access",
+      "admin",
+      "allowed",
+      "change",
+      "creation",
+      "deletion",
+      "denied",
+      "end",
+      "info",
+      "start",
+      "user"
+    ],
+    "authentication": [
+      "start",
+      "end",
+      "info"
+    ],
+    "configuration": [
+      "access",
+      "change",
+      "creation",
+      "deletion",
+      "info"
+    ],
+    "database": [
+      "access",
+      "change",
+      "info",
+      "error"
+    ],
+    "driver": [
+      "change",
+      "end",
+      "info",
+      "start"
+    ],
+    "email": [
+      "info"
+    ],
+    "file": [
+      "access",
+      "change",
+      "creation",
+      "deletion",
+      "info"
+    ],
+    "host": [
+      "access",
+      "change",
+      "end",
+      "info",
+      "start"
+    ],
+    "iam": [
+      "admin",
+      "change",
+      "creation",
+      "deletion",
+      "group",
+      "info",
+      "user"
+    ],
+    "intrusion_detection": [
+      "allowed",
+      "denied",
+      "info"
+    ],
+    "library": [
+      "start"
+    ],
+    "malware": [
+      "info"
+    ],
+    "network": [
+      "access",
+      "allowed",
+      "connection",
+      "denied",
+      "end",
+      "info",
+      "protocol",
+      "start"
+    ],
+    "package": [
+      "access",
+      "change",
+      "deletion",
+      "info",
+      "installation",
+      "start"
+    ],
+    "process": [
+      "access",
+      "change",
+      "end",
+      "info",
+      "start"
+    ],
+    "registry": [
+      "access",
+      "change",
+      "creation",
+      "deletion"
+    ],
+    "session": [
+      "start",
+      "end",
+      "info"
+    ],
+    "threat": [
+      "indicator"
+    ],
+    "vulnerability": [
+      "info"
+    ],
+    "web": [
+      "access",
+      "error",
+      "info"
+    ]
+  },
   "license": "Apache-2.0",
+  "source": "https://github.com/elastic/ecs/blob/v9.5.0/generated/ecs/ecs_flat.yml",
   "source_sha256": "70557ba53e2bda966688f8255193d36f2dcfa5bce2fb4a1a460bcccfd328ed5c",
   "types": {
     "@timestamp": "date",
@@ -194,5 +316,6 @@
       "outbound",
       "unknown"
     ]
-  }
+  },
+  "version": "9.5.0"
 }

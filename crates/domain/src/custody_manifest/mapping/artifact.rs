@@ -38,6 +38,10 @@ impl ParquetArtifactV3 {
             return Err(invalid());
         }
         let value = Self { core, pipeline };
+        if value.common_schema() == crate::COMMON_EVENT_V2 && value.core.parser_id != "parser-evtx"
+        {
+            return Err(invalid());
+        }
         value.encode()?;
         Ok(value)
     }

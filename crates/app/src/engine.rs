@@ -527,10 +527,10 @@ mod format_tests {
     }
 
     #[test]
-    fn new_case_marker_is_the_approved_cloudtrail_format() {
+    fn new_case_marker_is_the_approved_common_event_v2_format() {
         assert_eq!(
             u32::from(CASE_CREATION_VERSION),
-            crate::case_format::CLOUDTRAIL_AGGREGATE_CASE_VERSION
+            crate::case_format::COMMON_EVENT_V2_CASE_VERSION
         );
     }
 

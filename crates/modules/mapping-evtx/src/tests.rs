@@ -618,3 +618,283 @@ fn operations_keep_classification_when_optional_identifiers_are_unavailable() {
         );
     }
 }
+
+#[test]
+fn grouped_rules_require_the_exact_channel_provider_and_event() {
+    for mapper in WindowsChannelMapping::all().unwrap() {
+        for selector in mapper.manifest().selectors() {
+            let native = selector.discriminators();
+            let id = native[&SourceDiscriminator::RecordType].as_str();
+            let channel = native[&SourceDiscriminator::Channel].as_str();
+            let provider = native[&SourceDiscriminator::Provider].as_str();
+            let mut raw = json!({
+                "Event": {
+                    "System": {
+                        "Computer": "synthetic-host.invalid",
+                        "EventID": id,
+                        "Channel": channel,
+                        "Provider": {"#attributes": {"Name": provider}},
+                    },
+                    "EventData": {},
+                }
+            });
+            let expected = mapper.map(&source(0, &raw)).unwrap();
+            assert_ne!(expected.record().common.event().categories().bits(), 0);
+
+            for (field, wrong, valid) in [
+                ("EventID", "65535", id),
+                ("Channel", "Application", channel),
+            ] {
+                raw["Event"]["System"][field] = json!(wrong);
+                assert!(mapper.map(&source(0, &raw)).is_err());
+                raw["Event"]["System"][field] = json!(valid);
+            }
+            raw["Event"]["System"]["Provider"]["#attributes"]["Name"] = json!("Synthetic provider");
+            assert!(mapper.map(&source(0, &raw)).is_err());
+        }
+    }
+}
+
+#[test]
+fn task_fields_are_versioned_and_the_xml_stays_in_the_original() {
+    use irmind_domain::CommonEventSchema;
+
+    let mut raw = json!({
+        "Event": {
+            "System": {
+                "Computer": "synthetic-host.invalid",
+                "EventID": 4698,
+                "Channel": "Security",
+                "Provider": {"#attributes": {"Name": "Microsoft-Windows-Security-Auditing"}},
+            },
+            "EventData": {
+                "TaskName": "\\SyntheticTask",
+                "TaskContent": "<Task><Actions/></Task>",
+            }
+        }
+    });
+    let row = source(0, &raw);
+    let mapping = |schema| {
+        WindowsChannelMapping::group(&[], schema)
+            .unwrap()
+            .into_iter()
+            .find(|group| {
+                group
+                    .manifest()
+                    .selectors()
+                    .iter()
+                    .any(|selector| selector.matches(&row))
+            })
+            .unwrap()
+    };
+    let old = mapping(CommonEventSchema::V1).map(&row).unwrap();
+    let v2 = mapping(CommonEventSchema::V2);
+    let new = v2.map(&row).unwrap();
+    assert_eq!(old.record().common.event(), new.record().common.event());
+    assert_eq!(new.record().common.event().code(), Some("4698"));
+    assert!(
+        old.record()
+            .common
+            .context()
+            .get(F::WinlogTaskName)
+            .is_none()
+    );
+    assert!(
+        new.record()
+            .common
+            .context()
+            .get(F::WinlogTaskName)
+            .is_some()
+    );
+    assert!(
+        new.record()
+            .indexed
+            .record
+            .text
+            .contains("<Task><Actions/></Task>")
+    );
+
+    raw["Event"]["EventData"]["TaskName"] = json!(["wrong type"]);
+    let malformed = v2.map(&source(0, &raw)).unwrap();
+    assert_eq!(
+        malformed.record().common.event(),
+        new.record().common.event()
+    );
+    assert!(
+        malformed
+            .record()
+            .common
+            .context()
+            .get(F::WinlogTaskName)
+            .is_none()
+    );
+}
+
+#[test]
+fn logon_identifier_and_type_are_host_scoped_and_versioned() {
+    use irmind_domain::{CommonEventSchema, CommonValue};
+    use std::sync::Arc;
+
+    let security: Arc<dyn SourceMapper> = Arc::new(SecurityMapping::new(4624).unwrap());
+    let mut raw = json!({
+        "Event": {
+            "System": {
+                "Computer": "synthetic-host.invalid",
+                "EventID": 4624,
+                "Channel": "Security",
+                "Provider": {"#attributes": {"Name": "Microsoft-Windows-Security-Auditing"}},
+            },
+            "EventData": {
+                "TargetUserName": "synthetic-user", "TargetDomainName": "EXAMPLE",
+                "TargetLogonId": "0x0000ABC", "LogonType": 10
+            }
+        }
+    });
+    let row = source(0, &raw);
+    let select = |schema| {
+        WindowsChannelMapping::group(std::slice::from_ref(&security), schema)
+            .unwrap()
+            .into_iter()
+            .find(|group| {
+                group
+                    .manifest()
+                    .selectors()
+                    .iter()
+                    .any(|selector| selector.matches(&row))
+            })
+            .unwrap()
+    };
+    let v1 = select(CommonEventSchema::V1).map(&row).unwrap();
+    let mapping = select(CommonEventSchema::V2);
+    let v2 = mapping.map(&row).unwrap();
+    let common = &v2.record().common;
+    assert!(matches!(common.context().get(F::WinlogLogonType),
+        Some(CommonValue::Text(value)) if value.as_str() == "RemoteInteractive"));
+    assert!(matches!(common.context().get(F::WinlogLogonId),
+        Some(CommonValue::Text(value)) if value.as_str() == "0xabc"));
+    assert!(common.observations().values().iter().any(|observation| {
+        observation.field() == F::WinlogLogonId
+            && matches!(observation.entity().scope(),
+                EntityIdentityScope::Host(host) if host.as_str() == "synthetic-host.invalid")
+    }));
+    assert_eq!(common.clone().into_v1().unwrap(), v1.record().common);
+
+    for invalid in [
+        json!("x".repeat(5_000)),
+        json!("0x2\t"),
+        json!(42),
+        json!({"value": "0x1"}),
+        json!(["0x1"]),
+        json!(null),
+    ] {
+        raw["Event"]["EventData"]["TargetLogonId"] = invalid;
+        let result = mapping.map(&source(0, &raw)).unwrap();
+        let event = &result.record().common;
+        assert!(event.context().get(F::WinlogLogonId).is_none());
+        assert_eq!(event.event(), common.event());
+        assert_eq!(
+            event.context().get(F::WinlogLogonType),
+            common.context().get(F::WinlogLogonType)
+        );
+        assert_eq!(
+            event.context().get(F::UserName),
+            common.context().get(F::UserName)
+        );
+    }
+}
+
+#[test]
+fn reviewed_windows_rules_keep_the_observer_and_scope_named_accounts() {
+    use irmind_domain::{CommonEventSchema, EntityIdentityScope, EntityRole};
+
+    for mapper in WindowsChannelMapping::group(&[], CommonEventSchema::V2).unwrap() {
+        for selector in mapper.manifest().selectors() {
+            let native = selector.discriminators();
+            let id = native[&SourceDiscriminator::RecordType].as_str();
+            let channel = &native[&SourceDiscriminator::Channel];
+            let provider = &native[&SourceDiscriminator::Provider];
+            let mut raw = json!({"Event":{
+                "System":{"Computer":"review-host.invalid","EventID":id,"Channel":channel,
+                    "Provider":{"#attributes":{"Name":provider}}},
+                "EventData":{
+                    "SubjectUserName":"actor", "SubjectDomainName":"LAB", "SubjectUserSid":"S-1-0-0",
+                    "TargetUserName":"target", "TargetDomainName":"LAB", "TargetSid":"NULL SID",
+                    "TargetUserSid":"NULL SID", "SubjectLogonId":"0x1234", "LogonID":"0x1234",
+                    "NewTargetUserName":"target", "AccountName":"actor", "AccountDomain":"LAB",
+                    "Detection User":"LAB\\subject", "Detection ID":"synthetic-detection",
+                    "IpAddress":"192.0.2.17", "ClientAddress":"192.0.2.17"
+                },
+                "UserData":{
+                    "EventXML":{"User":"LAB\\actor", "Address":"192.0.2.17", "Param1":"actor",
+                        "Param2":"LAB", "Param3":"192.0.2.17", "SessionID":"4", "Session":"4",
+                        "TargetSession":"4", "Reason":"11"},
+                    "Operation_TemporaryEssStarted":{"User":"LAB\\actor"}
+                }
+            }});
+            let output = mapper.map(&source(0, &raw)).unwrap();
+            let event = &output.record().common;
+            assert!(
+                output.diagnostics().is_empty(),
+                "{id}: {:?}",
+                output.diagnostics()
+            );
+            assert!(
+                event.observations().values().iter().any(|obs| {
+                    obs.field() == F::HostName && obs.role() == EntityRole::Observer
+                }),
+                "{id}"
+            );
+            assert!(event.context().get(F::UserId).is_none(), "{id}");
+            assert!(event.context().get(F::UserTargetId).is_none(), "{id}");
+            for (field, role) in [
+                (
+                    F::UserName,
+                    if matches!(id, "1116" | "1117") {
+                        EntityRole::Subject
+                    } else {
+                        EntityRole::Actor
+                    },
+                ),
+                (F::UserTargetName, EntityRole::Target),
+            ] {
+                if event.context().get(field).is_some() {
+                    assert!(event.observations().values().iter().any(|obs| {
+                        obs.field() == field && obs.role() == role && match (id, field) {
+                            ("4740", F::UserTargetName) => matches!(obs.entity().scope(), EntityIdentityScope::SourceRecord { .. }),
+                            _ => matches!(obs.entity().scope(), EntityIdentityScope::Account(domain) if domain.as_str()=="LAB"),
+                        }
+                    }), "{id}: {field:?}");
+                }
+            }
+            if matches!(id, "4647" | "4778" | "4779") {
+                assert!(event.observations().values().iter().any(|obs| {
+                    obs.field() == F::WinlogLogonId && obs.entity().value() == "0x1234"
+                        && matches!(obs.entity().scope(), EntityIdentityScope::Host(host) if host.as_str() == "review-host.invalid")
+                }), "{id}");
+            }
+            check_session_action(id, event.event().action());
+            assert_eq!(
+                serde_json::from_str::<Value>(&output.record().indexed.record.text).unwrap(),
+                raw
+            );
+            if id == "40" {
+                for reason in [json!(5), json!(0), json!(99), json!(null)] {
+                    raw["Event"]["UserData"]["EventXML"]["Reason"] = reason;
+                    let output = mapper.map(&source(0, &raw)).unwrap();
+                    assert_eq!(output.record().common.event().action(), None);
+                }
+            }
+        }
+    }
+}
+
+fn check_session_action(id: &str, action: Option<&str>) {
+    let expected = match id {
+        "23" => Some("session-logoff"),
+        "4647" => Some("session-logoff-request"),
+        "24" | "39" | "40" | "4779" => Some("session-disconnect"),
+        "25" | "4778" => Some("session-reconnect"),
+        _ => None,
+    };
+    assert_eq!(action, expected, "{id}");
+}

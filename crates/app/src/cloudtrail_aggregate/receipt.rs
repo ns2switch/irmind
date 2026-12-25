@@ -14,9 +14,9 @@ pub fn registered_descriptors(entries: &[SignedEntry]) -> Result<Vec<Descriptor>
     {
         let invalid = || AppError::InvalidChain(entry.seq);
         let first = entries.first().ok_or_else(invalid)?;
-        if crate::case_format::case_root_version(first)?
-            != crate::case_format::CLOUDTRAIL_AGGREGATE_CASE_VERSION
-            || entry.actor != Actor::Analyst
+        if !crate::case_format::permits_cloudtrail_aggregate(crate::case_format::case_root_version(
+            first,
+        )?) || entry.actor != Actor::Analyst
             || entry.origin != AuditOrigin::Analyst.as_str()
             || entry.evidence.is_some()
         {
@@ -160,8 +160,9 @@ impl Engine<'_> {
         }
         let entries = self.audit_log.entries(id)?;
         let root = entries.first().ok_or(AppError::InvalidChain(0))?;
-        Ok(crate::case_format::case_root_version(root)?
-            == crate::case_format::CLOUDTRAIL_AGGREGATE_CASE_VERSION)
+        Ok(crate::case_format::permits_cloudtrail_aggregate(
+            crate::case_format::case_root_version(root)?,
+        ))
     }
 
     /// Update the local derivative only after the operation has committed its
@@ -176,8 +177,14 @@ impl Engine<'_> {
         let Some(root) = entries.first() else {
             return Ok(None);
         };
+        let format = crate::case_format::case_root_version(root)?;
+        let legacy_evtx_notice = (format != crate::case_format::COMMON_EVENT_V2_CASE_VERSION
+            && entries.iter().any(|entry| {
+                entry.seq > after_sequence && entry.kind == AuditEventKind::EvtxIngestSummaryV1
+            }))
+        .then_some("This case format keeps existing Windows projections and omits the new Windows fields. Ingest the originals into a new case to use those fields.");
         if !Self::case_has_cloudtrail(&entries) {
-            return Ok(None);
+            return Ok(legacy_evtx_notice);
         }
         let advances = entries
             .iter()
@@ -186,19 +193,19 @@ impl Engine<'_> {
         if !self.allows_cloudtrail_aggregate(&case) {
             return Ok(Some(REMOTE_AGGREGATE_NOTICE));
         }
-        if crate::case_format::case_root_version(root)?
-            != crate::case_format::CLOUDTRAIL_AGGREGATE_CASE_VERSION
-        {
-            return Ok(Some(
-                "This case format supports CloudTrail aggregation on demand.",
-            ));
+        if !crate::case_format::permits_cloudtrail_aggregate(format) {
+            return Ok(Some(if legacy_evtx_notice.is_some() {
+                "This case format supports CloudTrail aggregation on demand. Ingest the Windows originals into a new case to use the new Windows fields."
+            } else {
+                "This case format supports CloudTrail aggregation on demand."
+            }));
         }
         let interval = super::Interval::ALL_ACQUIRED;
         if current_descriptors(&entries)?
             .iter()
             .any(|descriptor| descriptor.coverage.requested == interval)
         {
-            return Ok(None);
+            return Ok(legacy_evtx_notice);
         }
         if !advances {
             return Ok(Some(LOCAL_AGGREGATE_RETRY));
@@ -206,7 +213,7 @@ impl Engine<'_> {
         drop(entries);
         super::record_memory_phase("aggregate_initial_inspection");
         match self.build_cloudtrail_aggregate(id, interval, cancel, true) {
-            Ok(_) => Ok(None),
+            Ok(_) => Ok(legacy_evtx_notice),
             Err(_) => Ok(Some(LOCAL_AGGREGATE_RETRY)),
         }
     }
@@ -222,7 +229,7 @@ impl Engine<'_> {
             return Ok(None);
         };
         let version = crate::case_format::case_root_version(root)?;
-        if local && version == crate::case_format::CLOUDTRAIL_AGGREGATE_CASE_VERSION {
+        if local && crate::case_format::permits_cloudtrail_aggregate(version) {
             let exists = current_descriptors(entries)?
                 .iter()
                 .any(|descriptor| descriptor.coverage.requested == super::Interval::ALL_ACQUIRED);
@@ -274,8 +281,9 @@ impl Engine<'_> {
         let (entries, operation_head) = self.verify_indexed_read_prefix(id, cancel)?;
         super::record_memory_phase("aggregate_verified_prefix");
         let first = entries.first().ok_or(AppError::InvalidChain(0))?;
-        let persists = crate::case_format::case_root_version(first)?
-            == crate::case_format::CLOUDTRAIL_AGGREGATE_CASE_VERSION;
+        let persists = crate::case_format::permits_cloudtrail_aggregate(
+            crate::case_format::case_root_version(first)?,
+        );
         let verified = VerifiedIndexedCase {
             id,
             entries: &entries,

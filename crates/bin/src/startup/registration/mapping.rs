@@ -263,7 +263,27 @@ fn register_evtx(registry: &mut ModuleRegistry) -> Result<()> {
         DnsAnalyticalMapping::new()?,
         DnsAnalyticalMapping::retired()?,
     )?;
-    evtx::register(registry)
+    evtx::register(registry)?;
+    registry.replace_evtx_mappers(|existing| {
+        use irmind_app::SourceMapper;
+        use irmind_domain::CommonEventSchema;
+        use irmind_mod_mapping_evtx::WindowsChannelMapping;
+        use std::sync::Arc;
+
+        let grouped = |schema| {
+            WindowsChannelMapping::group(existing, schema).map(|groups| {
+                groups
+                    .into_iter()
+                    .map(|mapper| Arc::new(mapper) as Arc<dyn SourceMapper>)
+                    .collect()
+            })
+        };
+        Ok((
+            grouped(CommonEventSchema::V1)?,
+            grouped(CommonEventSchema::V2)?,
+        ))
+    })?;
+    Ok(())
 }
 #[cfg(any(
     feature = "mapping-evtx",
@@ -544,7 +564,7 @@ mod tests {
                 + usize::from(cfg!(feature = "parser-plaso"))
                 + usize::from(cfg!(feature = "parser-eztools"))
                 + usize::from(cfg!(feature = "mapping-ocsf"))
-                + 26 * usize::from(cfg!(feature = "mapping-evtx"))
+                + 13 * usize::from(cfg!(feature = "mapping-evtx"))
         );
     }
 }

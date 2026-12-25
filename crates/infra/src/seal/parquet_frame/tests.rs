@@ -59,6 +59,7 @@ fn signed_hash_does_not_replace_validation_of_common_physical_columns() {
                 ArtifactSchemaV2::CommonEvents,
                 None,
                 false,
+                irmind_domain::COMMON_EVENT_V1,
             )
             .is_err()
         );

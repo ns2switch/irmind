@@ -130,3 +130,36 @@ fn a_well_formed_unknown_contract_is_rejected_as_an_unsupported_format() {
         Err(DomainError::UnsupportedContract)
     );
 }
+
+#[test]
+fn a_windows_v2_profile_binds_its_header_to_the_snapshot_targets() {
+    use crate::COMMON_EVENT_V2;
+
+    let old = fixtures::profile();
+    let mapping = MappingIdentityV1::try_new(
+        "mapping-evtx-synthetic",
+        "v2",
+        COMMON_EVENT_V2,
+        EvidenceHash::from_bytes([7; 32]),
+    )
+    .unwrap();
+    let reference = MappingSnapshotRefV1::try_new(mapping, EvidenceHash::from_bytes([8; 32]));
+    let profile = MappingProfileV1::try_new(old.inputs().to_vec(), vec![reference]).unwrap();
+    let encoded = profile.encode().unwrap();
+    assert_eq!(profile.common_schema(), COMMON_EVENT_V2);
+    assert_eq!(MappingProfileV1::decode(&encoded).unwrap(), profile);
+    let hex = |schema: &str| {
+        let mut encoded = String::new();
+        for byte in schema.bytes() {
+            write!(&mut encoded, "{byte:02x}").unwrap();
+        }
+        encoded
+    };
+    let mislabeled = encoded.replacen(&hex(COMMON_EVENT_V2), &hex(COMMON_EVENT_V1), 1);
+    assert!(MappingProfileV1::decode(&mislabeled).is_err());
+    assert_eq!(old.common_schema(), COMMON_EVENT_V1);
+    assert_eq!(
+        MappingProfileV1::decode(&old.encode().unwrap()).unwrap(),
+        old
+    );
+}

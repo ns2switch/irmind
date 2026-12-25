@@ -53,6 +53,47 @@ impl ModuleRegistry {
         Ok(())
     }
 
+    pub fn replace_evtx_mappers(
+        &mut self,
+        group: impl FnOnce(
+            &[Arc<dyn SourceMapper>],
+        ) -> Result<
+            (Vec<Arc<dyn SourceMapper>>, Vec<Arc<dyn SourceMapper>>),
+            MappingError,
+        >,
+    ) -> Result<(), AppError> {
+        use crate::source_mapping::MappingProvenance;
+
+        let (windows, mut others): (Vec<_>, Vec<_>) =
+            self.source_mappers.iter().cloned().partition(|mapper| {
+                mapper
+                    .manifest()
+                    .selectors()
+                    .iter()
+                    .all(|selector| selector.parser() == "parser-evtx")
+            });
+        let (v1, v2) = group(&windows)?;
+        // A bundled table already used by a release remains resolvable by an
+        // exact signed profile after grouping. Native implementations do not.
+        for mapper in windows {
+            let manifest = mapper.manifest();
+            if matches!(
+                manifest.provenance(),
+                MappingProvenance::BundledDefinition { .. }
+            ) && !self
+                .retired_bundled_mappers
+                .iter()
+                .any(|retired| retired.manifest().identity().id() == manifest.identity().id())
+            {
+                self.retired_bundled_mappers.push(mapper);
+            }
+        }
+        others.extend(v1);
+        self.source_mappers = others;
+        self.windows_v2_mappers = v2;
+        Ok(())
+    }
+
     /// Register trusted bundled code for historical profiles, outside module selection.
     pub fn add_retired_bundled_mapper(&mut self, mapper: Arc<dyn SourceMapper>) {
         self.retired_bundled_mappers.push(mapper);
@@ -78,6 +119,9 @@ impl ModuleRegistry {
         catalog
             .definition_history
             .clone_from(&self.definition_history);
+        for mapper in &self.windows_v2_mappers {
+            catalog.add_windows_v2_mapper(Arc::clone(mapper))?;
+        }
         for mapper in &self.retired_bundled_mappers {
             catalog.add_retired_bundled_mapper(Arc::clone(mapper))?;
         }

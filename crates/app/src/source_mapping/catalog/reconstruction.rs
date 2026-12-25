@@ -31,11 +31,14 @@ impl MappingCatalog {
         &self,
         reference: &MappingSnapshotRefV1,
     ) -> Result<ResolvedReference, MappingError> {
+        let identity = reference.mapping();
         if let Some(mapper) = self
             .mappings
-            .get(reference.mapping().id())
-            .filter(|mapper| mapper.manifest().identity() == reference.mapping())
-            .or_else(|| self.retired_bundled.get(reference.mapping()))
+            .get(identity.id())
+            .into_iter()
+            .chain(self.windows_v2.get(identity.id()))
+            .find(|mapper| mapper.manifest().identity() == identity)
+            .or_else(|| self.retired_bundled.get(identity))
         {
             check_reference(mapper.as_ref(), reference)?;
             return Ok((Arc::clone(mapper), None));

@@ -17,6 +17,8 @@ impl EntityObservation {
     ) -> Result<Self, EventSchemaError> {
         if !compatible(entity.kind().as_str(), role, field.as_str())
             || !kind_role(entity.kind(), role)
+            || (field == CommonField::WinlogLogonId
+                && !matches!(entity.scope(), EntityIdentityScope::Host(_)))
             || (matches!(entity.scope(), EntityIdentityScope::ProviderProcess { .. })
                 && !matches!(
                     field,
@@ -45,6 +47,7 @@ fn kind_role(kind: super::ObservedEntityKind, role: EntityRole) -> bool {
     use super::ObservedEntityKind as K;
     use EntityRole as R;
     match kind {
+        K::User if role == R::Subject => true,
         K::User | K::KubernetesUser | K::KubernetesServiceAccount => matches!(
             role,
             R::Actor | R::Target | R::Source | R::Destination | R::Observer | R::Related
@@ -85,6 +88,7 @@ fn compatible(kind: &str, role: EntityRole, field: &str) -> bool {
         F::SourceDomain => ("domain", Some(EntityRole::Source)),
         F::DestinationDomain => ("domain", Some(EntityRole::Destination)),
         F::DnsQuestionName | F::UrlDomain => ("domain", None),
+        F::UserName if role == EntityRole::Subject => ("user", Some(EntityRole::Subject)),
         F::UserId | F::UserName | F::UserEffectiveId | F::UserEffectiveName => {
             ("user", Some(EntityRole::Actor))
         }
@@ -115,7 +119,7 @@ fn compatible(kind: &str, role: EntityRole, field: &str) -> bool {
         F::IrmindResourceId => ("resource", None),
         F::IrmindIamRoleId => ("role", None),
         F::IrmindKeyId => ("key", None),
-        F::IrmindSessionId => ("session", None),
+        F::IrmindSessionId | F::WinlogLogonId => ("session", None),
         F::IrmindFlowRef => ("flow", None),
         F::IrmindSourceEventId => ("event", None),
         F::IrmindCollectorArtifact => ("artifact", None),

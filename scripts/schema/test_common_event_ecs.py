@@ -6,10 +6,15 @@ from pathlib import Path
 import re
 import unittest
 
+from windows_rule_review import (
+    PUBLISHED_OPERATION_EXCEPTIONS, PUBLISHED_TABLE_EXCEPTIONS, REVIEW,
+    classifications, native_operation_exceptions, render_review,
+)
+
 
 HERE = Path(__file__).resolve().parent
 COMMON = HERE.parents[1] / "crates/domain/src/common_event"
-ECS = json.loads((HERE / "ecs-9.5.0.json").read_text())
+ECS = json.loads((HERE / "ecs-9.5.0.json").read_text(encoding="utf-8"))
 
 # IRMind adds bounds and validation to these ECS wire types.
 TYPES = {
@@ -47,6 +52,13 @@ NON_ECS_FIELDS = {
     "irmind.resource.id": "Provider resource identifier with scoped observations.",
     "irmind.session.id": "Source-scoped session identity.",
     "irmind.source_event.id": "Identifier carried by the source rather than assigned by IRMind.",
+    "winlog.channel": "Native Windows event log channel in the public Winlogbeat field list.",
+    "winlog.logon.id": "Windows logon session identifier in the public Winlogbeat Security field list.",
+    "winlog.logon.type": "Windows logon type name in the public Winlogbeat Security field list.",
+    "winlog.event_data.ServiceName": "Service affected by a Windows event, not the event producer.",
+    "winlog.event_data.ServiceFileName": "Windows service binary path in the public Elastic Defend field list.",
+    "winlog.event_data.TaskName": "Native Task Scheduler task name under winlog.event_data.",
+    "winlog.event_data.ActionName": "Native Task Scheduler action name under winlog.event_data.",
 }
 KIND_EXCLUDED = {
     "asset", "enrichment", "metric", "pipeline_error", "signal",
@@ -56,7 +68,7 @@ FIELD_ROW = re.compile(r'\(\s*\w+,\s*"([^"]+)",\s*\d+,\s*(\w+)\s*\)')
 
 class CommonEventEcsTest(unittest.TestCase):
     def test_field_set_and_types(self):
-        source = (COMMON / "fields.rs").read_text()
+        source = (COMMON / "fields.rs").read_text(encoding="utf-8")
         rows = FIELD_ROW.findall(source.split("\nfields!(", 1)[1])
         fields = dict(rows)
         self.assertEqual(len(fields), len(rows))
@@ -67,15 +79,23 @@ class CommonEventEcsTest(unittest.TestCase):
             with self.subTest(field=name):
                 self.assertIn(ECS["types"][name], TYPES[kind])
 
+    def test_windows_category_type_pairs(self):
+        self.assertEqual(classifications(), PUBLISHED_TABLE_EXCEPTIONS)
+        self.assertEqual(native_operation_exceptions(), PUBLISHED_OPERATION_EXCEPTIONS)
+
+    def test_windows_review_matches_the_proposed_tables(self):
+        original = REVIEW.read_text(encoding="utf-8")
+        self.assertEqual(render_review(original), original)
+
     def test_network_direction(self):
-        source = (COMMON / "value.rs").read_text()
+        source = (COMMON / "value.rs").read_text(encoding="utf-8")
         body = re.search(r"impl NetworkDirection \{(.*?)\n\}", source, re.S)[1]
         render, parse = body.split("pub fn parse")
         for method in (render, parse):
             self.assertEqual(set(re.findall(r'"([^"]+)"', method)), set(ECS["values"]["network.direction"]))
 
     def test_category_type_outcome_and_kind(self):
-        source = (COMMON / "codes.rs").read_text()
+        source = (COMMON / "codes.rs").read_text(encoding="utf-8")
         for field, enum in {
             "event.category": "EventCategory",
             "event.type": "EventType",

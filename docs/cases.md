@@ -122,7 +122,15 @@ tracked in [#539](https://github.com/ns2switch/irmind/issues/539).
 
 ## Cases and exports from an earlier version
 
-Starting with v0.8.13, new cases use case format 9. IRMind v0.8.13 can
+New cases use format 11, which admits the Windows fields from
+`irmind-common-event-v2` alongside events in V1. IRMind can still open and
+verify formats 8 and 9. Ingesting Windows events into one of those cases
+uses the current Windows rules and omits the V2-only fields. To query those
+fields, ingest the originals into a new case. The signed export header
+identifies the case format, while the export envelope stays V12.
+IRMind v0.8.13 does not admit format 11 cases or exports.
+
+Starting with v0.8.13, new cases used case format 9. IRMind v0.8.13 can
 open and verify cases in format 8. It recalculates CloudTrail aggregates for
 those cases on demand and records the operation without rewriting earlier
 signed evidence. IRMind v0.8.12 rejects cases in format 9. The export envelope

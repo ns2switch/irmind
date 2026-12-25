@@ -2,7 +2,9 @@
 
 [English](../previous-versions.md)
 
-El formato actual es caso 9 y exportación V12. Los casos de v0.8.0-alpha.1
+El formato actual es caso 11 y exportación V12. IRMind v0.8.13 lee casos
+en los formatos 8 y 9. Su verificador rechaza las exportaciones V12 cuya
+cabecera firmada indica el formato de caso 11. Los casos de v0.8.0-alpha.1
 usan el caso 7 y la exportación V11 y necesitan el binario de la alpha.
 Para abrir, verificar, exportar o borrar un caso de 0.7.x, usa exactamente
 el binario 0.7.x que lo creó. Homebrew puede retirar binarios anteriores

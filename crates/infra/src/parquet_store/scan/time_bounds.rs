@@ -12,7 +12,29 @@ pub(in crate::parquet_store) enum TimeBound {
     Known(Option<IndexedInstant>),
 }
 
+pub(super) fn compare_event_rows(
+    left: &(IndexedInstant, irmind_domain::EvidenceHash, u64),
+    right: &(IndexedInstant, irmind_domain::EvidenceHash, u64),
+    newest: bool,
+) -> Ordering {
+    let order = left.cmp(right);
+    if newest { order.reverse() } else { order }
+}
+
 impl TimeBound {
+    pub(super) fn group(
+        group: &parquet::file::metadata::RowGroupMetaData,
+        time_column: usize,
+        newest: bool,
+    ) -> Self {
+        group
+            .column(time_column)
+            .statistics()
+            .map_or(Self::Unbounded, |stats| {
+                statistic_bound(stats, group.num_rows(), newest)
+            })
+    }
+
     pub(in crate::parquet_store) fn cannot_beat(
         self,
         cutoff: Option<IndexedInstant>,

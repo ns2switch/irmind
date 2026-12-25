@@ -6,6 +6,8 @@ use crate::parquet_store::AppError;
 #[derive(serde::Deserialize)]
 pub(super) struct StoredCommonRow {
     payload: String,
+    #[serde(default)]
+    schema_v2: bool,
     categories: u32,
     types: u32,
     outcome: u8,
@@ -19,6 +21,7 @@ impl TryFrom<StoredCommonRow> for CommonRow {
         let co_observations = typed_peers(&value.observations)?;
         Ok(Self {
             payload: value.payload,
+            schema_v2: value.schema_v2,
             categories: value.categories,
             types: value.types,
             outcome: value.outcome,

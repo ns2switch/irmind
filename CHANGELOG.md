@@ -4,6 +4,34 @@ This file records user-visible changes. IRMind remains a pre-release for evaluat
 
 ## Unreleased
 
+### English
+
+- Keep events from several sources searchable by their valid common fields
+  when a malformed optional field cannot be mapped. Ingest the retained
+  originals into a new case to recover those fields for older evidence.
+- Add searchable Windows account, computer, session, service and task
+  information and distinguish remote session disconnects and reconnects.
+- Search authenticated Windows events in the requested date order and show
+  where to continue when a partial search can establish a boundary.
+- Create new cases in format 11. IRMind v0.8.13 cannot open them or verify
+  their V12 exports. Ingest the originals into a new case to add the new
+  Windows fields.
+
+### Español
+
+- Conserva las búsquedas por campos comunes válidos cuando un campo opcional
+  mal formado de una fuente no se puede normalizar. Para recuperar esos
+  campos en evidencia anterior, ingiere los originales en un caso nuevo.
+- Amplía las búsquedas de cuentas, equipos, sesiones, servicios y tareas de
+  Windows. Distingue las desconexiones y reconexiones de sesiones remotas.
+- Busca eventos autenticados de Windows en el orden de fecha solicitado e
+  indica desde dónde seguir cuando una búsqueda parcial acredita un límite.
+- Crea los casos nuevos en formato 11. IRMind v0.8.13 no puede abrirlos ni
+  verificar sus exports V12. Ingiere los originales en un caso nuevo para
+  incorporar los nuevos campos de Windows.
+
+## 0.8.13
+
 - Keep CloudTrail events searchable by their common fields when an optional
   source address, identity or request field cannot be mapped. The original
   records were always retained. To recover the common fields for searches,

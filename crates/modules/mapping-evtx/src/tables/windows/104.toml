@@ -1,0 +1,43 @@
+# Field locations: https://github.com/EricZimmerman/evtx/blob/d1364c1e59cc124d24643106cae7615476946372/evtx/Maps/System_Microsoft-Windows-Eventlog_104.map
+
+interpreter = "irmind-mapping-tables-v2"
+id = "mapping-evtx-windows-104"
+version = "evtx-windows-104-v1"
+target_schema = "irmind-common-event-v1"
+source_contract = "irmind-source-record-v1"
+parser = "parser-evtx"
+parser_versions = ["evtx-source-v1"]
+format = "evtx"
+format_version = "evtx-source-v1"
+provider = "Microsoft-Windows-Eventlog"
+channel = "System"
+native_type = "104"
+
+[partition]
+host = ["Event", "System", "Computer"]
+
+[[fields]]
+source = ["Event", "System", "Computer"]
+target = "host.name"
+omit_invalid = true
+omit_text = ["", "-", "N/A", "%%1793"]
+observation = { kind = "host", role = "observer", scope = { kind = "host", path = ["Event", "System", "Computer"] } }
+
+[[fields]]
+source = ["Event", "UserData", "LogFileCleared", "SubjectUserName"]
+target = "user.name"
+omit_invalid = true
+omit_text = ["", "-", "N/A", "%%1793", "S-1-0-0", "NULL SID"]
+observation = { kind = "user", role = "actor", scope = { kind = "source_record" } }
+
+[[fields]]
+source = ["Event", "UserData", "LogFileCleared", "SubjectDomainName"]
+target = "user.domain"
+omit_invalid = true
+omit_text = ["", "-", "N/A", "%%1793"]
+
+[[rules]]
+categories = ["configuration"]
+types = ["deletion"]
+outcome = "success"
+kind = "event"

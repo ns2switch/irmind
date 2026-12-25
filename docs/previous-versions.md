@@ -2,7 +2,9 @@
 
 [Español](es/previous-versions.md)
 
-The current format is case 9 and export V12. Cases from v0.8.0-alpha.1
+The current format is case 11 and export V12. IRMind v0.8.13 reads cases
+in formats 8 and 9. Its verifier rejects a V12 export with case format 11
+in its signed header. Cases from v0.8.0-alpha.1
 use case 7 and export V11 and need the exact alpha binary. To open, verify,
 export or delete a case from 0.7.x, use the exact 0.7.x binary that created
 it. Homebrew upgrades can remove older binaries. Before upgrading an open

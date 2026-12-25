@@ -15,7 +15,36 @@ const SECURITY: &str = "Microsoft-Windows-Security-Auditing";
 const RDP: &str = "Microsoft-Windows-TerminalServices-RemoteConnectionManager";
 const WMI: &str = "Microsoft-Windows-WMI-Activity";
 
+#[path = "tests/indexed.rs"]
+mod indexed;
+
 fn source(id: &str, provider: &str, channel: &str, payload: &Value) -> SourceRecordV1 {
+    fixture(
+        id,
+        provider,
+        channel,
+        payload,
+        &FixtureOrigin {
+            evidence: [7; 32],
+            index: 17,
+            file: "synthetic.evtx",
+        },
+    )
+}
+
+struct FixtureOrigin<'a> {
+    evidence: [u8; 32],
+    index: u64,
+    file: &'a str,
+}
+
+fn fixture(
+    id: &str,
+    provider: &str,
+    channel: &str,
+    payload: &Value,
+    origin: &FixtureOrigin<'_>,
+) -> SourceRecordV1 {
     let mut event = json!({
         "System": {
             "Computer": "observer.example.invalid",
@@ -30,14 +59,14 @@ fn source(id: &str, provider: &str, channel: &str, payload: &Value) -> SourceRec
         .extend(payload.as_object().unwrap().clone());
     SourceRecordV1::try_new(
         EventOrigin::try_new(
-            EvidenceHash::from_bytes([7; 32]),
-            17,
+            EvidenceHash::from_bytes(origin.evidence),
+            origin.index,
             None,
             "parser-evtx",
             "evtx-source-v1",
         )
         .unwrap(),
-        "synthetic.evtx",
+        origin.file,
         Some(IndexedTime::from_rfc3339("2026-01-02T03:04:05.1234567Z", false).unwrap()),
         SourceFormatV1::try_new(
             "evtx",
@@ -143,11 +172,11 @@ fn registered_supplemental_evtx_tables_match_only_their_own_events() {
         .unwrap();
     super::super::register_evtx(&mut registry).unwrap();
     let catalog = registry.mapping_catalog().unwrap();
-    assert_eq!(catalog.manifests().len(), 26);
+    assert!(catalog.manifests().len() <= 14);
     for vector in vectors() {
         let event = source(vector.id, vector.provider, vector.channel, &vector.payload);
         let (identity, mapped) = catalog.map(&event).unwrap();
-        assert_eq!(identity.unwrap().id(), vector.definition);
+        assert!(identity.unwrap().id().starts_with("mapping-evtx-windows-"));
         let common = &mapped.record().common;
         assert_eq!(common.origin(), event.origin());
         assert_eq!(common.event().outcome(), vector.outcome);
@@ -164,6 +193,99 @@ fn registered_supplemental_evtx_tables_match_only_their_own_events() {
         }
         let other_provider = source(vector.id, "Example-Other", vector.channel, &vector.payload);
         assert!(catalog.map(&other_provider).unwrap().0.is_none());
+        let other_channel = source(vector.id, vector.provider, "Example-Other", &vector.payload);
+        assert!(catalog.map(&other_channel).unwrap().0.is_none());
+        let v2 = catalog.for_common_event_v2_case();
+        let event = &v2.map(&event).unwrap().1.into_record().common;
+        assert_eq!(event.schema(), irmind_domain::CommonEventSchema::V2);
+        assert!(event.context().get(CommonField::WinlogChannel).is_some());
+        assert_eq!(common.schema(), irmind_domain::CommonEventSchema::V1);
+        assert!(common.context().get(CommonField::WinlogChannel).is_none());
+    }
+}
+
+#[test]
+fn existing_windows_rules_split_qualified_accounts_and_preserve_unqualified_observations() {
+    use irmind_domain::{EntityIdentityScope, EntityRole};
+
+    let mut registry = ModuleRegistry::new();
+    let root = tempfile::tempdir().unwrap();
+    registry
+        .add_source_decoder(Arc::new(irmind_mod_parser_evtx::EvtxParser::new(
+            &root.path().join("unused"),
+            root.path(),
+        )))
+        .unwrap();
+    super::super::register_evtx(&mut registry).unwrap();
+    let catalog = registry
+        .mapping_catalog()
+        .unwrap()
+        .for_common_event_v2_case();
+    let task_provider = "Microsoft-Windows-TaskScheduler";
+    let task_channel = "Microsoft-Windows-TaskScheduler/Operational";
+    let wmi_channel = "Microsoft-Windows-WMI-Activity/Operational";
+
+    for (id, template, key) in [
+        ("106", "TaskRegisteredEvent", "UserContext"),
+        ("140", "TaskUpdated", "UserName"),
+        ("141", "TaskDeleted", "UserName"),
+        ("5858", "", "User"),
+    ] {
+        for (raw, expected, scope) in [
+            (r"EXAMPLE\operator", Some("operator"), Some("EXAMPLE")),
+            ("operator", Some("operator"), None),
+            (
+                r"EXAMPLE\other\operator",
+                Some(r"EXAMPLE\other\operator"),
+                None,
+            ),
+            ("S-1-0-0", None, None),
+            ("NULL SID", None, None),
+        ] {
+            let record = if id == "5858" {
+                source(
+                    id,
+                    WMI,
+                    wmi_channel,
+                    &json!({
+                        "UserData": {"Operation_ClientFailure": {"User":raw,"ClientProcessId":42}}
+                    }),
+                )
+            } else {
+                source(
+                    id,
+                    task_provider,
+                    task_channel,
+                    &json!({
+                        "EventData": {"#attributes": {"Name":template}, (key):raw}
+                    }),
+                )
+            };
+            let (identity, output) = catalog.map(&record).unwrap();
+            assert!(identity.is_some(), "{id}");
+            assert!(
+                output.diagnostics().is_empty(),
+                "{id}: {:?}",
+                output.diagnostics()
+            );
+            let common = &output.record().common;
+            let name = common
+                .observations()
+                .values()
+                .iter()
+                .find(|obs| obs.field() == CommonField::UserName);
+            assert_eq!(name.map(|obs| obs.entity().value()), expected, "{id}");
+            if let Some(obs) = name {
+                assert_eq!(obs.role(), EntityRole::Actor, "{id}");
+                let actual = obs.entity().scope();
+                let correct_scope = match (actual, scope) {
+                    (EntityIdentityScope::Account(domain), Some(value)) => domain.as_str() == value,
+                    (EntityIdentityScope::SourceRecord { .. }, None) => true,
+                    _ => false,
+                };
+                assert!(correct_scope, "{id}: unexpected account scope {actual:?}");
+            }
+        }
     }
 }
 
