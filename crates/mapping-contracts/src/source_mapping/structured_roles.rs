@@ -1,4 +1,4 @@
-use super::{MappingError, SourceRecordV1};
+use super::{MappingDiagnostic, MappingError, SourceRecordV1, optional_projection};
 use irmind_domain::{
     BoundedObservations, CommonField as F, CommonValue, EntityIdentityScope as S,
     EntityObservation, EntityRole as R, EventContextV1, ObservedEntity, ObservedEntityKind as K,
@@ -46,6 +46,7 @@ pub fn structured_observations(
     namespace: StructuredUserNamespace,
     source: &SourceRecordV1,
     context: &EventContextV1,
+    diagnostics: &mut Vec<MappingDiagnostic>,
 ) -> Result<BoundedObservations, MappingError> {
     let mut observations = Vec::new();
     for &(field, kind, role) in OBSERVATIONS {
@@ -69,8 +70,13 @@ pub fn structured_observations(
                 record: source.origin().record(),
             }
         };
-        let entity = ObservedEntity::try_new(kind, &text, scope).map_err(|_| invalid())?;
-        observations.push(EntityObservation::try_new(entity, role, field).map_err(|_| invalid())?);
+        let observation = ObservedEntity::try_new(kind, &text, scope)
+            .and_then(|entity| EntityObservation::try_new(entity, role, field));
+        if let Some(observation) =
+            optional_projection(observation.map_err(|_| invalid()), diagnostics)?
+        {
+            observations.push(observation);
+        }
     }
     BoundedObservations::try_new(observations).map_err(|_| invalid())
 }

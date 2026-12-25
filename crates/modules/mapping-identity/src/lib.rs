@@ -106,7 +106,7 @@ impl SourceMapper for IdentityMapping {
         &self.manifest
     }
     fn map(&self, source: &SourceRecordV1) -> Result<MappingOutput, MappingError> {
-        let base = self.base.map(source)?;
+        let base = self.base.project_native(source)?;
         let partition = base.partition();
         let partition = if self.source == "m365" && partition.account() == "-" {
             irmind_mapping_contracts::source_mapping::MappingPartition::try_new(
@@ -118,6 +118,7 @@ impl SourceMapper for IdentityMapping {
         } else {
             partition.clone()
         };
+        let mut diagnostics = base.diagnostics().to_vec();
         let mut record = base.into_record();
         let class = self.classify.event_header(source)?;
         let status = self.status.event_header(source)?;
@@ -133,7 +134,6 @@ impl SourceMapper for IdentityMapping {
         }
         let mut context = record.common.context().clone();
         let mut observations = record.common.observations().values().to_vec();
-        let mut diagnostics = Vec::new();
         let fields = source.fields();
         let scope = if self.source == "m365" {
             fields

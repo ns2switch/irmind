@@ -20,6 +20,7 @@ fn labels<T>(
     let values = match view.get(path)? {
         None | Some(SourceValue::Null) => return Ok(Vec::new()),
         Some(SourceValue::Array(values)) if values.len() <= 32 => values,
+        Some(SourceValue::Array(_)) => return Err(MappingError::InvalidOutput),
         _ => {
             *unsupported = true;
             return Ok(Vec::new());
@@ -50,14 +51,14 @@ pub(super) fn project(
         EventType::parse,
         &mut unsupported,
     )?);
-    let outcome = match view.text("event.outcome")? {
+    let outcome = match text(view, "event.outcome", &mut unsupported)? {
         None => EventOutcome::Unknown,
         Some(value) => EventOutcome::parse(value).unwrap_or_else(|_| {
             unsupported = true;
             EventOutcome::Unknown
         }),
     };
-    let kind = match view.text("event.kind")? {
+    let kind = match text(view, "event.kind", &mut unsupported)? {
         None => EventKind::Event,
         Some(value) => EventKind::parse(value).unwrap_or_else(|_| {
             unsupported = true;
@@ -65,17 +66,29 @@ pub(super) fn project(
         }),
     };
     let mut header = EventHeaderV1::new(categories, types, outcome, kind);
-    if let Some(value) = view.text("event.action")? {
-        header = header.with_action(value).map_err(invalid)?;
+    if let Some(value) = text(view, "event.action", &mut unsupported)? {
+        match header.clone().with_action(value) {
+            Ok(value) => header = value,
+            Err(_) => unsupported = true,
+        }
     }
-    if let Some(value) = view.text("event.code")? {
-        header = header.with_code(value).map_err(invalid)?;
+    if let Some(value) = text(view, "event.code", &mut unsupported)? {
+        match header.clone().with_code(value) {
+            Ok(value) => header = value,
+            Err(_) => unsupported = true,
+        }
     }
-    if let Some(value) = view.text("event.id")? {
-        header = header.with_id(value).map_err(invalid)?;
+    if let Some(value) = text(view, "event.id", &mut unsupported)? {
+        match header.clone().with_id(value) {
+            Ok(value) => header = value,
+            Err(_) => unsupported = true,
+        }
     }
-    if let Some(value) = view.text("event.dataset")? {
-        header = header.with_dataset(value).map_err(invalid)?;
+    if let Some(value) = text(view, "event.dataset", &mut unsupported)? {
+        match header.clone().with_dataset(value) {
+            Ok(value) => header = value,
+            Err(_) => unsupported = true,
+        }
     }
     Ok((
         header,
@@ -86,6 +99,17 @@ pub(super) fn project(
         },
     ))
 }
-fn invalid(_: irmind_domain::EventSchemaError) -> MappingError {
-    MappingError::UnsupportedSourceValue
+fn text<'a>(
+    view: &View<'a>,
+    path: &str,
+    unsupported: &mut bool,
+) -> Result<Option<&'a str>, MappingError> {
+    match view.get(path)? {
+        None | Some(SourceValue::Null) => Ok(None),
+        Some(SourceValue::Text(value)) => Ok(Some(value)),
+        _ => {
+            *unsupported = true;
+            Ok(None)
+        }
+    }
 }

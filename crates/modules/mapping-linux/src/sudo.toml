@@ -1,6 +1,6 @@
 interpreter = "irmind-mapping-tables-v2"
 id = "mapping-linux-sudo"
-version = "linux-sudo-tables-v2"
+version = "linux-sudo-tables-v3"
 target_schema = "irmind-common-event-v1"
 source_contract = "irmind-source-record-v1"
 parser = "parser-linux"
@@ -20,12 +20,14 @@ omit_text = [""]
 observation = { kind = "host", role = "observer", scope = { kind = "host", path = ["syslog", "hostname"] } }
 
 [[fields]]
+omit_invalid = true
 source = ["syslog", "appname"]
 target = "process.name"
 omit_text = [""]
 observation = { kind = "process", role = "subject", scope = { kind = "source_record" } }
 
 [[fields]]
+omit_invalid = true
 source = ["syslog", "procid"]
 target = "process.pid"
 conversion = "decimal"
@@ -45,12 +47,14 @@ path = ["sudo", "COMMAND"]
 predicate = { op = "missing" }
 
 [[rules.fields]]
+omit_invalid = true
 source = ["sudo", "pam_actor"]
 target = "user.name"
 omit_text = ["", "-"]
 observation = { kind = "user", role = "actor", scope = { kind = "host", path = ["syslog", "hostname"] } }
 
 [[rules.fields]]
+omit_invalid = true
 source = ["sudo", "pam_target"]
 target = "user.target.name"
 omit_text = ["", "-"]
@@ -69,12 +73,14 @@ path = ["sudo", "COMMAND"]
 predicate = { op = "missing" }
 
 [[rules.fields]]
+omit_invalid = true
 source = ["sudo", "pam_actor"]
 target = "user.name"
 omit_text = ["", "-"]
 observation = { kind = "user", role = "actor", scope = { kind = "host", path = ["syslog", "hostname"] } }
 
 [[rules.fields]]
+omit_invalid = true
 source = ["sudo", "pam_target"]
 target = "user.target.name"
 omit_text = ["", "-"]
@@ -93,12 +99,14 @@ path = ["sudo", "COMMAND"]
 predicate = { op = "missing" }
 
 [[rules.fields]]
+omit_invalid = true
 source = ["sudo", "pam_actor"]
 target = "user.name"
 omit_text = ["", "-"]
 observation = { kind = "user", role = "actor", scope = { kind = "host", path = ["syslog", "hostname"] } }
 
 [[rules.fields]]
+omit_invalid = true
 source = ["sudo", "pam_target"]
 target = "user.target.name"
 omit_text = ["", "-"]
@@ -116,18 +124,21 @@ path = ["sudo", "pam_transition"]
 predicate = { op = "missing" }
 
 [[rules.fields]]
+omit_invalid = true
 source = ["sudo", "user"]
 target = "user.name"
 omit_text = ["", "-"]
 observation = { kind = "user", role = "actor", scope = { kind = "host", path = ["syslog", "hostname"] } }
 
 [[rules.fields]]
+omit_invalid = true
 source = ["sudo", "USER"]
 target = "user.target.name"
 omit_text = ["", "-"]
 observation = { kind = "user", role = "target", scope = { kind = "host", path = ["syslog", "hostname"] } }
 
 [[rules.fields]]
+omit_invalid = true
 source = ["sudo", "COMMAND"]
 target = "process.command_line"
 omit_text = [""]

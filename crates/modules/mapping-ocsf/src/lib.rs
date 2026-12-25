@@ -68,9 +68,13 @@ impl SourceMapper for OcsfMapping {
         }
         let view = view::View(source.fields());
         let (header, mut diagnostics) = header::project(&view)?;
-        let context = context::project(&view, header.categories().bits() != 0)?;
-        let observations =
-            structured_observations(StructuredUserNamespace::Ocsf, source, &context)?;
+        let context = context::project(&view, header.categories().bits() != 0, &mut diagnostics)?;
+        let observations = structured_observations(
+            StructuredUserNamespace::Ocsf,
+            source,
+            &context,
+            &mut diagnostics,
+        )?;
         let common = CommonEventV1::try_new(
             source.origin().clone(),
             source.timestamp(),

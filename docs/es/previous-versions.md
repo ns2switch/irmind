@@ -2,7 +2,7 @@
 
 [English](../previous-versions.md)
 
-El formato actual es caso 8 y exportación V12. Los casos de v0.8.0-alpha.1
+El formato actual es caso 9 y exportación V12. Los casos de v0.8.0-alpha.1
 usan el caso 7 y la exportación V11 y necesitan el binario de la alpha.
 Para abrir, verificar, exportar o borrar un caso de 0.7.x, usa exactamente
 el binario 0.7.x que lo creó. Homebrew puede retirar binarios anteriores
@@ -14,6 +14,8 @@ v0.8.0 y v0.8.1 tienen tag pero no se publicaron: la primera se retuvo por dos a
 Su actualización de seguridad de serde_json
 cambia las 19 identidades de mapeos nativos. Conserva el binario exacto
 que creó el caso si necesitas reconstruir sus artefactos exactamente.
+
+Para reconstruir un caso con sus mappings nativos originales, conserva la versión exacta que lo creó. Las comprobaciones disponibles en una versión más reciente se explican en [Reconstrucción de casos antiguos](cases.md#reconstrucción-de-casos-antiguos).
 
 ## Descargar y verificar un tag concreto
 

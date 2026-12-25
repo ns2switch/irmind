@@ -185,3 +185,121 @@ fn missing_account_namespace_and_placeholder_pid_keep_the_audit_change() {
     assert!(common.context().get(CommonField::UserDomain).is_none());
     assert!(common.context().get(CommonField::UserName).is_some());
 }
+
+#[test]
+fn malformed_supplemental_fields_keep_other_values_and_preserve_historical_definitions() {
+    let mut registry = ModuleRegistry::new();
+    let root = tempfile::tempdir().unwrap();
+    registry
+        .add_source_decoder(Arc::new(irmind_mod_parser_evtx::EvtxParser::new(
+            &root.path().join("unused"),
+            root.path(),
+        )))
+        .unwrap();
+    register(&mut registry).unwrap();
+    let catalog = registry.mapping_catalog().unwrap();
+    assert_eq!(catalog.manifests().len(), DEFINITIONS.len());
+
+    for (vector, paths) in vectors().into_iter().zip([
+        &[][..],
+        &[
+            ("/EventData/SubjectUserName", CommonField::UserName),
+            ("/EventData/SubjectDomainName", CommonField::UserDomain),
+            ("/EventData/ProcessName", CommonField::ProcessExecutable),
+            ("/EventData/ProcessId", CommonField::ProcessPid),
+        ],
+        &[
+            ("/EventData/SubjectUserName", CommonField::UserName),
+            ("/EventData/SubjectDomainName", CommonField::UserDomain),
+        ],
+        &[
+            (
+                "/UserData/Operation_ClientFailure/ClientProcessId",
+                CommonField::ProcessPid,
+            ),
+            (
+                "/UserData/Operation_ClientFailure/User",
+                CommonField::UserName,
+            ),
+        ],
+    ]) {
+        check_optional_fields(&catalog, &vector, paths);
+    }
+}
+
+fn check_optional_fields(
+    catalog: &irmind_app::source_mapping::MappingCatalog,
+    vector: &Vector,
+    paths: &[(&str, CommonField)],
+) {
+    use irmind_app::source_mapping::MappingDiagnostic;
+    use irmind_domain::{MappingInputRefV1, MappingProfileV1};
+
+    let definition = DEFINITIONS
+        .iter()
+        .find(|entry| entry.module.id == vector.definition)
+        .unwrap();
+    let Some((old_table, old_sha)) = definition.retired else {
+        assert!(paths.is_empty());
+        return;
+    };
+    let original = source(vector.id, vector.provider, vector.channel, &vector.payload);
+    let (active, expected) = catalog.map(&original).unwrap();
+    let old = compile_definition(old_table, old_sha).unwrap();
+    let reference = old.manifest().snapshot().unwrap().reference().unwrap();
+    assert_ne!(active.as_ref(), Some(reference.mapping()));
+    let input = MappingInputRefV1::try_new(
+        original.origin().source().clone(),
+        EvidenceHash::from_bytes([7; 32]),
+        1,
+    )
+    .unwrap();
+    let profile = MappingProfileV1::try_new(vec![input], vec![reference.clone()]).unwrap();
+    let historical = catalog.frozen_for_profile(&profile).unwrap();
+    let (old_id, old_result) = historical.map(&original).unwrap();
+    assert_eq!(old_id.as_ref(), Some(reference.mapping()));
+    assert_eq!(old_result.record(), expected.record());
+
+    for (path, omitted) in paths {
+        assert!(expected.record().common.context().get(*omitted).is_some());
+        for value in [
+            json!("x".repeat(9000)),
+            json!("hostile\0value"),
+            json!(-1),
+            json!({"value": "malformed"}),
+            json!(["malformed"]),
+            Value::Null,
+        ] {
+            let absent = value.is_null();
+            let mut payload = vector.payload.clone();
+            *payload.pointer_mut(path).unwrap() = value;
+            let mutated = source(vector.id, vector.provider, vector.channel, &payload);
+            let (same_id, result) = catalog.map(&mutated).unwrap();
+            assert_eq!(same_id, active, "{path}");
+            assert!(result.partition() == expected.partition(), "{path}");
+            let common = &result.record().common;
+            assert_eq!(common.event(), expected.record().common.event(), "{path}");
+            for field in CommonField::all() {
+                let before = expected.record().common.context().get(field);
+                let after = common.context().get(field);
+                assert_eq!(
+                    after,
+                    if field == *omitted { None } else { before },
+                    "{path}"
+                );
+            }
+            if !absent {
+                assert!(
+                    result
+                        .diagnostics()
+                        .contains(&MappingDiagnostic::UnsupportedValue)
+                );
+                assert!(old.map(&mutated).is_err());
+            }
+        }
+    }
+    let mut invalid_host = vector.payload.clone();
+    invalid_host["System"] = json!({"Computer": {"invalid": true}});
+    let wrong_partition = source(vector.id, vector.provider, vector.channel, &invalid_host);
+    assert!(definition.compile().unwrap().map(&wrong_partition).is_err());
+}

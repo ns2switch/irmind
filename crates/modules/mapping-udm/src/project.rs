@@ -8,7 +8,7 @@ use irmind_mapping_contracts::{
     PartitionProfile,
     source_mapping::{
         MappingDiagnostic, MappingError, MappingOutput, MappingPartition, SourceRecordV1,
-        SourceValue,
+        SourceValue, insert_optional_field, optional_projection,
     },
 };
 struct Binding {
@@ -118,10 +118,10 @@ pub(super) fn map(source: &SourceRecordV1) -> Result<MappingOutput, MappingError
         .field("eventType")
         .and_then(SourceValue::as_text)
         .unwrap_or("");
-    let header = header(metadata, kind)?;
+    let mut diagnostics = Vec::new();
+    let header = header(metadata, kind, &mut diagnostics)?;
     let mut context = EventContextV1::default();
     let mut observations = Vec::new();
-    let mut diagnostics = vec![];
     if header.categories().bits() == 0 {
         diagnostics.push(MappingDiagnostic::Unclassified);
     }
@@ -167,7 +167,7 @@ pub(super) fn map(source: &SourceRecordV1) -> Result<MappingOutput, MappingError
         BoundedObservations::try_new(observations).map_err(|_| invalid())?,
     )
     .map_err(|_| invalid())?;
-    let indexed = projection(source, &common)?;
+    let indexed = projection(source, &common, &mut diagnostics)?;
     diagnostics.sort_by_key(|value| match value {
         MappingDiagnostic::Unclassified => 0,
         MappingDiagnostic::UnsupportedValue => 1,
@@ -207,31 +207,15 @@ fn project(
     {
         return Ok(());
     }
-    let number;
-    let value = if matches!(
-        field.field,
-        F::ProcessPid | F::SourcePort | F::DestinationPort | F::HttpResponseStatusCode
-    ) && let SourceValue::Text(text) = value
-    {
-        if text.is_empty() || !text.bytes().all(|b| b.is_ascii_digit()) {
-            return Err(invalid());
-        }
-        let decimal = text.parse::<u64>().map_err(|_| invalid())?.to_string();
-        number = SourceValue::Number(
-            irmind_mapping_contracts::source_mapping::SourceNumber::try_new(&decimal)
-                .map_err(|_| invalid())?,
-        );
-        &number
-    } else {
-        value
+    let Some(typed) = optional_projection(typed_value(field.field, value), diagnostics)? else {
+        return Ok(());
     };
-    let typed = irmind_mapping_tables::copy_common_value(field.field, value)?;
-    if let Some((kind, role)) = field.observation {
+    let observation = if let Some((kind, role)) = field.observation {
         let text = match &typed {
             CommonValue::Text(v) => v.as_str().into(),
             CommonValue::Ip(v) => v.to_string(),
             CommonValue::Unsigned(v) => v.to_string(),
-            _ => return Err(invalid()),
+            _ => return Err(MappingError::InvalidDefinition),
         };
         let scope = if kind == K::Ip {
             EntityIdentityScope::Global
@@ -241,18 +225,38 @@ fn project(
                 record: source.origin().record(),
             }
         };
-        observations.push(
-            EntityObservation::try_new(
-                ObservedEntity::try_new(kind, &text, scope).map_err(|_| invalid())?,
-                role,
-                field.field,
-            )
-            .map_err(|_| invalid())?,
-        );
+        optional_projection(
+            ObservedEntity::try_new(kind, &text, scope)
+                .and_then(|entity| EntityObservation::try_new(entity, role, field.field))
+                .map_err(|_| invalid()),
+            diagnostics,
+        )?
+    } else {
+        None
+    };
+    if insert_optional_field(context, field.field, typed, diagnostics)?
+        && let Some(observation) = observation
+    {
+        observations.push(observation);
     }
-    context
-        .try_insert(field.field, typed)
-        .map_err(|_| invalid())
+    Ok(())
+}
+
+fn typed_value(field: F, value: &SourceValue) -> Result<CommonValue, MappingError> {
+    if matches!(
+        field,
+        F::ProcessPid | F::SourcePort | F::DestinationPort | F::HttpResponseStatusCode
+    ) && let SourceValue::Text(text) = value
+    {
+        if text.is_empty() || !text.bytes().all(|b| b.is_ascii_digit()) {
+            return Err(invalid());
+        }
+        let decimal = text.parse::<u64>().map_err(|_| invalid())?.to_string();
+        let number = irmind_mapping_contracts::source_mapping::SourceNumber::try_new(&decimal)
+            .map_err(|_| invalid())?;
+        return irmind_mapping_tables::copy_common_value(field, &SourceValue::Number(number));
+    }
+    irmind_mapping_tables::copy_common_value(field, value)
 }
 
 fn missing_projection_text(binding: &Binding, value: &str) -> bool {
@@ -270,6 +274,7 @@ fn missing_projection_text(binding: &Binding, value: &str) -> bool {
 fn projection(
     source: &SourceRecordV1,
     common: &CommonEventV1,
+    diagnostics: &mut Vec<MappingDiagnostic>,
 ) -> Result<irmind_mapping_contracts::IndexedGraphRecord, MappingError> {
     let mut indexed = MappingOutput::unclassified(source, MappingDiagnostic::Unclassified)?
         .into_record()
@@ -281,7 +286,7 @@ fn projection(
             observation.entity().value().into(),
         ));
     }
-    preserve_repeated_ips(source, &mut indexed.record.entities)?;
+    preserve_repeated_ips(source, &mut indexed.record.entities, diagnostics)?;
     indexed.record.entities.sort();
     indexed.record.entities.dedup();
     Ok(indexed)
@@ -292,37 +297,58 @@ fn projection(
 fn preserve_repeated_ips(
     source: &SourceRecordV1,
     entities: &mut Vec<(String, String)>,
+    diagnostics: &mut Vec<MappingDiagnostic>,
 ) -> Result<(), MappingError> {
     let udm = source.fields().field("udm").ok_or_else(invalid)?;
     for noun in ["principal", "target"] {
         if let Some(SourceValue::Array(values)) = get(udm, &[noun, "ip"]) {
             for value in values {
-                let value = value.as_text().ok_or_else(invalid)?;
+                let Some(value) =
+                    optional_projection(value.as_text().ok_or_else(invalid), diagnostics)?
+                else {
+                    continue;
+                };
                 if matches!(value, "" | "-" | "N/A" | "%%1793") {
                     continue;
                 }
-                let address = value.parse::<std::net::IpAddr>().map_err(|_| invalid())?;
-                entities.push(("ip".into(), address.to_string()));
+                if let Some(address) = optional_projection(
+                    value.parse::<std::net::IpAddr>().map_err(|_| invalid()),
+                    diagnostics,
+                )? {
+                    entities.push(("ip".into(), address.to_string()));
+                }
             }
         }
     }
     Ok(())
 }
 
-fn header(metadata: &SourceValue, kind: &str) -> Result<EventHeaderV1, MappingError> {
+fn header(
+    metadata: &SourceValue,
+    kind: &str,
+    diagnostics: &mut Vec<MappingDiagnostic>,
+) -> Result<EventHeaderV1, MappingError> {
     let (categories, types) = classifications(kind);
     let mut header = EventHeaderV1::new(categories, types, EventOutcome::Unknown, EventKind::Event);
-    if let Some(action) = metadata
-        .field("productEventType")
-        .and_then(SourceValue::as_text)
-    {
-        header = header.with_action(action).map_err(|_| invalid())?;
-    }
-    if let Some(id) = metadata
-        .field("productLogId")
-        .and_then(SourceValue::as_text)
-    {
-        header = header.with_id(id).map_err(|_| invalid())?;
+    for (field, attach) in [
+        (
+            "productEventType",
+            EventHeaderV1::with_action as fn(_, _) -> _,
+        ),
+        ("productLogId", EventHeaderV1::with_id),
+    ] {
+        if let Some(value) = metadata.field(field)
+            && !matches!(value, SourceValue::Null)
+            && let Some(updated) = optional_projection(
+                value
+                    .as_text()
+                    .ok_or_else(invalid)
+                    .and_then(|value| attach(header.clone(), value).map_err(|_| invalid())),
+                diagnostics,
+            )?
+        {
+            header = updated;
+        }
     }
     Ok(header)
 }

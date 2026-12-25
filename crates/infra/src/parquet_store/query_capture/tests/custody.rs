@@ -121,19 +121,15 @@ fn check_missing_capture_decoder(
         parser,
     }
     .verify_parquet_rebuild(case, root, cancel)
-    .unwrap_err()
-    .to_string();
-    let identity = TestDecoder.identity();
+    .unwrap_err();
     assert!(
-        error.contains(&format!(
-            "Capture reconstruction requires source decoder {} {}.",
-            identity.name, identity.version
-        )),
+        matches!(error, AppError::ReconstructionUnavailable),
         "{error}"
     );
     assert!(
-        error.contains("Use an IRMind build that includes that version"),
-        "{error}"
+        error
+            .to_string()
+            .contains("Use the IRMind version that created the case")
     );
 }
 

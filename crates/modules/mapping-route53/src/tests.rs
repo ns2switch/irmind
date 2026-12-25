@@ -77,3 +77,16 @@ fn contract_covers_dns_fields_original_answers_and_unknown_types() {
         .unwrap();
     assert_eq!(index, 3);
 }
+
+#[test]
+fn malformed_optional_field_keeps_the_rest_of_the_event() {
+    irmind_testkit::assert_optional_mapping_field_preserves_projection(
+        &Route53Mapping::new().unwrap(),
+        &Route53SourceDecoder,
+        ("queries.ndjson", ROWS),
+        None,
+        "query_name",
+        "dns.question.name",
+    )
+    .unwrap();
+}

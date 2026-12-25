@@ -91,6 +91,10 @@ pub enum AppError {
     InvalidCaseId,
     #[error("case is sealed")]
     Sealed,
+    #[error(
+        "This IRMind version cannot reconstruct the case because its recorded decoder or mapping is unavailable. This compatibility error does not indicate evidence alteration. You can still query the signed projections, run verify to check the case and original hashes, and use verify-export on an existing export. Use the IRMind version that created the case to reconstruct it."
+    )]
+    ReconstructionUnavailable,
     #[error("audit chain invalid at sequence {0}")]
     InvalidChain(u64),
     #[error("evidence hash mismatch: {0}")]

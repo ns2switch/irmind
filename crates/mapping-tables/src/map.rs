@@ -3,9 +3,16 @@ use irmind_domain::{BoundedObservations, CommonEventV1, EventContextV1};
 use irmind_mapping_contracts::source_mapping::{
     MappingDiagnostic, MappingError, MappingOutput, SourceRecordV1, SourceValue,
 };
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Projection {
+    Definition,
+    LegacyClusterAudit,
+    Native,
+}
+
 impl TableMapping {
     pub(super) fn project(&self, source: &SourceRecordV1) -> Result<MappingOutput, MappingError> {
-        self.project_with_optional_fields(source, false)
+        self.project_with_optional_fields(source, Projection::Definition)
     }
 
     /// Cluster audit attributes can be supplied by the client. Discard an
@@ -14,13 +21,19 @@ impl TableMapping {
         &self,
         source: &SourceRecordV1,
     ) -> Result<MappingOutput, MappingError> {
-        self.project_with_optional_fields(source, true)
+        self.project_with_optional_fields(source, Projection::LegacyClusterAudit)
+    }
+
+    /// Optional values in a native mapper can be omitted without changing
+    /// selector, partition or provider-process checks.
+    pub fn project_native(&self, source: &SourceRecordV1) -> Result<MappingOutput, MappingError> {
+        self.project_with_optional_fields(source, Projection::Native)
     }
 
     fn project_with_optional_fields(
         &self,
         source: &SourceRecordV1,
-        omit_invalid: bool,
+        projection: Projection,
     ) -> Result<MappingOutput, MappingError> {
         let mut rule = self.selected_rule(source)?;
         let mut diagnostics = Vec::new();
@@ -30,13 +43,16 @@ impl TableMapping {
                 rule = None;
                 irmind_domain::EventHeaderV1::default()
             }
-            Err(MappingError::UnsupportedSourceValue) if omit_invalid => {
+            Err(MappingError::UnsupportedSourceValue) if projection != Projection::Definition => {
+                if projection == Projection::Native {
+                    add_diagnostic(&mut diagnostics, MappingDiagnostic::UnsupportedValue);
+                }
                 rule.map(|rule| rule.header.clone()).unwrap_or_default()
             }
             result => result?,
         };
         let (context, observations) =
-            self.project_fields(source, rule, omit_invalid, &mut diagnostics)?;
+            self.project_fields(source, rule, projection, &mut diagnostics)?;
         let common = CommonEventV1::try_new(
             source.origin().clone(),
             source.timestamp(),
@@ -122,7 +138,7 @@ impl TableMapping {
         &self,
         source: &SourceRecordV1,
         rule: Option<&super::CompiledRule>,
-        omit_invalid: bool,
+        projection: Projection,
         diagnostics: &mut Vec<MappingDiagnostic>,
     ) -> Result<(EventContextV1, BoundedObservations), MappingError> {
         let mut context = acquisition_context(source)?;
@@ -147,9 +163,12 @@ impl TableMapping {
                 }
                 continue;
             }
-            let omit_invalid = omit_invalid && !field.requires_provider_identity;
+            let omit_invalid =
+                projection == Projection::LegacyClusterAudit && !field.requires_provider_identity;
+            let preserve = field.omit_invalid
+                || (projection == Projection::Native && !field.requires_provider_identity);
             let value = match field.convert(original) {
-                Err(MappingError::UnsupportedSourceValue) if field.omit_invalid => {
+                Err(MappingError::UnsupportedSourceValue) if preserve => {
                     add_diagnostic(diagnostics, MappingDiagnostic::UnsupportedValue);
                     continue;
                 }
@@ -171,7 +190,7 @@ impl TableMapping {
                     continue;
                 }
                 match observation.project(source, field.target, &value) {
-                    Err(MappingError::UnsupportedSourceValue) if field.omit_invalid => {
+                    Err(MappingError::UnsupportedSourceValue) if preserve => {
                         add_diagnostic(diagnostics, MappingDiagnostic::UnsupportedValue);
                     }
                     Err(MappingError::UnsupportedSourceValue) if omit_invalid => {
@@ -182,22 +201,10 @@ impl TableMapping {
                 }
             }
             if let Err(error) = context.try_insert(field.target, value) {
-                if field.omit_invalid
-                    && matches!(
-                        error,
-                        irmind_domain::EventSchemaError::InvalidFieldType
-                            | irmind_domain::EventSchemaError::InvalidValue
-                    )
-                {
-                    add_diagnostic(diagnostics, MappingDiagnostic::UnsupportedValue);
-                    observations.truncate(checkpoint);
-                    continue;
+                if !omit_insert_error(error, preserve, omit_invalid, diagnostics) {
+                    return Err(MappingError::UnsupportedSourceValue);
                 }
-                if omit_invalid {
-                    observations.truncate(checkpoint);
-                    continue;
-                }
-                return Err(MappingError::UnsupportedSourceValue);
+                observations.truncate(checkpoint);
             }
         }
         Ok((
@@ -205,6 +212,26 @@ impl TableMapping {
             BoundedObservations::try_new(observations)
                 .map_err(|_| MappingError::UnsupportedSourceValue)?,
         ))
+    }
+}
+
+fn omit_insert_error(
+    error: irmind_domain::EventSchemaError,
+    preserve: bool,
+    legacy_omission: bool,
+    diagnostics: &mut Vec<MappingDiagnostic>,
+) -> bool {
+    use irmind_domain::EventSchemaError;
+    if preserve
+        && matches!(
+            error,
+            EventSchemaError::InvalidFieldType | EventSchemaError::InvalidValue
+        )
+    {
+        add_diagnostic(diagnostics, MappingDiagnostic::UnsupportedValue);
+        true
+    } else {
+        legacy_omission
     }
 }
 

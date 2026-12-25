@@ -31,7 +31,18 @@ fn responses_and_remote_packet_roles_match_at_one_and_four_workers() {
                 }),
                 DecodeBudget::new(NonZeroUsize::new(workers).unwrap(), 64 * 1024 * 1024),
                 &mut |record| {
-                    record.inspect(|row| output.push(mapping.map(row).unwrap().into_record()));
+                    record.inspect(|row| {
+                        let mapped = mapping.map(row).unwrap().into_record();
+                        if mapped
+                            .common
+                            .context()
+                            .get(CommonField::DnsQuestionName)
+                            .is_some()
+                        {
+                            assert_malformed_query_name_is_omitted(&mapping, row, &mapped.common);
+                        }
+                        output.push(mapped);
+                    });
                     Ok(())
                 },
             )
@@ -71,4 +82,38 @@ fn responses_and_remote_packet_roles_match_at_one_and_four_workers() {
         );
     }
     assert!(rows[3].indexed.record.text.contains("TYPE65000"));
+}
+
+fn assert_malformed_query_name_is_omitted(
+    mapping: &WindowsDnsMapping,
+    row: &SourceRecordV1,
+    baseline: &irmind_domain::CommonEventV1,
+) {
+    use irmind_mapping_contracts::source_mapping::SourceValue;
+    let mut fields = match row.fields() {
+        SourceValue::Object(fields) => Some(fields.clone()),
+        _ => None,
+    }
+    .unwrap();
+    fields.insert(
+        "query_name".into(),
+        SourceValue::Array(vec![SourceValue::Null]),
+    );
+    let malformed = SourceRecordV1::try_from_source(
+        row.origin().clone(),
+        row.reference().clone(),
+        row.timestamp(),
+        row.format().clone(),
+        SourceValue::Object(fields),
+        row.annotations().clone(),
+    )
+    .unwrap();
+    let output = mapping.map(&malformed).unwrap();
+    let common = &output.record().common;
+    assert_eq!(common.event(), baseline.event());
+    assert!(common.context().get(CommonField::DnsQuestionName).is_none());
+    assert_eq!(
+        common.context().get(CommonField::SourceIp),
+        baseline.context().get(CommonField::SourceIp)
+    );
 }

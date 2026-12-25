@@ -115,18 +115,32 @@ impl LargeCaseUseCases<'_, '_> {
         let entries = self.engine.audit_log.entries(id)?;
         let index = read_manifest_index(&entries)?;
 
-        let checked = if index.sources.is_empty() {
-            0
-        } else {
-            self.store.rebuild_compare(
-                id,
-                source_root,
-                &index.sources,
-                &index.artifacts,
-                self.parser,
-                cancel,
-            )?
-        };
-        Ok(checked)
+        if index.sources.is_empty() {
+            return Ok(0);
+        }
+        let rebuilt = self.store.rebuild_compare(
+            id,
+            source_root,
+            &index.sources,
+            &index.artifacts,
+            self.parser,
+            cancel,
+        );
+        if matches!(rebuilt, Err(AppError::ReconstructionUnavailable)) {
+            // Complete the integrity checks that remain possible. A missing
+            // implementation must not mask changed originals or signed artifacts.
+            for artifact in &index.artifacts {
+                self.store.verify_artifact(id, artifact, cancel)?;
+            }
+            for source in &index.sources {
+                if source.copied {
+                    self.store.verify_copied_source(id, source, cancel)?;
+                } else {
+                    self.store
+                        .verify_local_source(source_root, source, cancel)?;
+                }
+            }
+        }
+        rebuilt
     }
 }

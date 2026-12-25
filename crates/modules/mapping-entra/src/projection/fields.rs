@@ -1,5 +1,6 @@
 use super::{
-    MappingDiagnostic, MappingError, SourceRecordV1, SourceValue, body, dynamic, insert, warning,
+    MappingDiagnostic, MappingError, SourceRecordV1, SourceValue, body, dynamic, insert,
+    optional_projection, warning,
 };
 use irmind_domain::{
     CommonField as F, EntityObservation, EntityRole as R, EventContextV1, ObservedEntityKind as K,
@@ -18,9 +19,9 @@ pub(super) fn project(
         warning(diagnostics, MappingDiagnostic::MissingRequiredValue);
     }
     if signin {
-        signin_fields(source, fields, table, context, observations)?;
+        signin_fields(source, fields, table, context, observations, diagnostics)?;
     } else {
-        audit_actor(source, fields, table, context, observations)?;
+        audit_actor(source, fields, table, context, observations, diagnostics)?;
         targets(source, fields, table, context, observations, diagnostics)?;
     }
     Ok(())
@@ -37,6 +38,7 @@ fn signin_fields(
     table: bool,
     context: &mut EventContextV1,
     observations: &mut Vec<EntityObservation>,
+    diagnostics: &mut Vec<MappingDiagnostic>,
 ) -> Result<(), MappingError> {
     let has_user = context.get(F::UserId).is_some() || context.get(F::UserName).is_some();
     let attributes = if has_user {
@@ -63,6 +65,7 @@ fn signin_fields(
                 Some((K::User, R::Actor)),
                 context,
                 observations,
+                diagnostics,
             )?;
         }
     }
@@ -74,6 +77,7 @@ fn signin_fields(
             Some((K::Resource, R::Subject)),
             context,
             observations,
+            diagnostics,
         )?;
     }
     Ok(())
@@ -84,11 +88,14 @@ fn audit_actor(
     table: bool,
     context: &mut EventContextV1,
     observations: &mut Vec<EntityObservation>,
+    diagnostics: &mut Vec<MappingDiagnostic>,
 ) -> Result<(), MappingError> {
     let Some(raw) = fields.field(if table { "InitiatedBy" } else { "initiatedBy" }) else {
         return Ok(());
     };
-    let initiator = dynamic(raw)?;
+    let Some(initiator) = optional_projection(dynamic(raw), diagnostics)? else {
+        return Ok(());
+    };
     let user = initiator.field("user");
     let has_user = user.is_some_and(|u| {
         ["id", "userPrincipalName"].iter().any(|p| {
@@ -123,6 +130,7 @@ fn audit_actor(
                     Some((K::User, R::Actor)),
                     context,
                     observations,
+                    diagnostics,
                 )?;
             }
         }
@@ -137,6 +145,7 @@ fn audit_actor(
                 Some((K::User, R::Actor)),
                 context,
                 observations,
+                diagnostics,
             )?;
         }
     }
@@ -148,6 +157,7 @@ fn audit_actor(
             Some((K::Ip, R::Source)),
             context,
             observations,
+            diagnostics,
         )?;
     }
     Ok(())
@@ -167,7 +177,9 @@ fn targets(
     }) else {
         return Ok(());
     };
-    let targets = dynamic(raw)?;
+    let Some(targets) = optional_projection(dynamic(raw), diagnostics)? else {
+        return Ok(());
+    };
     let SourceValue::Array(values) = targets.as_ref() else {
         warning(diagnostics, MappingDiagnostic::UnsupportedValue);
         return Ok(());
@@ -239,5 +251,6 @@ fn target_field(
         Some((entity, R::Target)),
         context,
         observations,
+        diagnostics,
     )
 }

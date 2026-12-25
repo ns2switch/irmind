@@ -117,15 +117,21 @@ impl SourceMapper for EntraMapping {
         &self.manifest
     }
     fn map(&self, source: &SourceRecordV1) -> Result<MappingOutput, MappingError> {
-        let output = self.base.map(source)?;
+        let output = self.base.project_native(source)?;
         if self.format == "azure-activity-table" {
             return Ok(output);
         }
         let partition = output.partition().clone();
+        let mut diagnostics = output.diagnostics().to_vec();
         let mut record = output.into_record();
-        let (common, diagnostics) =
+        let (common, additional) =
             projection::project(source, self.format, &record.common, self.status.as_ref())?;
         record.common = common;
+        for diagnostic in additional {
+            if !diagnostics.contains(&diagnostic) {
+                diagnostics.push(diagnostic);
+            }
+        }
         MappingOutput::try_new(
             source,
             record.indexed,

@@ -35,9 +35,7 @@ impl std::fmt::Display for MappingError {
             }
             Self::UnsupportedDecoder => f.write_str("the exact source decoder is unavailable"),
             Self::DuplicateIdentity => f.write_str("mapping catalog contains a duplicate identity"),
-            Self::UnsupportedVersion => {
-                f.write_str("mapping selects an unregistered decoder version")
-            }
+            Self::UnsupportedVersion => f.write_str("the exact mapping version is unavailable"),
             Self::Capacity {
                 limit,
                 count,

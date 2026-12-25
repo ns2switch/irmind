@@ -61,3 +61,16 @@ fn mapping_contract_keeps_http_roles_query_bytes_and_unknown_status() {
     );
     assert!(rows[2].indexed.record.text.contains("original-custom"));
 }
+
+#[test]
+fn malformed_optional_field_keeps_the_rest_of_the_event() {
+    irmind_testkit::assert_optional_mapping_field_preserves_projection(
+        &IisW3cMapping::new().unwrap(),
+        &IisW3cSourceDecoder,
+        ("access.log", LOG),
+        None,
+        "c-ip",
+        "source.ip",
+    )
+    .unwrap();
+}

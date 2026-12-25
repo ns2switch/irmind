@@ -303,18 +303,42 @@ fn each_mapping_is_its_own_module_with_one_declared_port() {
 }
 
 #[test]
-fn invalid_extracted_values_are_errors_instead_of_unfiltered_or_empty_mappings() {
+fn invalid_extracted_values_omit_only_the_optional_field() {
     let mapper = SshdMapping::new().unwrap();
-    for message in [
-        "Failed password for alice from not-an-ip port 22 ssh2",
-        "Failed password for alice from 203.0.113.77 port 999999 ssh2",
-        "Failed password for alice from 203.0.113.77 port -1 ssh2",
+    for (field, message) in [
+        (
+            F::SourceIp,
+            "Failed password for alice from not-an-ip port 22 ssh2",
+        ),
+        (
+            F::SourcePort,
+            "Failed password for alice from 203.0.113.77 port 999999 ssh2",
+        ),
+        (
+            F::SourcePort,
+            "Failed password for alice from 203.0.113.77 port -1 ssh2",
+        ),
     ] {
         let source = decode(&format!(
             "2026-11-01T00:00:00Z host-a sshd[42]: {message}\n"
         ))
         .remove(0);
-        assert!(mapper.map(&source).is_err());
+        let output = mapper.map(&source).unwrap();
+        let event = &output.record().common;
+        assert_eq!(event.event().outcome(), EventOutcome::Failure);
+        assert!(
+            event
+                .event()
+                .categories()
+                .iter()
+                .any(|c| c == EventCategory::Authentication)
+        );
+        assert!(event.context().get(field).is_none());
+        assert!(
+            output
+                .diagnostics()
+                .contains(&irmind_app::source_mapping::MappingDiagnostic::UnsupportedValue)
+        );
     }
 }
 

@@ -109,7 +109,7 @@ impl SourceMapper for DefenderMapping {
                 second: other.manifest().identity().id().to_owned(),
             });
         }
-        match table.map(source) {
+        match table.project_native(source) {
             Err(MappingError::UnsupportedSourceValue) => {
                 let output =
                     MappingOutput::unclassified(source, MappingDiagnostic::UnsupportedValue)?;

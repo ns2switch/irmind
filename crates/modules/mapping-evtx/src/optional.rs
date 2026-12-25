@@ -20,8 +20,9 @@ fn unavailable(value: Option<&SourceValue>) -> bool {
 pub(super) fn windows_table(
     table: &TableMapping,
     source: &SourceRecordV1,
+    retired: bool,
 ) -> Result<MappingOutput, MappingError> {
-    let Some(fields) = projection_fields(source) else {
+    let Some(fields) = projection_fields(source, retired) else {
         return table.map(source);
     };
     let projected = SourceRecordV1::try_from_source(
@@ -60,7 +61,7 @@ pub(super) fn windows_table(
 
 // An unscoped identity remains available in the original event. Do not
 // manufacture a scope or drop the remaining observations.
-fn projection_fields(source: &SourceRecordV1) -> Option<SourceValue> {
+fn projection_fields(source: &SourceRecordV1, retired: bool) -> Option<SourceValue> {
     let event = source.fields().field("Event")?;
     let computer = event
         .field("System")
@@ -119,10 +120,20 @@ fn projection_fields(source: &SourceRecordV1) -> Option<SourceValue> {
         if let Some(SourceValue::Object(data)) = event.get_mut("EventData") {
             for (name, missing) in unscoped_accounts {
                 if missing {
-                    data.remove(name);
+                    if retired {
+                        data.remove(name);
+                    } else {
+                        // Placeholder domains are not account namespaces.
+                        let domain = if name == "SubjectUserName" {
+                            "SubjectDomainName"
+                        } else {
+                            "TargetDomainName"
+                        };
+                        data.remove(domain);
+                    }
                 }
             }
-            if missing_host_account {
+            if missing_host_account && retired {
                 data.remove("TargetUserName");
             }
             if missing_sysmon_scope {

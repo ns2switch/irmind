@@ -79,8 +79,13 @@ impl SourceMapper for EcsMapping {
         }
         let view = view::View::for_source(source)?;
         let (header, mut diagnostics) = header::project(&view)?;
-        let context = context::project(&view)?;
-        let observations = structured_observations(StructuredUserNamespace::Ecs, source, &context)?;
+        let context = context::project(&view, &mut diagnostics)?;
+        let observations = structured_observations(
+            StructuredUserNamespace::Ecs,
+            source,
+            &context,
+            &mut diagnostics,
+        )?;
         let common = CommonEventV1::try_new(
             source.origin().clone(),
             source.timestamp(),

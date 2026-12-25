@@ -1,6 +1,6 @@
 interpreter = "irmind-mapping-tables-v2"
 id = "mapping-evtx-security-5379"
-version = "evtx-security-5379-v1"
+version = "evtx-security-5379-v2"
 target_schema = "irmind-common-event-v1"
 source_contract = "irmind-source-record-v1"
 parser = "parser-evtx"
@@ -21,12 +21,14 @@ omit_text = ["-", "", "N/A", "%%1793"]
 observation = { kind = "host", role = "observer", scope = { kind = "host", path = ["Event", "System", "Computer"] } }
 
 [[fields]]
+omit_invalid = true
 source = ["Event", "EventData", "SubjectUserName"]
 target = "user.name"
 omit_text = ["-", "", "N/A", "%%1793"]
 observation = { kind = "user", role = "actor", scope = { kind = "source_record" } }
 
 [[fields]]
+omit_invalid = true
 source = ["Event", "EventData", "SubjectDomainName"]
 target = "user.domain"
 omit_text = ["-", "", "N/A", "%%1793"]

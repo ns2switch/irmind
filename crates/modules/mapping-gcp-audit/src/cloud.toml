@@ -1,6 +1,6 @@
 interpreter = "irmind-mapping-tables-v2"
 id = "mapping-gcp-audit"
-version = "gcp-audit-tables-v2"
+version = "gcp-audit-tables-v3"
 target_schema = "irmind-common-event-v1"
 source_contract = "irmind-source-record-v1"
 parser = "parser-gcp-audit"
@@ -14,6 +14,7 @@ account = ["resource", "labels", "project_id"]
 region = ["resource", "labels", "location"]
 
 [[fields]]
+omit_invalid = true
 source = ["protoPayload", "authenticationInfo", "principalEmail"]
 target = "user.name"
 omit_text = [""]
@@ -23,6 +24,7 @@ path = ["resource", "labels", "project_id"]
 predicate = { op = "present" }
 
 [[fields]]
+omit_invalid = true
 source = ["protoPayload", "authenticationInfo", "principalSubject"]
 target = "user.id"
 omit_text = [""]
@@ -43,11 +45,13 @@ target = "cloud.region"
 omit_text = [""]
 
 [[fields]]
+omit_invalid = true
 source = ["protoPayload", "serviceName"]
 target = "cloud.service.name"
 omit_text = [""]
 
 [[fields]]
+omit_invalid = true
 source = ["protoPayload", "requestMetadata", "callerIp"]
 target = "source.ip"
 conversion = "ip"
@@ -55,11 +59,13 @@ omit_text = ["private", "gce-internal-ip", ""]
 observation = { kind = "ip", role = "source", scope = { kind = "global" } }
 
 [[fields]]
+omit_invalid = true
 source = ["protoPayload", "requestMetadata", "callerSuppliedUserAgent"]
 target = "user_agent.original"
 omit_text = [""]
 
 [[fields]]
+omit_invalid = true
 source = ["protoPayload", "resourceName"]
 target = "irmind.resource.id"
 omit_text = [""]
@@ -69,6 +75,7 @@ path = ["resource", "labels", "project_id"]
 predicate = { op = "present" }
 
 [[fields]]
+omit_invalid = true
 source = ["protoPayload", "authenticationInfo", "serviceAccountKeyName"]
 target = "irmind.key.id"
 omit_text = [""]
@@ -78,6 +85,7 @@ path = ["resource", "labels", "project_id"]
 predicate = { op = "present" }
 
 [[fields]]
+omit_invalid = true
 source = ["protoPayload", "requestMetadata", "destinationAttributes", "ip"]
 target = "destination.ip"
 omit_text = [""]
@@ -85,6 +93,7 @@ conversion = "ip"
 observation = { kind = "ip", role = "destination", scope = { kind = "global" } }
 
 [[fields]]
+omit_invalid = true
 source = ["protoPayload", "requestMetadata", "destinationAttributes", "port"]
 target = "destination.port"
 omit_text = [""]

@@ -3,8 +3,13 @@ use irmind_domain::{
     CommonField, CommonFieldType, CommonValue, DnsAnswer, DnsAnswers, EventContextV1, EventText,
     IndexedTime,
 };
-use irmind_mapping_contracts::source_mapping::{MappingError, SourceValue};
-pub(super) fn project(view: &View<'_>) -> Result<EventContextV1, MappingError> {
+use irmind_mapping_contracts::source_mapping::{
+    MappingDiagnostic, MappingError, SourceValue, insert_optional_field, optional_projection,
+};
+pub(super) fn project(
+    view: &View<'_>,
+    diagnostics: &mut Vec<MappingDiagnostic>,
+) -> Result<EventContextV1, MappingError> {
     let mut context = EventContextV1::default();
     for field in CommonField::all().filter(|field| !field.as_str().starts_with("irmind.")) {
         let Some(value) = view.get(field.as_str())? else {
@@ -15,15 +20,26 @@ pub(super) fn project(view: &View<'_>) -> Result<EventContextV1, MappingError> {
         {
             continue;
         }
-        let typed = match field.value_type() {
-            CommonFieldType::Time => CommonValue::Time(
-                IndexedTime::from_rfc3339(value.as_text().ok_or_else(invalid)?, false)
-                    .map_err(|_| invalid())?,
-            ),
-            CommonFieldType::DnsAnswers => CommonValue::DnsAnswers(dns_answers(value)?),
-            _ => irmind_mapping_tables::copy_common_value(field, value)?,
+        let kind = field.value_type();
+        if matches!(
+            kind,
+            CommonFieldType::DnsAnswers | CommonFieldType::TextList
+        ) && matches!(value, SourceValue::Array(values) if values.len() > 16)
+        {
+            return Err(MappingError::InvalidOutput);
+        }
+        let typed = match kind {
+            CommonFieldType::Time => value
+                .as_text()
+                .and_then(|text| IndexedTime::from_rfc3339(text, false).ok())
+                .map(CommonValue::Time)
+                .ok_or_else(invalid),
+            CommonFieldType::DnsAnswers => dns_answers(value).map(CommonValue::DnsAnswers),
+            _ => irmind_mapping_tables::copy_common_value(field, value),
         };
-        context.try_insert(field, typed).map_err(|_| invalid())?;
+        if let Some(typed) = optional_projection(typed, diagnostics)? {
+            insert_optional_field(&mut context, field, typed, diagnostics)?;
+        }
     }
     Ok(context)
 }

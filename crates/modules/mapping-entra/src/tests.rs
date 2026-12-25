@@ -1,7 +1,7 @@
 use super::*;
 use irmind_app::{
     CancellationToken, SourceDecoder,
-    source_mapping::{SourceInput, SourceMetadata, SourceReferenceV1},
+    source_mapping::{MappingDiagnostic, SourceInput, SourceMetadata, SourceReferenceV1},
 };
 use irmind_domain::{
     CommonField as F, EntityRole as R, EventCategory, EventOutcome, ObservedEntityKind as K,
@@ -271,8 +271,9 @@ fn contradictory_reported_status_is_unknown_with_a_visible_coverage_diagnostic()
 }
 
 #[test]
-fn encoded_dynamic_values_are_single_bounded_json_values() {
+fn malformed_optional_json_is_omitted_but_dynamic_limits_remain_strict() {
     let mut value: Value = serde_json::from_str(AUDIT_TABLE).unwrap();
+    let expected = map(&value);
     value["InitiatedBy"] = json!("{\"user\":{\"id\":\"synthetic-actor\"}},\"extra\":{}");
     let source = decode(&value);
     let mapper = EntraMapping::all()
@@ -280,8 +281,22 @@ fn encoded_dynamic_values_are_single_bounded_json_values() {
         .into_iter()
         .find(|m| m.format == "entra-audit-table")
         .unwrap();
-    assert!(mapper.map(&source).is_err());
+    let output = mapper.map(&source).unwrap();
+    assert_eq!(
+        output.record().common.event(),
+        expected.record().common.event()
+    );
+    assert!(output.record().common.context().get(F::UserId).is_none());
+    assert!(
+        output
+            .diagnostics()
+            .contains(&MappingDiagnostic::UnsupportedValue)
+    );
+
     value["InitiatedBy"] = json!(" ".repeat(65537));
+    assert!(mapper.map(&decode(&value)).is_err());
+
+    value["InitiatedBy"] = json!("{\"user\":{},\"user\":{}}");
     assert!(mapper.map(&decode(&value)).is_err());
 }
 #[test]
@@ -379,4 +394,36 @@ fn capture_mapping_preserves_canonical_production_manifest_and_signed_selector()
         MappingProvenance::NativeBuild { manifest: bytes } if bytes == expected
     ));
     assert_eq!(mapper.manifest().native_build_is_provisional(), Some(true));
+}
+
+#[test]
+fn malformed_actor_ip_keeps_the_audit_action_and_parties() {
+    let source: Value = serde_json::from_str(AUDIT).unwrap();
+    let expected = map(&source);
+    let common = &expected.record().common;
+    for value in [
+        json!("invalid-ip"),
+        json!("x".repeat(9000)),
+        json!("bad\u{0}ip"),
+    ] {
+        let mut malformed = source.clone();
+        malformed["properties"]["initiatedBy"]["user"]["ipAddress"] = value;
+        let output = map(&malformed);
+        let event = &output.record().common;
+        assert_eq!(event.event(), common.event());
+        assert_eq!(
+            event.context().get(F::UserId),
+            common.context().get(F::UserId)
+        );
+        assert_eq!(
+            event.context().get(F::UserTargetId),
+            common.context().get(F::UserTargetId)
+        );
+        assert!(event.context().get(F::SourceIp).is_none());
+        assert!(
+            output
+                .diagnostics()
+                .contains(&MappingDiagnostic::UnsupportedValue)
+        );
+    }
 }

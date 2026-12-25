@@ -1,6 +1,8 @@
 use super::view::{View, missing_projection_text};
 use irmind_domain::{CommonField as F, EventContextV1};
-use irmind_mapping_contracts::source_mapping::{MappingError, SourceValue};
+use irmind_mapping_contracts::source_mapping::{
+    MappingDiagnostic, MappingError, SourceValue, insert_optional_field, optional_projection,
+};
 const FIELDS: &[(F, &str)] = &[
     (F::HostName, "device.hostname"),
     (F::HostId, "device.uid"),
@@ -36,7 +38,11 @@ const FIELDS: &[(F, &str)] = &[
     (F::HttpResponseStatusCode, "http_response.code"),
     (F::UrlFull, "http_request.url.url_string"),
 ];
-pub(super) fn project(view: &View<'_>, supported: bool) -> Result<EventContextV1, MappingError> {
+pub(super) fn project(
+    view: &View<'_>,
+    supported: bool,
+    diagnostics: &mut Vec<MappingDiagnostic>,
+) -> Result<EventContextV1, MappingError> {
     let mut context = EventContextV1::default();
     if !supported {
         return Ok(context);
@@ -63,10 +69,10 @@ pub(super) fn project(view: &View<'_>, supported: bool) -> Result<EventContextV1
         {
             continue;
         }
-        let value = irmind_mapping_tables::copy_common_value(field, value)?;
-        context
-            .try_insert(field, value)
-            .map_err(|_| MappingError::UnsupportedSourceValue)?;
+        let typed = irmind_mapping_tables::copy_common_value(field, value);
+        if let Some(typed) = optional_projection(typed, diagnostics)? {
+            insert_optional_field(&mut context, field, typed, diagnostics)?;
+        }
     }
     Ok(context)
 }

@@ -140,16 +140,10 @@ impl SourceMapper for CloudFlowMapping {
         } else {
             &self.base
         };
-        let (base, mut diagnostics) = match base_table.map(source) {
-            Ok(base) => (base, vec![]),
-            Err(MappingError::UnsupportedSourceValue) => (
-                MappingOutput::unclassified(source, MappingDiagnostic::UnsupportedValue)?,
-                vec![MappingDiagnostic::UnsupportedValue],
-            ),
-            Err(error) => return Err(error),
-        };
+        let base = base_table.project_native(source)?;
+        let mut diagnostics = base.diagnostics().to_vec();
         let mut record = base.into_record();
-        let classification = base_table.event_header(source)?;
+        let classification = record.common.event();
         let outcome = if unknown {
             diagnostics.push(MappingDiagnostic::Unclassified);
             classification.outcome()

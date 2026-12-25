@@ -961,7 +961,7 @@ fn run_objects(
 pub(super) fn enrolled_field_table() -> SigmaFieldTableV1 {
     SigmaFieldTableV1 {
         id: "irmind-sigma-source-coverage".into(),
-        version: "v5".into(),
+        version: "v6".into(),
         toml: concat!(
             include_str!("cloudtrail-v1.toml"),
             "\n",
@@ -976,6 +976,8 @@ pub(super) fn enrolled_field_table() -> SigmaFieldTableV1 {
             include_str!("endpoint-v1.toml"),
             "\n",
             include_str!("cloudtrail-v3.toml"),
+            "\n",
+            include_str!("optional-fields-v1.toml"),
         )
         .into(),
     }

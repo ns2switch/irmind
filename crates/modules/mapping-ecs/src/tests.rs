@@ -146,22 +146,48 @@ fn missing_status_and_reused_pid_never_invent_success_or_lifetimes() {
     ));
 }
 #[test]
-fn invalid_typed_values_and_conflicting_dotted_aliases_fail_mapping() {
+fn invalid_optional_values_are_local_but_conflicting_dotted_aliases_fail_mapping() {
     let text = std::str::from_utf8(SAMPLE).unwrap();
-    for text in [
-        text.replace("203.0.113.77", "not-an-ip"),
-        text.replace("\"pid\":42", "\"pid\":-1"),
-        text.replace(
-            "\"message\":",
-            "\"host.name\":\"different-host\",\"message\":",
-        ),
+    let mapper = EcsMapping::new().unwrap();
+    let original = mapper.map(&records(SAMPLE).remove(0)).unwrap();
+    for (field, bad) in [
+        (F::SourceIp, text.replacen("203.0.113.77", "not-an-ip", 1)),
+        (F::ProcessPid, text.replace("\"pid\":42", "\"pid\":-1")),
     ] {
-        assert!(
-            EcsMapping::new()
-                .unwrap()
-                .map(&records(text.as_bytes()).remove(0))
-                .is_err()
+        let output = mapper.map(&records(bad.as_bytes()).remove(0)).unwrap();
+        let event = &output.record().common;
+        assert_eq!(event.event(), original.record().common.event());
+        assert_eq!(
+            event.context().get(F::HostName),
+            original.record().common.context().get(F::HostName)
         );
+        assert!(event.context().get(field).is_none());
+        assert!(
+            output
+                .diagnostics()
+                .contains(&MappingDiagnostic::UnsupportedValue)
+        );
+    }
+    let conflict = text.replace(
+        "\"message\":",
+        "\"host.name\":\"different-host\",\"message\":",
+    );
+    assert!(mapper.map(&records(conflict.as_bytes()).remove(0)).is_err());
+}
+#[test]
+fn hostile_optional_context_values_preserve_other_fields_and_observations() {
+    let mapper = EcsMapping::new().unwrap();
+    let source = records(SAMPLE).remove(0);
+    let expected = mapper.map(&source).unwrap();
+    for (path, field) in [
+        (&["source", "ip"][..], F::SourceIp),
+        (&["destination", "ip"][..], F::DestinationIp),
+        (&["process", "pid"][..], F::ProcessPid),
+        (&["process", "parent", "pid"][..], F::ProcessParentPid),
+        (&["user", "target", "name"][..], F::UserTargetName),
+    ] {
+        irmind_testkit::check_optional_mapping_field(&mapper, &source, path, field, &expected)
+            .unwrap();
     }
 }
 #[test]

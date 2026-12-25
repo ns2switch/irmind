@@ -7,7 +7,9 @@ use super::{
 use irmind_domain::{
     BoundedObservations, CommonEventV1, CommonField as F, CommonValue, EventContextV1, EventText,
 };
-use irmind_mapping_contracts::source_mapping::{MappingDiagnostic, MappingError, SourceRecordV1};
+use irmind_mapping_contracts::source_mapping::{
+    MappingDiagnostic, MappingError, SourceRecordV1, insert_optional_field, optional_projection,
+};
 
 pub(super) fn project(
     parser: &str,
@@ -53,13 +55,18 @@ pub(super) fn project(
             )
             .map_err(bad)?;
     }
-    if let Some(transport) = view.get("proto") {
-        context
-            .try_insert(
-                F::NetworkTransport,
-                CommonValue::Text(EventText::new(&transport.to_ascii_lowercase()).map_err(bad)?),
-            )
-            .map_err(bad)?;
+    if let Some(transport) = view.get("proto")
+        && let Some(value) = optional_projection(
+            EventText::new(&transport.to_ascii_lowercase()).map_err(bad),
+            &mut diagnostics,
+        )?
+    {
+        insert_optional_field(
+            &mut context,
+            F::NetworkTransport,
+            CommonValue::Text(value),
+            &mut diagnostics,
+        )?;
     }
     let event = CommonEventV1::try_new(
         source.origin().clone(),

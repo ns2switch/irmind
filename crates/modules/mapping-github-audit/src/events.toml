@@ -1,6 +1,6 @@
 interpreter = "irmind-mapping-tables-v2"
 id = "mapping-github-audit"
-version = "github-audit-tables-v1"
+version = "github-audit-tables-v2"
 target_schema = "irmind-common-event-v1"
 source_contract = "irmind-source-record-v1"
 parser = "parser-github-audit"
@@ -8,18 +8,21 @@ parser_versions = ["github-audit-source-v1"]
 action = ["action"]
 
 [[fields]]
+omit_invalid = true
 source = ["actor"]
 target = "user.name"
 omit_text = [""]
 observation = { kind = "user", role = "actor", scope = { kind = "source_record" } }
 
 [[fields]]
+omit_invalid = true
 source = ["user"]
 target = "user.target.name"
 omit_text = [""]
 observation = { kind = "user", role = "target", scope = { kind = "source_record" } }
 
 [[fields]]
+omit_invalid = true
 source = ["actor_ip"]
 target = "source.ip"
 omit_text = [""]
@@ -27,22 +30,26 @@ conversion = "ip"
 observation = { kind = "ip", role = "source", scope = { kind = "source_record" } }
 
 [[fields]]
+omit_invalid = true
 source = ["org"]
 target = "cloud.account.id"
 omit_text = [""]
 
 [[fields]]
+omit_invalid = true
 source = ["repo"]
 target = "irmind.resource.id"
 omit_text = [""]
 observation = { kind = "resource", role = "target", scope = { kind = "source_record" } }
 
 [[fields]]
+omit_invalid = true
 source = ["_document_id"]
 target = "irmind.source_event.id"
 omit_text = [""]
 
 [[fields]]
+omit_invalid = true
 source = ["user_agent"]
 target = "user_agent.original"
 omit_text = [""]

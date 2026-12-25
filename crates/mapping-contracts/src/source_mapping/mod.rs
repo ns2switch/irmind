@@ -26,3 +26,40 @@ pub trait SourceMapper: Send + Sync {
 
 mod structured_roles;
 pub use structured_roles::{StructuredUserNamespace, structured_observations};
+
+/// Keep a valid projection when an explicitly optional value cannot be decoded.
+pub fn optional_projection<T>(
+    value: Result<T, MappingError>,
+    diagnostics: &mut Vec<MappingDiagnostic>,
+) -> Result<Option<T>, MappingError> {
+    match value {
+        Ok(value) => Ok(Some(value)),
+        Err(MappingError::UnsupportedSourceValue) => {
+            if !diagnostics.contains(&MappingDiagnostic::UnsupportedValue) {
+                diagnostics.push(MappingDiagnostic::UnsupportedValue);
+            }
+            Ok(None)
+        }
+        Err(error) => Err(error),
+    }
+}
+
+/// A bad value is local to its field. Duplicate bindings and full contexts are errors.
+pub fn insert_optional_field(
+    context: &mut irmind_domain::EventContextV1,
+    field: irmind_domain::CommonField,
+    value: irmind_domain::CommonValue,
+    diagnostics: &mut Vec<MappingDiagnostic>,
+) -> Result<bool, MappingError> {
+    use irmind_domain::EventSchemaError;
+    match context.try_insert(field, value) {
+        Ok(()) => Ok(true),
+        Err(EventSchemaError::InvalidFieldType | EventSchemaError::InvalidValue) => {
+            if !diagnostics.contains(&MappingDiagnostic::UnsupportedValue) {
+                diagnostics.push(MappingDiagnostic::UnsupportedValue);
+            }
+            Ok(false)
+        }
+        Err(_) => Err(MappingError::InvalidOutput),
+    }
+}

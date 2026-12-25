@@ -223,3 +223,14 @@ disk. A matching `.sha256` or `SHA256SUMS` declaration records consistency with
 the original bytes. Checksum files cannot authorize ingestion or access
 outside the import. Checksum mismatches are highlighted in the import result
 and `/verify`. The signed audit carries each disposition and integrity result.
+
+## Reconstructing older cases
+
+`verify-graph --source-root` reconstructs the signed Parquet projections and
+compares them byte for byte. It needs the exact recorded decoder and mappings.
+If an implementation is unavailable, the CLI reports a compatibility error
+with exit status 4. Use the IRMind version that created the case, with its
+matching EVTX helper. This error does not indicate evidence alteration.
+You can still query the signed projections, use `verify --source-root` to
+check the chain and the originals, and use `verify-export` on an existing
+export. An integrity mismatch is reported separately.

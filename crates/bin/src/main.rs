@@ -754,6 +754,15 @@ fn main() -> std::process::ExitCode {
             eprintln!("{error}");
             ExitCode::from(3)
         }
+        Err(error)
+            if matches!(
+                error.downcast_ref::<irmind_app::AppError>(),
+                Some(irmind_app::AppError::ReconstructionUnavailable)
+            ) =>
+        {
+            eprintln!("{error}");
+            ExitCode::from(4)
+        }
         Err(error) if error.is::<clap::Error>() => {
             eprintln!("{error}");
             ExitCode::from(2)
