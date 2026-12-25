@@ -1,0 +1,968 @@
+# Exact field projections for the bundled mapping revisions that localize optional errors.
+# The previous variants remain enrolled for historical signed cases.
+
+[[variants]]
+product = "windows"
+service = "security"
+parser_id = "parser-evtx"
+parser_version = "evtx-source-v1"
+mapping_id = "mapping-evtx-security-4624"
+mapping_version = "evtx-security-4624-tables-v3"
+channel = "Security"
+events = [
+  { path = ["Event", "System", "Channel"], equals = "Security" },
+  { path = ["Event", "System", "EventID"], one_of = ["4624"] },
+]
+fields = [
+  { name = "EventID", path = ["Event", "System", "EventID"], value_type = "integer", conversion = "evtx_event_id", null_policy = "absent" },
+  { name = "Channel", path = ["Event", "System", "Channel"], value_type = "text", null_policy = "absent" },
+  { name = "Computer", column = "host.name", value_type = "text", null_policy = "absent" },
+  { name = "SubjectUserName", path = ["Event", "EventData", "SubjectUserName"], value_type = "text", null_policy = "absent" },
+  { name = "TargetUserName", path = ["Event", "EventData", "TargetUserName"], value_type = "text", null_policy = "absent" },
+  { name = "LogonType", path = ["Event", "EventData", "LogonType"], value_type = "integer", conversion = "evtx_logon_type", null_policy = "absent" },
+  { name = "IpAddress", path = ["Event", "EventData", "IpAddress"], value_type = "text", null_policy = "absent" },
+  { name = "SourceIp", column = "source.ip", value_type = "ip", null_policy = "absent" },
+]
+
+[[variants]]
+product = "windows"
+service = "security"
+parser_id = "parser-evtx"
+parser_version = "evtx-source-v1"
+mapping_id = "mapping-evtx-security-4625"
+mapping_version = "evtx-security-4625-tables-v3"
+channel = "Security"
+events = [
+  { path = ["Event", "System", "Channel"], equals = "Security" },
+  { path = ["Event", "System", "EventID"], one_of = ["4625"] },
+]
+fields = [
+  { name = "EventID", path = ["Event", "System", "EventID"], value_type = "integer", conversion = "evtx_event_id", null_policy = "absent" },
+  { name = "Channel", path = ["Event", "System", "Channel"], value_type = "text", null_policy = "absent" },
+  { name = "Computer", column = "host.name", value_type = "text", null_policy = "absent" },
+  { name = "SubjectUserName", path = ["Event", "EventData", "SubjectUserName"], value_type = "text", null_policy = "absent" },
+  { name = "TargetUserName", path = ["Event", "EventData", "TargetUserName"], value_type = "text", null_policy = "absent" },
+  { name = "LogonType", path = ["Event", "EventData", "LogonType"], value_type = "integer", conversion = "evtx_logon_type", null_policy = "absent" },
+  { name = "IpAddress", path = ["Event", "EventData", "IpAddress"], value_type = "text", null_policy = "absent" },
+  { name = "SourceIp", column = "source.ip", value_type = "ip", null_policy = "absent" },
+]
+
+[[variants]]
+product = "windows"
+service = "security"
+parser_id = "parser-evtx"
+parser_version = "evtx-source-v1"
+mapping_id = "mapping-evtx-security-4634"
+mapping_version = "evtx-security-4634-tables-v3"
+channel = "Security"
+events = [
+  { path = ["Event", "System", "Channel"], equals = "Security" },
+  { path = ["Event", "System", "EventID"], one_of = ["4634"] },
+]
+fields = [
+  { name = "EventID", path = ["Event", "System", "EventID"], value_type = "integer", conversion = "evtx_event_id", null_policy = "absent" },
+  { name = "Channel", path = ["Event", "System", "Channel"], value_type = "text", null_policy = "absent" },
+  { name = "Computer", column = "host.name", value_type = "text", null_policy = "absent" },
+  { name = "SubjectUserName", path = ["Event", "EventData", "SubjectUserName"], value_type = "text", null_policy = "absent" },
+  { name = "TargetUserName", path = ["Event", "EventData", "TargetUserName"], value_type = "text", null_policy = "absent" },
+  { name = "LogonType", path = ["Event", "EventData", "LogonType"], value_type = "integer", conversion = "evtx_logon_type", null_policy = "absent" },
+  { name = "IpAddress", path = ["Event", "EventData", "IpAddress"], value_type = "text", null_policy = "absent" },
+  { name = "SourceIp", column = "source.ip", value_type = "ip", null_policy = "absent" },
+]
+
+[[variants]]
+product = "windows"
+service = "security"
+parser_id = "parser-evtx"
+parser_version = "evtx-source-v1"
+mapping_id = "mapping-evtx-security-4648"
+mapping_version = "evtx-security-4648-tables-v3"
+channel = "Security"
+events = [
+  { path = ["Event", "System", "Channel"], equals = "Security" },
+  { path = ["Event", "System", "EventID"], one_of = ["4648"] },
+]
+fields = [
+  { name = "EventID", path = ["Event", "System", "EventID"], value_type = "integer", conversion = "evtx_event_id", null_policy = "absent" },
+  { name = "Channel", path = ["Event", "System", "Channel"], value_type = "text", null_policy = "absent" },
+  { name = "Computer", column = "host.name", value_type = "text", null_policy = "absent" },
+  { name = "SubjectUserName", path = ["Event", "EventData", "SubjectUserName"], value_type = "text", null_policy = "absent" },
+  { name = "TargetUserName", path = ["Event", "EventData", "TargetUserName"], value_type = "text", null_policy = "absent" },
+  { name = "LogonType", path = ["Event", "EventData", "LogonType"], value_type = "integer", conversion = "evtx_logon_type", null_policy = "absent" },
+  { name = "IpAddress", path = ["Event", "EventData", "IpAddress"], value_type = "text", null_policy = "absent" },
+  { name = "SourceIp", column = "source.ip", value_type = "ip", null_policy = "absent" },
+]
+
+[[variants]]
+product = "windows"
+service = "security"
+parser_id = "parser-evtx"
+parser_version = "evtx-source-v1"
+mapping_id = "mapping-evtx-security-4672"
+mapping_version = "evtx-security-4672-tables-v3"
+channel = "Security"
+events = [
+  { path = ["Event", "System", "Channel"], equals = "Security" },
+  { path = ["Event", "System", "EventID"], one_of = ["4672"] },
+]
+fields = [
+  { name = "EventID", path = ["Event", "System", "EventID"], value_type = "integer", conversion = "evtx_event_id", null_policy = "absent" },
+  { name = "Channel", path = ["Event", "System", "Channel"], value_type = "text", null_policy = "absent" },
+  { name = "Computer", column = "host.name", value_type = "text", null_policy = "absent" },
+  { name = "SubjectUserName", path = ["Event", "EventData", "SubjectUserName"], value_type = "text", null_policy = "absent" },
+  { name = "TargetUserName", path = ["Event", "EventData", "TargetUserName"], value_type = "text", null_policy = "absent" },
+  { name = "LogonType", path = ["Event", "EventData", "LogonType"], value_type = "integer", conversion = "evtx_logon_type", null_policy = "absent" },
+  { name = "IpAddress", path = ["Event", "EventData", "IpAddress"], value_type = "text", null_policy = "absent" },
+  { name = "SourceIp", column = "source.ip", value_type = "ip", null_policy = "absent" },
+]
+
+[[variants]]
+product = "windows"
+service = "security"
+category = "process_creation"
+parser_id = "parser-evtx"
+parser_version = "evtx-source-v1"
+mapping_id = "mapping-evtx-security-4688"
+mapping_version = "evtx-security-4688-tables-v4"
+channel = "Security"
+events = [
+  { path = ["Event", "System", "Channel"], equals = "Security" },
+  { path = ["Event", "System", "EventID"], one_of = ["4688"] },
+]
+fields = [
+  { name = "EventID", path = ["Event", "System", "EventID"], value_type = "integer", conversion = "evtx_event_id", null_policy = "absent" },
+  { name = "Channel", path = ["Event", "System", "Channel"], value_type = "text", null_policy = "absent" },
+  { name = "Computer", column = "host.name", value_type = "text", null_policy = "absent" },
+  { name = "SubjectUserName", path = ["Event", "EventData", "SubjectUserName"], value_type = "text", null_policy = "absent" },
+  { name = "TargetUserName", path = ["Event", "EventData", "TargetUserName"], value_type = "text", null_policy = "absent" },
+  { name = "LogonType", path = ["Event", "EventData", "LogonType"], value_type = "integer", conversion = "evtx_logon_type", null_policy = "absent" },
+  { name = "IpAddress", path = ["Event", "EventData", "IpAddress"], value_type = "text", null_policy = "absent" },
+  { name = "SourceIp", column = "source.ip", value_type = "ip", null_policy = "absent" },
+  { name = "Image", column = "process.executable", value_type = "text", null_policy = "absent" },
+  { name = "ParentImage", column = "process.parent.executable", value_type = "text", null_policy = "absent" },
+  { name = "CommandLine", column = "process.command_line", value_type = "text", null_policy = "absent" },
+]
+
+[[variants]]
+product = "windows"
+service = "security"
+parser_id = "parser-evtx"
+parser_version = "evtx-source-v1"
+mapping_id = "mapping-evtx-security-4697"
+mapping_version = "evtx-security-4697-tables-v3"
+channel = "Security"
+events = [
+  { path = ["Event", "System", "Channel"], equals = "Security" },
+  { path = ["Event", "System", "EventID"], one_of = ["4697"] },
+]
+fields = [
+  { name = "EventID", path = ["Event", "System", "EventID"], value_type = "integer", conversion = "evtx_event_id", null_policy = "absent" },
+  { name = "Channel", path = ["Event", "System", "Channel"], value_type = "text", null_policy = "absent" },
+  { name = "Computer", column = "host.name", value_type = "text", null_policy = "absent" },
+  { name = "SubjectUserName", path = ["Event", "EventData", "SubjectUserName"], value_type = "text", null_policy = "absent" },
+  { name = "TargetUserName", path = ["Event", "EventData", "TargetUserName"], value_type = "text", null_policy = "absent" },
+  { name = "LogonType", path = ["Event", "EventData", "LogonType"], value_type = "integer", conversion = "evtx_logon_type", null_policy = "absent" },
+  { name = "IpAddress", path = ["Event", "EventData", "IpAddress"], value_type = "text", null_policy = "absent" },
+  { name = "SourceIp", column = "source.ip", value_type = "ip", null_policy = "absent" },
+]
+
+[[variants]]
+product = "windows"
+service = "security"
+parser_id = "parser-evtx"
+parser_version = "evtx-source-v1"
+mapping_id = "mapping-evtx-security-4720"
+mapping_version = "evtx-security-4720-tables-v3"
+channel = "Security"
+events = [
+  { path = ["Event", "System", "Channel"], equals = "Security" },
+  { path = ["Event", "System", "EventID"], one_of = ["4720"] },
+]
+fields = [
+  { name = "EventID", path = ["Event", "System", "EventID"], value_type = "integer", conversion = "evtx_event_id", null_policy = "absent" },
+  { name = "Channel", path = ["Event", "System", "Channel"], value_type = "text", null_policy = "absent" },
+  { name = "Computer", column = "host.name", value_type = "text", null_policy = "absent" },
+  { name = "SubjectUserName", path = ["Event", "EventData", "SubjectUserName"], value_type = "text", null_policy = "absent" },
+  { name = "TargetUserName", path = ["Event", "EventData", "TargetUserName"], value_type = "text", null_policy = "absent" },
+  { name = "LogonType", path = ["Event", "EventData", "LogonType"], value_type = "integer", conversion = "evtx_logon_type", null_policy = "absent" },
+  { name = "IpAddress", path = ["Event", "EventData", "IpAddress"], value_type = "text", null_policy = "absent" },
+  { name = "SourceIp", column = "source.ip", value_type = "ip", null_policy = "absent" },
+]
+
+[[variants]]
+product = "windows"
+service = "security"
+parser_id = "parser-evtx"
+parser_version = "evtx-source-v1"
+mapping_id = "mapping-evtx-security-4722"
+mapping_version = "evtx-security-4722-tables-v3"
+channel = "Security"
+events = [
+  { path = ["Event", "System", "Channel"], equals = "Security" },
+  { path = ["Event", "System", "EventID"], one_of = ["4722"] },
+]
+fields = [
+  { name = "EventID", path = ["Event", "System", "EventID"], value_type = "integer", conversion = "evtx_event_id", null_policy = "absent" },
+  { name = "Channel", path = ["Event", "System", "Channel"], value_type = "text", null_policy = "absent" },
+  { name = "Computer", column = "host.name", value_type = "text", null_policy = "absent" },
+  { name = "SubjectUserName", path = ["Event", "EventData", "SubjectUserName"], value_type = "text", null_policy = "absent" },
+  { name = "TargetUserName", path = ["Event", "EventData", "TargetUserName"], value_type = "text", null_policy = "absent" },
+  { name = "LogonType", path = ["Event", "EventData", "LogonType"], value_type = "integer", conversion = "evtx_logon_type", null_policy = "absent" },
+  { name = "IpAddress", path = ["Event", "EventData", "IpAddress"], value_type = "text", null_policy = "absent" },
+  { name = "SourceIp", column = "source.ip", value_type = "ip", null_policy = "absent" },
+]
+
+[[variants]]
+product = "windows"
+service = "security"
+parser_id = "parser-evtx"
+parser_version = "evtx-source-v1"
+mapping_id = "mapping-evtx-security-4724"
+mapping_version = "evtx-security-4724-tables-v3"
+channel = "Security"
+events = [
+  { path = ["Event", "System", "Channel"], equals = "Security" },
+  { path = ["Event", "System", "EventID"], one_of = ["4724"] },
+]
+fields = [
+  { name = "EventID", path = ["Event", "System", "EventID"], value_type = "integer", conversion = "evtx_event_id", null_policy = "absent" },
+  { name = "Channel", path = ["Event", "System", "Channel"], value_type = "text", null_policy = "absent" },
+  { name = "Computer", column = "host.name", value_type = "text", null_policy = "absent" },
+  { name = "SubjectUserName", path = ["Event", "EventData", "SubjectUserName"], value_type = "text", null_policy = "absent" },
+  { name = "TargetUserName", path = ["Event", "EventData", "TargetUserName"], value_type = "text", null_policy = "absent" },
+  { name = "LogonType", path = ["Event", "EventData", "LogonType"], value_type = "integer", conversion = "evtx_logon_type", null_policy = "absent" },
+  { name = "IpAddress", path = ["Event", "EventData", "IpAddress"], value_type = "text", null_policy = "absent" },
+  { name = "SourceIp", column = "source.ip", value_type = "ip", null_policy = "absent" },
+]
+
+[[variants]]
+product = "windows"
+service = "security"
+parser_id = "parser-evtx"
+parser_version = "evtx-source-v1"
+mapping_id = "mapping-evtx-security-4728"
+mapping_version = "evtx-security-4728-tables-v3"
+channel = "Security"
+events = [
+  { path = ["Event", "System", "Channel"], equals = "Security" },
+  { path = ["Event", "System", "EventID"], one_of = ["4728"] },
+]
+fields = [
+  { name = "EventID", path = ["Event", "System", "EventID"], value_type = "integer", conversion = "evtx_event_id", null_policy = "absent" },
+  { name = "Channel", path = ["Event", "System", "Channel"], value_type = "text", null_policy = "absent" },
+  { name = "Computer", column = "host.name", value_type = "text", null_policy = "absent" },
+  { name = "SubjectUserName", path = ["Event", "EventData", "SubjectUserName"], value_type = "text", null_policy = "absent" },
+  { name = "TargetUserName", path = ["Event", "EventData", "TargetUserName"], value_type = "text", null_policy = "absent" },
+  { name = "LogonType", path = ["Event", "EventData", "LogonType"], value_type = "integer", conversion = "evtx_logon_type", null_policy = "absent" },
+  { name = "IpAddress", path = ["Event", "EventData", "IpAddress"], value_type = "text", null_policy = "absent" },
+  { name = "SourceIp", column = "source.ip", value_type = "ip", null_policy = "absent" },
+]
+
+[[variants]]
+product = "windows"
+service = "security"
+parser_id = "parser-evtx"
+parser_version = "evtx-source-v1"
+mapping_id = "mapping-evtx-security-4732"
+mapping_version = "evtx-security-4732-tables-v3"
+channel = "Security"
+events = [
+  { path = ["Event", "System", "Channel"], equals = "Security" },
+  { path = ["Event", "System", "EventID"], one_of = ["4732"] },
+]
+fields = [
+  { name = "EventID", path = ["Event", "System", "EventID"], value_type = "integer", conversion = "evtx_event_id", null_policy = "absent" },
+  { name = "Channel", path = ["Event", "System", "Channel"], value_type = "text", null_policy = "absent" },
+  { name = "Computer", column = "host.name", value_type = "text", null_policy = "absent" },
+  { name = "SubjectUserName", path = ["Event", "EventData", "SubjectUserName"], value_type = "text", null_policy = "absent" },
+  { name = "TargetUserName", path = ["Event", "EventData", "TargetUserName"], value_type = "text", null_policy = "absent" },
+  { name = "LogonType", path = ["Event", "EventData", "LogonType"], value_type = "integer", conversion = "evtx_logon_type", null_policy = "absent" },
+  { name = "IpAddress", path = ["Event", "EventData", "IpAddress"], value_type = "text", null_policy = "absent" },
+  { name = "SourceIp", column = "source.ip", value_type = "ip", null_policy = "absent" },
+]
+
+[[variants]]
+product = "windows"
+service = "security"
+parser_id = "parser-evtx"
+parser_version = "evtx-source-v1"
+mapping_id = "mapping-evtx-security-4756"
+mapping_version = "evtx-security-4756-tables-v3"
+channel = "Security"
+events = [
+  { path = ["Event", "System", "Channel"], equals = "Security" },
+  { path = ["Event", "System", "EventID"], one_of = ["4756"] },
+]
+fields = [
+  { name = "EventID", path = ["Event", "System", "EventID"], value_type = "integer", conversion = "evtx_event_id", null_policy = "absent" },
+  { name = "Channel", path = ["Event", "System", "Channel"], value_type = "text", null_policy = "absent" },
+  { name = "Computer", column = "host.name", value_type = "text", null_policy = "absent" },
+  { name = "SubjectUserName", path = ["Event", "EventData", "SubjectUserName"], value_type = "text", null_policy = "absent" },
+  { name = "TargetUserName", path = ["Event", "EventData", "TargetUserName"], value_type = "text", null_policy = "absent" },
+  { name = "LogonType", path = ["Event", "EventData", "LogonType"], value_type = "integer", conversion = "evtx_logon_type", null_policy = "absent" },
+  { name = "IpAddress", path = ["Event", "EventData", "IpAddress"], value_type = "text", null_policy = "absent" },
+  { name = "SourceIp", column = "source.ip", value_type = "ip", null_policy = "absent" },
+]
+
+[[variants]]
+product = "windows"
+service = "security"
+parser_id = "parser-evtx"
+parser_version = "evtx-source-v1"
+mapping_id = "mapping-evtx-security-4768"
+mapping_version = "evtx-security-4768-tables-v3"
+channel = "Security"
+events = [
+  { path = ["Event", "System", "Channel"], equals = "Security" },
+  { path = ["Event", "System", "EventID"], one_of = ["4768"] },
+]
+fields = [
+  { name = "EventID", path = ["Event", "System", "EventID"], value_type = "integer", conversion = "evtx_event_id", null_policy = "absent" },
+  { name = "Channel", path = ["Event", "System", "Channel"], value_type = "text", null_policy = "absent" },
+  { name = "Computer", column = "host.name", value_type = "text", null_policy = "absent" },
+  { name = "SubjectUserName", path = ["Event", "EventData", "SubjectUserName"], value_type = "text", null_policy = "absent" },
+  { name = "TargetUserName", path = ["Event", "EventData", "TargetUserName"], value_type = "text", null_policy = "absent" },
+  { name = "LogonType", path = ["Event", "EventData", "LogonType"], value_type = "integer", conversion = "evtx_logon_type", null_policy = "absent" },
+  { name = "IpAddress", path = ["Event", "EventData", "IpAddress"], value_type = "text", null_policy = "absent" },
+  { name = "SourceIp", column = "source.ip", value_type = "ip", null_policy = "absent" },
+]
+
+[[variants]]
+product = "windows"
+service = "security"
+parser_id = "parser-evtx"
+parser_version = "evtx-source-v1"
+mapping_id = "mapping-evtx-security-4769"
+mapping_version = "evtx-security-4769-tables-v3"
+channel = "Security"
+events = [
+  { path = ["Event", "System", "Channel"], equals = "Security" },
+  { path = ["Event", "System", "EventID"], one_of = ["4769"] },
+]
+fields = [
+  { name = "EventID", path = ["Event", "System", "EventID"], value_type = "integer", conversion = "evtx_event_id", null_policy = "absent" },
+  { name = "Channel", path = ["Event", "System", "Channel"], value_type = "text", null_policy = "absent" },
+  { name = "Computer", column = "host.name", value_type = "text", null_policy = "absent" },
+  { name = "SubjectUserName", path = ["Event", "EventData", "SubjectUserName"], value_type = "text", null_policy = "absent" },
+  { name = "TargetUserName", path = ["Event", "EventData", "TargetUserName"], value_type = "text", null_policy = "absent" },
+  { name = "LogonType", path = ["Event", "EventData", "LogonType"], value_type = "integer", conversion = "evtx_logon_type", null_policy = "absent" },
+  { name = "IpAddress", path = ["Event", "EventData", "IpAddress"], value_type = "text", null_policy = "absent" },
+  { name = "SourceIp", column = "source.ip", value_type = "ip", null_policy = "absent" },
+]
+
+[[variants]]
+product = "windows"
+service = "security"
+parser_id = "parser-evtx"
+parser_version = "evtx-source-v1"
+mapping_id = "mapping-evtx-security-4771"
+mapping_version = "evtx-security-4771-tables-v3"
+channel = "Security"
+events = [
+  { path = ["Event", "System", "Channel"], equals = "Security" },
+  { path = ["Event", "System", "EventID"], one_of = ["4771"] },
+]
+fields = [
+  { name = "EventID", path = ["Event", "System", "EventID"], value_type = "integer", conversion = "evtx_event_id", null_policy = "absent" },
+  { name = "Channel", path = ["Event", "System", "Channel"], value_type = "text", null_policy = "absent" },
+  { name = "Computer", column = "host.name", value_type = "text", null_policy = "absent" },
+  { name = "SubjectUserName", path = ["Event", "EventData", "SubjectUserName"], value_type = "text", null_policy = "absent" },
+  { name = "TargetUserName", path = ["Event", "EventData", "TargetUserName"], value_type = "text", null_policy = "absent" },
+  { name = "LogonType", path = ["Event", "EventData", "LogonType"], value_type = "integer", conversion = "evtx_logon_type", null_policy = "absent" },
+  { name = "IpAddress", path = ["Event", "EventData", "IpAddress"], value_type = "text", null_policy = "absent" },
+  { name = "SourceIp", column = "source.ip", value_type = "ip", null_policy = "absent" },
+]
+
+[[variants]]
+product = "windows"
+service = "security"
+parser_id = "parser-evtx"
+parser_version = "evtx-source-v1"
+mapping_id = "mapping-evtx-security-4776"
+mapping_version = "evtx-security-4776-tables-v3"
+channel = "Security"
+events = [
+  { path = ["Event", "System", "Channel"], equals = "Security" },
+  { path = ["Event", "System", "EventID"], one_of = ["4776"] },
+]
+fields = [
+  { name = "EventID", path = ["Event", "System", "EventID"], value_type = "integer", conversion = "evtx_event_id", null_policy = "absent" },
+  { name = "Channel", path = ["Event", "System", "Channel"], value_type = "text", null_policy = "absent" },
+  { name = "Computer", column = "host.name", value_type = "text", null_policy = "absent" },
+  { name = "SubjectUserName", path = ["Event", "EventData", "SubjectUserName"], value_type = "text", null_policy = "absent" },
+  { name = "TargetUserName", path = ["Event", "EventData", "TargetUserName"], value_type = "text", null_policy = "absent" },
+  { name = "LogonType", path = ["Event", "EventData", "LogonType"], value_type = "integer", conversion = "evtx_logon_type", null_policy = "absent" },
+  { name = "IpAddress", path = ["Event", "EventData", "IpAddress"], value_type = "text", null_policy = "absent" },
+  { name = "SourceIp", column = "source.ip", value_type = "ip", null_policy = "absent" },
+]
+
+[[variants]]
+product = "windows"
+service = "sysmon"
+category = "process_creation"
+parser_id = "parser-evtx"
+parser_version = "evtx-source-v1"
+mapping_id = "mapping-evtx-sysmon"
+mapping_version = "evtx-sysmon-tables-v3"
+channel = "Microsoft-Windows-Sysmon/Operational"
+events = [
+  { path = ["Event", "System", "Channel"], equals = "Microsoft-Windows-Sysmon/Operational" },
+  { path = ["Event", "System", "EventID"], one_of = ["1"] },
+]
+fields = [
+  { name = "EventID", path = ["Event", "System", "EventID"], value_type = "integer", conversion = "evtx_event_id", null_policy = "absent" },
+  { name = "Channel", path = ["Event", "System", "Channel"], value_type = "text", null_policy = "absent" },
+  { name = "Computer", column = "host.name", value_type = "text", null_policy = "absent" },
+  { name = "Image", column = "process.executable", value_type = "text", null_policy = "absent" },
+  { name = "ParentImage", column = "process.parent.executable", value_type = "text", null_policy = "absent" },
+  { name = "CommandLine", column = "process.command_line", value_type = "text", null_policy = "absent" },
+  { name = "ParentCommandLine", column = "process.parent.command_line", value_type = "text", null_policy = "absent" },
+  { name = "User", path = ["Event", "EventData", "User"], value_type = "text", null_policy = "absent" },
+  { name = "ProcessGuid", path = ["Event", "EventData", "ProcessGuid"], value_type = "text", null_policy = "absent" },
+  { name = "ParentProcessGuid", path = ["Event", "EventData", "ParentProcessGuid"], value_type = "text", null_policy = "absent" },
+  { name = "OriginalFileName", path = ["Event", "EventData", "OriginalFileName"], value_type = "text", null_policy = "absent" },
+  { name = "Description", path = ["Event", "EventData", "Description"], value_type = "text", null_policy = "absent" },
+  { name = "Product", path = ["Event", "EventData", "Product"], value_type = "text", null_policy = "absent" },
+  { name = "Company", path = ["Event", "EventData", "Company"], value_type = "text", null_policy = "absent" },
+  { name = "FileVersion", path = ["Event", "EventData", "FileVersion"], value_type = "text", null_policy = "absent" },
+  { name = "Hashes", path = ["Event", "EventData", "Hashes"], value_type = "text", null_policy = "absent" },
+  { name = "IntegrityLevel", path = ["Event", "EventData", "IntegrityLevel"], value_type = "text", null_policy = "absent" },
+  { name = "CurrentDirectory", path = ["Event", "EventData", "CurrentDirectory"], value_type = "text", null_policy = "absent" },
+  { name = "ParentUser", path = ["Event", "EventData", "ParentUser"], value_type = "text", null_policy = "absent" },
+  { name = "LogonId", path = ["Event", "EventData", "LogonId"], value_type = "text", null_policy = "absent" },
+  { name = "LogonGuid", path = ["Event", "EventData", "LogonGuid"], value_type = "text", null_policy = "absent" },
+  { name = "TerminalSessionId", path = ["Event", "EventData", "TerminalSessionId"], value_type = "text", null_policy = "absent" },
+  { name = "ProcessId", path = ["Event", "EventData", "ProcessId"], value_type = "text", null_policy = "absent" },
+  { name = "ParentProcessId", path = ["Event", "EventData", "ParentProcessId"], value_type = "text", null_policy = "absent" },
+]
+
+[[variants]]
+product = "windows"
+service = "sysmon"
+category = "network_connection"
+parser_id = "parser-evtx"
+parser_version = "evtx-source-v1"
+mapping_id = "mapping-evtx-sysmon"
+mapping_version = "evtx-sysmon-tables-v3"
+channel = "Microsoft-Windows-Sysmon/Operational"
+events = [
+  { path = ["Event", "System", "Channel"], equals = "Microsoft-Windows-Sysmon/Operational" },
+  { path = ["Event", "System", "EventID"], one_of = ["3"] },
+]
+fields = [
+  { name = "EventID", path = ["Event", "System", "EventID"], value_type = "integer", conversion = "evtx_event_id", null_policy = "absent" },
+  { name = "Channel", path = ["Event", "System", "Channel"], value_type = "text", null_policy = "absent" },
+  { name = "Computer", column = "host.name", value_type = "text", null_policy = "absent" },
+  { name = "Image", column = "process.executable", value_type = "text", null_policy = "absent" },
+  { name = "SourceIp", path = ["Event", "EventData", "SourceIp"], value_type = "text", null_policy = "absent" },
+  { name = "DestinationIp", path = ["Event", "EventData", "DestinationIp"], value_type = "text", null_policy = "absent" },
+  { name = "SourcePort", path = ["Event", "EventData", "SourcePort"], value_type = "text", null_policy = "absent" },
+  { name = "DestinationPort", path = ["Event", "EventData", "DestinationPort"], value_type = "text", null_policy = "absent" },
+]
+
+[[variants]]
+product = "windows"
+service = "sysmon"
+category = "file_event"
+parser_id = "parser-evtx"
+parser_version = "evtx-source-v1"
+mapping_id = "mapping-evtx-sysmon"
+mapping_version = "evtx-sysmon-tables-v3"
+channel = "Microsoft-Windows-Sysmon/Operational"
+events = [
+  { path = ["Event", "System", "Channel"], equals = "Microsoft-Windows-Sysmon/Operational" },
+  { path = ["Event", "System", "EventID"], one_of = ["11"] },
+]
+fields = [
+  { name = "EventID", path = ["Event", "System", "EventID"], value_type = "integer", conversion = "evtx_event_id", null_policy = "absent" },
+  { name = "Channel", path = ["Event", "System", "Channel"], value_type = "text", null_policy = "absent" },
+  { name = "Computer", column = "host.name", value_type = "text", null_policy = "absent" },
+  { name = "Image", column = "process.executable", value_type = "text", null_policy = "absent" },
+  { name = "TargetFilename", path = ["Event", "EventData", "TargetFilename"], value_type = "text", null_policy = "absent" },
+]
+
+[[variants]]
+product = "windows"
+service = "sysmon"
+category = "registry_set"
+parser_id = "parser-evtx"
+parser_version = "evtx-source-v1"
+mapping_id = "mapping-evtx-sysmon"
+mapping_version = "evtx-sysmon-tables-v3"
+channel = "Microsoft-Windows-Sysmon/Operational"
+events = [
+  { path = ["Event", "System", "Channel"], equals = "Microsoft-Windows-Sysmon/Operational" },
+  { path = ["Event", "System", "EventID"], one_of = ["13"] },
+]
+fields = [
+  { name = "EventID", path = ["Event", "System", "EventID"], value_type = "integer", conversion = "evtx_event_id", null_policy = "absent" },
+  { name = "Channel", path = ["Event", "System", "Channel"], value_type = "text", null_policy = "absent" },
+  { name = "Computer", column = "host.name", value_type = "text", null_policy = "absent" },
+  { name = "Image", column = "process.executable", value_type = "text", null_policy = "absent" },
+  { name = "TargetObject", path = ["Event", "EventData", "TargetObject"], value_type = "text", null_policy = "absent" },
+  { name = "Details", path = ["Event", "EventData", "Details"], value_type = "text", null_policy = "absent" },
+  { name = "EventType", path = ["Event", "EventData", "EventType"], value_type = "text", null_policy = "absent" },
+  { name = "User", path = ["Event", "EventData", "User"], value_type = "text", null_policy = "absent" },
+  { name = "ProcessGuid", path = ["Event", "EventData", "ProcessGuid"], value_type = "text", null_policy = "absent" },
+]
+
+[[variants]]
+product = "windows"
+service = "sysmon"
+category = "image_load"
+parser_id = "parser-evtx"
+parser_version = "evtx-source-v1"
+mapping_id = "mapping-evtx-sysmon"
+mapping_version = "evtx-sysmon-tables-v3"
+channel = "Microsoft-Windows-Sysmon/Operational"
+events = [
+  { path = ["Event", "System", "Channel"], equals = "Microsoft-Windows-Sysmon/Operational" },
+  { path = ["Event", "System", "Provider", "#attributes", "Name"], equals = "Microsoft-Windows-Sysmon" },
+  { path = ["Event", "System", "EventID"], equals = "7" },
+]
+fields = [
+  { name = "EventID", path = ["Event", "System", "EventID"], value_type = "integer", conversion = "evtx_event_id", null_policy = "absent" },
+  { name = "Channel", path = ["Event", "System", "Channel"], value_type = "text", null_policy = "absent" },
+  { name = "Computer", column = "host.name", value_type = "text", null_policy = "absent" },
+  { name = "Image", path = ["Event", "EventData", "Image"], value_type = "text", null_policy = "absent" },
+  { name = "ImageLoaded", path = ["Event", "EventData", "ImageLoaded"], value_type = "text", null_policy = "absent" },
+  { name = "OriginalFileName", path = ["Event", "EventData", "OriginalFileName"], value_type = "text", null_policy = "absent" },
+  { name = "Description", path = ["Event", "EventData", "Description"], value_type = "text", null_policy = "absent" },
+  { name = "Product", path = ["Event", "EventData", "Product"], value_type = "text", null_policy = "absent" },
+  { name = "Company", path = ["Event", "EventData", "Company"], value_type = "text", null_policy = "absent" },
+  { name = "FileVersion", path = ["Event", "EventData", "FileVersion"], value_type = "text", null_policy = "absent" },
+  { name = "Hashes", path = ["Event", "EventData", "Hashes"], value_type = "text", null_policy = "absent" },
+  { name = "Signed", path = ["Event", "EventData", "Signed"], value_type = "text", null_policy = "absent" },
+  { name = "Signature", path = ["Event", "EventData", "Signature"], value_type = "text", null_policy = "absent" },
+  { name = "SignatureStatus", path = ["Event", "EventData", "SignatureStatus"], value_type = "text", null_policy = "absent" },
+  { name = "User", path = ["Event", "EventData", "User"], value_type = "text", null_policy = "absent" },
+  { name = "ProcessGuid", path = ["Event", "EventData", "ProcessGuid"], value_type = "text", null_policy = "absent" },
+]
+
+[[variants]]
+product = "windows"
+service = "sysmon"
+category = "registry_add"
+parser_id = "parser-evtx"
+parser_version = "evtx-source-v1"
+mapping_id = "mapping-evtx-sysmon"
+mapping_version = "evtx-sysmon-tables-v3"
+channel = "Microsoft-Windows-Sysmon/Operational"
+events = [
+  { path = ["Event", "System", "Channel"], equals = "Microsoft-Windows-Sysmon/Operational" },
+  { path = ["Event", "System", "Provider", "#attributes", "Name"], equals = "Microsoft-Windows-Sysmon" },
+  { path = ["Event", "System", "EventID"], equals = "12" },
+  { path = ["Event", "EventData", "EventType"], one_of = ["CreateKey", "CreateValue"] },
+]
+fields = [
+  { name = "EventID", path = ["Event", "System", "EventID"], value_type = "integer", conversion = "evtx_event_id", null_policy = "absent" },
+  { name = "Channel", path = ["Event", "System", "Channel"], value_type = "text", null_policy = "absent" },
+  { name = "Computer", column = "host.name", value_type = "text", null_policy = "absent" },
+  { name = "Image", path = ["Event", "EventData", "Image"], value_type = "text", null_policy = "absent" },
+  { name = "TargetObject", path = ["Event", "EventData", "TargetObject"], value_type = "text", null_policy = "absent" },
+  { name = "EventType", path = ["Event", "EventData", "EventType"], value_type = "text", null_policy = "absent" },
+  { name = "User", path = ["Event", "EventData", "User"], value_type = "text", null_policy = "absent" },
+  { name = "ProcessGuid", path = ["Event", "EventData", "ProcessGuid"], value_type = "text", null_policy = "absent" },
+]
+
+[[variants]]
+product = "windows"
+service = "sysmon"
+category = "registry_delete"
+parser_id = "parser-evtx"
+parser_version = "evtx-source-v1"
+mapping_id = "mapping-evtx-sysmon"
+mapping_version = "evtx-sysmon-tables-v3"
+channel = "Microsoft-Windows-Sysmon/Operational"
+events = [
+  { path = ["Event", "System", "Channel"], equals = "Microsoft-Windows-Sysmon/Operational" },
+  { path = ["Event", "System", "Provider", "#attributes", "Name"], equals = "Microsoft-Windows-Sysmon" },
+  { path = ["Event", "System", "EventID"], equals = "12" },
+  { path = ["Event", "EventData", "EventType"], one_of = ["DeleteKey", "DeleteValue"] },
+]
+fields = [
+  { name = "EventID", path = ["Event", "System", "EventID"], value_type = "integer", conversion = "evtx_event_id", null_policy = "absent" },
+  { name = "Channel", path = ["Event", "System", "Channel"], value_type = "text", null_policy = "absent" },
+  { name = "Computer", column = "host.name", value_type = "text", null_policy = "absent" },
+  { name = "Image", path = ["Event", "EventData", "Image"], value_type = "text", null_policy = "absent" },
+  { name = "TargetObject", path = ["Event", "EventData", "TargetObject"], value_type = "text", null_policy = "absent" },
+  { name = "EventType", path = ["Event", "EventData", "EventType"], value_type = "text", null_policy = "absent" },
+  { name = "User", path = ["Event", "EventData", "User"], value_type = "text", null_policy = "absent" },
+  { name = "ProcessGuid", path = ["Event", "EventData", "ProcessGuid"], value_type = "text", null_policy = "absent" },
+]
+
+[[variants]]
+product = "windows"
+service = "sysmon"
+category = "registry_rename"
+parser_id = "parser-evtx"
+parser_version = "evtx-source-v1"
+mapping_id = "mapping-evtx-sysmon"
+mapping_version = "evtx-sysmon-tables-v3"
+channel = "Microsoft-Windows-Sysmon/Operational"
+events = [
+  { path = ["Event", "System", "Channel"], equals = "Microsoft-Windows-Sysmon/Operational" },
+  { path = ["Event", "System", "Provider", "#attributes", "Name"], equals = "Microsoft-Windows-Sysmon" },
+  { path = ["Event", "System", "EventID"], equals = "14" },
+]
+fields = [
+  { name = "EventID", path = ["Event", "System", "EventID"], value_type = "integer", conversion = "evtx_event_id", null_policy = "absent" },
+  { name = "Channel", path = ["Event", "System", "Channel"], value_type = "text", null_policy = "absent" },
+  { name = "Computer", column = "host.name", value_type = "text", null_policy = "absent" },
+  { name = "Image", path = ["Event", "EventData", "Image"], value_type = "text", null_policy = "absent" },
+  { name = "TargetObject", path = ["Event", "EventData", "TargetObject"], value_type = "text", null_policy = "absent" },
+  { name = "EventType", path = ["Event", "EventData", "EventType"], value_type = "text", null_policy = "absent" },
+  { name = "User", path = ["Event", "EventData", "User"], value_type = "text", null_policy = "absent" },
+  { name = "ProcessGuid", path = ["Event", "EventData", "ProcessGuid"], value_type = "text", null_policy = "absent" },
+  { name = "NewName", path = ["Event", "EventData", "NewName"], value_type = "text", null_policy = "absent" },
+]
+
+[[variants]]
+product = "windows"
+service = "sysmon"
+category = "dns_query"
+parser_id = "parser-evtx"
+parser_version = "evtx-source-v1"
+mapping_id = "mapping-evtx-sysmon"
+mapping_version = "evtx-sysmon-tables-v3"
+channel = "Microsoft-Windows-Sysmon/Operational"
+events = [
+  { path = ["Event", "System", "Channel"], equals = "Microsoft-Windows-Sysmon/Operational" },
+  { path = ["Event", "System", "EventID"], one_of = ["22"] },
+]
+fields = [
+  { name = "EventID", path = ["Event", "System", "EventID"], value_type = "integer", conversion = "evtx_event_id", null_policy = "absent" },
+  { name = "Channel", path = ["Event", "System", "Channel"], value_type = "text", null_policy = "absent" },
+  { name = "Computer", column = "host.name", value_type = "text", null_policy = "absent" },
+  { name = "Image", column = "process.executable", value_type = "text", null_policy = "absent" },
+  { name = "QueryName", path = ["Event", "EventData", "QueryName"], value_type = "text", null_policy = "absent" },
+  { name = "QueryStatus", path = ["Event", "EventData", "QueryStatus"], value_type = "text", null_policy = "absent" },
+  { name = "QueryResults", path = ["Event", "EventData", "QueryResults"], value_type = "text", null_policy = "absent" },
+]
+
+[[variants]]
+product = "windows"
+service = "powershell"
+category = "ps_module"
+parser_id = "parser-evtx"
+parser_version = "evtx-source-v1"
+mapping_id = "mapping-evtx-powershell"
+mapping_version = "evtx-powershell-tables-v3"
+channel = "Microsoft-Windows-PowerShell/Operational"
+events = [
+  { path = ["Event", "System", "Channel"], equals = "Microsoft-Windows-PowerShell/Operational" },
+  { path = ["Event", "System", "EventID"], one_of = ["4103"] },
+]
+fields = [
+  { name = "EventID", path = ["Event", "System", "EventID"], value_type = "integer", conversion = "evtx_event_id", null_policy = "absent" },
+  { name = "Channel", path = ["Event", "System", "Channel"], value_type = "text", null_policy = "absent" },
+  { name = "Computer", column = "host.name", value_type = "text", null_policy = "absent" },
+  { name = "Payload", path = ["Event", "EventData", "Payload"], value_type = "text", null_policy = "absent" },
+  { name = "ContextInfo", path = ["Event", "EventData", "ContextInfo"], value_type = "text", null_policy = "absent" },
+]
+
+[[variants]]
+product = "windows"
+service = "powershell"
+category = "ps_script"
+parser_id = "parser-evtx"
+parser_version = "evtx-source-v1"
+mapping_id = "mapping-evtx-powershell"
+mapping_version = "evtx-powershell-tables-v3"
+channel = "Microsoft-Windows-PowerShell/Operational"
+events = [
+  { path = ["Event", "System", "Channel"], equals = "Microsoft-Windows-PowerShell/Operational" },
+  { path = ["Event", "System", "EventID"], one_of = ["4104"] },
+]
+fields = [
+  { name = "EventID", path = ["Event", "System", "EventID"], value_type = "integer", conversion = "evtx_event_id", null_policy = "absent" },
+  { name = "Channel", path = ["Event", "System", "Channel"], value_type = "text", null_policy = "absent" },
+  { name = "Computer", column = "host.name", value_type = "text", null_policy = "absent" },
+  { name = "ScriptBlockText", path = ["Event", "EventData", "ScriptBlockText"], value_type = "text", null_policy = "absent" },
+  { name = "ScriptBlockId", path = ["Event", "EventData", "ScriptBlockId"], value_type = "text", null_policy = "absent" },
+  { name = "Path", path = ["Event", "EventData", "Path"], value_type = "text", null_policy = "absent" },
+]
+
+[[variants]]
+product = "linux"
+service = "sshd"
+category = "authentication"
+parser_id = "parser-linux"
+parser_version = "linux-source-v1"
+mapping_id = "mapping-linux-sshd"
+mapping_version = "linux-sshd-tables-v3"
+dataset = "sshd"
+events = [
+  { column = "event.action", equals = "sshd" },
+  { column = "event.category", equals = "authentication" },
+]
+fields = [
+  { name = "Hostname", column = "host.name", value_type = "text", null_policy = "absent" },
+  { name = "User", column = "user.name", value_type = "text", null_policy = "absent" },
+  { name = "TargetUser", column = "user.target.name", value_type = "text", null_policy = "absent" },
+  { name = "Outcome", column = "event.outcome", value_type = "text", null_policy = "absent" },
+  { name = "Message", path = ["syslog", "msg"], value_type = "text", null_policy = "absent" },
+  { name = "Process", column = "process.name", value_type = "text", null_policy = "absent" },
+  { name = "PID", column = "process.pid", value_type = "integer", null_policy = "absent" },
+  { name = "SourceIP", column = "source.ip", value_type = "ip", null_policy = "absent" },
+  { name = "SourcePort", column = "source.port", value_type = "integer", null_policy = "absent" },
+  { name = "Verb", path = ["sshd", "verb"], value_type = "text", null_policy = "absent" },
+  { name = "LoginUser", path = ["sshd", "user"], value_type = "text", null_policy = "absent" },
+]
+
+[[variants]]
+product = "linux"
+service = "sudo"
+category = "authentication"
+parser_id = "parser-linux"
+parser_version = "linux-source-v1"
+mapping_id = "mapping-linux-sudo"
+mapping_version = "linux-sudo-tables-v3"
+dataset = "sudo"
+events = [
+  { column = "event.action", equals = "sudo" },
+  { column = "event.category", equals = "authentication" },
+]
+fields = [
+  { name = "Hostname", column = "host.name", value_type = "text", null_policy = "absent" },
+  { name = "User", column = "user.name", value_type = "text", null_policy = "absent" },
+  { name = "TargetUser", column = "user.target.name", value_type = "text", null_policy = "absent" },
+  { name = "Outcome", column = "event.outcome", value_type = "text", null_policy = "absent" },
+  { name = "Message", path = ["syslog", "msg"], value_type = "text", null_policy = "absent" },
+  { name = "Process", column = "process.name", value_type = "text", null_policy = "absent" },
+  { name = "PID", column = "process.pid", value_type = "integer", null_policy = "absent" },
+  { name = "CommandLine", column = "process.command_line", value_type = "text", null_policy = "absent" },
+]
+
+[[variants]]
+product = "linux"
+service = "sudo"
+category = "process_creation"
+parser_id = "parser-linux"
+parser_version = "linux-source-v1"
+mapping_id = "mapping-linux-sudo"
+mapping_version = "linux-sudo-tables-v3"
+dataset = "sudo"
+events = [
+  { column = "event.action", equals = "sudo" },
+  { column = "event.category", equals = "process" },
+  { column = "event.type", equals = "start" },
+]
+fields = [
+  { name = "Hostname", column = "host.name", value_type = "text", null_policy = "absent" },
+  { name = "User", column = "user.name", value_type = "text", null_policy = "absent" },
+  { name = "TargetUser", column = "user.target.name", value_type = "text", null_policy = "absent" },
+  { name = "Outcome", column = "event.outcome", value_type = "text", null_policy = "absent" },
+  { name = "Message", path = ["syslog", "msg"], value_type = "text", null_policy = "absent" },
+  { name = "Process", column = "process.name", value_type = "text", null_policy = "absent" },
+  { name = "PID", column = "process.pid", value_type = "integer", null_policy = "absent" },
+  { name = "CommandLine", column = "process.command_line", value_type = "text", null_policy = "absent" },
+]
+
+[[variants]]
+product = "linux"
+service = "su"
+category = "authentication"
+parser_id = "parser-linux"
+parser_version = "linux-source-v1"
+mapping_id = "mapping-linux-su"
+mapping_version = "linux-su-tables-v3"
+dataset = "su"
+events = [
+  { column = "event.action", equals = "su" },
+  { column = "event.category", equals = "authentication" },
+]
+fields = [
+  { name = "Hostname", column = "host.name", value_type = "text", null_policy = "absent" },
+  { name = "User", column = "user.name", value_type = "text", null_policy = "absent" },
+  { name = "TargetUser", column = "user.target.name", value_type = "text", null_policy = "absent" },
+  { name = "Outcome", column = "event.outcome", value_type = "text", null_policy = "absent" },
+  { name = "Message", path = ["syslog", "msg"], value_type = "text", null_policy = "absent" },
+  { name = "Process", column = "process.name", value_type = "text", null_policy = "absent" },
+  { name = "PID", column = "process.pid", value_type = "integer", null_policy = "absent" },
+]
+
+[[variants]]
+product = "windows"
+service = "iis"
+category = "webserver"
+parser_id = "parser-iis-w3c"
+parser_version = "iis-w3c-source-v1"
+mapping_id = "mapping-iis-w3c"
+mapping_version = "iis-w3c-tables-v3"
+dataset = "iis-w3c"
+events = [{ column = "event.category", equals = "web" }, { column = "event.type", equals = "access" }]
+fields = [
+  { name = "cs-method", column = "http.request.method", value_type = "text", null_policy = "absent" },
+  { name = "cs-uri-stem", column = "url.path", value_type = "text", null_policy = "absent" },
+  { name = "cs-uri-query", column = "url.query", value_type = "text", null_policy = "absent" },
+  { name = "sc-status", column = "http.response.status_code", value_type = "integer", null_policy = "absent" },
+  { name = "cs-user-agent", column = "user_agent.original", value_type = "text", null_policy = "absent" },
+  { name = "cs-username", column = "user.name", value_type = "text", null_policy = "absent" },
+  { name = "cs-host", column = "url.domain", value_type = "text", null_policy = "absent" },
+  { name = "cs-referer", path = ["cs(Referer)"], value_type = "text", null_policy = "absent" },
+  { name = "cs-content-type", path = ["cs(Content-Type)"], value_type = "text", null_policy = "absent" },
+  { name = "c-ip", column = "source.ip", value_type = "ip", null_policy = "absent" },
+]
+
+[[variants]]
+product = "aws"
+service = "route53"
+category = "dns"
+parser_id = "parser-route53"
+parser_version = "route53-source-v1"
+mapping_id = "mapping-route53"
+mapping_version = "route53-tables-v3"
+dataset = "route53-resolver"
+events = [{ column = "event.category", equals = "network" }, { column = "event.type", equals = "protocol" }]
+fields = [
+  { name = "query", path = ["query_name"], value_type = "text", null_policy = "absent" },
+  { name = "record_type", path = ["query_type"], value_type = "text", null_policy = "absent" },
+  { name = "rcode", column = "dns.response_code", value_type = "text", null_policy = "absent" },
+  { name = "source.ip", column = "source.ip", value_type = "ip", null_policy = "absent" },
+]
+
+[[variants]]
+product = "windows"
+service = "dns-debug"
+category = "dns"
+parser_id = "parser-windows-dns"
+parser_version = "windows-dns-source-v1"
+mapping_id = "mapping-windows-dns"
+mapping_version = "windows-dns-tables-v3"
+dataset = "windows-dns-debug"
+events = [{ column = "event.category", equals = "network" }, { column = "event.type", equals = "protocol" }]
+fields = [
+  { name = "query", path = ["query_name"], value_type = "text", null_policy = "absent" },
+  { name = "record_type", path = ["query_type"], value_type = "text", null_policy = "absent" },
+  { name = "rcode", column = "dns.response_code", value_type = "text", null_policy = "absent" },
+  { name = "source.ip", column = "source.ip", value_type = "ip", null_policy = "absent" },
+  { name = "destination.ip", column = "destination.ip", value_type = "ip", null_policy = "absent" },
+]
+
+[[variants]]
+product = "gcp"
+service = "gcp.audit"
+parser_id = "parser-gcp-audit"
+parser_version = "gcp-audit-source-v1"
+mapping_id = "mapping-gcp-audit"
+mapping_version = "gcp-audit-tables-v3"
+dataset = "gcp-audit"
+events = [
+  { path = ["protoPayload", "@type"], equals = "type.googleapis.com/google.cloud.audit.AuditLog" },
+]
+fields = [
+  { name = "protoPayload.methodName", path = ["protoPayload", "methodName"], value_type = "text", null_policy = "absent" },
+  { name = "protoPayload.serviceName", path = ["protoPayload", "serviceName"], value_type = "text", null_policy = "absent" },
+  { name = "protoPayload.authenticationInfo.principalEmail", path = ["protoPayload", "authenticationInfo", "principalEmail"], value_type = "text", null_policy = "absent" },
+  { name = "protoPayload.requestMetadata.callerIp", path = ["protoPayload", "requestMetadata", "callerIp"], value_type = "text", null_policy = "absent" },
+  { name = "protoPayload.status.code", path = ["protoPayload", "status", "code"], value_type = "integer", null_policy = "absent" },
+  { name = "Outcome", column = "event.outcome", value_type = "text", null_policy = "absent" },
+  { name = "gcp.audit.method_name", path = ["protoPayload", "methodName"], value_type = "text", null_policy = "absent" },
+  { name = "data.protoPayload.methodName", path = ["protoPayload", "methodName"], value_type = "text", null_policy = "absent" },
+  { name = "data.protoPayload.serviceName", path = ["protoPayload", "serviceName"], value_type = "text", null_policy = "absent" },
+  { name = "protoPayload.resourceName", path = ["protoPayload", "resourceName"], value_type = "text", null_policy = "absent" },
+  { name = "protoPayload.authenticationInfo.principalSubject", path = ["protoPayload", "authenticationInfo", "principalSubject"], value_type = "text", null_policy = "absent" },
+  { name = "protoPayload.requestMetadata.callerSuppliedUserAgent", path = ["protoPayload", "requestMetadata", "callerSuppliedUserAgent"], value_type = "text", null_policy = "absent" },
+  { name = "protoPayload.status.message", path = ["protoPayload", "status", "message"], value_type = "text", null_policy = "absent" },
+  { name = "resource.type", path = ["resource", "type"], value_type = "text", null_policy = "absent" },
+  { name = "resource.labels.project_id", path = ["resource", "labels", "project_id"], value_type = "text", null_policy = "absent" },
+  { name = "logName", path = ["logName"], value_type = "text", null_policy = "absent" },
+  { name = "severity", path = ["severity"], value_type = "text", null_policy = "absent" },
+]
+
+[[variants]]
+product = "kubernetes"
+service = "audit"
+category = "application"
+parser_id = "parser-kubernetes"
+parser_version = "kubernetes-source-v1"
+mapping_id = "mapping-kubernetes"
+mapping_version = "kubernetes-audit-tables-v3"
+dataset = "kubernetes-audit"
+events = [
+  { column = "event.action", one_of = ["create", "update", "patch", "delete", "deletecollection", "get", "list", "watch", "proxy", "connect", "impersonate"] },
+]
+fields = [
+  { name = "sourceIPs", path = ["original", "sourceIPs"], value_type = "ip_list", null_policy = "absent" },
+  { name = "verb", column = "event.action", value_type = "text", null_policy = "absent" },
+  { name = "objectRef.resource", column = "orchestrator.resource.type", value_type = "text", null_policy = "absent" },
+  { name = "objectRef.namespace", column = "orchestrator.namespace", value_type = "text", null_policy = "absent" },
+  { name = "user.username", column = "user.name", value_type = "text", null_policy = "absent" },
+  { name = "responseStatus.code", column = "http.response.status_code", value_type = "integer", null_policy = "absent" },
+  { name = "PrimarySourceIP", column = "source.ip", value_type = "ip", null_policy = "absent" },
+  { name = "stage", column = "irmind.kubernetes.stage", value_type = "text", null_policy = "absent" },
+  { name = "Outcome", column = "event.outcome", value_type = "text", null_policy = "absent" },
+  { name = "objectRef.apiGroup", path = ["original", "objectRef", "apiGroup"], value_type = "text", null_policy = "absent" },
+  { name = "apiGroup", path = ["original", "objectRef", "apiGroup"], value_type = "text", null_policy = "absent" },
+  { name = "objectRef.subresource", path = ["original", "objectRef", "subresource"], value_type = "text", null_policy = "absent" },
+  { name = "objectRef.name", path = ["original", "objectRef", "name"], value_type = "text", null_policy = "absent" },
+  { name = "objectRef.apiVersion", path = ["original", "objectRef", "apiVersion"], value_type = "text", null_policy = "absent" },
+  { name = "requestURI", path = ["original", "requestURI"], value_type = "text", null_policy = "absent" },
+  { name = "userAgent", path = ["original", "userAgent"], value_type = "text", null_policy = "absent" },
+  { name = "user.groups", path = ["original", "user", "groups"], value_type = "text_list", null_policy = "absent" },
+]
+
+[[variants]]
+product = "kubernetes"
+service = "audit"
+category = "application"
+parser_id = "parser-kubernetes"
+parser_version = "kubernetes-source-v1"
+mapping_id = "mapping-eks-audit"
+mapping_version = "kubernetes-audit-tables-v3"
+dataset = "eks-audit"
+events = [
+  { column = "event.action", one_of = ["create", "update", "patch", "delete", "deletecollection", "get", "list", "watch", "proxy", "connect", "impersonate"] },
+]
+fields = [
+  { name = "sourceIPs", path = ["original", "audit_event", "sourceIPs"], value_type = "ip_list", null_policy = "absent" },
+  { name = "verb", column = "event.action", value_type = "text", null_policy = "absent" },
+  { name = "objectRef.resource", column = "orchestrator.resource.type", value_type = "text", null_policy = "absent" },
+  { name = "objectRef.namespace", column = "orchestrator.namespace", value_type = "text", null_policy = "absent" },
+  { name = "user.username", column = "user.name", value_type = "text", null_policy = "absent" },
+  { name = "responseStatus.code", column = "http.response.status_code", value_type = "integer", null_policy = "absent" },
+  { name = "PrimarySourceIP", column = "source.ip", value_type = "ip", null_policy = "absent" },
+  { name = "stage", column = "irmind.kubernetes.stage", value_type = "text", null_policy = "absent" },
+  { name = "Outcome", column = "event.outcome", value_type = "text", null_policy = "absent" },
+  { name = "objectRef.apiGroup", path = ["original", "audit_event", "objectRef", "apiGroup"], value_type = "text", null_policy = "absent" },
+  { name = "apiGroup", path = ["original", "audit_event", "objectRef", "apiGroup"], value_type = "text", null_policy = "absent" },
+  { name = "objectRef.subresource", path = ["original", "audit_event", "objectRef", "subresource"], value_type = "text", null_policy = "absent" },
+  { name = "objectRef.name", path = ["original", "audit_event", "objectRef", "name"], value_type = "text", null_policy = "absent" },
+  { name = "objectRef.apiVersion", path = ["original", "audit_event", "objectRef", "apiVersion"], value_type = "text", null_policy = "absent" },
+  { name = "requestURI", path = ["original", "audit_event", "requestURI"], value_type = "text", null_policy = "absent" },
+  { name = "userAgent", path = ["original", "audit_event", "userAgent"], value_type = "text", null_policy = "absent" },
+  { name = "user.groups", path = ["original", "audit_event", "user", "groups"], value_type = "text_list", null_policy = "absent" },
+]
+
+[[variants]]
+product = "kubernetes"
+service = "audit"
+category = "application"
+parser_id = "parser-kubernetes"
+parser_version = "kubernetes-source-v1"
+mapping_id = "mapping-aks-audit"
+mapping_version = "kubernetes-audit-tables-v3"
+dataset = "aks-audit"
+events = [
+  { column = "event.action", one_of = ["create", "update", "patch", "delete", "deletecollection", "get", "list", "watch", "proxy", "connect", "impersonate"] },
+]
+fields = [
+  { name = "sourceIPs", path = ["original", "audit_event", "sourceIPs"], value_type = "ip_list", null_policy = "absent" },
+  { name = "verb", column = "event.action", value_type = "text", null_policy = "absent" },
+  { name = "objectRef.resource", column = "orchestrator.resource.type", value_type = "text", null_policy = "absent" },
+  { name = "objectRef.namespace", column = "orchestrator.namespace", value_type = "text", null_policy = "absent" },
+  { name = "user.username", column = "user.name", value_type = "text", null_policy = "absent" },
+  { name = "responseStatus.code", column = "http.response.status_code", value_type = "integer", null_policy = "absent" },
+  { name = "PrimarySourceIP", column = "source.ip", value_type = "ip", null_policy = "absent" },
+  { name = "stage", column = "irmind.kubernetes.stage", value_type = "text", null_policy = "absent" },
+  { name = "Outcome", column = "event.outcome", value_type = "text", null_policy = "absent" },
+  { name = "objectRef.apiGroup", path = ["original", "audit_event", "objectRef", "apiGroup"], value_type = "text", null_policy = "absent" },
+  { name = "apiGroup", path = ["original", "audit_event", "objectRef", "apiGroup"], value_type = "text", null_policy = "absent" },
+  { name = "objectRef.subresource", path = ["original", "audit_event", "objectRef", "subresource"], value_type = "text", null_policy = "absent" },
+  { name = "objectRef.name", path = ["original", "audit_event", "objectRef", "name"], value_type = "text", null_policy = "absent" },
+  { name = "objectRef.apiVersion", path = ["original", "audit_event", "objectRef", "apiVersion"], value_type = "text", null_policy = "absent" },
+  { name = "requestURI", path = ["original", "audit_event", "requestURI"], value_type = "text", null_policy = "absent" },
+  { name = "userAgent", path = ["original", "audit_event", "userAgent"], value_type = "text", null_policy = "absent" },
+  { name = "user.groups", path = ["original", "audit_event", "user", "groups"], value_type = "text_list", null_policy = "absent" },
+]

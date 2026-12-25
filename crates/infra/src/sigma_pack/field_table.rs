@@ -195,13 +195,13 @@ impl SigmaSourceVariant {
     #[cfg(feature = "sigma")]
     pub(super) fn exact_cluster_field(&self) -> Option<irmind_app::cluster_audit::AuditExactField> {
         use irmind_app::cluster_audit::AuditExactField;
+        let kubernetes_revision = matches!(
+            self.mapping_version.as_str(),
+            "kubernetes-audit-tables-v2" | "kubernetes-audit-tables-v3"
+        );
         let field = match self.mapping_id.as_str() {
-            "mapping-kubernetes" if self.mapping_version == "kubernetes-audit-tables-v2" => {
-                AuditExactField::SourceIps
-            }
-            "mapping-eks-audit" | "mapping-aks-audit"
-                if self.mapping_version == "kubernetes-audit-tables-v2" =>
-            {
+            "mapping-kubernetes" if kubernetes_revision => AuditExactField::SourceIps,
+            "mapping-eks-audit" | "mapping-aks-audit" if kubernetes_revision => {
                 AuditExactField::WrappedSourceIps
             }
             "mapping-gke-audit" if self.mapping_version.starts_with("gke-paths-v2-") => {
