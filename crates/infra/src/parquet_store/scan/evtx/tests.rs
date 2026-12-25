@@ -171,3 +171,67 @@ fn bounded_frontiers_are_exclusive_and_never_cross_unknown_groups() {
     );
     assert_eq!(covered(Some(TimeBound::Known(None)), None, true), None);
 }
+
+#[test]
+fn continuation_keeps_boundary_ties_and_merges_each_coordinate_once() {
+    let source = tempfile::tempdir().unwrap();
+    let output = tempfile::tempdir().unwrap();
+    let id = CaseId::parse("00000000-0000-0000-0000-000000000076").unwrap();
+    let (store, catalog, _) = fixture_files(output.path(), source.path(), &id, false);
+    let scope = CaseScope::parse("local").unwrap();
+    let scan = |query: &EvtxQuery| {
+        store
+            .evtx_query(
+                &id,
+                &catalog,
+                query,
+                &scope,
+                Instant::now() + Duration::from_secs(30),
+                &CancellationToken::new(),
+            )
+            .unwrap()
+    };
+    for descending in [false, true] {
+        let first = scan(&query(descending, 6));
+        let boundary =
+            IndexedTime::from_rfc3339(first.coverage_boundary.as_deref().unwrap(), false)
+                .unwrap()
+                .instant();
+        let mut next = query(descending, 50);
+        let text = |value| {
+            IndexedTime::new(value, irmind_domain::TimePrecision::Nanosecond, false)
+                .unwrap()
+                .to_rfc3339()
+        };
+        let exclusive = if boundary.submicro_nanos() == 999 {
+            IndexedInstant::new(boundary.unix_micros() + 1, 0).unwrap()
+        } else {
+            IndexedInstant::new(boundary.unix_micros(), boundary.submicro_nanos() + 1).unwrap()
+        };
+        next.time = if descending {
+            irmind_domain::GraphQueryFilter::parse(
+                Some(&time_at(0)),
+                Some(&text(exclusive)),
+                None,
+                None,
+                None,
+            )
+        } else {
+            irmind_domain::GraphQueryFilter::parse(
+                Some(&text(boundary)),
+                Some(&time_at(50)),
+                None,
+                None,
+                None,
+            )
+        }
+        .unwrap();
+        let mut seen = std::collections::BTreeSet::new();
+        let merged = keys(&first)
+            .into_iter()
+            .chain(keys(&scan(&next)))
+            .filter(|key| seen.insert(key.clone()))
+            .collect::<Vec<_>>();
+        assert_eq!(merged, keys(&scan(&query(descending, 50))));
+    }
+}

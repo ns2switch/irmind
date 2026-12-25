@@ -36,6 +36,7 @@ const COLUMNS: &[&str] = &[
 ];
 
 mod ordered;
+mod prefilter;
 #[cfg(test)]
 mod tests;
 
@@ -116,13 +117,26 @@ impl Scan<'_> {
         index: usize,
         artifact: &irmind_domain::ParquetArtifact,
     ) -> Result<bool, AppError> {
-        let bytes = projected_group_bytes(open.metadata.metadata().row_group(index), &open.mask)?;
-        if bytes <= self.remaining_group_bytes() {
+        let group = open.metadata.metadata().row_group(index);
+        let bytes = projected_group_bytes(group, &open.mask)?;
+        let rows = usize::try_from(group.num_rows()).map_err(|_| invalid_source())?;
+        // Reserve room for both the confirmed rejections and the retained records.
+        let predicate = (rows <= MAX_ROWS.saturating_sub(self.answer.rows_inspected))
+            .then(|| prefilter::mask(&open.metadata))
+            .flatten();
+        if predicate.is_some() || bytes > self.remaining_group_bytes() {
+            open.load_page_index(artifact.size())?;
+        }
+        let usable_pages = open.pages.as_ref().filter(|metadata| {
+            metadata.metadata().offset_index().is_some()
+                && metadata.metadata().column_index().is_some()
+        });
+        if bytes <= self.remaining_group_bytes() && (predicate.is_none() || usable_pages.is_none())
+        {
             let builder = open.reader(index, &open.metadata)?;
             return self.read_rows(builder, bytes, artifact.source_hashes());
         }
-        open.load_page_index(artifact.size())?;
-        let Some(metadata) = &open.pages else {
+        let Some(metadata) = usable_pages else {
             self.answer.status = EvtxQueryStatus::ScanLimit;
             return Ok(false);
         };
@@ -135,7 +149,7 @@ impl Scan<'_> {
             deadline: self.spec.deadline,
             cancel: self.spec.cancel,
         };
-        self.read_pages(&planner, open, artifact.source_hashes())
+        self.read_pages(&planner, open, predicate.as_ref(), artifact.source_hashes())
     }
 
     fn remaining_group_bytes(&self) -> usize {
@@ -146,11 +160,13 @@ impl Scan<'_> {
         &mut self,
         planner: &super::event_query::pages::Group<'_>,
         open: &ordered::OpenArtifact,
+        predicate: Option<&parquet::arrow::ProjectionMask>,
         sources: &[EvidenceHash],
     ) -> Result<bool, AppError> {
         use super::event_query::pages::Plan;
+        let mask = predicate.unwrap_or(&open.mask);
         let capacity = self.remaining_group_bytes();
-        let Some(plan) = planner.select(&open.mask, capacity, &mut self.decoded_bytes)? else {
+        let Some(plan) = planner.select(mask, capacity, &mut self.decoded_bytes)? else {
             if !self.stop()? {
                 self.answer.status = EvtxQueryStatus::ScanLimit;
             }
@@ -158,7 +174,7 @@ impl Scan<'_> {
         };
         let mut parts = match plan {
             Plan::Single(selection) => {
-                return self.read_page_selection(planner, open, selection, sources);
+                return self.read_selected(planner, open, predicate, selection, sources);
             }
             Plan::Parts(parts) => parts,
         };
@@ -170,14 +186,13 @@ impl Scan<'_> {
             if self.stop()? {
                 return Ok(false);
             }
-            let Some(selection) =
-                planner.select_part(&open.mask, part, self.remaining_group_bytes())?
+            let Some(selection) = planner.select_part(mask, part, self.remaining_group_bytes())?
             else {
                 self.answer.status = EvtxQueryStatus::ScanLimit;
                 complete = false;
                 continue;
             };
-            complete &= self.read_page_selection(planner, open, selection, sources)?;
+            complete &= self.read_selected(planner, open, predicate, selection, sources)?;
         }
         Ok(complete)
     }

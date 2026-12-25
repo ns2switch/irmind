@@ -163,11 +163,16 @@ impl Engine<'_> {
             && let Ok(boundary) = IndexedTime::from_rfc3339(&boundary, false)
         {
             let comparison = if query.descending { "after" } else { "before" };
+            let anchor = if query.descending {
+                "to just after it"
+            } else {
+                "from there"
+            };
             let coverage = format!(
-                " Coverage is complete strictly {comparison} {}.",
+                " Complete strictly {comparison} {}. Set {anchor} and skip repeated citations.",
                 boundary.to_rfc3339()
             );
-            if header.len() + coverage.len() <= 256 && header.len() + coverage.len() <= max {
+            if header.len() + coverage.len() + lines.len() <= max {
                 header.pop();
                 header.push_str(&coverage);
                 header.push('\n');

@@ -58,7 +58,9 @@ pub(in crate::parquet_store::scan) enum Plan {
     Parts(Vec<Range<usize>>),
 }
 
-pub(super) fn selected_ranges(selection: &RowSelection) -> impl Iterator<Item = Range<usize>> + '_ {
+pub(in crate::parquet_store::scan) fn selected_ranges(
+    selection: &RowSelection,
+) -> impl Iterator<Item = Range<usize>> + '_ {
     selection
         .iter()
         .scan(0usize, |offset, selector| {
@@ -169,7 +171,7 @@ impl Group<'_> {
             .map(|bytes| Selection { rows, bytes }))
     }
 
-    pub(super) fn partition_selection(
+    pub(in crate::parquet_store::scan) fn partition_selection(
         &self,
         mask: &ProjectionMask,
         selection: &RowSelection,
@@ -237,7 +239,7 @@ impl Group<'_> {
         Ok(Some(filtered))
     }
 
-    pub(super) fn projected_bytes(
+    pub(in crate::parquet_store::scan) fn projected_bytes(
         &self,
         mask: &ProjectionMask,
         rows: &RowSelection,

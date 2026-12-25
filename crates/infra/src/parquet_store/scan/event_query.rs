@@ -923,7 +923,7 @@ pub(super) fn read_page_metadata(file: &File) -> Result<ArrowReaderMetadata, App
         .map_err(storage)
 }
 
-fn read_bound_event(
+pub(super) fn read_bound_event(
     encoded: &str,
     source: &EvidenceHash,
     record: u64,
