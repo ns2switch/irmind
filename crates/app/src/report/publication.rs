@@ -47,6 +47,8 @@ pub const fn report_replay_needs(kind: AuditEventKind) -> bool {
         | Kind::FindingConfirmed
         | Kind::FindingDismissed
         | Kind::FindingProposed
+        // The signed case format admits the catalog's CommonEvent schema.
+        | Kind::CaseCreated
         // Artifact catalog and source lineage.
         | Kind::EvtxIngestSummaryV1
         | Kind::MappingProfileV1
@@ -62,7 +64,6 @@ pub const fn report_replay_needs(kind: AuditEventKind) -> bool {
         | Kind::BinaryResultOmitted
         | Kind::BudgetExceeded
         | Kind::Cancelled
-        | Kind::CaseCreated
         | Kind::CaseBudgetChanged
         | Kind::SourceQueryBudgetV1
         | Kind::SourceQueryPlanV1
