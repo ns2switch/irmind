@@ -30,6 +30,13 @@ omit_text = ["", "-", "N/A", "%%1793"]
 conversion = "ip"
 observation = { kind = "ip", role = "source", scope = { kind = "global" } }
 
+[[fields]]
+source = ["Event", "UserData", "EventXML", "SessionID"]
+target = "irmind.session.id"
+omit_invalid = true
+omit_text = ["", "-", "N/A", "%%1793"]
+observation = { kind = "session", role = "subject", scope = { kind = "host", path = ["Event", "System", "Computer"] } }
+
 [[rules]]
 categories = ["session"]
 types = ["connection"]
