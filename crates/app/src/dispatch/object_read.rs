@@ -219,14 +219,7 @@ impl Engine<'_> {
         let id = id.clone();
         let manifest = manifest.clone();
         self.blocking_local(move |local| {
-            let entries = local.audit_log.entries(&id)?;
-            let index = crate::large_case::read_manifest_index(&entries)?;
-            let use_index = crate::case_format::native_index_root(&entries);
-            let scoped = use_index
-                .then(|| local.guard.case_evidence_guard(&id))
-                .flatten();
-            let native_guard = use_index.then(|| scoped.as_deref().unwrap_or(local.guard.as_ref()));
-
+            let index = crate::large_case::read_manifest_index(&local.audit_log.entries(&id)?)?;
             let Some(existing) = index
                 .sources
                 .iter()
@@ -289,7 +282,14 @@ impl Engine<'_> {
                 select_object_parser(&catalog, &root, &relative, &manifest.source)?;
             let logical_source = manifest.source.clone();
             let routed = crate::SourceParser::new(parser.as_ref(), &logical_source);
-            let index = crate::large_case::read_manifest_index(&local.audit_log.entries(&id)?)?;
+            let entries = local.audit_log.entries(&id)?;
+            let index = crate::large_case::read_manifest_index(&entries)?;
+            let use_index = crate::case_format::native_index_root(&entries);
+            let scoped = use_index
+                .then(|| local.guard.case_evidence_guard(&id))
+                .flatten();
+            let native_guard = use_index.then(|| scoped.as_deref().unwrap_or(local.guard.as_ref()));
+
             let paths = [relative.clone()];
             let mut prepared = store
                 .prepare_mapped_ingest(
