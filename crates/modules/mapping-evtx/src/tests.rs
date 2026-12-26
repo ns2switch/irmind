@@ -902,7 +902,7 @@ fn check_session_action(id: &str, action: Option<&str>) {
 
 #[test]
 fn additional_windows_rules_preserve_classification_and_recorded_observer() {
-    use irmind_domain::{CommonEventSchema, CommonValue, EntityIdentityScope, EntityRole};
+    use irmind_domain::{CommonEventSchema, EntityRole};
 
     for mapper in WindowsChannelMapping::group(&[], CommonEventSchema::V2).unwrap() {
         for selector in mapper.manifest().selectors() {
@@ -910,20 +910,7 @@ fn additional_windows_rules_preserve_classification_and_recorded_observer() {
             let id = native[&SourceDiscriminator::RecordType].as_str();
             let channel = &native[&SourceDiscriminator::Channel];
             let provider = &native[&SourceDiscriminator::Provider];
-            let raw = json!({"Event":{
-                "System":{"Computer":"observer.invalid","EventID":id,"Channel":channel,
-                    "Provider":{"#attributes":{"Name":provider}}},
-                "EventData":{
-                    "SubjectUserName":r"LAB\actor","SubjectUserSid":"S-1-0-0",
-                    "TargetUserName":r"LAB\target","TargetSid":"NULL SID",
-                    "User":r"LAB\subject","param7":r"LAB\caller","jobOwner":r"LAB\owner",
-                    "ObjectName":"C:\\example.txt","ObjectType":"File",
-                    "Name":"ServerAddress","Value":"192.0.2.21",
-                    "SourceAddress":"192.0.2.22","DestAddress":"192.0.2.23",
-                    "ProcessId":"0x1234","ProcessID":"4660","CallerProcessId":"0x1234"
-                },
-                "UserData":{"RuleAndFileData":{"TargetUser":"S-1-0-0","FilePath":"C:\\example.txt"}}
-            }});
+            let raw = native_rule_fixture(id, channel, provider);
             let normal = mapper.map(&source(0, &raw)).unwrap();
             let common = &normal.record().common;
             assert!(
@@ -935,39 +922,7 @@ fn additional_windows_rules_preserve_classification_and_recorded_observer() {
                         && observation.role() == EntityRole::Observer),
                 "{channel}: {id}"
             );
-            if let Some(CommonValue::Text(user)) = common.context().get(F::UserName) {
-                if matches!(
-                    id,
-                    "3" | "1006"
-                        | "1007"
-                        | "1008"
-                        | "1074"
-                        | "4656"
-                        | "4657"
-                        | "4660"
-                        | "4663"
-                        | "4673"
-                        | "4674"
-                        | "4616"
-                        | "4798"
-                        | "4799"
-                        | "4727"
-                        | "4729"
-                        | "4731"
-                        | "4733"
-                        | "4735"
-                        | "4737"
-                        | "4741"
-                        | "4742"
-                        | "4743"
-                ) {
-                    assert!(!user.as_str().contains('\\'), "{id}");
-                    assert!(common.observations().values().iter().any(|observation|
-                        observation.field() == F::UserName &&
-                        matches!(observation.entity().scope(), EntityIdentityScope::Account(domain)
-                            if domain.as_str() == "LAB")), "{id}");
-                }
-            }
+            assert_additional_account(id, common);
             assert!(
                 common
                     .observations()
@@ -1010,6 +965,66 @@ fn additional_windows_rules_preserve_classification_and_recorded_observer() {
                 );
             }
         }
+    }
+}
+
+fn native_rule_fixture(id: &str, channel: &str, provider: &str) -> Value {
+    json!({"Event":{
+        "System":{"Computer":"observer.invalid","EventID":id,"Channel":channel,
+            "Provider":{"#attributes":{"Name":provider}}},
+        "EventData":{
+            "SubjectUserName":r"LAB\actor","SubjectUserSid":"S-1-0-0",
+            "TargetUserName":r"LAB\target","TargetSid":"NULL SID",
+            "User":r"LAB\subject","param7":r"LAB\caller","jobOwner":r"LAB\owner",
+            "ObjectName":"C:\\example.txt","ObjectType":"File",
+            "Name":"ServerAddress","Value":"192.0.2.21",
+            "SourceAddress":"192.0.2.22","DestAddress":"192.0.2.23",
+            "ProcessId":"0x1234","ProcessID":"4660","CallerProcessId":"0x1234"
+        },
+        "UserData":{"RuleAndFileData":{"TargetUser":"S-1-0-0","FilePath":"C:\\example.txt"}}
+    }})
+}
+
+fn assert_additional_account(id: &str, common: &irmind_domain::CommonEventV1) {
+    use irmind_domain::{CommonValue, EntityIdentityScope};
+    if let Some(CommonValue::Text(user)) = common.context().get(F::UserName)
+        && matches!(
+            id,
+            "3" | "1006"
+                | "1007"
+                | "1008"
+                | "1074"
+                | "4656"
+                | "4657"
+                | "4660"
+                | "4663"
+                | "4673"
+                | "4674"
+                | "4616"
+                | "4798"
+                | "4799"
+                | "4727"
+                | "4729"
+                | "4731"
+                | "4733"
+                | "4735"
+                | "4737"
+                | "4741"
+                | "4742"
+                | "4743"
+        )
+    {
+        assert!(!user.as_str().contains('\\'), "{id}");
+        assert!(
+            common
+                .observations()
+                .values()
+                .iter()
+                .any(|observation| observation.field() == F::UserName
+                    && matches!(observation.entity().scope(), EntityIdentityScope::Account(domain)
+                    if domain.as_str() == "LAB")),
+            "{id}"
+        );
     }
 }
 
