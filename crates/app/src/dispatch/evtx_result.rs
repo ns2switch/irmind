@@ -437,6 +437,30 @@ mod tests {
     }
 
     #[test]
+    fn aliases_include_new_rules_and_omit_ambiguous_rdp_values() {
+        let event = serde_json::json!({"Event":{
+            "System":{"EventID":"5156","Channel":"Security",
+                "Provider":{"#attributes":{"Name":"Microsoft-Windows-Security-Auditing"}}},
+            "EventData":{"DestAddress":"192.0.2.21"}
+        }});
+        assert_eq!(
+            evtx_field_aliases(&event, &[])["EventData.DestAddress"],
+            "destination.ip"
+        );
+        for (code, name) in [("1024", "Server Name"), ("1102", "ServerAddress")] {
+            for value in ["192.0.2.21", "workstation", "rdp.example.test"] {
+                let event = serde_json::json!({"Event":{
+                    "System":{"EventID":code,"Channel":"Microsoft-Windows-TerminalServices-RDPClient/Operational",
+                        "Provider":{"#attributes":{"Name":"Microsoft-Windows-TerminalServices-ClientActiveXCore"}}},
+                    "EventData":{"Name":name,"Value":value}
+                }});
+                assert!(!evtx_field_aliases(&event, &[]).contains_key("EventData.Value"));
+                assert_eq!(event["Event"]["EventData"]["Value"], value);
+            }
+        }
+    }
+
+    #[test]
     fn nested_aliases_follow_the_reviewed_channel_provider_and_event() {
         let input = r##"{"Event":{"System":{"EventID":{"#text":"21"},"Channel":"Microsoft-Windows-TerminalServices-LocalSessionManager/Operational","Provider":{"#attributes":{"Name":"Microsoft-Windows-TerminalServices-LocalSessionManager"}}},"UserData":{"EventXML":{"Address":"192.0.2.1","SessionID":"7","OtherField":"leave intact"}}}}"##;
         let fields = [EvtxProjectionField {
