@@ -1095,8 +1095,8 @@ fn rdp_client_projects_only_the_matching_destination_type() {
             ("https://example.test/", false, false),
         ] {
             raw["Event"]["EventData"]["Value"] = json!(value);
-            let mapped = mapper.map(&source(0, &raw)).unwrap();
-            let fields = mapped.record().common.context();
+            let result = mapper.map(&source(0, &raw)).unwrap();
+            let fields = result.record().common.context();
             assert_eq!(fields.get(F::DestinationIp).is_some(), ip, "{id} {value:?}");
             assert_eq!(
                 fields.get(F::DestinationDomain).is_some(),
