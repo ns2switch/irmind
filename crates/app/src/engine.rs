@@ -527,11 +527,12 @@ mod format_tests {
     }
 
     #[test]
-    fn new_case_marker_is_the_approved_common_event_v2_format() {
-        assert_eq!(
-            u32::from(CASE_CREATION_VERSION),
-            crate::case_format::COMMON_EVENT_V2_CASE_VERSION
-        );
+    fn new_case_marker_is_the_approved_native_key_format() {
+        let version = u32::from(CASE_CREATION_VERSION);
+        assert_eq!(version, 12);
+        assert!(crate::case_format::permits_native_keys(version));
+        assert!(crate::case_format::permits_common_event_v2(version));
+        assert!(crate::case_format::permits_cloudtrail_aggregate(version));
     }
 
     #[test]
