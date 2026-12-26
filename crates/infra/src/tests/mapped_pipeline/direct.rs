@@ -233,3 +233,79 @@ fn copied_direct_sources_reconstruct_without_the_external_originals() {
         0
     );
 }
+
+#[test]
+fn native_key_case_rebuilds_compacted_parquet_and_verifies_a_v12_export() {
+    let root = tempfile::tempdir().unwrap();
+    let (store, engine, catalog) = fixture(root.path());
+    let case = create_native_key_case(&store, &engine);
+    let parser = catalog
+        .decoder_selection("parser-json", "json-source-v1")
+        .unwrap();
+    let large = LargeCaseUseCases {
+        engine: &engine,
+        store: store.as_ref(),
+        parser: &parser,
+    };
+    let cancel = CancellationToken::new();
+    for (name, action) in [("a.json", "ListExample"), ("b.json", "ReadExample")] {
+        fs::write(
+            root.path().join(name),
+            serde_json::json!({
+                "eventTime": "2026-01-15T00:01:00Z",
+                "eventName": action,
+                "eventSource": "example.amazonaws.com"
+            })
+            .to_string(),
+        )
+        .unwrap();
+        large
+            .ingest_local_batch(&case.id, root.path(), &[name.into()], false, &cancel)
+            .unwrap();
+    }
+    large
+        .compact_case_with_threshold(&case.id, 2, &cancel)
+        .unwrap();
+    let report = large
+        .verify_sources(
+            &case.id,
+            root.path(),
+            irmind_app::SourceCheckMode::Full,
+            &cancel,
+        )
+        .unwrap();
+    assert_eq!(report.checked, 2);
+    assert!(report.missing_or_changed.is_empty());
+    engine.seal(&case.id).unwrap();
+    let archive = root.path().join("native-key-case.irmind");
+    let key =
+        irmind_app::export_case(&engine, store.as_ref(), &case.id, &archive, &cancel).unwrap();
+    let verified = LocalExportVerifier
+        .verify_export_details(&archive, Some(&key))
+        .unwrap();
+    assert_eq!(
+        verified.format_version,
+        irmind_app::case_format::EXPORT_VERSION
+    );
+}
+
+fn create_native_key_case(store: &LocalStore, engine: &Engine<'_>) -> Case {
+    let reference = engine.create_case("Native key test", "local only").unwrap();
+    let mut entry = store.entries(&reference.id).unwrap().remove(0);
+    let mut fields: serde_json::Value = serde_json::from_str(&entry.payload).unwrap();
+    fields["version"] = serde_json::json!(irmind_app::case_format::NATIVE_KEY_CASE_VERSION);
+    let id = CaseId::parse("81c8ddf1-5b74-4b3b-ad68-1199bb6aeba6").unwrap();
+    let case = Case { id, ..reference };
+    entry.case_id = case.id.as_str().into();
+    entry.payload = fields.to_string();
+    entry.hash = sha256(&entry.canonical());
+    let signer = LocalSigner {
+        key: SigningKey::from_bytes(&[88; 32]),
+        actor: Actor::Analyst,
+    };
+    entry.sig = signer.sign(&entry.hash).unwrap();
+    store
+        .transact(&entry, irmind_app::CaseMutation::Create(case.clone()))
+        .unwrap();
+    case
+}
