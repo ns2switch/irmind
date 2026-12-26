@@ -1,4 +1,4 @@
-# Semantics: https://learn.microsoft.com/en-us/windows/security/threat-protection/auditing/event-4737
+# Semantics: https://learn.microsoft.com/en-us/windows-server/identity/ad-ds/plan/security-best-practices/advanced-audit-policy-configuration#audit-security-group-management
 
 interpreter = "irmind-mapping-tables-v2"
 id = "mapping-evtx-additional-4737"

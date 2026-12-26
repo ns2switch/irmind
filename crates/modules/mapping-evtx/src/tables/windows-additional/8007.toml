@@ -44,7 +44,7 @@ omit_invalid = true
 omit_text = ["", "-", "N/A", "%%1793"]
 
 [[rules]]
-categories = ["api"]
-types = ["denied"]
-outcome = "unknown"
+categories = ["process"]
+types = ["info"]
+outcome = "failure"
 kind = "event"
