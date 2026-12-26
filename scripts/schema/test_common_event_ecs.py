@@ -6,6 +6,7 @@ from pathlib import Path
 import re
 import unittest
 
+from generate_evtx_field_names import OUTPUT, field_names
 from windows_rule_review import (
     ADDITIONAL_REVIEW, PUBLISHED_OPERATION_EXCEPTIONS, PUBLISHED_TABLE_EXCEPTIONS, REVIEW,
     classifications, native_operation_exceptions, render_review,
@@ -88,6 +89,14 @@ class CommonEventEcsTest(unittest.TestCase):
         self.assertEqual(render_review(original), original)
         additional = ADDITIONAL_REVIEW.read_text(encoding="utf-8")
         self.assertEqual(render_review(additional, "windows-additional"), additional)
+
+    def test_windows_view_aliases_follow_the_reviewed_definitions(self):
+        generated = field_names()
+        self.assertEqual(OUTPUT.read_text(encoding="utf-8"), generated)
+        source = (COMMON / "fields.rs").read_text(encoding="utf-8")
+        known_fields = dict(FIELD_ROW.findall(source.split("\nfields!(", 1)[1]))
+        for row in generated.splitlines()[1:]:
+            self.assertIn(row.rsplit("\t", 1)[-1], known_fields)
 
     def test_network_direction(self):
         source = (COMMON / "value.rs").read_text(encoding="utf-8")

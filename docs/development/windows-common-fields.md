@@ -21,3 +21,11 @@ remains reserved for batch acquisition.
 The original event retains the task definition. This projection does not
 interpret the task XML. Windows-specific optional fields may be omitted
 individually when their values are malformed.
+
+`evtx_query` keeps the event's native names. When there is room after
+including the result rows, `common_field_names` identifies equivalent
+fields from the reviewed channel, provider and EventID, including nested
+`UserData` paths. These names document the mapping. Actual indexed values
+still depend on the signed case format and the original field values.
+Refresh the generated table with
+`python3 scripts/schema/generate_evtx_field_names.py` after changing rules.
