@@ -1,0 +1,30 @@
+# Semantics: https://learn.microsoft.com/en-us/defender-endpoint/troubleshoot-microsoft-defender-antivirus
+
+interpreter = "irmind-mapping-tables-v2"
+id = "mapping-evtx-additional-5010"
+version = "evtx-additional-5010-v1"
+target_schema = "irmind-common-event-v1"
+source_contract = "irmind-source-record-v1"
+parser = "parser-evtx"
+format = "evtx"
+format_version = "evtx-source-v1"
+provider = "Microsoft-Windows-Windows Defender"
+channel = "Microsoft-Windows-Windows Defender/Operational"
+native_type = "5010"
+parser_versions = ["evtx-source-v1"]
+
+[partition]
+host = ["Event", "System", "Computer"]
+
+[[fields]]
+source = ["Event", "System", "Computer"]
+target = "host.name"
+omit_invalid = true
+omit_text = ["", "-", "N/A", "%%1793"]
+observation = { kind = "host", role = "observer", scope = { kind = "host", path = ["Event", "System", "Computer"] } }
+
+[[rules]]
+categories = ["configuration"]
+types = ["change"]
+outcome = "success"
+kind = "event"

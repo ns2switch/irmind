@@ -1,0 +1,49 @@
+# Semantics: https://learn.microsoft.com/en-us/windows/security/application-security/application-control/app-control-for-business/applocker/using-event-viewer-with-applocker
+
+interpreter = "irmind-mapping-tables-v2"
+id = "mapping-evtx-additional-8003"
+version = "evtx-additional-8003-v1"
+target_schema = "irmind-common-event-v1"
+source_contract = "irmind-source-record-v1"
+parser = "parser-evtx"
+format = "evtx"
+format_version = "evtx-source-v1"
+provider = "Microsoft-Windows-AppLocker"
+channel = "Microsoft-Windows-AppLocker/EXE and DLL"
+native_type = "8003"
+parser_versions = ["evtx-source-v1"]
+
+[partition]
+host = ["Event", "System", "Computer"]
+
+[[fields]]
+source = ["Event", "System", "Computer"]
+target = "host.name"
+omit_invalid = true
+omit_text = ["", "-", "N/A", "%%1793"]
+observation = { kind = "host", role = "observer", scope = { kind = "host", path = ["Event", "System", "Computer"] } }
+
+[[fields]]
+source = ["Event", "UserData", "RuleAndFileData", "FilePath"]
+target = "file.path"
+omit_invalid = true
+omit_text = ["", "-", "N/A", "%%1793"]
+
+[[fields]]
+source = ["Event", "UserData", "RuleAndFileData", "TargetUser"]
+target = "user.target.id"
+omit_invalid = true
+omit_text = ["", "-", "N/A", "%%1793", "S-1-0-0", "NULL SID"]
+observation = { kind = "user", role = "target", scope = { kind = "source_record" } }
+
+[[fields]]
+source = ["Event", "UserData", "RuleAndFileData", "RuleName"]
+target = "rule.name"
+omit_invalid = true
+omit_text = ["", "-", "N/A", "%%1793"]
+
+[[rules]]
+categories = ["process"]
+types = ["info"]
+outcome = "unknown"
+kind = "event"

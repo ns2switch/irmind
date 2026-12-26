@@ -112,6 +112,8 @@ pub(super) enum Conversion {
     U64Id,
     Hex,
     Ip,
+    EndpointIp,
+    EndpointDomain,
     Domain,
     Md5,
     Sha1,

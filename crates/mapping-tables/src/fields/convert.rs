@@ -50,7 +50,13 @@ impl CompiledField {
                     EventText::identifier(name).map_err(|_| bad())?,
                 ))
             }
-            Conversion::Ip => Ok(CommonValue::Ip(text()?.parse().map_err(|_| bad())?)),
+            Conversion::EndpointDomain if endpoint_domain(text()?) => Ok(CommonValue::Text(
+                EventText::identifier(text()?).map_err(|_| bad())?,
+            )),
+            Conversion::EndpointDomain => Err(bad()),
+            Conversion::Ip | Conversion::EndpointIp => {
+                Ok(CommonValue::Ip(text()?.parse().map_err(|_| bad())?))
+            }
             Conversion::Md5 | Conversion::Sha1 | Conversion::Sha256 => {
                 let algorithm = match self.conversion {
                     Conversion::Md5 => HashAlgorithm::Md5,
@@ -63,6 +69,22 @@ impl CompiledField {
             }
         }
     }
+}
+
+pub(super) fn endpoint_domain(value: &str) -> bool {
+    let name = value.strip_suffix('.').unwrap_or(value);
+    name.len() <= 253
+        && name.bytes().any(|byte| byte.is_ascii_alphabetic())
+        && name.split('.').all(|label| {
+            !label.is_empty()
+                && label.len() <= 63
+                && !label.starts_with('-')
+                && !label.ends_with('-')
+                && label
+                    .bytes()
+                    .all(|byte| byte.is_ascii_alphanumeric() || byte == b'-')
+        })
+        && value.parse::<std::net::IpAddr>().is_err()
 }
 
 /// Copy one closed common field through the shared validated conversion rules.

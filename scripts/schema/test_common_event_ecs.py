@@ -7,7 +7,7 @@ import re
 import unittest
 
 from windows_rule_review import (
-    PUBLISHED_OPERATION_EXCEPTIONS, PUBLISHED_TABLE_EXCEPTIONS, REVIEW,
+    ADDITIONAL_REVIEW, PUBLISHED_OPERATION_EXCEPTIONS, PUBLISHED_TABLE_EXCEPTIONS, REVIEW,
     classifications, native_operation_exceptions, render_review,
 )
 
@@ -86,6 +86,8 @@ class CommonEventEcsTest(unittest.TestCase):
     def test_windows_review_matches_the_proposed_tables(self):
         original = REVIEW.read_text(encoding="utf-8")
         self.assertEqual(render_review(original), original)
+        additional = ADDITIONAL_REVIEW.read_text(encoding="utf-8")
+        self.assertEqual(render_review(additional, "windows-additional"), additional)
 
     def test_network_direction(self):
         source = (COMMON / "value.rs").read_text(encoding="utf-8")
