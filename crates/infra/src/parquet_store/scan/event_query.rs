@@ -1077,8 +1077,46 @@ pub(in crate::parquet_store) fn source_fields(
         let decoder = decoders?.get_version(parser, version).ok()?;
         return source_value(decoder.indexed_event_fields(raw)?);
     }
-    let row = StructuredRecord::parse_guard_v2(raw).ok()?;
-    structured_value(row)
+    let mut source = structured_source(raw)?;
+    if parser == "parser-linux" {
+        journald_native_fields(&mut source);
+    }
+    Some(source)
+}
+
+fn structured_source(raw: &str) -> Option<Value> {
+    structured_value(StructuredRecord::parse_guard_v2(raw).ok()?)
+}
+
+fn journald_native_fields(source: &mut Value) {
+    // The historical journald projection keeps the authenticated native JSON
+    // in its raw member. Keep the existing fields and screen the native keys
+    // together with them, exactly as with native JSON rows.
+    let Some(fields) = source.as_object_mut() else {
+        return;
+    };
+    if fields.get("action").and_then(Value::as_str) != Some("journal_entry") {
+        return;
+    }
+    let Some(native) = fields
+        .get("raw")
+        .and_then(Value::as_str)
+        .and_then(structured_source)
+    else {
+        return;
+    };
+    if native
+        .get("__REALTIME_TIMESTAMP")
+        .and_then(Value::as_str)
+        .is_none()
+    {
+        return;
+    }
+    for key in ["MESSAGE_ID", "_SYSTEMD_UNIT", "SYSLOG_IDENTIFIER"] {
+        if let Some(value) = native.get(key) {
+            fields.entry(key).or_insert_with(|| value.clone());
+        }
+    }
 }
 
 fn structured_value(row: StructuredRecord) -> Option<Value> {
