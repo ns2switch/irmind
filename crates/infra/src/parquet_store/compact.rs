@@ -116,7 +116,7 @@ pub(super) fn write_inputs(
             let batch = if optimized {
                 sort_entity_batch(&batch)?
             } else if different_guard {
-                without_native_keys(batch)?
+                without_native_keys(&batch)?
             } else {
                 batch
             };
@@ -125,23 +125,10 @@ pub(super) fn write_inputs(
                     ArrowWriter::try_new(
                         output.take().ok_or_else(invalid_source)?,
                         common_schema.clone().unwrap_or_else(|| batch.schema()),
-                        Some(
-                            if batch
-                                .schema()
-                                .metadata()
-                                .contains_key(super::native_index::METADATA)
-                                || common_schema.as_ref().is_some_and(|schema| {
-                                    schema
-                                        .metadata()
-                                        .contains_key(super::native_index::METADATA)
-                                })
-                            {
-                                super::writer::small_text_pages(properties.clone().into_builder())
-                                    .build()
-                            } else {
-                                properties.clone()
-                            },
-                        ),
+                        Some(compact_input_properties(
+                            &properties,
+                            common_schema.as_deref().unwrap_or(batch.schema_ref()),
+                        )),
                     )
                     .map_err(storage)?,
                 );
@@ -160,14 +147,26 @@ pub(super) fn write_inputs(
             }
         }
     }
-    writer
-        .ok_or_else(invalid_source)?
-        .close()
-        .map_err(storage)?;
+    let writer = writer.ok_or_else(invalid_source)?;
+    writer.close().map_err(storage)?;
     finish_output(output_path, cancel)
 }
 
-fn without_native_keys(batch: RecordBatch) -> Result<RecordBatch, AppError> {
+fn compact_input_properties(
+    properties: &WriterProperties,
+    schema: &arrow_schema::Schema,
+) -> WriterProperties {
+    if schema
+        .metadata()
+        .contains_key(super::native_index::METADATA)
+    {
+        super::writer::small_text_pages(properties.clone().into_builder()).build()
+    } else {
+        properties.clone()
+    }
+}
+
+fn without_native_keys(batch: &RecordBatch) -> Result<RecordBatch, AppError> {
     use arrow_array::UInt64Array;
     use std::sync::Arc;
     let schema = batch.schema();

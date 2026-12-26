@@ -7,8 +7,8 @@ use std::io::Read;
 pub const CLOUDTRAIL_AGGREGATE_CASE_VERSION: u32 = 9;
 // Format 10 remains reserved for the batch-acquisition protocol.
 pub const COMMON_EVENT_V2_CASE_VERSION: u32 = 11;
-pub const NATIVE_KEY_CASE_VERSION: u32 = 12;
-pub(crate) const CASE_VERSION: u8 = NATIVE_KEY_CASE_VERSION as u8;
+pub(crate) const CASE_VERSION: u8 = 12;
+pub const NATIVE_KEY_CASE_VERSION: u32 = CASE_VERSION as u32;
 
 pub(crate) fn native_index_root(entries: &[SignedEntry]) -> bool {
     entries

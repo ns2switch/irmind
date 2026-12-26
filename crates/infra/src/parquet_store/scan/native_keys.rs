@@ -23,6 +23,16 @@ pub(super) fn projection(
     ))
 }
 
+pub(super) fn active_projection(
+    keys: Keys,
+    metadata: &parquet::arrow::arrow_reader::ArrowReaderMetadata,
+    identity: Option<&str>,
+) -> Option<parquet::arrow::ProjectionMask> {
+    keys.has_filter()
+        .then(|| projection(metadata, identity))
+        .flatten()
+}
+
 /// This function is called only with the metadata of an authenticated artifact.
 /// Any unreadable or incomplete key selection leaves the original selection intact.
 pub(super) fn read_candidates(
@@ -87,15 +97,13 @@ fn read_keys(
             }));
             if wanted.proves_mismatch(indexed) {
                 skipped += 1;
+            } else if let Some(previous) = ranges
+                .last_mut()
+                .filter(|previous| previous.end == position)
+            {
+                previous.end += 1;
             } else {
-                if let Some(previous) = ranges
-                    .last_mut()
-                    .filter(|previous| previous.end == position)
-                {
-                    previous.end += 1;
-                } else {
-                    ranges.push(position..position + 1);
-                }
+                ranges.push(position..position + 1);
             }
         }
     }
@@ -188,7 +196,7 @@ mod tests {
         writer.close().unwrap();
         let metadata = parquet::arrow::arrow_reader::ArrowReaderMetadata::load(
             &file.reopen().unwrap(),
-            Default::default(),
+            parquet::arrow::arrow_reader::ArrowReaderOptions::default(),
         )
         .unwrap();
         (file, metadata)

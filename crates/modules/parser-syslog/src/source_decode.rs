@@ -7,7 +7,7 @@ use irmind_app::{
         SourceRecordV1, framed::SourceFrameEmitter, ordered_decode::decode_ordered,
     },
 };
-use irmind_domain::Tainted;
+use irmind_domain::{SourceValue, Tainted};
 use std::{
     io::{BufRead, BufReader, Read},
     sync::Arc,

@@ -57,15 +57,20 @@ pub(super) fn decode_projected(
     decoder: &dyn irmind_app::SourceDecoder,
     metadata: SourceMetadata<'_>,
     routes: &Routes,
-    aggregate: Option<&Preparation<'_>>,
-    native_guard: Option<&crate::parquet_store::native_index::Preparation<'_>>,
+    projections: (
+        Option<&Preparation<'_>>,
+        Option<&crate::parquet_store::native_index::Preparation<'_>>,
+    ),
     output: OrderedOutput<'_, '_, '_>,
 ) -> Result<irmind_app::ParseReport, AppError> {
     let OrderedOutput { acc, spool, emit } = output;
+    let (aggregate, native_guard) = projections;
     let budget = input.decode_budget;
     let lanes = (budget.workers() / 2).min(budget.queued_bytes() / LANE_BYTES);
-    let id = input.parser.identity_for_source(input.relative_path)?;
-    let hash = input.hash_value;
+    let (id, hash) = (
+        input.parser.identity_for_source(input.relative_path)?,
+        input.hash_value,
+    );
     let project = |mapped: &MappedSourceRecord, source: &Tainted<SourceRecordV1>| {
         let _timer = store
             .profile
@@ -82,21 +87,8 @@ pub(super) fn decode_projected(
         )
     };
     if lanes == 0 {
-        return decode::decode_source(input, decoder, metadata, &mut |source| {
-            let Some(source) = source else {
-                return Ok(());
-            };
-            let mapped = {
-                let _timer = store
-                    .profile
-                    .as_ref()
-                    .map(|p| p.mapping_timer(MappingPhase::ValidateAndMap));
-                spool.reserve_record()?;
-                acc.accept(&source, &mut spool.writer)?
-            };
-            spool.disk.add(49)?;
-            emit(project(&mapped, &source)?)
-        });
+        let output = OrderedOutput { acc, spool, emit };
+        return decode_sequential(store, input, decoder, metadata, output, &project);
     }
     input.decode_budget = DecodeBudget::new(
         NonZeroUsize::new(budget.workers() - lanes).ok_or_else(invalid_source)?,
@@ -144,6 +136,32 @@ pub(super) fn decode_projected(
         })
     })
 }
+fn decode_sequential(
+    store: &ParquetStore,
+    input: &mut VerifiedInput<'_>,
+    decoder: &dyn irmind_app::SourceDecoder,
+    metadata: SourceMetadata<'_>,
+    output: OrderedOutput<'_, '_, '_>,
+    project: &impl Fn(&MappedSourceRecord, &Tainted<SourceRecordV1>) -> Result<RecordRow, AppError>,
+) -> Result<irmind_app::ParseReport, AppError> {
+    let OrderedOutput { acc, spool, emit } = output;
+    decode::decode_source(input, decoder, metadata, &mut |source| {
+        let Some(source) = source else {
+            return Ok(());
+        };
+        let mapped = {
+            let _timer = store
+                .profile
+                .as_ref()
+                .map(|p| p.mapping_timer(MappingPhase::ValidateAndMap));
+            spool.reserve_record()?;
+            acc.accept(&source, &mut spool.writer)?
+        };
+        spool.disk.add(49)?;
+        emit(project(&mapped, &source)?)
+    })
+}
+
 pub(in crate::parquet_store) fn project_row(
     mapped: &MappedSourceRecord,
     id: irmind_app::ParserIdentity<'_>,
