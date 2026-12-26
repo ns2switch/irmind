@@ -166,7 +166,7 @@ mod tests {
         use irmind_domain::{DecodeAnnotationsV1, EventOrigin, EvidenceHash, SourceFormatV1};
         use std::collections::BTreeMap;
 
-        let record = |format, dataset, fields: &str| {
+        let record = |format: &str, dataset: Option<&str>, fields: &str| {
             let selectors = dataset.map_or_else(BTreeMap::new, |value: &str| {
                 BTreeMap::from([(SourceDiscriminator::Dataset, value.to_owned())])
             });
