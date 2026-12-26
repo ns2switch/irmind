@@ -310,6 +310,7 @@ impl ContentGuard for MandatoryGuard {
         hash.update(b"irmind-native-index-evidence-v1\0");
         hash.update(self.fingerprint());
         hash.update(include_bytes!("lib.rs"));
+        hash.update(include_bytes!("../../app/src/dispatch/structured_json.rs"));
         hash.update(include_bytes!("email_scope.rs"));
         Some(irmind_app::hex(&hash.finalize()))
     }
