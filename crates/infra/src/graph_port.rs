@@ -483,6 +483,7 @@ impl EvidenceGraph for LocalStore {
                 ..irmind_app::EvtxQueryAnswer::default()
             });
         }
+        let identity = identity.filter(|_| matches!(scope, CaseScope::LocalOnly));
         self.parquet
             .evtx_query(id, &catalog, query, &scope, (deadline, identity), cancel)
     }

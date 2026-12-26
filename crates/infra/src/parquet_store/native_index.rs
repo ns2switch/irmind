@@ -241,34 +241,35 @@ mod tests {
         assert!(wanted.proves_mismatch(Keys::from_columns([4, 5, 0])));
     }
 
-    #[test]
     #[allow(clippy::unwrap_used)]
-    fn keys_come_from_discriminators_and_native_fields_without_a_mapping() {
+    fn source_fixture(format: &str, dataset: Option<&str>, fields: &str) -> SourceRecordV1 {
         use irmind_app::source_mapping::json::{SourceJsonLimits, decode_json_fields};
         use irmind_domain::{DecodeAnnotationsV1, EventOrigin, EvidenceHash, SourceFormatV1};
         use std::collections::BTreeMap;
 
-        let record = |format: &str, dataset: Option<&str>, fields: &str| {
-            let selectors = dataset.map_or_else(BTreeMap::new, |value: &str| {
-                BTreeMap::from([(SourceDiscriminator::Dataset, value.to_owned())])
-            });
-            SourceRecordV1::try_new(
-                EventOrigin::try_new(
-                    EvidenceHash::from_bytes([7; 32]),
-                    0,
-                    None,
-                    "parser-test",
-                    "1",
-                )
-                .unwrap(),
-                "synthetic.log",
+        let selectors = dataset.map_or_else(BTreeMap::new, |value: &str| {
+            BTreeMap::from([(SourceDiscriminator::Dataset, value.to_owned())])
+        });
+        SourceRecordV1::try_new(
+            EventOrigin::try_new(
+                EvidenceHash::from_bytes([7; 32]),
+                0,
                 None,
-                SourceFormatV1::try_new(format, "1", selectors).unwrap(),
-                decode_json_fields(fields.as_bytes(), SourceJsonLimits::default()).unwrap(),
-                DecodeAnnotationsV1::default(),
+                "parser-test",
+                "1",
             )
-            .unwrap()
-        };
+            .unwrap(),
+            "synthetic.log",
+            None,
+            SourceFormatV1::try_new(format, "1", selectors).unwrap(),
+            decode_json_fields(fields.as_bytes(), SourceJsonLimits::default()).unwrap(),
+            DecodeAnnotationsV1::default(),
+        )
+        .unwrap()
+    }
+
+    #[test]
+    fn keys_come_from_discriminators_and_native_fields_without_a_mapping() {
         let cases = [
             (
                 "json",
@@ -322,9 +323,12 @@ mod tests {
             ),
         ];
         for (format, dataset, row, expected) in cases {
-            assert_eq!(Keys::from_record(&record(format, dataset, row)).0, expected);
+            assert_eq!(
+                Keys::from_record(&source_fixture(format, dataset, row)).0,
+                expected
+            );
         }
-        let audit = record(
+        let audit = source_fixture(
             "linux",
             Some("auditd"),
             r#"{"records":[{"type":"SYSCALL","key":"my-rule"},{"type":"EOE"}]}"#,

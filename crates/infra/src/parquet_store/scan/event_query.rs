@@ -127,21 +127,11 @@ impl ParquetStore {
             sources: BTreeSet::new(),
             hits: Vec::new(),
             categories: BTreeMap::new(),
-            native: if catalog.native_keys_admitted
-                && matches!(scope, CaseScope::LocalOnly)
-                && context
-                    .organization_scope
-                    .is_none_or(|scope| matches!(scope, CaseScope::LocalOnly))
-            {
-                Keys::event_filter(query)
-            } else {
-                Keys::default()
-            },
-            guard_identity: if catalog.native_keys_admitted {
-                context.guard.native_index_identity()
-            } else {
-                None
-            },
+            native: event_index_keys(catalog.native_keys_admitted, query, scope, &context),
+            guard_identity: catalog
+                .native_keys_admitted
+                .then(|| context.guard.native_index_identity())
+                .flatten(),
             answer: EventQueryAnswer::default(),
             context,
         };
@@ -172,6 +162,24 @@ impl ParquetStore {
             }
         }
         scan.finish()
+    }
+}
+
+fn event_index_keys(
+    admitted: bool,
+    query: &EventQuery,
+    scope: &CaseScope,
+    context: &EventReadContext<'_>,
+) -> Keys {
+    if admitted
+        && matches!(scope, CaseScope::LocalOnly)
+        && context
+            .organization_scope
+            .is_none_or(|scope| matches!(scope, CaseScope::LocalOnly))
+    {
+        Keys::event_filter(query)
+    } else {
+        Keys::default()
     }
 }
 
@@ -297,11 +305,8 @@ impl<'case> Scan<'case> {
         let metadata =
             ArrowReaderMetadata::try_new(builder.metadata().clone(), ArrowReaderOptions::default())
                 .map_err(storage)?;
-        let native_mask = self
-            .native
-            .has_filter()
-            .then(|| native_keys::projection(&metadata, self.guard_identity.as_deref()))
-            .flatten();
+        let native_mask =
+            native_keys::active_projection(self.native, &metadata, self.guard_identity.as_deref());
         let predicate = native_mask
             .as_ref()
             .map(|mask| (mask, Some(self.native)))
@@ -780,7 +785,12 @@ impl<'case> Scan<'case> {
         let origin = event.origin();
         let source = source_fields(raw, parser, origin.parser_version(), self.context.decoders);
         let has_source = source.is_some();
-        let raw = evidence_projection(event, raw, source, self.query.requests_event_code());
+        let raw = evidence_projection(
+            event,
+            raw,
+            source.as_ref(),
+            self.query.requests_event_code(),
+        );
         let screened = self
             .context
             .guard
@@ -1045,7 +1055,7 @@ fn within_row_scope(scope: &CaseScope, event: &CommonEventV1, parser: &str) -> b
 pub(in crate::parquet_store) fn evidence_projection(
     event: &CommonEventV1,
     raw: &str,
-    source: Option<Value>,
+    source: Option<&Value>,
     include_code: bool,
 ) -> Value {
     let unstructured = source.is_none().then_some(raw);
