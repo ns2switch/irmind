@@ -39,8 +39,20 @@ impl LargeCaseUseCases<'_, '_> {
         mode: SourceCheckMode,
         cancel: &CancellationToken,
     ) -> Result<SourceCheckReport, AppError> {
-        let index = read_manifest_index(&self.engine.audit_log.entries(id)?)?;
+        let entries = self.engine.audit_log.entries(id)?;
+        let needs_key_verification = match entries.first() {
+            Some(root) => crate::case_format::permits_native_keys(
+                crate::case_format::case_root_version(root)?,
+            ),
+            None => false,
+        };
+        let index = read_manifest_index(&entries)?;
         let total = index.sources.len();
+        let sources_for_rebuild = if needs_key_verification && mode == SourceCheckMode::Full {
+            index.sources.clone()
+        } else {
+            Vec::new()
+        };
         let selected = select_sources(index.sources, mode)?;
         let checked = selected.len();
         let mut missing_or_changed = Vec::new();
@@ -63,6 +75,22 @@ impl LargeCaseUseCases<'_, '_> {
             if verified.is_err() {
                 missing_or_changed.push(source.sha256.as_str().to_owned());
             }
+        }
+        if needs_key_verification
+            && mode == SourceCheckMode::Full
+            && missing_or_changed.is_empty()
+            && !index.artifacts.is_empty()
+        {
+            // Compare the index with a reconstruction of authenticated
+            // originals, including when a different index was re-signed.
+            self.store.rebuild_compare(
+                id,
+                source_root,
+                &sources_for_rebuild,
+                &index.artifacts,
+                self.parser,
+                cancel,
+            )?;
         }
         let mut original_authorization_limited = false;
         if !authorized.is_empty()

@@ -13,6 +13,7 @@ pub(super) fn same_family(actual: &str, requested: &str) -> bool {
 pub(super) fn expected_type(name: &str, precise: bool) -> DataType {
     match name {
         "record_index" | "source_offset" => DataType::UInt64,
+        name if super::native_index::COLUMNS.contains(&name) => DataType::UInt64,
         "submicro_nanos" | "entity_field" | "event_role_bits" => DataType::UInt16,
         "event_category_bits" | "event_type_bits" => DataType::UInt32,
         "event_outcome" | "event_kind" | "entity_role" | "time_precision" => DataType::UInt8,
@@ -94,7 +95,22 @@ fn validate_columns(id: irmind_domain::ArtifactSchemaV2, schema: &Schema) -> Res
         names.push("scope_cluster");
     }
     names.extend(super::common_format::extra_columns(id));
-    if names.len() != schema.fields().len() {
+    // Auxiliary columns are never required for reading the signed event.
+    // The index reader checks its version and physical types separately.
+    let auxiliary = if id == irmind_domain::ArtifactSchemaV2::CommonEvents
+        && schema
+            .metadata()
+            .contains_key(super::native_index::METADATA)
+    {
+        schema
+            .fields()
+            .iter()
+            .filter(|field| super::native_index::COLUMNS.contains(&field.name().as_str()))
+            .count()
+    } else {
+        0
+    };
+    if names.len() + auxiliary != schema.fields().len() {
         return Err(invalid_source());
     }
     for name in names {

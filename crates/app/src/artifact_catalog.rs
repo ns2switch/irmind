@@ -49,7 +49,7 @@ impl ArtifactCatalogBuilder {
         use irmind_domain::{AuditEventKind, EvtxIngestSummaryV1, SourceManifestV2};
         if entry.kind == AuditEventKind::CaseCreated {
             self.windows_common_v2 = crate::case_format::case_root_version(entry)
-                .is_ok_and(|version| version == crate::case_format::COMMON_EVENT_V2_CASE_VERSION);
+                .is_ok_and(crate::case_format::permits_common_event_v2);
         }
         let invalid = || AppError::InvalidChain(entry.seq);
         if self.mapped.has_pending()

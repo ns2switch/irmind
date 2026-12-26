@@ -24,6 +24,7 @@ mod format;
 pub(crate) use format::validate_common_export_schema;
 mod local;
 mod mapped;
+mod native_index;
 mod original_read;
 mod partitioning;
 mod profile;
@@ -71,6 +72,7 @@ pub struct ParquetStore {
     workers: Arc<workers::WorkerSettings>,
     query_limits: Arc<query::QueryLimits>,
     profile: Option<Arc<ParquetProfile>>,
+    native_index: bool,
     mapping_catalog: Option<Arc<irmind_app::source_mapping::MappingCatalog>>,
     cloudtrail_partials: Arc<scan::event_query::cloudtrail_hourly::capture::CommittedPartials>,
     capture_origin: Option<query_capture::CaptureOrigin>,
@@ -91,6 +93,7 @@ impl ParquetStore {
             workers: Arc::default(),
             query_limits: Arc::default(),
             profile: None,
+            native_index: false,
             mapping_catalog: None,
             cloudtrail_partials: Arc::default(),
             capture_origin: None,

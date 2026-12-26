@@ -76,6 +76,8 @@ pub(super) fn decode_projected(
             hash,
             routes,
             aggregate.map(|aggregate| (aggregate, source)),
+            source,
+            store.native_index,
         )
     };
     if lanes == 0 {
@@ -147,6 +149,8 @@ pub(in crate::parquet_store) fn project_row(
     hash: &irmind_domain::EvidenceHash,
     routes: &Routes,
     aggregate: Option<(&Preparation<'_>, &Tainted<SourceRecordV1>)>,
+    source: &Tainted<SourceRecordV1>,
+    native_index: bool,
 ) -> Result<RecordRow, AppError> {
     let route = routes
         .get(&mapped.identity)
@@ -156,6 +160,13 @@ pub(in crate::parquet_store) fn project_row(
     mapped.output.inspect(|output| {
         let result = RecordRow::from_mapping(output, mapped.output.provenance(), id, hash, route)
             .map(|mut row| {
+                if native_index {
+                    source.inspect(|source| {
+                        row.native_keys = Some(
+                            crate::parquet_store::native_index::Keys::from_record(source),
+                        );
+                    });
+                }
                 if let Some((aggregate, source)) = aggregate
                     && mapped
                         .identity

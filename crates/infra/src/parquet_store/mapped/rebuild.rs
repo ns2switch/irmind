@@ -87,6 +87,10 @@ impl ParquetStore {
         entries: &[SignedEntry],
         cancel: &CancellationToken,
     ) -> Result<usize, AppError> {
+        let root_entry = entries.first().ok_or_else(invalid_source)?;
+        let version = irmind_app::case_format::case_root_version(root_entry)?;
+        let mut store = self.clone();
+        store.native_index = irmind_app::case_format::permits_native_keys(version);
         let inventory = irmind_app::artifact_catalog(entries)?;
         let inputs = Inputs::from_entries(entries)?;
         let workspace = TempWorkspace::new(&self.spool_dir(case)?)?;
@@ -104,7 +108,7 @@ impl ParquetStore {
             }
             match mapped.pipeline().derivation() {
                 ArtifactDerivationV1::Mapped => {
-                    let generated = self.rebuild_mapping_source(
+                    let generated = store.rebuild_mapping_source(
                         (case, root, &workspace.path),
                         mapped,
                         &inputs,

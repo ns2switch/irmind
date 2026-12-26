@@ -3,6 +3,7 @@ use super::{
     time_bounds::{TimeBound, compare_event_rows},
 };
 use crate::graph_port::QueryCatalog;
+use crate::parquet_store::native_index::Keys;
 use crate::parquet_store::{format, invalid_source, query, time_cell};
 use irmind_app::{
     CancellationToken, EvtxFieldResult, EvtxFields, EvtxQueryAnswer, EvtxQueryRow, EvtxQueryStatus,
@@ -44,6 +45,7 @@ type RowKey = (IndexedInstant, EvidenceHash, u64);
 
 struct Scan<'a> {
     query: &'a EvtxQuery,
+    native_filter: Keys,
     scope: &'a CaseScope,
     catalog: &'a QueryCatalog,
     spec: ScanSpec<'a>,
@@ -70,8 +72,14 @@ impl ParquetStore {
                 .map(IndexedTime::instant)
                 .map_err(|_| invalid_source())
         };
+        let native_filter = if catalog.native_keys_admitted {
+            Keys::evtx_filter(query)
+        } else {
+            Keys::default()
+        };
         let mut scan = Scan {
             query,
+            native_filter,
             scope,
             catalog,
             spec: ScanSpec {
@@ -121,9 +129,11 @@ impl Scan<'_> {
         let bytes = projected_group_bytes(group, &open.mask)?;
         let rows = usize::try_from(group.num_rows()).map_err(|_| invalid_source())?;
         // Reserve room for both the confirmed rejections and the retained records.
-        let predicate = (rows <= MAX_ROWS.saturating_sub(self.answer.rows_inspected))
-            .then(|| prefilter::mask(&open.metadata))
-            .flatten();
+        let predicate =
+            prefilter::mask(&open.metadata, self.native_filter.has_filter()).filter(|predicate| {
+                matches!(predicate, prefilter::Prefilter::Native(_))
+                    || rows <= MAX_ROWS.saturating_sub(self.answer.rows_inspected)
+            });
         if predicate.is_some() || bytes > self.remaining_group_bytes() {
             open.load_page_index(artifact.size())?;
         }
@@ -160,11 +170,11 @@ impl Scan<'_> {
         &mut self,
         planner: &super::event_query::pages::Group<'_>,
         open: &ordered::OpenArtifact,
-        predicate: Option<&parquet::arrow::ProjectionMask>,
+        predicate: Option<&prefilter::Prefilter>,
         sources: &[EvidenceHash],
     ) -> Result<bool, AppError> {
         use super::event_query::pages::Plan;
-        let mask = predicate.unwrap_or(&open.mask);
+        let mask = predicate.map_or(&open.mask, prefilter::Prefilter::projection);
         let capacity = self.remaining_group_bytes();
         let Some(plan) = planner.select(mask, capacity, &mut self.decoded_bytes)? else {
             if !self.stop()? {

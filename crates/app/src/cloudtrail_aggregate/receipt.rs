@@ -178,7 +178,7 @@ impl Engine<'_> {
             return Ok(None);
         };
         let format = crate::case_format::case_root_version(root)?;
-        let legacy_evtx_notice = (format != crate::case_format::COMMON_EVENT_V2_CASE_VERSION
+        let legacy_evtx_notice = (!crate::case_format::permits_common_event_v2(format)
             && entries.iter().any(|entry| {
                 entry.seq > after_sequence && entry.kind == AuditEventKind::EvtxIngestSummaryV1
             }))

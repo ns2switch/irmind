@@ -498,8 +498,9 @@ impl ChainState {
             .with_trusted_key(&entry.actor, &entry.public_key)
             .map_err(|_| AppError::InvalidChain(entry.seq))?;
         if index == 0 {
-            self.windows_common_v2 = irmind_app::case_format::case_root_version(&entry)?
-                == irmind_app::case_format::COMMON_EVENT_V2_CASE_VERSION;
+            self.windows_common_v2 = irmind_app::case_format::permits_common_event_v2(
+                irmind_app::case_format::case_root_version(&entry)?,
+            );
             irmind_app::budget_status(
                 std::slice::from_ref(&entry),
                 &irmind_domain::PolicyRules::default(),

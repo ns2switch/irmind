@@ -3,6 +3,7 @@ use irmind_app::{SignedOperation, VerifiedIndexedCase, seal_challenge, sha256};
 use std::collections::{BTreeMap, BTreeSet};
 
 struct CatalogContents {
+    native_keys_admitted: bool,
     artifacts: Option<Vec<ParquetArtifact>>,
     source_names: BTreeMap<String, String>,
     record_limits: BTreeMap<EvidenceHash, u64>,
@@ -14,6 +15,7 @@ struct CatalogContents {
 use irmind_domain::{AuditEventKind, EvidenceHash, ParquetArtifact, SourceManifestV2};
 
 pub(crate) struct CachedCatalog {
+    native_keys_admitted: bool,
     seq: u64,
     hash: [u8; 32],
     operation_seq: u64,
@@ -49,6 +51,7 @@ impl LocalStore {
         let contents =
             collect_signed_artifacts(&entries, Vec::new(), id, last, self.custody_worker_limit())?;
         Ok(super::QueryCatalog {
+            native_keys_admitted: contents.native_keys_admitted,
             artifacts: contents.artifacts.unwrap_or_default(),
             source_names: contents.source_names,
             record_limits: contents.record_limits,
@@ -63,6 +66,7 @@ impl LocalStore {
         let cache = self.graph_catalog.lock().map_err(storage)?;
         let data = cache.get(id).ok_or(AppError::InvalidChain(0))?;
         Ok(super::QueryCatalog {
+            native_keys_admitted: data.native_keys_admitted,
             artifacts: data.artifacts.clone().unwrap_or_default(),
             source_names: data.source_names.clone(),
             record_limits: data.record_limits.clone(),
@@ -97,6 +101,7 @@ impl LocalStore {
         self.verify_installed_mapping_metadata(case.entries())?;
         let contents = catalog_from_verified_entries(case.entries(), head)?;
         Ok(super::QueryCatalog {
+            native_keys_admitted: contents.native_keys_admitted,
             artifacts: contents.artifacts.unwrap_or_default(),
             source_names: contents.source_names,
             record_limits: contents.record_limits,
@@ -127,6 +132,7 @@ impl LocalStore {
         self.verify_installed_mapping_metadata(prefix)?;
         let contents = catalog_from_verified_entries(prefix, checkpoint)?;
         Ok(super::QueryCatalog {
+            native_keys_admitted: contents.native_keys_admitted,
             artifacts: contents.artifacts.unwrap_or_default(),
             source_names: contents.source_names,
             record_limits: contents.record_limits,
@@ -182,6 +188,7 @@ impl LocalStore {
             Vec::new()
         };
         let CatalogContents {
+            native_keys_admitted,
             artifacts: selected,
             source_names,
             record_limits,
@@ -196,6 +203,7 @@ impl LocalStore {
         self.graph_catalog.lock().map_err(storage)?.insert(
             id.clone(),
             CachedCatalog {
+                native_keys_admitted,
                 seq: last.seq,
                 hash: last.hash,
                 operation_seq,
@@ -289,7 +297,11 @@ fn catalog_from_verified_entries(
     {
         return Err(AppError::InvalidChain(last.seq));
     }
+    let first = entries.first().ok_or(AppError::InvalidChain(last.seq))?;
+    let native_keys_admitted = irmind_app::case_format::case_root_version(first)
+        .is_ok_and(irmind_app::case_format::permits_native_keys);
     Ok(CatalogContents {
+        native_keys_admitted,
         artifacts: (!selected.is_empty()).then_some(selected),
         source_names,
         record_limits: catalog.record_limits,

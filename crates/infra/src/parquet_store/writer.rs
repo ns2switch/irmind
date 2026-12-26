@@ -132,6 +132,13 @@ impl ArtifactSink {
                     .set_column_bloom_filter_enabled(ColumnPath::from("entity_value"), true)
                     .set_column_bloom_filter_fpp(ColumnPath::from("entity_value"), 0.01);
             }
+            if batch
+                .schema()
+                .metadata()
+                .contains_key(super::native_index::METADATA)
+            {
+                properties = small_text_pages(properties);
+            }
             let properties = properties.build();
             let writer = ArrowWriter::try_new(
                 ProfiledFile::new(file, profile.clone(), reservation),
@@ -269,4 +276,13 @@ fn table_batches(rows: &[RecordRow]) -> Result<(RecordBatch, RecordBatch, Record
     let events = common::events(rows)?;
     let (entities, coobservations) = common::entity_tables(rows)?;
     Ok((events, entities, coobservations))
+}
+
+pub(super) fn small_text_pages(
+    properties: parquet::file::properties::WriterPropertiesBuilder,
+) -> parquet::file::properties::WriterPropertiesBuilder {
+    properties
+        .set_column_data_page_size_limit(ColumnPath::from("text"), 32 * 1024)
+        .set_column_dictionary_enabled(ColumnPath::from("text"), false)
+        .set_write_batch_size(32)
 }

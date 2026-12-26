@@ -8,7 +8,9 @@ impl crate::LocalStore {
         &self,
         request: &irmind_app::MappedIngestRequest<'_>,
     ) -> Result<std::borrow::Cow<'_, super::ParquetStore>, AppError> {
-        use irmind_app::case_format::{COMMON_EVENT_V2_CASE_VERSION, case_root_version};
+        use irmind_app::case_format::{
+            case_root_version, permits_common_event_v2, permits_native_keys,
+        };
         use std::{borrow::Cow, sync::Arc};
 
         let Some(catalog) = self.parquet.mapping_catalog.as_ref() else {
@@ -17,14 +19,18 @@ impl crate::LocalStore {
         let Some(first) = request.relative_paths.first() else {
             return Ok(Cow::Borrowed(&self.parquet));
         };
-        if request.parser.identity_for_source(first)?.name != "parser-evtx"
-            || case_root_version(&self.checked_case_root(request.case_id)?)?
-                != COMMON_EVENT_V2_CASE_VERSION
-        {
+        let version = case_root_version(&self.checked_case_root(request.case_id)?)?;
+        let native_index = permits_native_keys(version);
+        let windows_v2 = request.parser.identity_for_source(first)?.name == "parser-evtx"
+            && permits_common_event_v2(version);
+        if !native_index && !windows_v2 {
             return Ok(Cow::Borrowed(&self.parquet));
         }
         let mut store = self.parquet.clone();
-        store.mapping_catalog = Some(Arc::new(catalog.for_common_event_v2_case()));
+        store.native_index = native_index;
+        if windows_v2 {
+            store.mapping_catalog = Some(Arc::new(catalog.for_common_event_v2_case()));
+        }
         Ok(Cow::Owned(store))
     }
 }
@@ -110,7 +116,7 @@ impl LargeCaseStore for crate::LocalStore {
         capture: &irmind_app::source_queries::SourceQueryResultV1,
         cancel: &CancellationToken,
     ) -> Result<Box<dyn irmind_app::PreparedMappedIngest>, AppError> {
-        self.parquet
+        self.mapped_ingestion_store(request)?
             .prepare_source_query_capture(request, capture, cancel)
     }
 

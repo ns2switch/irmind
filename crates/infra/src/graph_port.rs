@@ -12,6 +12,7 @@ pub(crate) struct CloudTrailInventory {
 }
 
 pub(crate) struct QueryCatalog {
+    pub(crate) native_keys_admitted: bool,
     pub(crate) artifacts: Vec<ParquetArtifact>,
     record_limits: std::collections::BTreeMap<EvidenceHash, u64>,
     pub(crate) empty_evtx_sources: std::collections::BTreeSet<EvidenceHash>,
@@ -26,6 +27,7 @@ impl QueryCatalog {
         record_limits: std::collections::BTreeMap<EvidenceHash, u64>,
     ) -> Self {
         Self {
+            native_keys_admitted: false,
             artifacts,
             evtx_sources: record_limits.keys().cloned().collect(),
             record_limits,

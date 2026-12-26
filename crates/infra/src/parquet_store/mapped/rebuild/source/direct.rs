@@ -107,7 +107,8 @@ impl ParquetStore {
         let (sources, all_sources) = source_groups;
         let alias = crate::parquet_store::TempWorkspace::new(&self.spool_dir(case)?)?;
         let remote = all_sources.iter().any(|s| s.source.source.contains("://"));
-        let fresh = Self::open_mapped(workspace, Arc::new(catalog))?;
+        let mut fresh = Self::open_mapped(workspace, Arc::new(catalog))?;
+        fresh.native_index = self.native_index;
         let (source_root, paths, capture_origin) = if let [(set, source)] = sources
             && set.reference().kind() == irmind_domain::SourceKind::ToolResult
         {

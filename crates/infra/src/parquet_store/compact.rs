@@ -113,7 +113,23 @@ pub(super) fn write_inputs(
                     ArrowWriter::try_new(
                         output.take().ok_or_else(invalid_source)?,
                         common_schema.clone().unwrap_or_else(|| batch.schema()),
-                        Some(properties.clone()),
+                        Some(
+                            if batch
+                                .schema()
+                                .metadata()
+                                .contains_key(super::native_index::METADATA)
+                                || common_schema.as_ref().is_some_and(|schema| {
+                                    schema
+                                        .metadata()
+                                        .contains_key(super::native_index::METADATA)
+                                })
+                            {
+                                super::writer::small_text_pages(properties.clone().into_builder())
+                                    .build()
+                            } else {
+                                properties.clone()
+                            },
+                        ),
                     )
                     .map_err(storage)?,
                 );

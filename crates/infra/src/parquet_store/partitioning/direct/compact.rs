@@ -272,6 +272,8 @@ pub(super) fn replay(
                     aggregate
                         .as_ref()
                         .map(|aggregate| (aggregate, prepared.source())),
+                    prepared.source(),
+                    store.native_index,
                 )
             })?;
             ensure_row_matches_locator(&row, locator)?;

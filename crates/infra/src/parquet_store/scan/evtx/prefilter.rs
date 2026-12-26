@@ -4,11 +4,31 @@ use super::{
     time_cell,
 };
 use crate::parquet_store::scan::event_query::{pages, read_bound_event};
+use crate::parquet_store::scan::native_keys;
 use irmind_domain::{COMMON_EVENT_V2, CommonEventV1, CommonField, CommonValue};
 use parquet::arrow::{ProjectionMask, arrow_reader::RowSelection};
 use std::ops::Range;
 
-pub(super) fn mask(metadata: &ArrowReaderMetadata) -> Option<ProjectionMask> {
+pub(super) enum Prefilter {
+    Native(ProjectionMask),
+    Common(ProjectionMask),
+}
+
+impl Prefilter {
+    pub(super) const fn projection(&self) -> &ProjectionMask {
+        match self {
+            Self::Native(mask) | Self::Common(mask) => mask,
+        }
+    }
+}
+
+pub(super) fn mask(
+    metadata: &ArrowReaderMetadata,
+    native_keys_admitted: bool,
+) -> Option<Prefilter> {
+    if native_keys_admitted && let Some(mask) = native_keys::projection(metadata) {
+        return Some(Prefilter::Native(mask));
+    }
     let schema = metadata.schema();
     if schema.metadata().get("irmind.common.schema")?.as_str() != COMMON_EVENT_V2 {
         return None;
@@ -26,10 +46,10 @@ pub(super) fn mask(metadata: &ArrowReaderMetadata) -> Option<ProjectionMask> {
         .iter()
         .map(|column| schema.index_of(column).ok())
         .collect::<Option<Vec<_>>>()?;
-    Some(ProjectionMask::leaves(
+    Some(Prefilter::Common(ProjectionMask::leaves(
         metadata.metadata().file_metadata().schema_descr(),
         leaves,
-    ))
+    )))
 }
 
 fn differs(query: &EvtxQuery, event: &CommonEventV1) -> bool {
@@ -57,16 +77,28 @@ impl Scan<'_> {
         &mut self,
         planner: &pages::Group<'_>,
         open: &OpenArtifact,
-        predicate: Option<&ProjectionMask>,
+        predicate: Option<&Prefilter>,
         selection: pages::Selection,
         sources: &[EvidenceHash],
     ) -> Result<bool, AppError> {
         let Some(predicate) = predicate else {
             return self.read_page_selection(planner, open, selection, sources);
         };
-        let Some(rows) = self.prefilter(planner, predicate, selection, sources)? else {
-            return Ok(false);
+        let rows = match predicate {
+            Prefilter::Native(mask) => {
+                self.decoded_bytes += selection.bytes;
+                native_keys::read_candidates(planner, mask, &selection.rows, self.native_filter)?
+            }
+            Prefilter::Common(mask) => {
+                let Some(rows) = self.prefilter(planner, mask, selection, sources)? else {
+                    return Ok(false);
+                };
+                rows
+            }
         };
+        if self.stop()? {
+            return Ok(false);
+        }
         if !rows.selects_any() {
             return Ok(true);
         }
