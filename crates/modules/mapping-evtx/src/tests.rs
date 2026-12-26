@@ -639,11 +639,12 @@ fn grouped_rules_require_the_exact_channel_provider_and_event() {
                 }
             });
             let expected = mapper.map(&source(0, &raw)).unwrap();
-            assert_ne!(expected.record().common.event().categories().bits(), 0);
+            let header = expected.record().common.event();
+            assert!(header.categories().bits() != 0 || header.types().bits() != 0);
 
             for (field, wrong, valid) in [
                 ("EventID", "65535", id),
-                ("Channel", "Application", channel),
+                ("Channel", "Synthetic channel", channel),
             ] {
                 raw["Event"]["System"][field] = json!(wrong);
                 assert!(mapper.map(&source(0, &raw)).is_err());
@@ -821,14 +822,14 @@ fn reviewed_windows_rules_keep_the_observer_and_scope_named_accounts() {
                     "TargetUserName":"target", "TargetDomainName":"LAB", "TargetSid":"NULL SID",
                     "TargetUserSid":"NULL SID", "SubjectLogonId":"0x1234", "LogonID":"0x1234",
                     "NewTargetUserName":"target", "AccountName":"actor", "AccountDomain":"LAB",
-                    "Detection User":"LAB\\subject", "Detection ID":"synthetic-detection",
+                    "Detection User":r"LAB\subject", "Detection ID":"synthetic-detection",
                     "IpAddress":"192.0.2.17", "ClientAddress":"192.0.2.17"
                 },
                 "UserData":{
-                    "EventXML":{"User":"LAB\\actor", "Address":"192.0.2.17", "Param1":"actor",
+                    "EventXML":{"User":r"LAB\actor", "Address":"192.0.2.17", "Param1":"actor",
                         "Param2":"LAB", "Param3":"192.0.2.17", "SessionID":"4", "Session":"4",
                         "TargetSession":"4", "Reason":"11"},
-                    "Operation_TemporaryEssStarted":{"User":"LAB\\actor"}
+                    "Operation_TemporaryEssStarted":{"User":r"LAB\actor"}
                 }
             }});
             let output = mapper.map(&source(0, &raw)).unwrap();
@@ -897,4 +898,211 @@ fn check_session_action(id: &str, action: Option<&str>) {
         _ => None,
     };
     assert_eq!(action, expected, "{id}");
+}
+
+#[test]
+fn additional_windows_rules_preserve_classification_and_recorded_observer() {
+    use irmind_domain::{CommonEventSchema, EntityRole};
+
+    for mapper in WindowsChannelMapping::group(&[], CommonEventSchema::V2).unwrap() {
+        for selector in mapper.manifest().selectors() {
+            let native = selector.discriminators();
+            let id = native[&SourceDiscriminator::RecordType].as_str();
+            let channel = &native[&SourceDiscriminator::Channel];
+            let provider = &native[&SourceDiscriminator::Provider];
+            let raw = native_rule_fixture(id, channel, provider);
+            let normal = mapper.map(&source(0, &raw)).unwrap();
+            let common = &normal.record().common;
+            assert!(
+                common
+                    .observations()
+                    .values()
+                    .iter()
+                    .any(|observation| observation.field() == F::HostName
+                        && observation.role() == EntityRole::Observer),
+                "{channel}: {id}"
+            );
+            assert_additional_account(id, common);
+            assert!(
+                common
+                    .observations()
+                    .values()
+                    .iter()
+                    .all(|observation| !matches!(
+                        observation.entity().value(),
+                        "S-1-0-0" | "NULL SID"
+                    )),
+                "{id}"
+            );
+            let mut changed = raw.clone();
+            for malformed in [
+                json!(""),
+                json!("a".repeat(5000)),
+                json!("control\tline"),
+                json!(32),
+                json!({"invalid": true}),
+                json!(["invalid"]),
+                json!(null),
+            ] {
+                changed["Event"]["EventData"] = json!({
+                    "SubjectUserName":malformed,
+                    "TargetUserName":malformed,
+                    "User":malformed,
+                    "jobOwner":malformed,
+                    "param7":malformed,
+                    "ObjectName":malformed,
+                    "SourceAddress":malformed,
+                    "DestAddress":malformed,
+                    "Name":raw["Event"]["EventData"]["Name"],
+                    "Value":malformed,
+                    "ProcessName":malformed,
+                    "ProcessId":malformed,
+                });
+                let mapped = mapper.map(&source(0, &changed)).unwrap();
+                assert_eq!(mapped.record().common.event(), common.event(), "{id}");
+                assert_eq!(
+                    mapped.record().common.context().get(F::HostName),
+                    common.context().get(F::HostName),
+                    "{id}"
+                );
+            }
+        }
+    }
+}
+
+fn native_rule_fixture(id: &str, channel: &str, provider: &str) -> Value {
+    json!({"Event":{
+        "System":{"Computer":"observer.invalid","EventID":id,"Channel":channel,
+            "Provider":{"#attributes":{"Name":provider}}},
+        "EventData":{
+            "SubjectUserName":r"LAB\actor","SubjectUserSid":"S-1-0-0",
+            "TargetUserName":r"LAB\target","TargetSid":"NULL SID",
+            "User":r"LAB\subject","param7":r"LAB\caller","jobOwner":r"LAB\owner",
+            "ObjectName":"C:\\example.txt","ObjectType":"File",
+            "Name":if id == "1024" { "Server Name" } else { "ServerAddress" },
+            "Value":"192.0.2.21",
+            "SourceAddress":"192.0.2.22","DestAddress":"192.0.2.23",
+            "ProcessId":"0x1234","ProcessID":"4660","CallerProcessId":"0x1234"
+        },
+        "UserData":{"RuleAndFileData":{"TargetUser":"S-1-0-0","FilePath":"C:\\example.txt"}}
+    }})
+}
+
+fn assert_additional_account(id: &str, common: &irmind_domain::CommonEventV1) {
+    use irmind_domain::{CommonValue, EntityIdentityScope};
+    if let Some(CommonValue::Text(user)) = common.context().get(F::UserName)
+        && matches!(
+            id,
+            "3" | "1006"
+                | "1007"
+                | "1008"
+                | "1074"
+                | "4656"
+                | "4657"
+                | "4660"
+                | "4663"
+                | "4673"
+                | "4674"
+                | "4616"
+                | "4798"
+                | "4799"
+                | "4727"
+                | "4729"
+                | "4731"
+                | "4733"
+                | "4735"
+                | "4737"
+                | "4741"
+                | "4742"
+                | "4743"
+        )
+    {
+        assert!(!user.as_str().contains('\\'), "{id}");
+        assert!(
+            common
+                .observations()
+                .values()
+                .iter()
+                .any(|observation| observation.field() == F::UserName
+                    && matches!(observation.entity().scope(), EntityIdentityScope::Account(domain)
+                    if domain.as_str() == "LAB")),
+            "{id}"
+        );
+    }
+}
+
+#[test]
+fn network_permission_and_rdp_initiation_keep_unknown_outcome() {
+    use irmind_domain::{CommonEventSchema, EventOutcome};
+    let catalog = WindowsChannelMapping::group(&[], CommonEventSchema::V2).unwrap();
+    let cases = [
+        ("5156", "Security", "Microsoft-Windows-Security-Auditing"),
+        ("5158", "Security", "Microsoft-Windows-Security-Auditing"),
+        (
+            "1024",
+            "Microsoft-Windows-TerminalServices-RDPClient/Operational",
+            "Microsoft-Windows-TerminalServices-ClientActiveXCore",
+        ),
+        (
+            "1102",
+            "Microsoft-Windows-TerminalServices-RDPClient/Operational",
+            "Microsoft-Windows-TerminalServices-ClientActiveXCore",
+        ),
+    ];
+    for (id, channel, provider) in cases {
+        let input = source(
+            0,
+            &json!({"Event":{"System":{"Computer":"observer.invalid",
+            "EventID":id,"Channel":channel,"Provider":{"#attributes":{"Name":provider}}},"EventData":{}}}),
+        );
+        let results: Vec<_> = catalog
+            .iter()
+            .filter_map(|mapping| mapping.map(&input).ok())
+            .collect();
+        assert_eq!(results.len(), 1);
+        assert_eq!(
+            results[0].record().common.event().outcome(),
+            EventOutcome::Unknown
+        );
+    }
+}
+
+#[test]
+fn rdp_client_projects_only_the_matching_destination_type() {
+    let channel = "Microsoft-Windows-TerminalServices-RDPClient/Operational";
+    let provider = "Microsoft-Windows-TerminalServices-ClientActiveXCore";
+    for id in ["1024", "1102"] {
+        let mut raw = native_rule_fixture(id, channel, provider);
+        let mapper = WindowsChannelMapping::group(&[], irmind_domain::CommonEventSchema::V2)
+            .unwrap()
+            .into_iter()
+            .find(|mapper| {
+                mapper.manifest().selectors().iter().any(|selector| {
+                    selector
+                        .discriminators()
+                        .get(&SourceDiscriminator::Channel)
+                        .is_some_and(|value| value == channel)
+                })
+            })
+            .unwrap();
+        for (value, ip, domain) in [
+            ("192.0.2.21", true, false),
+            ("2001:db8::1", true, false),
+            ("workstation", false, true),
+            ("rdp.example.test", false, true),
+            ("", false, false),
+            ("host\tname", false, false),
+            ("https://example.test/", false, false),
+        ] {
+            raw["Event"]["EventData"]["Value"] = json!(value);
+            let mapped = mapper.map(&source(0, &raw)).unwrap();
+            let fields = mapped.record().common.context();
+            assert_eq!(fields.get(F::DestinationIp).is_some(), ip, "{id} {value:?}");
+            assert_eq!(
+                fields.get(F::DestinationDomain).is_some(),
+                domain,
+                "{id} {value:?}"
+            );
+        }
+    }
 }

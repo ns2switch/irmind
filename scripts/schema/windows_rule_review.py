@@ -10,6 +10,7 @@ ROOT = Path(__file__).resolve().parents[2]
 WINDOWS = ROOT / "crates/modules/mapping-evtx/src/tables"
 SUPPLEMENT = ROOT / "crates/bin/src/startup/registration/mapping/evtx"
 REVIEW = ROOT / "docs/development/windows-event-rules.md"
+ADDITIONAL_REVIEW = ROOT / "docs/development/windows-additional-event-rules.md"
 ECS = json.loads((Path(__file__).parent / "ecs-9.5.0.json").read_text(encoding="utf-8"))
 # These published classifications carry an earlier meaning. Changing them
 # would alter the Windows compatibility projection for unrelated events.
@@ -66,8 +67,11 @@ def native_operation_exceptions():
     }
 
 
-def render_review(document):
-    proposed = {p.stem: tomllib.loads(p.read_text(encoding="utf-8")) for p in (WINDOWS / "windows").glob("*.toml")}
+def render_review(document, directory="windows"):
+    tables = [tomllib.loads(p.read_text(encoding="utf-8")) for p in (WINDOWS / directory).glob("*.toml")]
+    proposed = {table["native_type"]: table for table in tables}
+    if len(proposed) != len(tables):
+        raise ValueError(f"Duplicate EventID within {directory}")
     seen = set()
     output = []
     for line in document.splitlines():
@@ -85,18 +89,23 @@ def render_review(document):
                 if field["target"] in {"user.name", "user.target.name"} and role == "context":
                     raise ValueError(f"Unobserved account in event {event_id}")
             assert ("`System.Computer` → `host.name` (observer)") in fields
-            fields.extend(METADATA.get(event_id, ()))
+            if directory == "windows":
+                fields.extend(METADATA.get(event_id, ()))
             if event_id == "4740":
                 fields.append("`EventData.TargetDomainName` retains the caller computer in the original; no account domain is inferred")
-            classification, = rule["rules"]
-            category = ", ".join(classification["categories"])
-            event_type = ", ".join(classification["types"])
-            outcome = classification["outcome"]
-            action = f"<br>Action `{ACTIONS[event_id]}`" if event_id in ACTIONS else ""
+            summaries = []
+            for classification in rule["rules"]:
+                category = ", ".join(classification["categories"]) or "unclassified"
+                event_type = ", ".join(classification["types"])
+                outcome = classification["outcome"]
+                conditions = [f"{c['path'][-1]} is {c['predicate']['value']}" for c in classification.get("when", ())]
+                qualifier = f" ({', '.join(conditions)})" if conditions else ""
+                summaries.append(f"{category} / {event_type} / {outcome}{qualifier}")
+            action = f"<br>Action `{ACTIONS[event_id]}`" if directory == "windows" and event_id in ACTIONS else ""
             if event_id == "40":
                 action += " when the reason establishes a disconnect without a replacement or logoff"
             line = (f"| {event_id} | `{rule['channel']}` / `{rule['provider']}` | "
-                    f"{'<br>'.join(fields)} | {category} / {event_type} / {outcome}{action} | {match[2]} |")
+                    f"{'<br>'.join(fields)} | {'<br>'.join(summaries)}{action} | {match[2]} |")
         output.append(line)
     if seen != set(proposed):
         raise ValueError("The review does not cover every proposed Windows event")
@@ -107,12 +116,13 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--write", action="store_true")
     args = parser.parse_args()
-    original = REVIEW.read_text(encoding="utf-8")
-    generated = render_review(original)
-    if args.write:
-        REVIEW.write_text(generated, encoding="utf-8")
-    elif original != generated:
-        parser.exit(1, "The Windows review table differs from the active rules.\n")
+    for document, directory in ((REVIEW, "windows"), (ADDITIONAL_REVIEW, "windows-additional")):
+        original = document.read_text(encoding="utf-8")
+        generated = render_review(original, directory)
+        if args.write:
+            document.write_text(generated, encoding="utf-8")
+        elif original != generated:
+            parser.exit(1, f"The Windows review table in {document.name} differs from the active rules.\n")
 
 
 if __name__ == "__main__":

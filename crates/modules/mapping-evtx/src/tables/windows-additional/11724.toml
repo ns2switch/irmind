@@ -1,0 +1,30 @@
+# Field locations (MIT): https://github.com/EricZimmerman/evtx/blob/d1364c1e59cc124d24643106cae7615476946372/evtx/Maps/Application_MsiInstaller_11724.map
+
+interpreter = "irmind-mapping-tables-v2"
+id = "mapping-evtx-additional-11724"
+version = "evtx-additional-11724-v1"
+target_schema = "irmind-common-event-v1"
+source_contract = "irmind-source-record-v1"
+parser = "parser-evtx"
+format = "evtx"
+format_version = "evtx-source-v1"
+provider = "MsiInstaller"
+channel = "Application"
+native_type = "11724"
+parser_versions = ["evtx-source-v1"]
+
+[partition]
+host = ["Event", "System", "Computer"]
+
+[[fields]]
+source = ["Event", "System", "Computer"]
+target = "host.name"
+omit_invalid = true
+omit_text = ["", "-", "N/A", "%%1793"]
+observation = { kind = "host", role = "observer", scope = { kind = "host", path = ["Event", "System", "Computer"] } }
+
+[[rules]]
+categories = ["package"]
+types = ["deletion"]
+outcome = "success"
+kind = "event"

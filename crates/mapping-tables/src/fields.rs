@@ -1,5 +1,6 @@
 mod convert;
 pub use convert::copy_common_value;
+use convert::endpoint_domain;
 mod observation;
 use super::{
     definition::{Conversion, Field, Partition},
@@ -89,7 +90,18 @@ impl CompiledField {
         &self,
         value: &irmind_mapping_contracts::source_mapping::SourceValue,
     ) -> bool {
-        matches!(value, irmind_mapping_contracts::source_mapping::SourceValue::Text(text) if self.omit_text.contains(text) || (matches!(self.conversion, Conversion::KubernetesServiceAccountName) && !text.starts_with("system:serviceaccount:")))
+        let Some(text) = value.as_text() else {
+            return false;
+        };
+        self.omit_text.contains(text)
+            || match self.conversion {
+                Conversion::KubernetesServiceAccountName => {
+                    !text.starts_with("system:serviceaccount:")
+                }
+                Conversion::EndpointIp => endpoint_domain(text),
+                Conversion::EndpointDomain => text.parse::<std::net::IpAddr>().is_ok(),
+                _ => false,
+            }
     }
 }
 fn compile_omit_text(values: Vec<String>) -> Result<BTreeSet<String>, MappingError> {
@@ -115,8 +127,8 @@ fn compatible(kind: CommonFieldType, conversion: Conversion) -> bool {
         C::Copy => !matches!(kind, T::Time | T::DnsAnswers),
         C::U64Id => matches!(kind, T::Text),
         C::Decimal | C::Hex => matches!(kind, T::Unsigned | T::Port | T::Pid | T::HttpStatus),
-        C::Ip => kind == T::Ip,
-        C::Domain | C::KubernetesServiceAccountName => kind == T::Text,
+        C::Ip | C::EndpointIp => kind == T::Ip,
+        C::Domain | C::EndpointDomain | C::KubernetesServiceAccountName => kind == T::Text,
         C::Md5 => kind == T::Md5,
         C::Sha1 => kind == T::Sha1,
         C::Sha256 => kind == T::Sha256,

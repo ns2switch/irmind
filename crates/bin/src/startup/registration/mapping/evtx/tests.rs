@@ -172,7 +172,22 @@ fn registered_supplemental_evtx_tables_match_only_their_own_events() {
         .unwrap();
     super::super::register_evtx(&mut registry).unwrap();
     let catalog = registry.mapping_catalog().unwrap();
-    assert!(catalog.manifests().len() <= 14);
+    let manifests = catalog.manifests();
+    let mut groups = BTreeMap::new();
+    for manifest in manifests.clone() {
+        for selector in manifest.selectors() {
+            let keys = selector.discriminators();
+            let group = (
+                &keys[&SourceDiscriminator::Channel],
+                &keys[&SourceDiscriminator::Provider],
+            );
+            if let Some(previous) = groups.insert(group, manifest.identity()) {
+                assert_eq!(previous, manifest.identity());
+            }
+        }
+    }
+    assert_eq!(groups.len(), manifests.len());
+    assert!(groups.len() <= 64);
     for vector in vectors() {
         let event = source(vector.id, vector.provider, vector.channel, &vector.payload);
         let (identity, mapped) = catalog.map(&event).unwrap();
