@@ -144,11 +144,13 @@ impl SourceMapper for WindowsChannelMapping {
             .get(&SourceDiscriminator::RecordType);
         let (_, mapper, proposed) = self
             .rules
-            .iter()
-            .find(|(id, (selector, _, _))| {
-                (id.is_none() || id.as_ref() == event_id) && selector.matches(source)
+            .get(&event_id.cloned())
+            .filter(|(selector, _, _)| selector.matches(source))
+            .or_else(|| {
+                self.rules
+                    .get(&None)
+                    .filter(|(selector, _, _)| selector.matches(source))
             })
-            .map(|(_, rule)| rule)
             .ok_or(MappingError::UnsupportedSourceValue)?;
         let output = match mapper.map(source) {
             Ok(output) => output,
@@ -201,4 +203,65 @@ const DEFINITIONS: &[&str] = &[
     include_str!("tables/windows/5861.toml"),
     include_str!("tables/windows/7034.toml"),
     include_str!("tables/windows/7040.toml"),
+    include_str!("tables/windows-additional/3.toml"),
+    include_str!("tables/windows-additional/6.toml"),
+    include_str!("tables/windows-additional/59.toml"),
+    include_str!("tables/windows-additional/60.toml"),
+    include_str!("tables/windows-additional/91.toml"),
+    include_str!("tables/windows-additional/400.toml"),
+    include_str!("tables/windows-additional/403.toml"),
+    include_str!("tables/windows-additional/600.toml"),
+    include_str!("tables/windows-additional/800.toml"),
+    include_str!("tables/windows-additional/1006.toml"),
+    include_str!("tables/windows-additional/1007.toml"),
+    include_str!("tables/windows-additional/1008.toml"),
+    include_str!("tables/windows-additional/1024.toml"),
+    include_str!("tables/windows-additional/1033.toml"),
+    include_str!("tables/windows-additional/1034.toml"),
+    include_str!("tables/windows-additional/1074.toml"),
+    include_str!("tables/windows-additional/rdp-client-1102.toml"),
+    include_str!("tables/windows-additional/4616.toml"),
+    include_str!("tables/windows-additional/4656.toml"),
+    include_str!("tables/windows-additional/4657.toml"),
+    include_str!("tables/windows-additional/4660.toml"),
+    include_str!("tables/windows-additional/4663.toml"),
+    include_str!("tables/windows-additional/4673.toml"),
+    include_str!("tables/windows-additional/4674.toml"),
+    include_str!("tables/windows-additional/4727.toml"),
+    include_str!("tables/windows-additional/4729.toml"),
+    include_str!("tables/windows-additional/4731.toml"),
+    include_str!("tables/windows-additional/4733.toml"),
+    include_str!("tables/windows-additional/4735.toml"),
+    include_str!("tables/windows-additional/4737.toml"),
+    include_str!("tables/windows-additional/4741.toml"),
+    include_str!("tables/windows-additional/4742.toml"),
+    include_str!("tables/windows-additional/4743.toml"),
+    include_str!("tables/windows-additional/4770.toml"),
+    include_str!("tables/windows-additional/4798.toml"),
+    include_str!("tables/windows-additional/4799.toml"),
+    include_str!("tables/windows-additional/5010.toml"),
+    include_str!("tables/windows-additional/5012.toml"),
+    include_str!("tables/windows-additional/5156.toml"),
+    include_str!("tables/windows-additional/5158.toml"),
+    include_str!("tables/windows-additional/6005.toml"),
+    include_str!("tables/windows-additional/6006.toml"),
+    include_str!("tables/windows-additional/6008.toml"),
+    include_str!("tables/windows-additional/8003.toml"),
+    include_str!("tables/windows-additional/8004.toml"),
+    include_str!("tables/windows-additional/8006.toml"),
+    include_str!("tables/windows-additional/8007.toml"),
+    include_str!("tables/windows-additional/11707.toml"),
+    include_str!("tables/windows-additional/11724.toml"),
 ];
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn each_reviewed_table_has_a_valid_definition() {
+        for definition in DEFINITIONS {
+            assert!(TableMapping::review(definition).is_ok(), "{definition}");
+        }
+    }
+}
