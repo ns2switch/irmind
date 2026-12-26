@@ -385,8 +385,8 @@ fn native_key_replay_rejects_resigned_changes_to_keys_and_protection() {
 fn replace_event_key(clean: &[u8], substitute: u64) -> Vec<u8> {
     use arrow_array::{RecordBatch, UInt64Array};
     use parquet::arrow::{ArrowWriter, arrow_reader::ParquetRecordBatchReaderBuilder};
-    let mut intermediate = tempfile::tempfile().unwrap();
     use std::io::{Seek, Write};
+    let mut intermediate = tempfile::tempfile().unwrap();
     intermediate.write_all(clean).unwrap();
     intermediate.rewind().unwrap();
     let builder = ParquetRecordBatchReaderBuilder::try_new(intermediate).unwrap();
@@ -431,7 +431,7 @@ fn resign_native_artifact(
         .find_map(
             |entry| match MappingProfileRecordV1::decode(&entry.payload).unwrap() {
                 MappingProfileRecordV1::Profile(profile) => Some(profile),
-                _ => None,
+                MappingProfileRecordV1::Snapshot(_) => None,
             },
         )
         .unwrap();

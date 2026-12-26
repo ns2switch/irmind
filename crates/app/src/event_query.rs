@@ -711,13 +711,17 @@ pub struct EventQueryAnswer {
     pub sources_inspected: usize,
     pub files_inspected: usize,
     pub rows_inspected: usize,
-    #[serde(default, skip_serializing_if = "no_index_rejections")]
+    #[serde(default, skip_serializing_if = "native_index_count_is_zero")]
     pub rows_pruned_by_index: usize,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub alternative_categories: Vec<(String, usize)>,
 }
 
-fn no_index_rejections(value: &usize) -> bool {
+#[allow(
+    clippy::trivially_copy_pass_by_ref,
+    reason = "Serde requires a reference"
+)]
+pub(crate) fn native_index_count_is_zero(value: &usize) -> bool {
     *value == 0
 }
 
@@ -828,6 +832,14 @@ impl EventQueryLimit {
     }
 }
 
+pub(crate) fn native_index_count_note(pruned: usize) -> String {
+    if pruned == 0 {
+        String::new()
+    } else {
+        format!(" {pruned} rows excluded by the native key index.")
+    }
+}
+
 impl EventQueryAnswer {
     /// Keep each verified coordinate outside its evidence block. Omit the
     /// whole row if its representation cannot fit the caller's byte budget.
@@ -900,14 +912,7 @@ impl EventQueryAnswer {
         } else {
             String::new()
         };
-        let pruned = if self.rows_pruned_by_index == 0 {
-            String::new()
-        } else {
-            format!(
-                " {} rows excluded by the native key index.",
-                self.rows_pruned_by_index
-            )
-        };
+        let pruned = native_index_count_note(self.rows_pruned_by_index);
         let header = format!(
             "Event query [{from}, {to}): {plain} {} sources, {} files and {} rows inspected; {count} hits returned.{pruned}{details}\n",
             self.sources_inspected, self.files_inspected, self.rows_inspected

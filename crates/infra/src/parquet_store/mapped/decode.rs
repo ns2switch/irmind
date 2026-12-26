@@ -86,8 +86,7 @@ impl ParquetStore {
             decoder,
             metadata,
             &routes,
-            aggregate.as_ref(),
-            native_guard.as_ref(),
+            (aggregate.as_ref(), native_guard.as_ref()),
             super::prepare::OrderedOutput {
                 acc: &mut acc,
                 spool: &mut tuple_spool,

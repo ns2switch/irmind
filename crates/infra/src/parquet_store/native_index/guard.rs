@@ -49,46 +49,15 @@ impl<'a> Preparation<'a> {
         }
         let parser = source.origin().parser();
         if parser == "parser-evtx" {
-            let Ok(screened) = self
-                .guard
-                .screen_evidence_record(raw, GuardRecordSchema::Evtx)
-            else {
-                return Keys::from_columns([PROTECTED; 3]);
-            };
-            let original = keys.confirm_evtx_projection(raw);
-            let checked = original.confirm_evtx_projection(body(&screened.text));
-            return keys.retain_visible(checked, 1);
+            return self.certify_evtx(raw, keys);
         }
         let dataset = source
             .format()
             .discriminators()
             .get(&SourceDiscriminator::Dataset)
             .map(String::as_str);
-        let (group, fields, schema) = match (parser, dataset, cloudtrail) {
-            ("parser-json", _, _) if source.fields().field("eventSource").is_some() => (
-                2,
-                ["eventName", "eventSource", "errorCode"],
-                if cloudtrail {
-                    GuardRecordSchema::CloudTrail
-                } else {
-                    GuardRecordSchema::Generic
-                },
-            ),
-            ("parser-linux", Some("journald"), _) => (
-                3,
-                ["MESSAGE_ID", "_SYSTEMD_UNIT", "SYSLOG_IDENTIFIER"],
-                GuardRecordSchema::Generic,
-            ),
-            ("parser-linux", Some(dataset), _) if !matches!(dataset, "auditd" | "http-access") => {
-                (4, ["", "syslog.appname", ""], GuardRecordSchema::Generic)
-            }
-            ("parser-linux", Some("auditd"), _) => (
-                6,
-                ["records.type", "records.key", ""],
-                GuardRecordSchema::Generic,
-            ),
-            ("parser-syslog", _, _) => (5, ["", "syslog.appname", ""], GuardRecordSchema::Generic),
-            _ => return Keys::from_columns([PROTECTED; 3]),
+        let Some((group, fields, schema)) = projection_route(parser, dataset, cloudtrail) else {
+            return Keys::from_columns([PROTECTED; 3]);
         };
         let projected = if matches!(group, 4 | 5) && !raw.starts_with('{') {
             self.decoder
@@ -106,7 +75,7 @@ impl<'a> Preparation<'a> {
             .into_iter()
             .take(if with_code { 2 } else { 1 })
         {
-            let projection = evidence_projection(event, raw, Some(projected.clone()), include_code);
+            let projection = evidence_projection(event, raw, Some(&projected), include_code);
             let Ok(screened) = self
                 .guard
                 .screen_evidence_record(&projection.to_string(), schema)
@@ -142,15 +111,59 @@ impl<'a> Preparation<'a> {
         }
         Keys::from_columns(visible).in_group(group)
     }
+    fn certify_evtx(&self, raw: &str, keys: Keys) -> Keys {
+        let Ok(screened) = self
+            .guard
+            .screen_evidence_record(raw, GuardRecordSchema::Evtx)
+        else {
+            return Keys::from_columns([PROTECTED; 3]);
+        };
+        let original = keys.confirm_evtx_projection(raw);
+        let checked = original.confirm_evtx_projection(body(&screened.text));
+        keys.retain_visible(checked, 1)
+    }
+}
+
+fn projection_route(
+    parser: &str,
+    dataset: Option<&str>,
+    cloudtrail: bool,
+) -> Option<(u64, [&'static str; 3], GuardRecordSchema)> {
+    Some(match (parser, dataset, cloudtrail) {
+        ("parser-json", _, _) => (
+            2,
+            ["eventName", "eventSource", "errorCode"],
+            if cloudtrail {
+                GuardRecordSchema::CloudTrail
+            } else {
+                GuardRecordSchema::Generic
+            },
+        ),
+        ("parser-linux", Some("journald"), _) => (
+            3,
+            ["MESSAGE_ID", "_SYSTEMD_UNIT", "SYSLOG_IDENTIFIER"],
+            GuardRecordSchema::Generic,
+        ),
+        ("parser-linux", Some(dataset), _) if !matches!(dataset, "auditd" | "http-access") => {
+            (4, ["", "syslog.appname", ""], GuardRecordSchema::Generic)
+        }
+        ("parser-linux", Some("auditd"), _) => (
+            6,
+            ["records.type", "records.key", ""],
+            GuardRecordSchema::Generic,
+        ),
+        ("parser-syslog", _, _) => (5, ["", "syslog.appname", ""], GuardRecordSchema::Generic),
+        _ => return None,
+    })
 }
 
 impl Keys {
     fn retain_visible(self, checked: Self, group: u64) -> Self {
         Self(std::array::from_fn(|index| {
-            if self.0[index] != checked.0[index] {
-                PROTECTED
-            } else {
+            if self.0[index] == checked.0[index] {
                 self.0[index]
+            } else {
+                PROTECTED
             }
         }))
         .in_group(group)

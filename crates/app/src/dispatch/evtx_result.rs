@@ -1,3 +1,4 @@
+use crate::event_query::{native_index_count_is_zero, native_index_count_note};
 use crate::{AppError, AuditEventKind, AuthorizedCall, CancellationToken, CaseId, Engine};
 use irmind_domain::{EvidenceHash, EvtxProjectionField, EvtxQuery, IndexedTime};
 use serde::{Deserialize, Serialize};
@@ -63,12 +64,8 @@ pub struct EvtxQueryAnswer {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub coverage_boundary: Option<String>,
     pub rows: Vec<EvtxQueryRow>,
-    #[serde(default, skip_serializing_if = "is_zero")]
+    #[serde(default, skip_serializing_if = "native_index_count_is_zero")]
     pub rows_pruned_by_index: usize,
-}
-
-fn is_zero(value: &usize) -> bool {
-    *value == 0
 }
 
 impl EvtxQueryStatus {
@@ -123,7 +120,7 @@ impl Engine<'_> {
         let mut response_limited = false;
         let scoped = self.guard.case_evidence_guard(id);
         let guard = scoped.as_deref().unwrap_or(self.guard.as_ref());
-        for row in result.rows {
+        for row in &result.rows {
             let source = EvidenceHash::parse(&row.source_sha256).map_err(|_| invalid_result())?;
             let time =
                 IndexedTime::from_rfc3339(&row.timestamp, false).map_err(|_| invalid_result())?;
@@ -161,22 +158,8 @@ impl Engine<'_> {
             lines.push_str(&line);
             visible += 1;
         }
-        let mut header = format!(
-            "EVTX [{from}, {to}): {}; {} files and {} rows inspected; {} unavailable rows; {visible} hits returned.\n",
-            status.label(),
-            result.files_inspected,
-            result.rows_inspected,
-            result.unavailable_rows,
-        );
-        if result.rows_pruned_by_index != 0 {
-            use std::fmt::Write as _;
-            header.pop();
-            let _ = writeln!(
-                header,
-                " {} rows excluded by the native key index.",
-                result.rows_pruned_by_index
-            );
-        }
+        let pruned = native_index_count_note(result.rows_pruned_by_index);
+        let mut header = evtx_header((from, to), status, &result, visible, &pruned);
         if header.len() > max {
             return Ok(crate::ports::model::output::utf8_prefix("EVTX response limit", max).into());
         }
@@ -203,6 +186,22 @@ impl Engine<'_> {
         }
         Ok(format!("{header}{lines}"))
     }
+}
+
+fn evtx_header(
+    (from, to): (&str, &str),
+    status: EvtxQueryStatus,
+    result: &EvtxQueryAnswer,
+    visible: usize,
+    pruned: &str,
+) -> String {
+    format!(
+        "EVTX [{from}, {to}): {}; {} files and {} rows inspected; {} unavailable rows; {visible} hits returned.{pruned}\n",
+        status.label(),
+        result.files_inspected,
+        result.rows_inspected,
+        result.unavailable_rows,
+    )
 }
 
 fn project_screened_fields(text: &str, fields: &[EvtxProjectionField]) -> Result<String, AppError> {
