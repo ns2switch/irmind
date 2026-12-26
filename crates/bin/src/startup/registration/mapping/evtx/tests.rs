@@ -174,7 +174,7 @@ fn registered_supplemental_evtx_tables_match_only_their_own_events() {
     let catalog = registry.mapping_catalog().unwrap();
     let manifests = catalog.manifests();
     let mut groups = BTreeMap::new();
-    for manifest in &manifests {
+    for manifest in manifests.clone() {
         for selector in manifest.selectors() {
             let keys = selector.discriminators();
             let group = (
