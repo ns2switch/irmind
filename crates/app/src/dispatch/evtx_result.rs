@@ -59,9 +59,9 @@ pub struct EvtxQueryAnswer {
     pub files_inspected: usize,
     pub rows_inspected: usize,
     pub unavailable_rows: usize,
+    pub status: EvtxQueryStatus,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub coverage_boundary: Option<String>,
-    pub status: EvtxQueryStatus,
     pub rows: Vec<EvtxQueryRow>,
 }
 
