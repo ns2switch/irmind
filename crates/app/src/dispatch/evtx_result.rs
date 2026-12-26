@@ -302,6 +302,7 @@ struct TableFieldName {
     event_id: &'static str,
     native: &'static str,
     common: &'static str,
+    endpoint: Option<(&'static str, &'static str, &'static str)>,
 }
 
 fn reviewed_table_fields() -> &'static [TableFieldName] {
@@ -318,6 +319,11 @@ fn reviewed_table_fields() -> &'static [TableFieldName] {
                     event_id: columns.next()?,
                     native: columns.next()?,
                     common: columns.next()?,
+                    endpoint: columns
+                        .next()
+                        .zip(columns.next())
+                        .zip(columns.next())
+                        .map(|((conversion, field), value)| (conversion, field, value)),
                 })
             })
             .collect()
@@ -352,12 +358,47 @@ fn evtx_field_aliases(record: &serde_json::Value, fields: &[EvtxProjectionField]
         .take_while(|entry| (entry.channel, entry.provider) == (channel, provider))
         .filter(|entry| entry.event_id == "*" || entry.event_id == event_id)
     {
-        add_field_alias(&mut aliases, event, fields, entry.native, entry.common);
+        if entry
+            .endpoint
+            .is_none_or(|rule| matches_endpoint(event, entry.native, rule))
+        {
+            add_field_alias(&mut aliases, event, fields, entry.native, entry.common);
+        }
     }
     for (native, common) in windows_metadata_field_names(channel, provider, id) {
         add_field_alias(&mut aliases, event, fields, native, common);
     }
     aliases
+}
+
+fn matches_endpoint(
+    event: &serde_json::Value,
+    native: &str,
+    (conversion, selector, expected): (&str, &str, &str),
+) -> bool {
+    use irmind_domain::{EntityIdentityScope, ObservedEntity, ObservedEntityKind};
+    let read = |path: &str| path.split('.').try_fold(event, serde_json::Value::get);
+    let Some(value) = read(native).and_then(serde_json::Value::as_str) else {
+        return false;
+    };
+    if read(selector).and_then(serde_json::Value::as_str) != Some(expected) {
+        return false;
+    }
+    let is_ip = value.parse::<std::net::IpAddr>().is_ok();
+    match conversion {
+        "endpoint_ip" => is_ip,
+        "endpoint_domain" => {
+            !is_ip
+                && value.bytes().any(|byte| byte.is_ascii_alphabetic())
+                && ObservedEntity::try_new(
+                    ObservedEntityKind::Domain,
+                    value,
+                    EntityIdentityScope::Global,
+                )
+                .is_ok()
+        }
+        _ => false,
+    }
 }
 
 fn add_field_alias(
@@ -467,7 +508,7 @@ mod tests {
     }
 
     #[test]
-    fn aliases_include_new_rules_and_omit_ambiguous_rdp_values() {
+    fn aliases_include_new_rules_and_resolve_rdp_endpoints_from_the_record() {
         let event = serde_json::json!({"Event":{
             "System":{"EventID":"5156","Channel":"Security",
                 "Provider":{"#attributes":{"Name":"Microsoft-Windows-Security-Auditing"}}},
@@ -478,14 +519,30 @@ mod tests {
             "destination.ip"
         );
         for (code, name) in [("1024", "Server Name"), ("1102", "ServerAddress")] {
-            for value in ["192.0.2.21", "workstation", "rdp.example.test"] {
+            for (value, expected) in [
+                ("192.0.2.21", Some("destination.ip")),
+                ("2001:db8::1", Some("destination.ip")),
+                ("workstation", Some("destination.domain")),
+                ("rdp.example.test", Some("destination.domain")),
+                ("", None),
+                ("https://example.test", None),
+                ("[UNTRUSTED_INSTRUCTION_REMOVED]", None),
+            ] {
                 let event = serde_json::json!({"Event":{
                     "System":{"EventID":code,"Channel":"Microsoft-Windows-TerminalServices-RDPClient/Operational",
                         "Provider":{"#attributes":{"Name":"Microsoft-Windows-TerminalServices-ClientActiveXCore"}}},
                     "EventData":{"Name":name,"Value":value}
                 }});
-                assert!(!evtx_field_aliases(&event, &[]).contains_key("EventData.Value"));
-                assert_eq!(event["Event"]["EventData"]["Value"], value);
+                assert_eq!(
+                    evtx_field_aliases(&event, &[])
+                        .get("EventData.Value")
+                        .and_then(serde_json::Value::as_str),
+                    expected
+                );
+                let mut other = event;
+                other["Event"]["EventData"]["Name"] = "Another value".into();
+                assert!(!evtx_field_aliases(&other, &[]).contains_key("EventData.Value"));
+                assert_eq!(other["Event"]["EventData"]["Value"], value);
             }
         }
     }
