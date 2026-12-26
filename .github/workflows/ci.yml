@@ -276,6 +276,20 @@ jobs:
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         if: ${{ needs.dco.outputs.docs_only != 'true' && (needs.dco.outputs.platforms == 'true' && needs.dco.outputs.release_build != 'true') }}
         with: {name: evtx-linux-ci, path: target/ci/irmind-evtx, if-no-files-found: error, retention-days: 7}
+      - name: Check the release EVTX collection on Linux
+        if: github.event_name == 'pull_request' && needs.dco.outputs.docs_only != 'true'
+        run: |
+          scratch=$(mktemp -d)
+          trap 'rm -rf -- "$scratch"' EXIT
+          if ! (
+            cargo build --manifest-path helpers/evtx/Cargo.toml --release --locked --bin irmind-evtx --example collection &&
+              cd "$scratch" &&
+              "$CARGO_TARGET_DIR/release/examples/collection"
+          ) >"$RUNNER_TEMP/evtx-collection.log" 2>&1; then
+            echo "::error::EVTX collection check failed."
+            exit 1
+          fi
+          echo "EVTX collection check passed."
       - name: Nextest (CI profile)
         if: needs.dco.outputs.docs_only != 'true'
         env:

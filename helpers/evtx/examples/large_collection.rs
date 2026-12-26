@@ -4,13 +4,11 @@ mod large_support;
 #[path = "source_pipeline/mod.rs"]
 mod source_pipeline;
 use irmind_app::{
-    AuditLog, CancellationToken, CryptoPorts, Engine, EnginePorts, EvidenceGraph,
-    LargeCaseUseCases, LogParser as _, ParserSelection, ParserSelectionMode, sha256,
+    AuditLog, CancellationToken, Engine, EvidenceGraph, LargeCaseUseCases, LogParser as _,
+    ParserSelection, ParserSelectionMode, sha256,
 };
-use irmind_domain::ExecutionMode;
-use irmind_infra::{LocalStore, LocalVerifier, SystemClock};
+use irmind_infra::LocalStore;
 use irmind_mod_parser_evtx::EvtxParser;
-use irmind_security::MandatoryGuard;
 use std::{collections::BTreeMap, fs::File, io::Read as _, path::Path, sync::Arc, time::Instant};
 
 fn selection(path: &Path, parser: &EvtxParser) -> Result<ParserSelection, large_support::Error> {
@@ -43,22 +41,7 @@ fn setup(
         }
         local.set_parallel_worker_limit(std::num::NonZeroU16::new(requested));
     }
-    let signer = Arc::new(large_support::SyntheticSigner::new());
-    let engine = Engine::new(
-        EnginePorts::new(
-            local.clone(),
-            local.clone(),
-            local.clone(),
-            local.clone(),
-            CryptoPorts::new(
-                signer.clone(),
-                Arc::new(LocalVerifier::from_signer(signer.as_ref())),
-            ),
-            Arc::new(MandatoryGuard::new()?),
-        ),
-        ExecutionMode::Attended,
-        Arc::new(SystemClock),
-    )?;
+    let engine = source_pipeline::engine(&local)?;
     Ok((engine, local))
 }
 

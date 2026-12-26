@@ -5,7 +5,6 @@ use irmind_app::{
     CancellationToken, LargeCaseStore, MappedIngestRequest, PartitionLimits,
     mapped_ingest::CommittedArtifacts,
 };
-use irmind_domain::CaseId;
 use irmind_mod_parser_evtx::EvtxParser;
 use std::sync::Arc;
 use std::{
@@ -77,10 +76,12 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     if let Some(reason) = parser.unavailable_reason() {
         return Err(reason.into());
     }
-    let store = source_pipeline::store(root.path(), parser.clone())?;
+    let store = Arc::new(source_pipeline::store(root.path(), parser.clone())?);
+    let engine = source_pipeline::engine(&store)?;
     let selected = source_pipeline::selection(parser.clone());
-    let id = CaseId::parse("88888888-8888-8888-8888-888888888888")
-        .map_err(|_| std::io::Error::other("invalid synthetic case id"))?;
+    let id = engine
+        .create_case("Synthetic Windows EVTX benchmark", "local evidence only")?
+        .id;
     let start = Instant::now();
     let prepared = store
         .prepare_mapped_ingest(
