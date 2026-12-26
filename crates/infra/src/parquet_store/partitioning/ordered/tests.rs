@@ -25,6 +25,7 @@ fn request<'a>(
         copy_original: false,
         parser: selection(),
         cloudtrail_guard: None,
+        native_guard: None,
         committed_artifacts: irmind_app::mapped_ingest::CommittedArtifacts::Slice(&[]),
         limits: irmind_app::PartitionLimits::default(),
     }

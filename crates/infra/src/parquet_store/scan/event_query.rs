@@ -1,8 +1,10 @@
 pub(crate) mod cloudtrail_hourly;
 pub(super) mod pages;
 
+use super::native_keys;
 use super::{AppError, CaseId, ParquetStore, ScanSpec, partition_matches, projection, storage};
 use crate::graph_port::QueryCatalog;
+use crate::parquet_store::native_index::Keys;
 use crate::parquet_store::{format, invalid_source, query, time_cell};
 use irmind_app::event_query::{
     EventMatch, EventQuery, EventQueryAnswer, EventQueryLimit, EventQueryRow, EventReadContext,
@@ -35,7 +37,7 @@ const MAX_DISTINCT_SOURCES: usize = 32_768;
 const MAX_DECODED_BYTES: usize = 128 * 1024 * 1024;
 const MAX_GROUP_PAGE_BYTES: usize = 3 * 1024 * 1024;
 const MAX_RETURNED_BYTES: usize = 32 * 1024;
-const MAX_SOURCE_BYTES: usize = 64 * 1024;
+pub(in crate::parquet_store) const MAX_SOURCE_BYTES: usize = 64 * 1024;
 const BATCH_ROWS: usize = 128;
 const COLUMNS: &[&str] = &[
     "event_time",
@@ -73,6 +75,8 @@ struct Scan<'a> {
     sources: BTreeSet<EvidenceHash>,
     hits: Vec<(Key, EventQueryRow, Fields)>,
     categories: BTreeMap<EventCategory, usize>,
+    native: Keys,
+    guard_identity: Option<String>,
     answer: EventQueryAnswer,
 }
 
@@ -103,7 +107,6 @@ impl ParquetStore {
             query,
             scope,
             catalog,
-            context,
             interval,
             decoded_bytes: 0,
             scanned_rows: 0,
@@ -124,7 +127,23 @@ impl ParquetStore {
             sources: BTreeSet::new(),
             hits: Vec::new(),
             categories: BTreeMap::new(),
+            native: if catalog.native_keys_admitted
+                && matches!(scope, CaseScope::LocalOnly)
+                && context
+                    .organization_scope
+                    .is_none_or(|scope| matches!(scope, CaseScope::LocalOnly))
+            {
+                Keys::event_filter(query)
+            } else {
+                Keys::default()
+            },
+            guard_identity: if catalog.native_keys_admitted {
+                context.guard.native_index_identity()
+            } else {
+                None
+            },
             answer: EventQueryAnswer::default(),
+            context,
         };
         scan.check_catalog_coverage();
         let root = self.case_dir(id)?;
@@ -272,12 +291,22 @@ impl<'case> Scan<'case> {
             && self.query.has_classification_selector())
         .then(|| projection(builder, &COLUMNS[..COLUMNS.len() - 1]))
         .transpose()?;
-        let planning_mask = predicate_mask.as_ref().unwrap_or(&mask);
+
         let load_pages = pages::bounded_index(builder.metadata(), signed.core().size);
         let mut page_builder = None;
         let metadata =
             ArrowReaderMetadata::try_new(builder.metadata().clone(), ArrowReaderOptions::default())
                 .map_err(storage)?;
+        let native_mask = self
+            .native
+            .has_filter()
+            .then(|| native_keys::projection(&metadata, self.guard_identity.as_deref()))
+            .flatten();
+        let predicate = native_mask
+            .as_ref()
+            .map(|mask| (mask, Some(self.native)))
+            .or_else(|| predicate_mask.as_ref().map(|mask| (mask, None)));
+        let planning_mask = predicate.map_or(&mask, |(mask, _)| mask);
         let candidates = self.ordered_groups(groups, time_column, source_column);
         for (index, group, edge) in candidates {
             if self.stop()? {
@@ -290,9 +319,7 @@ impl<'case> Scan<'case> {
             let crosses_time_bound = time_bounds(group.column(time_column).statistics())
                 .is_some_and(|(first, last)| first < self.interval.0 || last >= self.interval.1);
             if load_pages
-                && (crosses_time_bound
-                    || group_bytes > MAX_GROUP_PAGE_BYTES
-                    || predicate_mask.is_some())
+                && (crosses_time_bound || group_bytes > MAX_GROUP_PAGE_BYTES || predicate.is_some())
             {
                 if page_builder.is_none() {
                     page_builder = Some(read_page_metadata(file)?);
@@ -312,7 +339,7 @@ impl<'case> Scan<'case> {
                         self.remaining_group_bytes(),
                         &mut self.decoded_bytes,
                     )? {
-                        self.read_pages(&planner, &mask, predicate_mask.as_ref(), signed, plan)?;
+                        self.read_pages(&planner, &mask, predicate, signed, plan)?;
                         continue;
                     }
                 }
@@ -371,7 +398,7 @@ impl<'case> Scan<'case> {
         &mut self,
         planner: &pages::Group<'_>,
         mask: &parquet::arrow::ProjectionMask,
-        predicate: Option<&parquet::arrow::ProjectionMask>,
+        predicate: Option<(&parquet::arrow::ProjectionMask, Option<Keys>)>,
         signed: &irmind_domain::ParquetArtifactV3,
         plan: pages::Plan,
     ) -> Result<(), AppError> {
@@ -386,7 +413,7 @@ impl<'case> Scan<'case> {
                 break;
             }
             if let Some(selection) = planner.select_part(
-                predicate.unwrap_or(mask),
+                predicate.map_or(mask, |(mask, _)| mask),
                 part,
                 self.remaining_group_bytes(),
             )? {
@@ -402,17 +429,23 @@ impl<'case> Scan<'case> {
         &mut self,
         planner: &pages::Group<'_>,
         mask: &parquet::arrow::ProjectionMask,
-        predicate: Option<&parquet::arrow::ProjectionMask>,
+        predicate: Option<(&parquet::arrow::ProjectionMask, Option<Keys>)>,
         signed: &irmind_domain::ParquetArtifactV3,
         mut selection: pages::Selection,
     ) -> Result<(), AppError> {
         if selection.bytes == 0 || self.stop()? {
             return Ok(());
         }
-        if let Some(predicate) = predicate {
+        if let Some((predicate, native)) = predicate {
             self.decoded_bytes += selection.bytes;
-            selection.rows =
-                self.classification_rows(planner, predicate, signed, &selection.rows)?;
+            selection.rows = if let Some(keys) = native {
+                let (eligible, skipped) =
+                    native_keys::read_candidates(planner, predicate, &selection.rows, keys)?;
+                self.answer.rows_pruned_by_index += skipped;
+                eligible
+            } else {
+                self.classification_rows(planner, predicate, signed, &selection.rows)?
+            };
             if !selection.rows.selects_any() || self.stop()? {
                 return Ok(());
             }
@@ -746,12 +779,8 @@ impl<'case> Scan<'case> {
         }
         let origin = event.origin();
         let source = source_fields(raw, parser, origin.parser_version(), self.context.decoders);
-        let raw = json!({
-            "source": source,
-            "unstructured": source.is_none().then_some(raw),
-            "common": common_values(event, self.query.requests_event_code()),
-            "entities": event.observations().values().iter().map(|observation| observation.entity().value()).collect::<Vec<_>>(),
-        });
+        let has_source = source.is_some();
+        let raw = evidence_projection(event, raw, source, self.query.requests_event_code());
         let screened = self
             .context
             .guard
@@ -777,7 +806,7 @@ impl<'case> Scan<'case> {
         }
         match self.query.matches_fields(parser, &raw, &visible, schema) {
             EventMatch::Match => {}
-            EventMatch::Different if source.is_some() || !self.query.requests_source_fields() => {
+            EventMatch::Different if has_source || !self.query.requests_source_fields() => {
                 return Ok(None);
             }
             EventMatch::Unavailable | EventMatch::Different => {
@@ -785,7 +814,7 @@ impl<'case> Scan<'case> {
                 return Ok(None);
             }
         }
-        let fields = self.project_fields(event, parser, &visible, source.is_some(), schema);
+        let fields = self.project_fields(event, parser, &visible, has_source, schema);
         let hints = if ssh_context {
             ssh_hints(&visible, event)
         } else {
@@ -859,6 +888,7 @@ impl<'case> Scan<'case> {
         if self.hits.is_empty()
             && self.answer.reasons.is_empty()
             && let Some(category) = self.query.category()
+            && self.answer.rows_pruned_by_index == 0
             && !self.categories.contains_key(&category)
         {
             let mut categories = self.categories.into_iter().collect::<Vec<_>>();
@@ -1012,7 +1042,22 @@ fn within_row_scope(scope: &CaseScope, event: &CommonEventV1, parser: &str) -> b
         && matches(projects, CommonField::CloudProjectId)
 }
 
-fn source_fields(
+pub(in crate::parquet_store) fn evidence_projection(
+    event: &CommonEventV1,
+    raw: &str,
+    source: Option<Value>,
+    include_code: bool,
+) -> Value {
+    let unstructured = source.is_none().then_some(raw);
+    json!({
+        "source": source,
+        "unstructured": unstructured,
+        "common": common_values(event, include_code),
+        "entities": event.observations().values().iter().map(|observation| observation.entity().value()).collect::<Vec<_>>(),
+    })
+}
+
+pub(in crate::parquet_store) fn source_fields(
     raw: &str,
     parser: &str,
     version: &str,
@@ -1044,7 +1089,9 @@ fn structured_value(row: StructuredRecord) -> Option<Value> {
     })
 }
 
-fn source_value(value: irmind_app::source_mapping::SourceValue) -> Option<Value> {
+pub(in crate::parquet_store) fn source_value(
+    value: irmind_app::source_mapping::SourceValue,
+) -> Option<Value> {
     use irmind_app::source_mapping::SourceValue;
     Some(match value {
         SourceValue::Null => Value::Null,

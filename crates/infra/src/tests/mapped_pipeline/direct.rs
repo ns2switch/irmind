@@ -289,7 +289,7 @@ fn native_key_case_rebuilds_compacted_parquet_and_verifies_a_v12_export() {
     );
 }
 
-fn create_native_key_case(store: &LocalStore, engine: &Engine<'_>) -> Case {
+pub(super) fn create_native_key_case(store: &LocalStore, engine: &Engine<'_>) -> Case {
     let reference = engine.create_case("Native key test", "local only").unwrap();
     let mut entry = store.entries(&reference.id).unwrap().remove(0);
     let mut fields: serde_json::Value = serde_json::from_str(&entry.payload).unwrap();
@@ -308,4 +308,162 @@ fn create_native_key_case(store: &LocalStore, engine: &Engine<'_>) -> Case {
         .transact(&entry, irmind_app::CaseMutation::Create(case.clone()))
         .unwrap();
     case
+}
+
+#[test]
+fn native_key_replay_rejects_resigned_changes_to_keys_and_protection() {
+    use irmind_app::LargeCaseStore;
+    use irmind_domain::{ArtifactSchemaV2, EvidenceHash};
+    let root = tempfile::tempdir().unwrap();
+    let (store, engine, catalog) = fixture(root.path());
+    let case = create_native_key_case(&store, &engine);
+    let parser = catalog
+        .decoder_selection("parser-json", "json-source-v1")
+        .unwrap();
+    let large = LargeCaseUseCases {
+        engine: &engine,
+        store: store.as_ref(),
+        parser: &parser,
+    };
+    let cancel = CancellationToken::new();
+    fs::write(root.path().join("source.json"), br#"{"eventTime":"2026-01-03T02:00:00Z","eventSource":"example.amazonaws.com","eventName":"ListExample"}"#).unwrap();
+    large
+        .ingest_local_batch(
+            &case.id,
+            root.path(),
+            &["source.json".into()],
+            false,
+            &cancel,
+        )
+        .unwrap();
+    let originals = store.entries(&case.id).unwrap();
+    let inventory = irmind_app::artifact_catalog(&originals).unwrap();
+    let ParquetArtifact::V3(events) = inventory
+        .active
+        .iter()
+        .find(|artifact| {
+            artifact.precise_metadata().unwrap().schema == ArtifactSchemaV2::CommonEvents
+        })
+        .unwrap();
+    let path = store
+        .parquet
+        .case_dir(&case.id)
+        .unwrap()
+        .join(&events.core().path);
+    let clean = fs::read(&path).unwrap();
+    for substitute in [17, u64::MAX] {
+        let dirty = replace_event_key(&clean, substitute);
+        fs::write(&path, &dirty).unwrap();
+        let mut core = events.core().clone();
+        core.sha256 = EvidenceHash::from_bytes(sha256(&dirty));
+        core.size = dirty.len() as u64;
+        let replacement =
+            irmind_domain::ParquetArtifactV3::try_new(core, events.pipeline().clone()).unwrap();
+        let revised = resign_native_artifact(&originals, events, &replacement);
+        assert_eq!(
+            irmind_app::artifact_catalog(&revised).unwrap().active.len(),
+            inventory.active.len()
+        );
+        store
+            .verify_artifact(&case.id, &ParquetArtifact::V3(replacement), &cancel)
+            .unwrap();
+        assert!(
+            store
+                .parquet
+                .rebuild_mapped_history(
+                    &case.id,
+                    root.path(),
+                    &revised,
+                    engine.guard.as_ref(),
+                    &cancel
+                )
+                .is_err()
+        );
+    }
+}
+
+fn replace_event_key(clean: &[u8], substitute: u64) -> Vec<u8> {
+    use arrow_array::{RecordBatch, UInt64Array};
+    use parquet::arrow::{ArrowWriter, arrow_reader::ParquetRecordBatchReaderBuilder};
+    let mut intermediate = tempfile::tempfile().unwrap();
+    use std::io::{Seek, Write};
+    intermediate.write_all(clean).unwrap();
+    intermediate.rewind().unwrap();
+    let builder = ParquetRecordBatchReaderBuilder::try_new(intermediate).unwrap();
+    let schema = builder.schema().clone();
+    let index = schema.index_of("native_action").unwrap();
+    assert!(schema.metadata().contains_key("irmind.native.guard"));
+    let mut bytes = Vec::new();
+    let mut writer = ArrowWriter::try_new(&mut bytes, schema.clone(), None).unwrap();
+    for batch in builder.build().unwrap() {
+        let batch = batch.unwrap();
+        let mut columns = batch.columns().to_vec();
+        columns[index] = Arc::new(UInt64Array::from(vec![substitute; batch.num_rows()]));
+        writer
+            .write(&RecordBatch::try_new(schema.clone(), columns).unwrap())
+            .unwrap();
+    }
+    writer.close().unwrap();
+    bytes
+}
+
+fn resign_native_artifact(
+    originals: &[SignedEntry],
+    events: &irmind_domain::ParquetArtifactV3,
+    replacement: &irmind_domain::ParquetArtifactV3,
+) -> Vec<SignedEntry> {
+    use irmind_domain::{MappingProfileRecordV1, MappingRunV1, ParquetArtifactV3};
+    let updated = originals
+        .iter()
+        .filter(|entry| entry.kind == AuditEventKind::ParquetArtifactV3)
+        .map(|entry| {
+            let artifact = ParquetArtifactV3::decode(&entry.payload).unwrap();
+            if artifact == *events {
+                replacement.clone()
+            } else {
+                artifact
+            }
+        })
+        .collect::<Vec<_>>();
+    let profile = originals
+        .iter()
+        .filter(|entry| entry.kind == AuditEventKind::MappingProfileV1)
+        .find_map(
+            |entry| match MappingProfileRecordV1::decode(&entry.payload).unwrap() {
+                MappingProfileRecordV1::Profile(profile) => Some(profile),
+                _ => None,
+            },
+        )
+        .unwrap();
+    let signer = LocalSigner {
+        key: SigningKey::from_bytes(&[88; 32]),
+        actor: Actor::Analyst,
+    };
+    let verify = LocalVerifier::from_signer(&signer);
+    let mut previous = [0; 32];
+    originals
+        .iter()
+        .cloned()
+        .map(|mut entry| {
+            if entry.kind == AuditEventKind::ParquetArtifactV3
+                && ParquetArtifactV3::decode(&entry.payload).unwrap() == *events
+            {
+                entry.payload = replacement.encode().unwrap();
+            } else if entry.kind == AuditEventKind::MappingRunV1 {
+                let run = MappingRunV1::decode(&entry.payload).unwrap();
+                entry.payload = MappingRunV1::between(&profile, run.routes().to_vec(), &updated)
+                    .unwrap()
+                    .encode()
+                    .unwrap();
+            }
+            entry.prev = previous;
+            entry.hash = sha256(&entry.canonical());
+            entry.sig = signer.sign(&entry.hash).unwrap();
+            verify
+                .verify(&entry.public_key, &entry.hash, &entry.sig)
+                .unwrap();
+            previous = entry.hash;
+            entry
+        })
+        .collect()
 }

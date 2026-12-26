@@ -202,7 +202,14 @@ impl Engine<'_> {
             &relative,
             &manifest.source,
         )?;
-        let index = crate::large_case::read_manifest_index(&self.audit_log.entries(case)?)?;
+        let entries = self.audit_log.entries(case)?;
+        let index = crate::large_case::read_manifest_index(&entries)?;
+        let use_index = crate::case_format::native_index_root(&entries);
+        let scoped = use_index
+            .then(|| self.guard.case_evidence_guard(case))
+            .flatten();
+        let native_guard = use_index.then(|| scoped.as_deref().unwrap_or(self.guard.as_ref()));
+
         let existing = index
             .sources
             .iter()
@@ -220,6 +227,7 @@ impl Engine<'_> {
                         copy_original: manifest.copied,
                         parser: &routed,
                         cloudtrail_guard: None,
+                        native_guard,
                         committed_artifacts: crate::mapped_ingest::CommittedArtifacts::Slice(
                             &index.artifacts,
                         ),

@@ -83,12 +83,14 @@ impl LargeCaseUseCases<'_, '_> {
         {
             // Compare the index with a reconstruction of authenticated
             // originals, including when a different index was re-signed.
+            let scoped = self.engine.guard.case_evidence_guard(id);
+            let guard = scoped.as_deref().unwrap_or(self.engine.guard.as_ref());
             self.store.rebuild_compare(
                 id,
                 source_root,
                 &sources_for_rebuild,
                 &index.artifacts,
-                self.parser,
+                (self.parser, guard),
                 cancel,
             )?;
         }
@@ -146,12 +148,14 @@ impl LargeCaseUseCases<'_, '_> {
         if index.sources.is_empty() {
             return Ok(0);
         }
+        let scoped = self.engine.guard.case_evidence_guard(id);
+        let guard = scoped.as_deref().unwrap_or(self.engine.guard.as_ref());
         let rebuilt = self.store.rebuild_compare(
             id,
             source_root,
             &index.sources,
             &index.artifacts,
-            self.parser,
+            (self.parser, guard),
             cancel,
         );
         if matches!(rebuilt, Err(AppError::ReconstructionUnavailable)) {

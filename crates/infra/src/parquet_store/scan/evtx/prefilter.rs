@@ -24,9 +24,9 @@ impl Prefilter {
 
 pub(super) fn mask(
     metadata: &ArrowReaderMetadata,
-    native_keys_admitted: bool,
+    native_guard: Option<&str>,
 ) -> Option<Prefilter> {
-    if native_keys_admitted && let Some(mask) = native_keys::projection(metadata) {
+    if let Some(mask) = native_keys::projection(metadata, native_guard) {
         return Some(Prefilter::Native(mask));
     }
     let schema = metadata.schema();
@@ -87,7 +87,14 @@ impl Scan<'_> {
         let rows = match predicate {
             Prefilter::Native(mask) => {
                 self.decoded_bytes += selection.bytes;
-                native_keys::read_candidates(planner, mask, &selection.rows, self.native_filter)?
+                let (rows, skipped) = native_keys::read_candidates(
+                    planner,
+                    mask,
+                    &selection.rows,
+                    self.native_filter,
+                )?;
+                self.answer.rows_pruned_by_index += skipped;
+                rows
             }
             Prefilter::Common(mask) => {
                 let Some(rows) = self.prefilter(planner, mask, selection, sources)? else {

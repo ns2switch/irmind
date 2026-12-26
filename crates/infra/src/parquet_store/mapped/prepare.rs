@@ -58,6 +58,7 @@ pub(super) fn decode_projected(
     metadata: SourceMetadata<'_>,
     routes: &Routes,
     aggregate: Option<&Preparation<'_>>,
+    native_guard: Option<&crate::parquet_store::native_index::Preparation<'_>>,
     output: OrderedOutput<'_, '_, '_>,
 ) -> Result<irmind_app::ParseReport, AppError> {
     let OrderedOutput { acc, spool, emit } = output;
@@ -77,7 +78,7 @@ pub(super) fn decode_projected(
             routes,
             aggregate.map(|aggregate| (aggregate, source)),
             source,
-            store.native_index,
+            (store.native_index, native_guard),
         )
     };
     if lanes == 0 {
@@ -150,7 +151,10 @@ pub(in crate::parquet_store) fn project_row(
     routes: &Routes,
     aggregate: Option<(&Preparation<'_>, &Tainted<SourceRecordV1>)>,
     source: &Tainted<SourceRecordV1>,
-    native_index: bool,
+    native: (
+        bool,
+        Option<&crate::parquet_store::native_index::Preparation<'_>>,
+    ),
 ) -> Result<RecordRow, AppError> {
     let route = routes
         .get(&mapped.identity)
@@ -160,15 +164,26 @@ pub(in crate::parquet_store) fn project_row(
     mapped.output.inspect(|output| {
         let result = RecordRow::from_mapping(output, mapped.output.provenance(), id, hash, route)
             .map(|mut row| {
-                if native_index {
+                if native.0 {
+                    let record = output.record();
+                    let cloudtrail = mapped
+                        .identity
+                        .as_ref()
+                        .is_some_and(|identity| identity.id() == "mapping-cloudtrail");
                     source.inspect(|source| {
-                        row.native_keys = Some(
-                            crate::parquet_store::native_index::Keys::from_indexed_record(
-                                source,
-                                &output.record().indexed.record.text,
-                            ),
-                        );
+                        row.native_keys = Some(native.1.map_or_else(
+                            crate::parquet_store::native_index::Keys::default,
+                            |index| {
+                                index.certify(
+                                    source,
+                                    &record.indexed.record.text,
+                                    &record.common,
+                                    cloudtrail,
+                                )
+                            },
+                        ));
                     });
+                    row.native_guard = native.1.map(|guard| guard.identity().to_owned());
                 }
                 if let Some((aggregate, source)) = aggregate
                     && mapped

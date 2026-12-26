@@ -190,6 +190,7 @@ impl RecordRow {
             scope_cluster: partition.cluster().into(),
             aggregate: None,
             native_keys: None,
+            native_guard: None,
         })
     }
 }

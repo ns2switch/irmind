@@ -8,9 +8,13 @@ pub const CLOUDTRAIL_AGGREGATE_CASE_VERSION: u32 = 9;
 // Format 10 remains reserved for the batch-acquisition protocol.
 pub const COMMON_EVENT_V2_CASE_VERSION: u32 = 11;
 pub const NATIVE_KEY_CASE_VERSION: u32 = 12;
-// Keep writing the existing case format until all readers and verification
-// accept the new Parquet layout.
-pub(crate) const CASE_VERSION: u8 = 11;
+pub(crate) const CASE_VERSION: u8 = NATIVE_KEY_CASE_VERSION as u8;
+
+pub(crate) fn native_index_root(entries: &[SignedEntry]) -> bool {
+    entries
+        .first()
+        .is_some_and(|root| case_root_version(root).is_ok_and(permits_native_keys))
+}
 
 pub const fn permits_native_keys(version: u32) -> bool {
     version == NATIVE_KEY_CASE_VERSION

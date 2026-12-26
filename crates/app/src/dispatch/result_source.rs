@@ -146,6 +146,13 @@ impl Engine<'_> {
             .ok_or(AppError::RemoteTool)?
             .to_owned();
         let routed = SourceParser::new(selection, logical);
+        let entries = self.audit_log.entries(id)?;
+
+        let use_index = crate::case_format::native_index_root(&entries);
+        let scoped = use_index
+            .then(|| self.guard.case_evidence_guard(id))
+            .flatten();
+        let native_guard = use_index.then(|| scoped.as_deref().unwrap_or(self.guard.as_ref()));
         let mut prepared = store
             .prepare_mapped_ingest(
                 crate::MappedIngestRequest {
@@ -155,6 +162,7 @@ impl Engine<'_> {
                     copy_original: true,
                     parser: &routed,
                     cloudtrail_guard: None,
+                    native_guard,
                     committed_artifacts: crate::mapped_ingest::CommittedArtifacts::Slice(
                         &index.artifacts,
                     ),

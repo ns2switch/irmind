@@ -159,7 +159,7 @@ impl LargeCaseStore for ParquetStore {
         _source_root: &Path,
         _sources: &[SourceManifestV1],
         _artifacts: &[ParquetArtifact],
-        _parser: &dyn StreamingEventParser,
+        _context: (&dyn StreamingEventParser, &dyn irmind_app::ContentGuard),
         _cancel: &CancellationToken,
     ) -> Result<usize, AppError> {
         Err(AppError::Policy(

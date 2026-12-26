@@ -259,6 +259,16 @@ pub trait EvidenceGraph: Send + Sync {
             ..crate::EvtxQueryAnswer::default()
         })
     }
+    fn query_guarded_indexed_evtx(
+        &self,
+        id: &CaseId,
+        query: &irmind_domain::EvtxQuery,
+        _identity: Option<&str>,
+        cancel: &crate::CancellationToken,
+    ) -> Result<crate::EvtxQueryAnswer, AppError> {
+        self.query_indexed_evtx(id, query, cancel)
+    }
+
     /// Resolve evidence for a registered claim against an authenticated indexed row.
     fn indexed_citation_record(
         &self,
@@ -651,7 +661,7 @@ pub trait LargeCaseStore: Send + Sync {
         source_root: &Path,
         sources: &[SourceManifestV1],
         artifacts: &[ParquetArtifact],
-        parser: &dyn StreamingEventParser,
+        context: (&dyn StreamingEventParser, &dyn ContentGuard),
         cancel: &CancellationToken,
     ) -> Result<usize, AppError>;
 }
@@ -750,6 +760,12 @@ pub enum GuardRecordSchema {
 
 pub trait ContentGuard: Send + Sync {
     fn fingerprint(&self) -> String;
+    /// Identify an exact evidence screening policy for authenticated pruning.
+    /// A guard that cannot identify its configuration must leave pruning disabled.
+    fn native_index_identity(&self) -> Option<String> {
+        None
+    }
+
     fn self_test(&self) -> Result<(), AppError>;
     fn screen(&self, input: &str) -> Result<Screened, AppError>;
 

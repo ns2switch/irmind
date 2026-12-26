@@ -89,6 +89,11 @@ impl DecodeBudget {
 pub trait SourceDecoder: Send + Sync {
     fn identity(&self) -> ParserIdentity<'_>;
 
+    /// Reproduce the query view of a non-JSON, decoded evidence row.
+    fn indexed_event_fields(&self, _raw: &str) -> Option<irmind_domain::SourceValue> {
+        None
+    }
+
     /// Bind an EVTX decoder replay to authenticated inactive-slot receipts.
     /// Decoders other than EVTX keep their normal replay behavior.
     fn for_signed_evtx_replay(

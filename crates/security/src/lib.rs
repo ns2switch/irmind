@@ -305,6 +305,15 @@ impl ContentGuard for MandatoryGuard {
         )
     }
 
+    fn native_index_identity(&self) -> Option<String> {
+        let mut hash = Sha256::new();
+        hash.update(b"irmind-native-index-evidence-v1\0");
+        hash.update(self.fingerprint());
+        hash.update(include_bytes!("lib.rs"));
+        hash.update(include_bytes!("email_scope.rs"));
+        Some(irmind_app::hex(&hash.finalize()))
+    }
+
     fn self_test(&self) -> Result<(), AppError> {
         for (input, forbidden) in INJECTION_CORPUS {
             let result = self.clean(input);

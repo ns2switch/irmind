@@ -560,3 +560,197 @@ fn event_query_reads_an_authenticated_row_group_in_bounded_page_ranges() {
         }
     }
 }
+
+#[test]
+fn guarded_native_event_keys_keep_protected_and_missing_rows_in_the_scan() {
+    let root = tempfile::tempdir().unwrap();
+    let (store, engine, catalog) = fixture(root.path());
+    let case = super::direct::create_native_key_case(&store, &engine);
+    let parser = catalog
+        .decoder_selection("parser-json", "json-source-v1")
+        .unwrap();
+    fs::write(root.path().join("native.json"), br#"[
+      {"eventTime":"2026-01-03T02:00:00Z","eventSource":"example.amazonaws.com","eventName":"ListExample"},
+      {"eventTime":"2026-01-03T02:00:01Z","eventSource":"example.amazonaws.com","eventName":"ReadExample","userAgent":"https://example.invalid/fixture"},
+      {"eventTime":"2026-01-03T02:00:02Z","eventSource":"example.amazonaws.com","eventName":"https://example.invalid/redacted"},
+      {"eventTime":"2026-01-03T02:00:03Z","eventSource":"example.amazonaws.com"}
+    ]"#).unwrap();
+    let cancel = CancellationToken::new();
+    let large = LargeCaseUseCases {
+        engine: &engine,
+        store: store.as_ref(),
+        parser: &parser,
+    };
+    large
+        .ingest_local_batch(
+            &case.id,
+            root.path(),
+            &["native.json".into()],
+            false,
+            &cancel,
+        )
+        .unwrap();
+    let query = EventQuery::parse(&BTreeMap::from([
+        ("from".into(), "2026-01-03T00:00:00Z".into()),
+        ("to".into(), "2026-01-04T00:00:00Z".into()),
+        ("parser".into(), "parser-json".into()),
+        (
+            "predicates".into(),
+            r#"[{"field":"source.eventName","op":"eq","value":"ListExample"}]"#.into(),
+        ),
+    ]))
+    .unwrap();
+    let mut catalog = store.query_catalog(&case.id).unwrap();
+    assert!(catalog.native_keys_admitted);
+    let run = |inventory: &crate::graph_port::QueryCatalog| {
+        store
+            .parquet
+            .event_query(
+                &case.id,
+                inventory,
+                &query,
+                &irmind_domain::CaseScope::LocalOnly,
+                EventReadContext {
+                    guard: engine.guard.as_ref(),
+                    decoders: None,
+                    organization_scope: None,
+                },
+                &cancel,
+            )
+            .unwrap()
+    };
+    let indexed = run(&catalog);
+    catalog.native_keys_admitted = false;
+    let complete = run(&catalog);
+    assert_eq!(indexed.rows_pruned_by_index, 1);
+    assert_eq!(indexed.rows_inspected + 1, complete.rows_inspected);
+    assert_eq!(indexed.reasons, complete.reasons);
+    assert!(indexed.reasons.contains(&EventQueryLimit::FieldUnavailable));
+    assert_eq!(
+        serde_json::to_value(&indexed.rows).unwrap(),
+        serde_json::to_value(&complete.rows).unwrap()
+    );
+    assert_eq!(indexed.rows.len(), 1);
+    assert_eq!(
+        large
+            .verify_sources(
+                &case.id,
+                root.path(),
+                irmind_app::SourceCheckMode::Full,
+                &cancel
+            )
+            .unwrap()
+            .checked,
+        1
+    );
+}
+
+#[test]
+#[ignore = "large synthetic evidence is exercised during qualification"]
+fn native_key_scan_completes_rare_matches_in_large_cloud_and_journal_sources() {
+    for (parser, field) in [
+        ("parser-json", "source.eventName"),
+        ("parser-linux", "source._SYSTEMD_UNIT"),
+    ] {
+        let root = tempfile::tempdir().unwrap();
+        let catalog = Arc::new(
+            MappingCatalog::freeze(
+                vec![
+                    Arc::new(JsonSourceDecoder),
+                    Arc::new(irmind_mod_parser_linux::LinuxSourceDecoder),
+                ],
+                vec![
+                    Arc::new(JsonCompatibilityMapping::new().unwrap()),
+                    Arc::new(
+                        irmind_mod_mapping_journald_compat::JournaldCompatibilityMapping::new()
+                            .unwrap(),
+                    ),
+                ],
+            )
+            .unwrap(),
+        );
+        let (store, engine, catalog) = fixture_catalog(root.path(), catalog);
+        let case = super::direct::create_native_key_case(&store, &engine);
+        let name = write_large_native_fixture(root.path(), parser);
+        let parser_version = if parser == "parser-linux" {
+            "linux-source-v1"
+        } else {
+            "json-source-v1"
+        };
+        let selection = catalog.decoder_selection(parser, parser_version).unwrap();
+        let large = LargeCaseUseCases {
+            engine: &engine,
+            store: store.as_ref(),
+            parser: &selection,
+        };
+        let cancel = CancellationToken::new();
+        large
+            .ingest_local_batch(&case.id, root.path(), &[name.into()], false, &cancel)
+            .unwrap();
+        for (ordinal, key) in [(0, "first"), (60_000, "middle"), (119_999, "last")] {
+            let query = EventQuery::parse(&BTreeMap::from([
+                ("from".into(), "2026-01-03T02:00:00Z".into()),
+                ("to".into(), "2026-01-03T02:00:01Z".into()),
+                ("parser".into(), parser.into()),
+                (
+                    "predicates".into(),
+                    serde_json::json!([{"field":field,"op":"eq","value":key}]).to_string(),
+                ),
+            ]))
+            .unwrap();
+            let answer = store
+                .query_indexed_events(
+                    &case.id,
+                    &query,
+                    EventReadContext {
+                        guard: engine.guard.as_ref(),
+                        decoders: None,
+                        organization_scope: None,
+                    },
+                    &cancel,
+                )
+                .unwrap();
+            assert!(answer.reasons.is_empty(), "{parser}: {:?}", answer.reasons);
+            assert_eq!(
+                answer
+                    .rows
+                    .iter()
+                    .map(|row| row.record_index)
+                    .collect::<Vec<_>>(),
+                [ordinal]
+            );
+            assert!(answer.rows_pruned_by_index > 100_000);
+        }
+    }
+}
+
+fn write_large_native_fixture(root: &Path, parser: &str) -> &'static str {
+    use std::io::{BufWriter, Write};
+    let linux = parser == "parser-linux";
+    let name = if linux { "journal.jsonl" } else { "cloud.json" };
+    let mut output = BufWriter::new(fs::File::create(root.join(name)).unwrap());
+    if !linux {
+        write!(output, "[").unwrap();
+    }
+    for ordinal in 0..120_000 {
+        let key = match ordinal {
+            0 => "first",
+            60_000 => "middle",
+            119_999 => "last",
+            _ => "ordinary",
+        };
+        if linux {
+            writeln!(output, r#"{{"__REALTIME_TIMESTAMP":"1767405600000000","_SYSTEMD_UNIT":"{key}","MESSAGE":"Synthetic message"}}"#).unwrap();
+        } else {
+            if ordinal != 0 {
+                writeln!(output, ",").unwrap();
+            }
+            write!(output, r#"{{"eventTime":"2026-01-03T02:00:00Z","eventSource":"example.amazonaws.com","eventName":"{key}"}}"#).unwrap();
+        }
+    }
+    if !linux {
+        writeln!(output, "]").unwrap();
+    }
+    output.flush().unwrap();
+    name
+}

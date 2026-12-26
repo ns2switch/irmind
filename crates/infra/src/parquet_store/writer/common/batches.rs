@@ -188,6 +188,13 @@ fn extend(
         .any(|field| field.name() == native_index::COLUMNS[0])
     {
         metadata.insert(native_index::METADATA.into(), native_index::VERSION.into());
+        if let Some(identity) = rows.first().and_then(|row| row.native_guard.as_ref())
+            && rows
+                .iter()
+                .all(|row| row.native_guard.as_ref() == Some(identity))
+        {
+            metadata.insert(native_index::GUARD_METADATA.into(), identity.clone());
+        }
     }
     if batch.column_by_name("scope_cluster").is_some() {
         metadata.insert("irmind.cluster.context".into(), "source-cluster-v1".into());

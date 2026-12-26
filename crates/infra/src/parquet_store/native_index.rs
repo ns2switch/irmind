@@ -3,8 +3,13 @@
 
 use irmind_domain::{EvtxQuery, SourceDiscriminator, SourceRecordV1, SourceValue};
 use sha2::{Digest, Sha256};
+mod guard;
+pub(super) use guard::Preparation;
 
-pub(super) const VERSION: &str = "native-keys-v1";
+pub(super) const VERSION: &str = "native-keys-guarded-v1";
+pub(super) const GUARD_METADATA: &str = "irmind.native.guard";
+const PROTECTED: u64 = u64::MAX;
+const GROUP_BITS: u32 = 60;
 pub(super) const METADATA: &str = "irmind.native.index";
 pub(super) const COLUMNS: [&str; 3] = ["native_action", "native_service", "native_detail"];
 
@@ -58,15 +63,6 @@ impl Keys {
         }
     }
 
-    pub(super) fn from_indexed_record(source: &SourceRecordV1, text: &str) -> Self {
-        let keys = Self::from_record(source);
-        if source.format().id() == "evtx" && keys.has_filter() {
-            keys.confirm_evtx_projection(text)
-        } else {
-            keys
-        }
-    }
-
     fn confirm_evtx_projection(self, text: &str) -> Self {
         // The query marks rows outside its bounded structured projection as
         // unavailable. Such rows must survive the native prefilter.
@@ -87,6 +83,45 @@ impl Keys {
         }))
     }
 
+    fn in_group(self, group: u64) -> Self {
+        Self(self.0.map(|key| match key {
+            0 | PROTECTED => key,
+            key => (group << GROUP_BITS) | (key & ((1 << GROUP_BITS) - 1)),
+        }))
+    }
+
+    pub(super) fn event_filter(query: &irmind_app::event_query::EventQuery) -> Self {
+        let groups: &[(&str, u64, [&str; 3])] = &[
+            ("parser-json", 2, ["eventName", "eventSource", "errorCode"]),
+            (
+                "parser-linux",
+                3,
+                ["MESSAGE_ID", "_SYSTEMD_UNIT", "SYSLOG_IDENTIFIER"],
+            ),
+            ("parser-linux", 4, ["", "syslog.appname", ""]),
+            ("parser-linux", 6, ["records.type", "records.key", ""]),
+            ("parser-syslog", 5, ["", "syslog.appname", ""]),
+        ];
+        for (parser, group, fields) in groups {
+            if query
+                .parser
+                .as_deref()
+                .is_some_and(|requested| requested != *parser)
+            {
+                continue;
+            }
+            let mut keys =
+                Self(fields.map(|path| query.native_equality(path).map_or(0, fingerprint)));
+            if *group == 6 && keys.0[0] != 0 {
+                keys.0[0] = 1 << (keys.0[0] % u64::from(GROUP_BITS));
+            }
+            if keys.has_filter() {
+                return keys.in_group(*group);
+            }
+        }
+        Self::default()
+    }
+
     pub(super) const fn column(&self, index: usize) -> u64 {
         self.0[index]
     }
@@ -100,7 +135,7 @@ impl Keys {
         if query.provider.is_some() && keys[1] == 0 || query.channel.is_some() && keys[2] == 0 {
             Self::default()
         } else {
-            Self(keys)
+            Self(keys).in_group(1)
         }
     }
 
@@ -109,13 +144,22 @@ impl Keys {
     }
 
     pub(super) fn proves_mismatch(&self, indexed: Self) -> bool {
-        let mut predicates = self
-            .0
-            .into_iter()
-            .zip(indexed.0)
-            .filter(|(wanted, _)| *wanted != 0);
-        predicates.clone().all(|(_, actual)| actual != 0)
-            && predicates.any(|(wanted, actual)| wanted != actual)
+        let mut mismatch = false;
+        for (slot, (wanted, actual)) in self.0.into_iter().zip(indexed.0).enumerate() {
+            if wanted == 0 {
+                continue;
+            }
+            let group = wanted >> GROUP_BITS;
+            if actual == 0 || actual == PROTECTED || actual >> GROUP_BITS != group {
+                return false;
+            }
+            mismatch |= if slot == 0 && group == 6 {
+                wanted & actual & ((1 << GROUP_BITS) - 1) == 0
+            } else {
+                wanted != actual
+            };
+        }
+        mismatch
     }
 
     pub(super) const fn from_columns(values: [u64; COLUMNS.len()]) -> Self {
@@ -175,7 +219,7 @@ fn audit(fields: &SourceValue) -> Keys {
             .and_then(SourceValue::as_text)
             .map_or(0, fingerprint);
         available &= kind != 0;
-        mask |= 1 << (kind % 64);
+        mask |= 1 << (kind % u64::from(GROUP_BITS));
         if let Some(value) = record.field("key").and_then(SourceValue::as_text) {
             let code = fingerprint(value);
             rule = Some(rule.map_or(code, |prior| if prior == code { code } else { 0 }));
@@ -288,7 +332,8 @@ mod tests {
         assert_eq!(
             Keys::from_record(&audit).0,
             [
-                (1 << (fingerprint("SYSCALL") % 64)) | (1 << (fingerprint("EOE") % 64)),
+                (1 << (fingerprint("SYSCALL") % u64::from(GROUP_BITS)))
+                    | (1 << (fingerprint("EOE") % u64::from(GROUP_BITS))),
                 fingerprint("my-rule"),
                 0
             ]

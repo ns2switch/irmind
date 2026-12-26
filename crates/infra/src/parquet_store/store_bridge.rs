@@ -263,11 +263,16 @@ impl LargeCaseStore for crate::LocalStore {
         source_root: &Path,
         _sources: &[SourceManifestV1],
         _artifacts: &[ParquetArtifact],
-        _parser: &dyn StreamingEventParser,
+        (_, guard): (&dyn StreamingEventParser, &dyn irmind_app::ContentGuard),
         cancel: &CancellationToken,
     ) -> Result<usize, AppError> {
         use irmind_app::AuditLog as _;
-        self.parquet
-            .rebuild_mapped_history(case_id, source_root, &self.entries(case_id)?, cancel)
+        self.parquet.rebuild_mapped_history(
+            case_id,
+            source_root,
+            &self.entries(case_id)?,
+            guard,
+            cancel,
+        )
     }
 }

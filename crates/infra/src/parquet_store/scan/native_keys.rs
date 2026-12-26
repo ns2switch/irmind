@@ -1,10 +1,13 @@
-use crate::parquet_store::native_index::{COLUMNS, Keys, METADATA, VERSION};
+use crate::parquet_store::native_index::{COLUMNS, GUARD_METADATA, Keys, METADATA, VERSION};
 
 pub(super) fn projection(
     metadata: &parquet::arrow::arrow_reader::ArrowReaderMetadata,
+    identity: Option<&str>,
 ) -> Option<parquet::arrow::ProjectionMask> {
     let schema = metadata.schema();
-    if schema.metadata().get(METADATA)?.as_str() != VERSION {
+    if schema.metadata().get(METADATA)?.as_str() != VERSION
+        || schema.metadata().get(GUARD_METADATA)?.as_str() != identity?
+    {
         return None;
     }
     let indices = COLUMNS
@@ -27,14 +30,14 @@ pub(super) fn read_candidates(
     mask: &parquet::arrow::ProjectionMask,
     selection: &parquet::arrow::arrow_reader::RowSelection,
     wanted: Keys,
-) -> Result<parquet::arrow::arrow_reader::RowSelection, super::AppError> {
+) -> Result<(parquet::arrow::arrow_reader::RowSelection, usize), super::AppError> {
     if planner.cancel.is_cancelled() {
         return Err(super::AppError::Cancelled);
     }
     if !selection.selects_any() {
-        return Ok(selection.clone());
+        return Ok((selection.clone(), 0));
     }
-    Ok(read_keys(planner, mask, selection, wanted).unwrap_or_else(|| selection.clone()))
+    Ok(read_keys(planner, mask, selection, wanted).unwrap_or_else(|| (selection.clone(), 0)))
 }
 
 fn read_keys(
@@ -42,7 +45,7 @@ fn read_keys(
     mask: &parquet::arrow::ProjectionMask,
     selection: &parquet::arrow::arrow_reader::RowSelection,
     wanted: Keys,
-) -> Option<parquet::arrow::arrow_reader::RowSelection> {
+) -> Option<(parquet::arrow::arrow_reader::RowSelection, usize)> {
     use arrow_array::{Array, UInt64Array};
     use parquet::arrow::arrow_reader::{ParquetRecordBatchReaderBuilder, RowSelection};
 
@@ -60,6 +63,7 @@ fn read_keys(
     .build()
     .ok()?;
     let mut ranges: Vec<std::ops::Range<usize>> = Vec::new();
+    let mut skipped = 0;
     for batch in reader {
         if planner.cancel.is_cancelled() || std::time::Instant::now() >= planner.deadline {
             return None;
@@ -81,7 +85,9 @@ fn read_keys(
                     column.value(row)
                 }
             }));
-            if !wanted.proves_mismatch(indexed) {
+            if wanted.proves_mismatch(indexed) {
+                skipped += 1;
+            } else {
                 if let Some(previous) = ranges
                     .last_mut()
                     .filter(|previous| previous.end == position)
@@ -96,9 +102,9 @@ fn read_keys(
     if positions.next().is_some() {
         return None;
     }
-    Some(RowSelection::from_consecutive_ranges(
-        ranges.into_iter(),
-        len,
+    Some((
+        RowSelection::from_consecutive_ranges(ranges.into_iter(), len),
+        skipped,
     ))
 }
 
@@ -119,8 +125,11 @@ mod tests {
         let selection =
             RowSelection::from_consecutive_ranges(std::iter::once(0..keys.len()), keys.len());
         let wanted = Keys::from_columns([9, 20, 0]);
-        let mask = projection(&metadata).unwrap();
-        let actual = read_candidates(&planner, &mask, &selection, wanted).unwrap();
+        let mask = projection(&metadata, Some("fixture")).unwrap();
+        let (actual, skipped) = read_candidates(&planner, &mask, &selection, wanted).unwrap();
+        assert_eq!(skipped, 2);
+        assert!(projection(&metadata, Some("different")).is_none());
+        assert!(projection(&metadata, None).is_none());
         assert_eq!(
             super::super::event_query::pages::selected_ranges(&actual)
                 .flatten()
@@ -130,7 +139,9 @@ mod tests {
 
         let unavailable =
             ProjectionMask::leaves(metadata.metadata().file_metadata().schema_descr(), [0]);
-        let fallback = read_candidates(&planner, &unavailable, &selection, wanted).unwrap();
+        let (fallback, skipped) =
+            read_candidates(&planner, &unavailable, &selection, wanted).unwrap();
+        assert_eq!(skipped, 0);
         assert_eq!(
             super::super::event_query::pages::selected_ranges(&fallback)
                 .flatten()
@@ -166,7 +177,10 @@ mod tests {
                 .schema()
                 .as_ref()
                 .clone()
-                .with_metadata(HashMap::from([(METADATA.into(), VERSION.into())])),
+                .with_metadata(HashMap::from([
+                    (METADATA.into(), VERSION.into()),
+                    (GUARD_METADATA.into(), "fixture".into()),
+                ])),
         );
         let batch = RecordBatch::try_new(schema.clone(), batch.columns().to_vec()).unwrap();
         let mut writer = ArrowWriter::try_new(file.reopen().unwrap(), schema, None).unwrap();

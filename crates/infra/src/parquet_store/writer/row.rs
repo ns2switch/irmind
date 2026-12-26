@@ -27,6 +27,8 @@ pub(in crate::parquet_store) struct RecordRow {
         Option<super::super::scan::event_query::cloudtrail_hourly::GuardedDimensions>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(in crate::parquet_store) native_keys: Option<crate::parquet_store::native_index::Keys>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(in crate::parquet_store) native_guard: Option<String>,
     pub(in crate::parquet_store) profile: u8,
     pub(in crate::parquet_store) scope_account: String,
     pub(in crate::parquet_store) scope_region: String,
@@ -116,6 +118,7 @@ impl RecordRow {
             scope_cluster: String::new(),
             aggregate: None,
             native_keys: None,
+            native_guard: None,
         })
     }
 

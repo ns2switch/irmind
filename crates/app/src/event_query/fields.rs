@@ -51,6 +51,11 @@ impl Descriptor<'_> {
 }
 
 const LINUX: &[&str] = &[
+    "MESSAGE_ID",
+    "_SYSTEMD_UNIT",
+    "SYSLOG_IDENTIFIER",
+    "records.type",
+    "records.key",
     "syslog.timestamp",
     "syslog.hostname",
     "syslog.appname",

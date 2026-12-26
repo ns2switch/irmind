@@ -46,6 +46,7 @@ type RowKey = (IndexedInstant, EvidenceHash, u64);
 struct Scan<'a> {
     query: &'a EvtxQuery,
     native_filter: Keys,
+    native_guard: Option<&'a str>,
     scope: &'a CaseScope,
     catalog: &'a QueryCatalog,
     spec: ScanSpec<'a>,
@@ -63,7 +64,7 @@ impl ParquetStore {
         catalog: &QueryCatalog,
         query: &EvtxQuery,
         scope: &CaseScope,
-        deadline: Instant,
+        (deadline, native_guard): (Instant, Option<&str>),
         cancel: &CancellationToken,
     ) -> Result<EvtxQueryAnswer, AppError> {
         let (from, to) = query.time.time_range().ok_or_else(invalid_source)?;
@@ -80,6 +81,7 @@ impl ParquetStore {
         let mut scan = Scan {
             query,
             native_filter,
+            native_guard,
             scope,
             catalog,
             spec: ScanSpec {
@@ -129,11 +131,15 @@ impl Scan<'_> {
         let bytes = projected_group_bytes(group, &open.mask)?;
         let rows = usize::try_from(group.num_rows()).map_err(|_| invalid_source())?;
         // Reserve room for both the confirmed rejections and the retained records.
-        let predicate =
-            prefilter::mask(&open.metadata, self.native_filter.has_filter()).filter(|predicate| {
-                matches!(predicate, prefilter::Prefilter::Native(_))
-                    || rows <= MAX_ROWS.saturating_sub(self.answer.rows_inspected)
-            });
+        let predicate = prefilter::mask(
+            &open.metadata,
+            self.native_guard
+                .filter(|_| self.native_filter.has_filter()),
+        )
+        .filter(|predicate| {
+            matches!(predicate, prefilter::Prefilter::Native(_))
+                || rows <= MAX_ROWS.saturating_sub(self.answer.rows_inspected)
+        });
         if predicate.is_some() || bytes > self.remaining_group_bytes() {
             open.load_page_index(artifact.size())?;
         }

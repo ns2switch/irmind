@@ -63,6 +63,12 @@ pub struct EvtxQueryAnswer {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub coverage_boundary: Option<String>,
     pub rows: Vec<EvtxQueryRow>,
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub rows_pruned_by_index: usize,
+}
+
+fn is_zero(value: &usize) -> bool {
+    *value == 0
 }
 
 impl EvtxQueryStatus {
@@ -85,9 +91,17 @@ impl Engine<'_> {
         cancel: &CancellationToken,
     ) -> Result<Vec<u8>, AppError> {
         let query = EvtxQuery::parse(call.proposal_args()).map_err(|_| invalid_result())?;
-        let result = self
-            .graph
-            .query_indexed_evtx(call.case_id(), &query, cancel)?;
+        let scoped = self.guard.case_evidence_guard(call.case_id());
+        let identity = scoped
+            .as_deref()
+            .unwrap_or(self.guard.as_ref())
+            .native_index_identity();
+        let result = self.graph.query_guarded_indexed_evtx(
+            call.case_id(),
+            &query,
+            identity.as_deref(),
+            cancel,
+        )?;
         serde_json::to_vec(&result).map_err(|_| invalid_result())
     }
 
@@ -154,6 +168,15 @@ impl Engine<'_> {
             result.rows_inspected,
             result.unavailable_rows,
         );
+        if result.rows_pruned_by_index != 0 {
+            use std::fmt::Write as _;
+            header.pop();
+            let _ = writeln!(
+                header,
+                " {} rows excluded by the native key index.",
+                result.rows_pruned_by_index
+            );
+        }
         if header.len() > max {
             return Ok(crate::ports::model::output::utf8_prefix("EVTX response limit", max).into());
         }

@@ -24,6 +24,11 @@ impl SourceDecoder for LinuxSourceDecoder {
             version: VERSION,
         }
     }
+    fn indexed_event_fields(&self, line: &str) -> Option<irmind_app::source_mapping::SourceValue> {
+        let header = crate::auth::header(line)?;
+        auth::project(&header).ok()
+    }
+
     fn decode_reader(
         &self,
         input: SourceInput<'_>,

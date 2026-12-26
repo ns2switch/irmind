@@ -108,6 +108,7 @@ pub(super) fn one_source(
             copy_original,
             parser: &parser(),
             cloudtrail_guard: None,
+            native_guard: None,
             committed_artifacts: CommittedArtifacts::Slice(&[]),
             limits: irmind_app::PartitionLimits::default(),
         },

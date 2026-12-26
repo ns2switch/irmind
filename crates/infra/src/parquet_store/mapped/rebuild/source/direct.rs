@@ -54,7 +54,7 @@ impl ParquetStore {
             location,
             (&sources, &all_sources),
             catalog,
-            selection.as_ref(),
+            (selection.as_ref(), inputs.native_guard),
             seed,
             cancel,
         )?;
@@ -99,7 +99,7 @@ impl ParquetStore {
             &[&SourceManifestV2],
         ),
         catalog: irmind_app::source_mapping::MappingCatalog,
-        selection: &dyn LogParser,
+        (selection, native_guard): (&dyn LogParser, Option<&dyn irmind_app::ContentGuard>),
         seed: &[ParquetArtifact],
         cancel: &CancellationToken,
     ) -> Result<Box<dyn irmind_app::PreparedMappedIngest>, AppError> {
@@ -159,6 +159,7 @@ impl ParquetStore {
                     copy_original: false,
                     parser,
                     cloudtrail_guard: None,
+                    native_guard,
                     committed_artifacts: irmind_app::mapped_ingest::CommittedArtifacts::Slice(seed),
                     limits: crate::parquet_store::partitioning::replay_limits(seed)?,
                 },

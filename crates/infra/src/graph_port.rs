@@ -452,6 +452,16 @@ impl EvidenceGraph for LocalStore {
         query: &irmind_domain::EvtxQuery,
         cancel: &CancellationToken,
     ) -> Result<irmind_app::EvtxQueryAnswer, AppError> {
+        self.query_guarded_indexed_evtx(id, query, None, cancel)
+    }
+
+    fn query_guarded_indexed_evtx(
+        &self,
+        id: &CaseId,
+        query: &irmind_domain::EvtxQuery,
+        identity: Option<&str>,
+        cancel: &CancellationToken,
+    ) -> Result<irmind_app::EvtxQueryAnswer, AppError> {
         if cancel.is_cancelled() {
             return Err(AppError::Cancelled);
         }
@@ -474,7 +484,7 @@ impl EvidenceGraph for LocalStore {
             });
         }
         self.parquet
-            .evtx_query(id, &catalog, query, &scope, deadline, cancel)
+            .evtx_query(id, &catalog, query, &scope, (deadline, identity), cancel)
     }
 }
 
