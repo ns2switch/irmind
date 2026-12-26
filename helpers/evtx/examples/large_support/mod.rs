@@ -1,34 +1,13 @@
-use ed25519_dalek::{Signer as _, SigningKey};
 mod corpus_source;
 mod limit;
 pub(super) use corpus_source::RECORDS_PER_CHUNK;
 use corpus_source::source;
-use irmind_app::Signer;
-use irmind_domain::Actor;
 pub(super) use limit::check as check_record_limit;
 use std::{
     fs,
     path::{Path, PathBuf},
 };
 pub(super) type Error = Box<dyn std::error::Error>;
-
-pub(super) struct SyntheticSigner(SigningKey);
-impl SyntheticSigner {
-    pub(super) fn new() -> Self {
-        Self(SigningKey::from_bytes(&[19; 32]))
-    }
-}
-impl Signer for SyntheticSigner {
-    fn actor(&self) -> Actor {
-        Actor::Analyst
-    }
-    fn public_key(&self) -> Vec<u8> {
-        self.0.verifying_key().to_bytes().to_vec()
-    }
-    fn sign(&self, message: &[u8]) -> Result<Vec<u8>, irmind_app::AppError> {
-        Ok(self.0.sign(message).to_bytes().to_vec())
-    }
-}
 
 pub(super) fn helper() -> Result<PathBuf, Error> {
     Ok(std::env::current_exe()?

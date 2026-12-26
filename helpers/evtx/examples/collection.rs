@@ -6,7 +6,6 @@ use irmind_app::{
     CancellationToken, LargeCaseStore, MappedIngestRequest, PartitionLimits,
     mapped_ingest::CommittedArtifacts,
 };
-use irmind_domain::CaseId;
 use irmind_mod_parser_evtx::EvtxParser;
 use std::sync::Arc;
 use std::{
@@ -69,10 +68,12 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     }
     let startup_seconds = startup.elapsed().as_secs_f64();
     let first_stats = parser.witness_stats();
-    let store = source_pipeline::store(root.path(), parser.clone())?;
+    let store = Arc::new(source_pipeline::store(root.path(), parser.clone())?);
+    let engine = source_pipeline::engine(&store)?;
     let selected = source_pipeline::selection(parser.clone());
-    let id = CaseId::parse("88888888-8888-8888-8888-888888888888")
-        .map_err(|_| "invalid synthetic case ID")?;
+    let id = engine
+        .create_case("Synthetic Windows EVTX collection", "local evidence only")?
+        .id;
     let start = Instant::now();
     let mut hashes = BTreeSet::new();
     let (mut records, mut artifacts, mut source_bytes) = (0, 0, 0);
