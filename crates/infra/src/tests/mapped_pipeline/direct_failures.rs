@@ -206,6 +206,7 @@ fn publication_cut_child() {
             .unwrap();
         std::process::exit(91);
     }
+    let scoped = engine.guard.case_evidence_guard(&id);
     let mut prepared = store
         .prepare_mapped_ingest(
             MappedIngestRequest {
@@ -215,7 +216,7 @@ fn publication_cut_child() {
                 copy_original: true,
                 parser: &parser,
                 cloudtrail_guard: None,
-                native_guard: None,
+                native_guard: Some(scoped.as_deref().unwrap_or(engine.guard.as_ref())),
                 committed_artifacts: irmind_app::mapped_ingest::CommittedArtifacts::Slice(&[]),
                 limits: irmind_app::PartitionLimits::default(),
             },
