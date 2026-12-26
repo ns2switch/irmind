@@ -58,6 +58,35 @@ impl Keys {
         }
     }
 
+    pub(super) fn from_indexed_record(source: &SourceRecordV1, text: &str) -> Self {
+        let keys = Self::from_record(source);
+        if source.format().id() == "evtx" && keys.has_filter() {
+            keys.confirm_evtx_projection(text)
+        } else {
+            keys
+        }
+    }
+
+    fn confirm_evtx_projection(self, text: &str) -> Self {
+        // The query marks rows outside its bounded structured projection as
+        // unavailable. Such rows must survive the native prefilter.
+        let Ok(fields) = irmind_app::EvtxFields::parse(text) else {
+            return Self::default();
+        };
+        let projected = [
+            fields.event_id().map_or(0, |id| u64::from(id) + 1),
+            fields.provider().map_or(0, fingerprint),
+            fields.channel().map_or(0, fingerprint),
+        ];
+        Self(std::array::from_fn(|index| {
+            if self.0[index] == projected[index] {
+                self.0[index]
+            } else {
+                0
+            }
+        }))
+    }
+
     pub(super) const fn column(&self, index: usize) -> u64 {
         self.0[index]
     }
@@ -255,6 +284,20 @@ mod tests {
                 0
             ]
         );
+    }
+
+    #[test]
+    fn only_queryable_evtx_keys_can_prove_a_mismatch() {
+        let key = Keys::from_columns([18, fingerprint("Example"), fingerprint("System")]);
+        let available = r##"{"Event":{"System":{"EventID":17,"Provider":{"#attributes":{"Name":"Example"}},"Channel":"System"}}}"##;
+        assert_eq!(key.confirm_evtx_projection(available).0, key.0);
+        let different_code = available.replace(":17,", ":23,");
+        assert_eq!(
+            key.confirm_evtx_projection(&different_code).0,
+            [0, key.0[1], key.0[2]]
+        );
+        let oversized = format!("{}{}", " ".repeat(16 * 1024), available);
+        assert_eq!(key.confirm_evtx_projection(&oversized).0, [0; 3]);
     }
 
     #[test]

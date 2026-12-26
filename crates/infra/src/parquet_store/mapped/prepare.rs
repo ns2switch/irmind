@@ -163,7 +163,10 @@ pub(in crate::parquet_store) fn project_row(
                 if native_index {
                     source.inspect(|source| {
                         row.native_keys = Some(
-                            crate::parquet_store::native_index::Keys::from_record(source),
+                            crate::parquet_store::native_index::Keys::from_indexed_record(
+                                source,
+                                &output.record().indexed.record.text,
+                            ),
                         );
                     });
                 }
