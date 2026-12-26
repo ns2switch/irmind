@@ -36,11 +36,17 @@ impl Keys {
                 discriminator(SourceDiscriminator::Provider).map_or(0, fingerprint),
                 discriminator(SourceDiscriminator::Channel).map_or(0, fingerprint),
             ]),
-            ("json", _) if text(&["eventSource"]).is_some() => Self([
-                token(&["eventName"]),
-                token(&["eventSource"]),
-                token(&["errorCode"]),
-            ]),
+            ("json", _)
+                if ["eventName", "eventSource", "errorCode"]
+                    .iter()
+                    .any(|field| lookup(fields, &[*field]).is_some()) =>
+            {
+                Self([
+                    token(&["eventName"]),
+                    token(&["eventSource"]),
+                    token(&["errorCode"]),
+                ])
+            }
             ("linux", Some("journald")) => Self([
                 token(&["MESSAGE_ID"]),
                 token(&["_SYSTEMD_UNIT"]),

@@ -710,7 +710,13 @@ fn native_key_scan_completes_rare_matches_in_large_cloud_and_journal_sources() {
                     &cancel,
                 )
                 .unwrap();
-            assert!(answer.reasons.is_empty(), "{parser}: {:?}", answer.reasons);
+            assert!(
+                answer.reasons.is_empty(),
+                "{parser}: {:?}; {} inspected, {} pruned",
+                answer.reasons,
+                answer.rows_inspected,
+                answer.rows_pruned_by_index
+            );
             assert_eq!(
                 answer
                     .rows

@@ -71,6 +71,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     let store = Arc::new(source_pipeline::store(root.path(), parser.clone())?);
     let engine = source_pipeline::engine(&store)?;
     let selected = source_pipeline::selection(parser.clone());
+    let guard = irmind_security::MandatoryGuard::new()?;
     let id = engine
         .create_case("Synthetic Windows EVTX collection", "local evidence only")?
         .id;
@@ -87,6 +88,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                     copy_original: false,
                     parser: &selected,
                     cloudtrail_guard: None,
+                    native_guard: Some(&guard),
                     committed_artifacts: CommittedArtifacts::Slice(&[]),
                     limits: PartitionLimits::default(),
                 },
