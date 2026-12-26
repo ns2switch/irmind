@@ -96,7 +96,9 @@ class CommonEventEcsTest(unittest.TestCase):
         source = (COMMON / "fields.rs").read_text(encoding="utf-8")
         known_fields = dict(FIELD_ROW.findall(source.split("\nfields!(", 1)[1]))
         for row in generated.splitlines()[1:]:
-            self.assertIn(row.rsplit("\t", 1)[-1], known_fields)
+            columns = row.split("\t")
+            self.assertIn(len(columns), (5, 8))
+            self.assertIn(columns[4], known_fields)
 
     def test_network_direction(self):
         source = (COMMON / "value.rs").read_text(encoding="utf-8")

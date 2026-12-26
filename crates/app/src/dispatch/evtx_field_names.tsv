@@ -80,7 +80,11 @@ Microsoft-Windows-TerminalServices-LocalSessionManager/Operational	Microsoft-Win
 Microsoft-Windows-TerminalServices-LocalSessionManager/Operational	Microsoft-Windows-TerminalServices-LocalSessionManager	39	UserData.EventXML.TargetSession	irmind.session.id
 Microsoft-Windows-TerminalServices-LocalSessionManager/Operational	Microsoft-Windows-TerminalServices-LocalSessionManager	40	System.Computer	host.name
 Microsoft-Windows-TerminalServices-LocalSessionManager/Operational	Microsoft-Windows-TerminalServices-LocalSessionManager	40	UserData.EventXML.Session	irmind.session.id
+Microsoft-Windows-TerminalServices-RDPClient/Operational	Microsoft-Windows-TerminalServices-ClientActiveXCore	1024	EventData.Value	destination.domain	endpoint_domain	EventData.Name	Server Name
+Microsoft-Windows-TerminalServices-RDPClient/Operational	Microsoft-Windows-TerminalServices-ClientActiveXCore	1024	EventData.Value	destination.ip	endpoint_ip	EventData.Name	Server Name
 Microsoft-Windows-TerminalServices-RDPClient/Operational	Microsoft-Windows-TerminalServices-ClientActiveXCore	1024	System.Computer	host.name
+Microsoft-Windows-TerminalServices-RDPClient/Operational	Microsoft-Windows-TerminalServices-ClientActiveXCore	1102	EventData.Value	destination.domain	endpoint_domain	EventData.Name	ServerAddress
+Microsoft-Windows-TerminalServices-RDPClient/Operational	Microsoft-Windows-TerminalServices-ClientActiveXCore	1102	EventData.Value	destination.ip	endpoint_ip	EventData.Name	ServerAddress
 Microsoft-Windows-TerminalServices-RDPClient/Operational	Microsoft-Windows-TerminalServices-ClientActiveXCore	1102	System.Computer	host.name
 Microsoft-Windows-TerminalServices-RemoteConnectionManager/Operational	Microsoft-Windows-TerminalServices-RemoteConnectionManager	1149	System.Computer	host.name
 Microsoft-Windows-TerminalServices-RemoteConnectionManager/Operational	Microsoft-Windows-TerminalServices-RemoteConnectionManager	1149	UserData.EventXML.Param1	user.name
