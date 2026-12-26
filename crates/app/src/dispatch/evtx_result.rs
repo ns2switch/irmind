@@ -110,7 +110,7 @@ impl Engine<'_> {
         let mut response_limited = false;
         let scoped = self.guard.case_evidence_guard(id);
         let guard = scoped.as_deref().unwrap_or(self.guard.as_ref());
-        for row in result.rows {
+        for row in &result.rows {
             let source = EvidenceHash::parse(&row.source_sha256).map_err(|_| invalid_result())?;
             let time =
                 IndexedTime::from_rfc3339(&row.timestamp, false).map_err(|_| invalid_result())?;
@@ -145,35 +145,14 @@ impl Engine<'_> {
             used += necessary;
             rendered.push((prefix, body, with_aliases));
         }
-        let visible = rendered.len();
-        let mut header = format!(
-            "EVTX [{from}, {to}): {}; {} files and {} rows inspected; {} unavailable rows; {visible} hits returned.\n",
-            status.label(),
-            result.files_inspected,
-            result.rows_inspected,
-            result.unavailable_rows,
+        let header = evtx_header(
+            &result,
+            (from, to),
+            status,
+            rendered.len(),
+            (query.descending, !response_limited),
+            max.saturating_sub(used),
         );
-        if !response_limited
-            && status != EvtxQueryStatus::Complete
-            && let Some(boundary) = result.coverage_boundary
-            && let Ok(boundary) = IndexedTime::from_rfc3339(&boundary, false)
-        {
-            let comparison = if query.descending { "after" } else { "before" };
-            let anchor = if query.descending {
-                "to just after it"
-            } else {
-                "from there"
-            };
-            let coverage = format!(
-                " Complete strictly {comparison} {}. Set {anchor} and skip repeated citations.",
-                boundary.to_rfc3339()
-            );
-            if header.len() + coverage.len() + used <= max {
-                header.pop();
-                header.push_str(&coverage);
-                header.push('\n');
-            }
-        }
         if header.len() > max {
             return Ok(crate::ports::model::output::utf8_prefix("EVTX response limit", max).into());
         }
@@ -197,6 +176,45 @@ impl Engine<'_> {
         }
         Ok(output)
     }
+}
+
+fn evtx_header(
+    result: &EvtxQueryAnswer,
+    (from, to): (&str, &str),
+    status: EvtxQueryStatus,
+    visible: usize,
+    (descending, show_boundary): (bool, bool),
+    budget: usize,
+) -> String {
+    let mut header = format!(
+        "EVTX [{from}, {to}): {}; {} files and {} rows inspected; {} unavailable rows; {visible} hits returned.\n",
+        status.label(),
+        result.files_inspected,
+        result.rows_inspected,
+        result.unavailable_rows,
+    );
+    if show_boundary
+        && status != EvtxQueryStatus::Complete
+        && let Some(boundary) = result.coverage_boundary.as_deref()
+        && let Ok(boundary) = IndexedTime::from_rfc3339(boundary, false)
+    {
+        let comparison = if descending { "after" } else { "before" };
+        let anchor = if descending {
+            "to just after it"
+        } else {
+            "from there"
+        };
+        let coverage = format!(
+            " Complete strictly {comparison} {}. Set {anchor} and skip repeated citations.",
+            boundary.to_rfc3339()
+        );
+        if header.len() + coverage.len() <= budget {
+            header.pop();
+            header.push_str(&coverage);
+            header.push('\n');
+        }
+    }
+    header
 }
 
 fn evtx_row_view(
