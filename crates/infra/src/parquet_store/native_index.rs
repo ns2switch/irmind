@@ -92,11 +92,16 @@ impl Keys {
     }
 
     pub(super) fn evtx_filter(query: &EvtxQuery) -> Self {
-        Self([
+        let keys = [
             query.event_id.map_or(0, |id| u64::from(id) + 1),
             query.provider.as_deref().map_or(0, fingerprint),
             query.channel.as_deref().map_or(0, fingerprint),
-        ])
+        ];
+        if query.provider.is_some() && keys[1] == 0 || query.channel.is_some() && keys[2] == 0 {
+            Self::default()
+        } else {
+            Self(keys)
+        }
     }
 
     pub(super) fn has_filter(self) -> bool {
@@ -104,10 +109,13 @@ impl Keys {
     }
 
     pub(super) fn proves_mismatch(&self, indexed: Self) -> bool {
-        self.0
+        let mut predicates = self
+            .0
             .into_iter()
             .zip(indexed.0)
-            .any(|(wanted, actual)| wanted != 0 && actual != 0 && wanted != actual)
+            .filter(|(wanted, _)| *wanted != 0);
+        predicates.clone().all(|(_, actual)| actual != 0)
+            && predicates.any(|(wanted, actual)| wanted != actual)
     }
 
     pub(super) const fn from_columns(values: [u64; COLUMNS.len()]) -> Self {
@@ -185,6 +193,7 @@ mod tests {
         let wanted = Keys::from_columns([4, 8, 0]);
         assert!(!wanted.proves_mismatch(Keys::from_columns([0, 0, 0])));
         assert!(!wanted.proves_mismatch(Keys::from_columns([4, 0, 9])));
+        assert!(!wanted.proves_mismatch(Keys::from_columns([5, 0, 9])));
         assert!(wanted.proves_mismatch(Keys::from_columns([4, 5, 0])));
     }
 
