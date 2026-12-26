@@ -953,6 +953,8 @@ fn additional_windows_rules_preserve_classification_and_recorded_observer() {
                     "ObjectName":malformed,
                     "SourceAddress":malformed,
                     "DestAddress":malformed,
+                    "Name":raw["Event"]["EventData"]["Name"],
+                    "Value":malformed,
                     "ProcessName":malformed,
                     "ProcessId":malformed,
                 });
@@ -977,7 +979,8 @@ fn native_rule_fixture(id: &str, channel: &str, provider: &str) -> Value {
             "TargetUserName":r"LAB\target","TargetSid":"NULL SID",
             "User":r"LAB\subject","param7":r"LAB\caller","jobOwner":r"LAB\owner",
             "ObjectName":"C:\\example.txt","ObjectType":"File",
-            "Name":"ServerAddress","Value":"192.0.2.21",
+            "Name":if id == "1024" { "Server Name" } else { "ServerAddress" },
+            "Value":"192.0.2.21",
             "SourceAddress":"192.0.2.22","DestAddress":"192.0.2.23",
             "ProcessId":"0x1234","ProcessID":"4660","CallerProcessId":"0x1234"
         },
@@ -1061,5 +1064,45 @@ fn network_permission_and_rdp_initiation_keep_unknown_outcome() {
             results[0].record().common.event().outcome(),
             EventOutcome::Unknown
         );
+    }
+}
+
+#[test]
+fn rdp_client_projects_only_the_matching_destination_type() {
+    let channel = "Microsoft-Windows-TerminalServices-RDPClient/Operational";
+    let provider = "Microsoft-Windows-TerminalServices-ClientActiveXCore";
+    for id in ["1024", "1102"] {
+        let mut raw = native_rule_fixture(id, channel, provider);
+        let mapper = WindowsChannelMapping::group(&[], irmind_domain::CommonEventSchema::V2)
+            .unwrap()
+            .into_iter()
+            .find(|mapper| {
+                mapper.manifest().selectors().iter().any(|selector| {
+                    selector
+                        .discriminators()
+                        .get(&SourceDiscriminator::Channel)
+                        .is_some_and(|value| value == channel)
+                })
+            })
+            .unwrap();
+        for (value, ip, domain) in [
+            ("192.0.2.21", true, false),
+            ("2001:db8::1", true, false),
+            ("workstation", false, true),
+            ("rdp.example.test", false, true),
+            ("", false, false),
+            ("host\tname", false, false),
+            ("https://example.test/", false, false),
+        ] {
+            raw["Event"]["EventData"]["Value"] = json!(value);
+            let mapped = mapper.map(&source(0, &raw)).unwrap();
+            let fields = mapped.record().common.context();
+            assert_eq!(fields.get(F::DestinationIp).is_some(), ip, "{id} {value:?}");
+            assert_eq!(
+                fields.get(F::DestinationDomain).is_some(),
+                domain,
+                "{id} {value:?}"
+            );
+        }
     }
 }

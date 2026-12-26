@@ -28,8 +28,17 @@ source = ["Event", "EventData", "Value"]
 target = "destination.ip"
 omit_invalid = true
 omit_text = ["", "-", "N/A", "%%1793"]
-conversion = "ip"
+conversion = "endpoint_ip"
 observation = { kind = "ip", role = "destination", scope = { kind = "global" } }
+when = [{ path = ["Event", "EventData", "Name"], predicate = { op = "text", value = "Server Name" } }]
+
+[[fields]]
+source = ["Event", "EventData", "Value"]
+target = "destination.domain"
+omit_invalid = true
+omit_text = ["", "-", "N/A", "%%1793"]
+conversion = "endpoint_domain"
+observation = { kind = "domain", role = "destination", scope = { kind = "global" } }
 when = [{ path = ["Event", "EventData", "Name"], predicate = { op = "text", value = "Server Name" } }]
 
 [[rules]]
