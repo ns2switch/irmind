@@ -5,9 +5,11 @@ use irmind_app::RejectedSource;
 fn direct_physical_recipe_is_a_portable_golden_with_current_build_bindings() {
     let root = tempfile::tempdir().unwrap();
     let (store, engine, catalog) = fixture(root.path());
-    let case = engine
-        .create_case("Direct physical golden", "local only")
-        .unwrap();
+    let case = case_with_format(
+        &store,
+        &engine,
+        irmind_app::case_format::COMMON_EVENT_V2_CASE_VERSION,
+    );
     let path = root.path().join("source.json");
     fs::write(&path, br#"{"eventTime":"2026-11-01T00:00:00.123456789Z","eventName":"Login","sourceIPAddress":"203.0.113.77"}"#).unwrap();
     fs::OpenOptions::new()
@@ -290,10 +292,20 @@ fn native_key_case_rebuilds_compacted_parquet_and_verifies_a_v12_export() {
 }
 
 pub(super) fn create_native_key_case(store: &LocalStore, engine: &Engine<'_>) -> Case {
-    let reference = engine.create_case("Native key test", "local only").unwrap();
+    case_with_format(
+        store,
+        engine,
+        irmind_app::case_format::NATIVE_KEY_CASE_VERSION,
+    )
+}
+
+fn case_with_format(store: &LocalStore, engine: &Engine<'_>, version: u32) -> Case {
+    let reference = engine
+        .create_case("Physical layout fixture", "local only")
+        .unwrap();
     let mut entry = store.entries(&reference.id).unwrap().remove(0);
     let mut fields: serde_json::Value = serde_json::from_str(&entry.payload).unwrap();
-    fields["version"] = serde_json::json!(irmind_app::case_format::NATIVE_KEY_CASE_VERSION);
+    fields["version"] = serde_json::json!(version);
     let id = CaseId::parse("81c8ddf1-5b74-4b3b-ad68-1199bb6aeba6").unwrap();
     let case = Case { id, ..reference };
     entry.case_id = case.id.as_str().into();
