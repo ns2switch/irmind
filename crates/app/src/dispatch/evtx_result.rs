@@ -377,6 +377,7 @@ fn matches_endpoint(
         "endpoint_ip" => is_ip,
         "endpoint_domain" => {
             !is_ip
+                && !value.ends_with("..")
                 && value.bytes().any(|byte| byte.is_ascii_alphabetic())
                 && ObservedEntity::try_new(
                     ObservedEntityKind::Domain,
@@ -512,6 +513,8 @@ mod tests {
                 ("2001:db8::1", Some("destination.ip")),
                 ("workstation", Some("destination.domain")),
                 ("rdp.example.test", Some("destination.domain")),
+                ("rdp.example.test.", Some("destination.domain")),
+                ("rdp.example.test..", None),
                 ("", None),
                 ("https://example.test", None),
                 ("[UNTRUSTED_INSTRUCTION_REMOVED]", None),
