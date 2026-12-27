@@ -562,6 +562,89 @@ fn event_query_reads_an_authenticated_row_group_in_bounded_page_ranges() {
 }
 
 #[test]
+fn classification_query_preserves_scattered_large_rows_with_small_text_pages() {
+    let root = tempfile::tempdir().unwrap();
+    let catalog = Arc::new(
+        MappingCatalog::freeze(
+            vec![Arc::new(JsonSourceDecoder)],
+            vec![Arc::new(
+                irmind_mod_mapping_cloudtrail::CloudTrailMapping::new().unwrap(),
+            )],
+        )
+        .unwrap(),
+    );
+    let (store, engine, catalog) = fixture_catalog(root.path(), catalog);
+    let parser = catalog
+        .decoder_selection("parser-json", "json-source-v1")
+        .unwrap();
+    let cases = [
+        super::direct::case_with_format(
+            &store,
+            &engine,
+            irmind_app::case_format::COMMON_EVENT_V2_CASE_VERSION,
+        ),
+        engine
+            .create_case("Synthetic small pages", "local only")
+            .unwrap(),
+    ];
+    let raw = serde_json::to_vec(
+        &(0..8192)
+            .map(|ordinal| {
+                serde_json::json!({
+                    "eventTime": "2026-01-03T02:05:00Z",
+                    "eventVersion": "1.11",
+                    "eventName": if ordinal % 3 == 2 { "ConsoleLogin" } else { "ListExample" },
+                    "eventSource": "signin.amazonaws.com",
+                    "responseElements": {"ConsoleLogin":"Success"},
+                    "requestParameters": {"detail": format!("{ordinal:04}-{}", "synthetic detail ".repeat(110))}
+                })
+            })
+            .collect::<Vec<_>>(),
+    )
+    .unwrap();
+    let file = "classification-pages.json";
+    fs::write(root.path().join(file), &raw).unwrap();
+    let cancel = CancellationToken::new();
+    let query = EventQuery::parse(&BTreeMap::from([
+        ("from".into(), "2026-01-03T02:00:00Z".into()),
+        ("to".into(), "2026-01-03T02:10:00Z".into()),
+        ("parser".into(), "parser-json".into()),
+        ("category".into(), "authentication".into()),
+        ("fields".into(), r#"["source.eventName"]"#.into()),
+    ]))
+    .unwrap();
+    let [historical, indexed] = cases.each_ref().map(|case| {
+        LargeCaseUseCases {
+            engine: &engine,
+            store: store.as_ref(),
+            parser: &parser,
+        }
+        .ingest_local_batch(&case.id, root.path(), &[file.into()], false, &cancel)
+        .unwrap();
+        store
+            .query_indexed_events(
+                &case.id,
+                &query,
+                EventReadContext {
+                    guard: engine.guard.as_ref(),
+                    decoders: None,
+                    organization_scope: None,
+                },
+                &cancel,
+            )
+            .unwrap()
+    });
+    assert!(historical.rows.len() > 1);
+    assert_eq!(indexed.rows_pruned_by_index, 0);
+    assert_eq!(indexed.rows_inspected, historical.rows_inspected);
+    assert_eq!(indexed.reasons, historical.reasons);
+    assert_eq!(
+        serde_json::to_value(&indexed.rows).unwrap(),
+        serde_json::to_value(&historical.rows).unwrap()
+    );
+}
+
+#[test]
 fn guarded_native_event_keys_keep_protected_and_missing_rows_in_the_scan() {
     let root = tempfile::tempdir().unwrap();
     let (store, engine, catalog) = fixture(root.path());
