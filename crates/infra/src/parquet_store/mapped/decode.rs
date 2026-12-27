@@ -74,10 +74,7 @@ impl ParquetStore {
         });
         let native_guard = self
             .native_index
-            .then(|| {
-                native_guard
-                    .and_then(|guard| crate::parquet_store::native_index::Preparation::new(guard))
-            })
+            .then(|| native_guard.and_then(crate::parquet_store::native_index::Preparation::new))
             .flatten();
         let report = super::prepare::decode_projected(
             self,

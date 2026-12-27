@@ -287,7 +287,7 @@ mod tests {
                 "linux",
                 "http-access",
                 r#"{"request":{"method":"POST"},"status":302}"#,
-                [key(7, "POST"), 0, (7 << super::super::GROUP_BITS) | 302],
+                [key(7, "POST"), 0, (7 << super::super::GROUP_BITS) | 0x012e],
             ),
             (
                 "parser-other",
@@ -314,7 +314,7 @@ mod tests {
         assert_eq!(
             prep.evtx(record.fields(), evtx.len()).0,
             [
-                (1 << super::super::GROUP_BITS) | 18,
+                (1 << super::super::GROUP_BITS) | 0x12,
                 key(1, "Example"),
                 key(1, "System")
             ],
