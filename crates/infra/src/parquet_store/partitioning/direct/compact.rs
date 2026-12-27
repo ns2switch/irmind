@@ -298,10 +298,10 @@ pub(super) fn replay(
     )
 }
 
-fn native_preparation<'a>(
+fn native_preparation(
     indexed: bool,
-    guard: Option<&'a dyn irmind_app::ContentGuard>,
-) -> Option<crate::parquet_store::native_index::Preparation<'a>> {
+    guard: Option<&dyn irmind_app::ContentGuard>,
+) -> Option<crate::parquet_store::native_index::Preparation<'_>> {
     indexed
         .then(|| crate::parquet_store::native_index::Preparation::new(guard?))
         .flatten()

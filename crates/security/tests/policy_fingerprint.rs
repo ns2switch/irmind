@@ -13,14 +13,14 @@ fn build_identity_matches_the_entire_source_inventory() {
 #[test]
 fn policy_fingerprint_follows_new_sources_and_changes_to_dependencies() {
     use std::{fs, path::PathBuf};
-    let root =
-        std::env::temp_dir().join(format!("irmind-policy-fingerprint-{}", std::process::id()));
     struct Remove(PathBuf);
     impl Drop for Remove {
         fn drop(&mut self) {
             let _ = fs::remove_dir_all(&self.0);
         }
     }
+    let root =
+        std::env::temp_dir().join(format!("irmind-policy-fingerprint-{}", std::process::id()));
     fs::create_dir(&root).unwrap();
     let _remove = Remove(root.clone());
     fs::create_dir_all(root.join("crates/security/src/nested")).unwrap();
