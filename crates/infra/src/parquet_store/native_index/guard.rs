@@ -222,7 +222,11 @@ mod tests {
     use std::collections::BTreeMap;
 
     fn source(parser: &str, format: &str, dataset: &str, json: &str) -> SourceRecordV1 {
-        let properties = BTreeMap::from([(SourceDiscriminator::Dataset, dataset.to_owned())]);
+        let properties = if dataset.is_empty() {
+            BTreeMap::new()
+        } else {
+            BTreeMap::from([(SourceDiscriminator::Dataset, dataset.to_owned())])
+        };
         SourceRecordV1::try_new(
             EventOrigin::try_new(EvidenceHash::from_bytes([1; 32]), 0, None, parser, "1").unwrap(),
             "synthetic.log",
@@ -299,6 +303,38 @@ mod tests {
             let actual = prep.certify(&record, text, &common, parser == "parser-json");
             assert_eq!(actual.0, expected, "{parser} / {dataset}");
         }
+    }
+
+    #[test]
+    fn native_evtx_and_audit_keys_preserve_types_and_bounds() {
+        let guard = MandatoryGuard::new().unwrap();
+        let prep = Preparation::new(&guard).unwrap();
+        let evtx = r##"{"Event":{"System":{"EventID":{"#text":"17"},"Provider":{"#attributes":{"Name":"Example"}},"Channel":"System"}}}"##;
+        let record = source("parser-evtx", "evtx", "", evtx);
+        assert_eq!(
+            prep.evtx(record.fields(), evtx.len()).0,
+            [
+                (1 << super::super::GROUP_BITS) | 18,
+                key(1, "Example"),
+                key(1, "System")
+            ],
+        );
+        assert_eq!(prep.evtx(record.fields(), 16385).0, [PROTECTED; 3]);
+        let audit = source(
+            "parser-linux",
+            "linux",
+            "auditd",
+            r#"{"records":[{"type":"SYSCALL","key":"my-rule"},{"type":"EOE"}]}"#,
+        );
+        let bits = super::super::GROUP_BITS;
+        let type_mask = (1 << (fingerprint("SYSCALL") % u64::from(bits)))
+            | (1 << (fingerprint("EOE") % u64::from(bits)));
+        assert_eq!(
+            prep.audit(audit.fields()).0,
+            [(6 << bits) | type_mask, key(6, "my-rule"), 0]
+        );
+        let duplicate = br#"{"eventName":"example","eventName":"other"}"#;
+        assert!(decode_json_fields(duplicate, SourceJsonLimits::default()).is_err());
     }
 
     #[test]
