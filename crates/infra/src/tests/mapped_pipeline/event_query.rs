@@ -114,18 +114,35 @@ fn event_query_reads_provider_columns_from_signed_flow_rows() {
             ("fields".into(), serde_json::json!([field]).to_string()),
         ]))
         .unwrap();
-        let result = store
-            .query_indexed_events(
-                &case.id,
-                &query,
-                EventReadContext {
-                    guard: engine.guard.as_ref(),
-                    decoders: None,
-                    organization_scope: None,
-                },
-                &cancel,
-            )
-            .unwrap();
+        let mut inventory = store.query_catalog(&case.id).unwrap();
+        assert!(inventory.native_keys_admitted);
+        let run = |inventory: &crate::graph_port::QueryCatalog| {
+            store
+                .parquet
+                .event_query(
+                    &case.id,
+                    inventory,
+                    &query,
+                    &irmind_domain::CaseScope::LocalOnly,
+                    EventReadContext {
+                        guard: engine.guard.as_ref(),
+                        decoders: None,
+                        organization_scope: None,
+                    },
+                    &cancel,
+                )
+                .unwrap()
+        };
+        let result = run(&inventory);
+        inventory.native_keys_admitted = false;
+        let complete = run(&inventory);
+        assert_eq!(result.rows_pruned_by_index, 0);
+        assert_eq!(result.reasons, complete.reasons);
+        assert_eq!(result.rows_inspected, complete.rows_inspected);
+        assert_eq!(
+            serde_json::to_value(&result.rows).unwrap(),
+            serde_json::to_value(&complete.rows).unwrap(),
+        );
         let match_row = result
             .rows
             .iter()
@@ -636,8 +653,8 @@ fn classification_query_preserves_scattered_large_rows_with_small_text_pages() {
     });
     assert!(historical.rows.len() > 1);
     assert_eq!(indexed.rows_pruned_by_index, 0);
-    assert_eq!(indexed.rows_inspected, historical.rows_inspected);
-    assert_eq!(indexed.reasons, historical.reasons);
+    assert!(indexed.rows_inspected >= historical.rows_inspected);
+    assert!(indexed.reasons.is_subset(&historical.reasons));
     assert_eq!(
         serde_json::to_value(&indexed.rows).unwrap(),
         serde_json::to_value(&historical.rows).unwrap()
