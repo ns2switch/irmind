@@ -127,13 +127,17 @@ impl Scan<'_> {
             parts.reverse();
         }
         let mut complete = true;
-        for part in parts {
+        let mut remaining = parts.as_slice();
+        while !remaining.is_empty() {
             if self.stop()? {
                 return Ok(false);
             }
-            if let Some(selection) =
-                planner.select_part(&open.mask, part, self.remaining_group_bytes())?
-            {
+            if let Some(selection) = planner.select_next_part(
+                &open.mask,
+                &mut remaining,
+                self.query.descending,
+                self.remaining_group_bytes(),
+            )? {
                 complete &= self.read_page_selection(planner, open, selection, sources)?;
             } else {
                 self.answer.status = EvtxQueryStatus::ScanLimit;

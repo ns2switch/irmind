@@ -160,6 +160,7 @@ impl Scan<'_> {
             file: &open.file,
             metadata,
             index,
+            page_sizes: Default::default(),
             time_column: open.time_column,
             interval: self.interval,
             deadline: self.spec.deadline,
@@ -198,11 +199,17 @@ impl Scan<'_> {
             parts.reverse();
         }
         let mut complete = true;
-        for part in parts {
+        let mut remaining = parts.as_slice();
+        while !remaining.is_empty() {
             if self.stop()? {
                 return Ok(false);
             }
-            let Some(selection) = planner.select_part(mask, part, self.remaining_group_bytes())?
+            let Some(selection) = planner.select_next_part(
+                mask,
+                &mut remaining,
+                self.query.descending,
+                self.remaining_group_bytes(),
+            )?
             else {
                 self.answer.status = EvtxQueryStatus::ScanLimit;
                 complete = false;

@@ -324,7 +324,9 @@ impl<'case> Scan<'case> {
             let crosses_time_bound = time_bounds(group.column(time_column).statistics())
                 .is_some_and(|(first, last)| first < self.interval.0 || last >= self.interval.1);
             if load_pages
-                && (crosses_time_bound || group_bytes > MAX_GROUP_PAGE_BYTES || predicate.is_some())
+                && (crosses_time_bound
+                    || group_bytes > self.remaining_group_bytes()
+                    || predicate.is_some())
             {
                 if page_builder.is_none() {
                     page_builder = Some(read_page_metadata(file)?);
@@ -334,6 +336,7 @@ impl<'case> Scan<'case> {
                         file,
                         metadata,
                         index,
+                        page_sizes: Default::default(),
                         time_column,
                         interval: self.interval,
                         deadline: self.spec.deadline,
@@ -413,13 +416,15 @@ impl<'case> Scan<'case> {
             }
             pages::Plan::Parts(parts) => parts,
         };
-        for part in parts {
+        let mut remaining = parts.as_slice();
+        while !remaining.is_empty() {
             if self.stop()? {
                 break;
             }
-            if let Some(selection) = planner.select_part(
+            if let Some(selection) = planner.select_next_part(
                 predicate.map_or(mask, |(mask, _)| mask),
-                part,
+                &mut remaining,
+                false,
                 self.remaining_group_bytes(),
             )? {
                 self.read_selection(planner, mask, predicate, signed, selection)?;
@@ -459,13 +464,17 @@ impl<'case> Scan<'case> {
             {
                 selection.bytes = bytes;
             } else if let Some(parts) = planner.partition_selection(mask, &selection.rows)? {
-                for part in parts {
+                let mut remaining = parts.as_slice();
+                while !remaining.is_empty() {
                     if self.stop()? {
                         break;
                     }
-                    if let Some(selection) =
-                        planner.select_part(mask, part, self.remaining_group_bytes())?
-                    {
+                    if let Some(selection) = planner.select_next_part(
+                        mask,
+                        &mut remaining,
+                        false,
+                        self.remaining_group_bytes(),
+                    )? {
                         self.read_presentation(planner, mask, signed, selection)?;
                     } else if !self.stop()? {
                         self.limit(EventQueryLimit::ScanLimit);
