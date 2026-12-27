@@ -114,35 +114,7 @@ fn event_query_reads_provider_columns_from_signed_flow_rows() {
             ("fields".into(), serde_json::json!([field]).to_string()),
         ]))
         .unwrap();
-        let mut inventory = store.query_catalog(&case.id).unwrap();
-        assert!(inventory.native_keys_admitted);
-        let run = |inventory: &crate::graph_port::QueryCatalog| {
-            store
-                .parquet
-                .event_query(
-                    &case.id,
-                    inventory,
-                    &query,
-                    &irmind_domain::CaseScope::LocalOnly,
-                    EventReadContext {
-                        guard: engine.guard.as_ref(),
-                        decoders: None,
-                        organization_scope: None,
-                    },
-                    &cancel,
-                )
-                .unwrap()
-        };
-        let result = run(&inventory);
-        inventory.native_keys_admitted = false;
-        let complete = run(&inventory);
-        assert_eq!(result.rows_pruned_by_index, 0);
-        assert_eq!(result.reasons, complete.reasons);
-        assert_eq!(result.rows_inspected, complete.rows_inspected);
-        assert_eq!(
-            serde_json::to_value(&result.rows).unwrap(),
-            serde_json::to_value(&complete.rows).unwrap(),
-        );
+        let result = query_without_native_keys(&store, &engine, &case.id, &query, &cancel);
         let match_row = result
             .rows
             .iter()
@@ -151,6 +123,45 @@ fn event_query_reads_provider_columns_from_signed_flow_rows() {
         assert_eq!(match_row.source_sha256, source);
         assert_eq!(match_row.fields[field], value);
     }
+}
+
+fn query_without_native_keys(
+    store: &LocalStore,
+    engine: &Engine<'_>,
+    case_id: &CaseId,
+    query: &EventQuery,
+    cancel: &CancellationToken,
+) -> irmind_app::event_query::EventQueryAnswer {
+    let mut inventory = store.query_catalog(case_id).unwrap();
+    assert!(inventory.native_keys_admitted);
+    let run = |inventory: &crate::graph_port::QueryCatalog| {
+        store
+            .parquet
+            .event_query(
+                case_id,
+                inventory,
+                query,
+                &irmind_domain::CaseScope::LocalOnly,
+                EventReadContext {
+                    guard: engine.guard.as_ref(),
+                    decoders: None,
+                    organization_scope: None,
+                },
+                cancel,
+            )
+            .unwrap()
+    };
+    let result = run(&inventory);
+    inventory.native_keys_admitted = false;
+    let complete = run(&inventory);
+    assert_eq!(result.rows_pruned_by_index, 0);
+    assert_eq!(result.reasons, complete.reasons);
+    assert_eq!(result.rows_inspected, complete.rows_inspected);
+    assert_eq!(
+        serde_json::to_value(&result.rows).unwrap(),
+        serde_json::to_value(&complete.rows).unwrap(),
+    );
+    result
 }
 
 #[test]
