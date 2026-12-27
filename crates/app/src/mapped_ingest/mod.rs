@@ -1,5 +1,6 @@
 //! Bounded direct local ingestion contracts. The application owns all signatures.
 mod binding;
+pub(crate) mod native_guard;
 mod rejection;
 use crate::source_mapping::DecodedSourceCommitmentV1;
 use crate::{

@@ -248,7 +248,8 @@ pub(super) fn lookup<'a>(parser: &str, name: &'a str) -> Option<Descriptor<'a>> 
                 return None;
             }
         }
-        "parser-linux" if LINUX.contains(&field) => Kind::Text,
+        "parser-linux" if field == "status" => Kind::Unsigned,
+        "parser-linux" if field == "request.method" || LINUX.contains(&field) => Kind::Text,
         "parser-syslog" if field.starts_with("syslog.") && LINUX.contains(&field) => Kind::Text,
         "parser-json" if field == "readOnly" => Kind::Boolean,
         "parser-json" if field == "additionalEventData.bytesTransferredOut" => Kind::Unsigned,

@@ -766,6 +766,18 @@ pub trait ContentGuard: Send + Sync {
         None
     }
 
+    /// Screen a single native key under the exact evidence schema and field path.
+    /// This does not authorise presentation of its containing record.
+    fn native_index_key_visible(
+        &self,
+        schema: GuardRecordSchema,
+        path: &str,
+        key: &str,
+        number: bool,
+    ) -> bool {
+        crate::mapped_ingest::native_guard::screen_key(self, schema, path, key, number)
+    }
+
     fn self_test(&self) -> Result<(), AppError>;
     fn screen(&self, input: &str) -> Result<Screened, AppError>;
 

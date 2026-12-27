@@ -28,6 +28,14 @@ impl StructuredRecord {
         Self::parse_with_limits(input, MAX_INPUT, MAX_DEPTH, MAX_VALUE)
     }
 
+    /// Check the same structural bounds on the already decoded canonical EVTX tree.
+    pub fn fits_decoded_evtx(value: &irmind_domain::SourceValue, bytes: usize) -> bool {
+        let mut remaining = MAX_NODES;
+        bytes <= MAX_INPUT
+            && matches!(value, irmind_domain::SourceValue::Object(_))
+            && fits_evtx(value, 0, &mut remaining)
+    }
+
     pub fn parse_guard_v2(input: &str) -> Result<Self, StructuredRecordError> {
         Self::parse_with_limits(input, 64 * 1024, 16, 64 * 1024)
     }
@@ -60,6 +68,31 @@ impl StructuredRecord {
         } else {
             Err(StructuredRecordError::Format)
         }
+    }
+}
+
+fn fits_evtx(value: &irmind_domain::SourceValue, depth: u8, remaining: &mut usize) -> bool {
+    use irmind_domain::SourceValue;
+    if depth > MAX_DEPTH || *remaining == 0 {
+        return false;
+    }
+    *remaining -= 1;
+    match value {
+        SourceValue::Object(fields) => {
+            if fields.len() > *remaining {
+                return false;
+            }
+            *remaining -= fields.len();
+            fields.iter().all(|(name, child)| {
+                name.len() <= MAX_KEY && name.is_ascii() && fits_evtx(child, depth + 1, remaining)
+            })
+        }
+        SourceValue::Array(values) => values
+            .iter()
+            .all(|child| fits_evtx(child, depth + 1, remaining)),
+        SourceValue::Text(value) => value.len() <= MAX_VALUE,
+        SourceValue::Bytes(_) => false,
+        _ => true,
     }
 }
 

@@ -44,9 +44,13 @@ impl LargeCaseUseCases<'_, '_> {
             .then(|| self.engine.guard.case_evidence_guard(request.id))
             .flatten();
         let guard = scoped.as_deref().unwrap_or(self.engine.guard.as_ref());
+        let native_guard =
+            native_enabled.then(|| crate::mapped_ingest::native_guard::NativeGuard::new(guard));
         let guards = (
             cloudtrail_enabled.then_some(guard),
-            native_enabled.then_some(guard),
+            native_guard
+                .as_ref()
+                .map(|guard| guard as &dyn crate::ContentGuard),
         );
         let mut verified_existing = false;
         let mut used_direct = false;
