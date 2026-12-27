@@ -1080,6 +1080,25 @@ pub(in crate::parquet_store) fn source_fields(
     let mut source = structured_source(raw)?;
     if parser == "parser-linux" {
         journald_native_fields(&mut source);
+    } else if parser == "parser-syslog"
+        && let Some(fields) = source.as_object_mut()
+    {
+        let fields_by_query_name = [
+            ("timestamp", "timestamp"),
+            ("hostname", "hostname"),
+            ("appname", "app-name"),
+            ("procid", "procid"),
+            ("msg", "message"),
+        ]
+        .into_iter()
+        .filter_map(|(query, original)| {
+            fields
+                .get(original)
+                .cloned()
+                .map(|value| (query.to_owned(), value))
+        })
+        .collect();
+        fields.insert("syslog".to_owned(), Value::Object(fields_by_query_name));
     }
     Some(source)
 }

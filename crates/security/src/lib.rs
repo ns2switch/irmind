@@ -307,11 +307,12 @@ impl ContentGuard for MandatoryGuard {
 
     fn native_index_identity(&self) -> Option<String> {
         let mut hash = Sha256::new();
-        hash.update(b"irmind-native-index-evidence-v1\0");
+        hash.update(b"irmind-native-index-evidence-v2\0");
         hash.update(self.fingerprint());
-        hash.update(include_bytes!("lib.rs"));
-        hash.update(include_bytes!("../../app/src/dispatch/structured_json.rs"));
-        hash.update(include_bytes!("email_scope.rs"));
+        hash.update(include_bytes!(concat!(env!("OUT_DIR"), "/policy-sources")));
+        // Detect JSON configurations that change scalar or member presentation.
+        let serialization = serde_json::json!({"z": 1, "a": 2});
+        hash.update(serialization.to_string());
         Some(irmind_app::hex(&hash.finalize()))
     }
 
