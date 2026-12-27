@@ -82,7 +82,7 @@ pub(super) fn endpoint_domain(value: &str) -> bool {
                 && !label.ends_with('-')
                 && label
                     .bytes()
-                    .all(|byte| byte.is_ascii_alphanumeric() || byte == b'-')
+                    .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_'))
         })
         && value.parse::<std::net::IpAddr>().is_err()
 }
