@@ -381,7 +381,7 @@ fn matches_endpoint(
                 && value.bytes().any(|byte| byte.is_ascii_alphabetic())
                 && ObservedEntity::try_new(
                     ObservedEntityKind::Domain,
-                    value,
+                    &value.replace('_', "a"),
                     EntityIdentityScope::Global,
                 )
                 .is_ok()
@@ -512,6 +512,8 @@ mod tests {
                 ("192.0.2.21", Some("destination.ip")),
                 ("2001:db8::1", Some("destination.ip")),
                 ("workstation", Some("destination.domain")),
+                ("work_station", Some("destination.domain")),
+                ("work_station.example.test", Some("destination.domain")),
                 ("rdp.example.test", Some("destination.domain")),
                 ("rdp.example.test.", Some("destination.domain")),
                 ("rdp.example.test..", None),
