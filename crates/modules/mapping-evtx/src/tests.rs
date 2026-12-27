@@ -1089,6 +1089,8 @@ fn rdp_client_projects_only_the_matching_destination_type() {
             ("192.0.2.21", true, false),
             ("2001:db8::1", true, false),
             ("workstation", false, true),
+            ("work_station", false, true),
+            ("work_station.example.test", false, true),
             ("rdp.example.test", false, true),
             ("", false, false),
             ("host\tname", false, false),
