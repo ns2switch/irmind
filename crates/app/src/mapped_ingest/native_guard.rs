@@ -134,7 +134,7 @@ mod tests {
                         "source.action",
                         "synthetic",
                         false
-                    ))
+                    ));
                 });
             }
         });
