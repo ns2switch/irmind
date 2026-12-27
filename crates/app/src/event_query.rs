@@ -373,6 +373,18 @@ impl EventQuery {
             })
     }
 
+    /// Reuse a typed equality selector for a numeric native key.
+    pub fn native_unsigned_equality(&self, path: &str) -> Option<u64> {
+        self.predicates
+            .iter()
+            .find_map(|predicate| match predicate {
+                Predicate::Eq { field, value } if field.strip_prefix("source.") == Some(path) => {
+                    value.as_u64()
+                }
+                _ => None,
+            })
+    }
+
     pub fn requests_source_fields(&self) -> bool {
         self.predicates
             .iter()
