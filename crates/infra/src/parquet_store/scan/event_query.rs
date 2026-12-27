@@ -295,10 +295,7 @@ impl<'case> Scan<'case> {
             return Ok(());
         }
         let mask = projection(builder, self.spec.columns)?;
-        let predicate_mask = (self.spec.columns.len() == COLUMNS.len()
-            && self.query.has_classification_selector())
-        .then(|| projection(builder, &COLUMNS[..COLUMNS.len() - 1]))
-        .transpose()?;
+        let predicate_mask = self.classification_projection(builder)?;
 
         let load_pages = pages::bounded_index(builder.metadata(), signed.core().size);
         let mut page_builder = None;
@@ -336,7 +333,7 @@ impl<'case> Scan<'case> {
                         file,
                         metadata,
                         index,
-                        page_sizes: Default::default(),
+                        page_sizes: std::cell::RefCell::default(),
                         time_column,
                         interval: self.interval,
                         deadline: self.spec.deadline,
@@ -369,6 +366,15 @@ impl<'case> Scan<'case> {
             self.read_rows(reader, signed)?;
         }
         Ok(())
+    }
+
+    fn classification_projection(
+        &self,
+        builder: &ParquetRecordBatchReaderBuilder<File>,
+    ) -> Result<Option<parquet::arrow::ProjectionMask>, AppError> {
+        (self.spec.columns.len() == COLUMNS.len() && self.query.has_classification_selector())
+            .then(|| projection(builder, &COLUMNS[..COLUMNS.len() - 1]))
+            .transpose()
     }
 
     fn ordered_groups<'a>(

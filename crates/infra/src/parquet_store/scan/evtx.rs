@@ -160,7 +160,7 @@ impl Scan<'_> {
             file: &open.file,
             metadata,
             index,
-            page_sizes: Default::default(),
+            page_sizes: std::cell::RefCell::default(),
             time_column: open.time_column,
             interval: self.interval,
             deadline: self.spec.deadline,

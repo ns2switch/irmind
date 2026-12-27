@@ -212,7 +212,7 @@ mod tests {
             file,
             metadata,
             index: 0,
-            page_sizes: Default::default(),
+            page_sizes: std::cell::RefCell::default(),
             time_column: 0,
             interval: (time, time),
             deadline: Instant::now() + std::time::Duration::from_secs(30),
