@@ -14,7 +14,7 @@ use parquet::{
         serialized_reader::indexed_page_read_bytes,
     },
 };
-use std::{fs::File, ops::Range, time::Instant};
+use std::{cell::RefCell, collections::BTreeMap, fs::File, ops::Range, time::Instant};
 
 const MAX_PAGE_INDEX_BYTES: u64 = 512 * 1024;
 
@@ -75,6 +75,7 @@ pub(in crate::parquet_store::scan) struct Group<'a> {
     pub file: &'a File,
     pub metadata: &'a ArrowReaderMetadata,
     pub index: usize,
+    pub page_sizes: RefCell<BTreeMap<(u64, u64), usize>>,
     pub time_column: usize,
     pub interval: (IndexedInstant, IndexedInstant),
     pub deadline: Instant,
@@ -155,20 +156,48 @@ impl Group<'_> {
         Ok(split_at_projected_pages(mask, offsets, group_rows, selected).map(Plan::Parts))
     }
 
-    pub(in crate::parquet_store::scan) fn select_part(
+    pub(in crate::parquet_store::scan) fn select_next_part(
         &self,
         mask: &ProjectionMask,
-        part: Range<usize>,
+        parts: &mut &[Range<usize>],
+        descending: bool,
         budget: usize,
     ) -> Result<Option<Selection>, AppError> {
         let group = self.metadata.metadata().row_group(self.index);
-        let rows = RowSelection::from_consecutive_ranges(
-            std::iter::once(part),
-            usize::try_from(group.num_rows()).map_err(|_| invalid_source())?,
-        );
-        Ok(self
-            .projected_bytes(mask, &rows, budget)?
-            .map(|bytes| Selection { rows, bytes }))
+        let total_rows = usize::try_from(group.num_rows()).map_err(|_| invalid_source())?;
+        let select = |count: usize| {
+            let mut ranges = parts[..count].to_vec();
+            if descending {
+                ranges.reverse();
+            }
+            let rows = RowSelection::from_consecutive_ranges(ranges.into_iter(), total_rows);
+            Ok::<_, AppError>(
+                self.projected_bytes(mask, &rows, budget)?
+                    .map(|bytes| Selection { rows, bytes }),
+            )
+        };
+
+        // Pack logical ranges into a single sparse selection. Arrow then
+        // reads shared pages and dictionaries only once for this selection.
+        // Costs are monotonic as ranges are added, so look for the largest
+        // fitting prefix without estimating or dropping any page charges.
+        let Some(mut selection) = select(1)? else {
+            *parts = &parts[1..];
+            return Ok(None);
+        };
+        let mut low = 1;
+        let mut high = parts.len();
+        while low < high {
+            let mid = low + (high - low).div_ceil(2);
+            if let Some(candidate) = select(mid)? {
+                selection = candidate;
+                low = mid;
+            } else {
+                high = mid - 1;
+            }
+        }
+        *parts = &parts[low..];
+        Ok(Some(selection))
     }
 
     pub(in crate::parquet_store::scan) fn partition_selection(
@@ -284,9 +313,14 @@ impl Group<'_> {
                 if range.start < start || range.end > end {
                     return Err(invalid_source());
                 }
-                bytes = bytes
-                    .checked_add(indexed_page_read_bytes(self.file, range).map_err(storage)?)
-                    .ok_or_else(invalid_source)?;
+                let mut sizes = self.page_sizes.borrow_mut();
+                let page = match sizes.entry((range.start, range.end)) {
+                    std::collections::btree_map::Entry::Occupied(entry) => *entry.get(),
+                    std::collections::btree_map::Entry::Vacant(entry) => {
+                        *entry.insert(indexed_page_read_bytes(self.file, range).map_err(storage)?)
+                    }
+                };
+                bytes = bytes.checked_add(page).ok_or_else(invalid_source)?;
                 if bytes > limit {
                     return Ok(None);
                 }

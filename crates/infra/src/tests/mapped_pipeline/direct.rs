@@ -299,7 +299,7 @@ pub(super) fn create_native_key_case(store: &LocalStore, engine: &Engine<'_>) ->
     )
 }
 
-fn case_with_format(store: &LocalStore, engine: &Engine<'_>, version: u32) -> Case {
+pub(super) fn case_with_format(store: &LocalStore, engine: &Engine<'_>, version: u32) -> Case {
     let reference = engine
         .create_case("Physical layout fixture", "local only")
         .unwrap();
