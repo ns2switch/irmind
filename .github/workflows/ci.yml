@@ -310,7 +310,7 @@ jobs:
         if: ${{ needs.dco.outputs.docs_only != 'true' && (github.event_name == 'schedule') }}
         with: {tool: 'cargo-audit', fallback: none}
       - if: ${{ needs.dco.outputs.docs_only != 'true' && (github.event_name == 'schedule') }}
-        run: cargo audit --ignore RUSTSEC-2026-0370 --ignore RUSTSEC-2026-0371 --ignore RUSTSEC-2026-0372
+        run: python3 -B .github/scripts/release_preflight.py --scheduled-audit
       - name: Stage CLI test executable for cross-platform verification
         if: ${{ needs.dco.outputs.docs_only != 'true' && (needs.dco.outputs.cross_verify == 'true') }}
         run: mkdir -p verify-bin && cp target/ci/irmind verify-bin/irmind

@@ -1,6 +1,7 @@
 """Check the exact protected PR range and the intended release build inputs."""
 
 import argparse
+from datetime import date, datetime, timezone
 import json
 import os
 from pathlib import Path
@@ -15,7 +16,13 @@ from release_version import release_kind
 
 SHA = re.compile(r"[0-9a-f]{40}")
 REPO = re.compile(r"[\w.-]+/[\w.-]+")
-AUDIT_IGNORES = ("RUSTSEC-2026-0370", "RUSTSEC-2026-0371", "RUSTSEC-2026-0372")
+AUDIT_IGNORES = {
+    "RUSTSEC-2026-0370": "zvariant",
+    "RUSTSEC-2026-0371": "zbus_names",
+    "RUSTSEC-2026-0372": "zvariant_derive",
+    "RUSTSEC-2026-0724": "zbus",
+}
+AUDIT_IGNORES_EXPIRE = date(2027, 1, 24)
 MANIFEST_DIRS = (Path("."), Path("helpers/evtx"), Path("fuzz"), Path("helpers/evtx/fuzz"))
 RELEASE_TARGETS = {
     "linux-x86_64", "linux-aarch64", "macos-x86_64", "macos-aarch64", "windows-x86_64",
@@ -148,16 +155,48 @@ def check_dco(base, head):
               env=os.environ | {"BASE_SHA": base, "HEAD_SHA": head}))
 
 
+def check_audit_exceptions(directories, today=None):
+    today = today if today is not None else datetime.now(timezone.utc).date()
+    require(today <= AUDIT_IGNORES_EXPIRE,
+            f"RustSec exceptions expired after {AUDIT_IGNORES_EXPIRE.isoformat()}")
+    ignored_crates = set(AUDIT_IGNORES.values())
+    for directory in directories:
+        manifest = directory / "Cargo.toml"
+        tree = run("cargo", "tree", "--manifest-path", str(manifest), "--locked",
+                   "--workspace", "--all-features", "--target", "all",
+                   "--edges", "normal,build,dev", "--prefix", "none", "--format", "{p}")
+        packages = {line.split()[0] for line in tree.splitlines() if line.strip()}
+        require(packages, f"No packages in the resolved Cargo graph for {manifest}")
+        active = sorted(packages & ignored_crates)
+        require(not active, f"RustSec exceptions are invalid for {manifest}: "
+                + ", ".join(active) + " in the resolved Cargo graph")
+
+
+def audit_lockfile(directory):
+    flags = [arg for advisory in AUDIT_IGNORES for arg in ("--ignore", advisory)]
+    run("cargo", "audit", "--file", str(directory / "Cargo.lock"), *flags)
+
+
 def check_dependencies():
-    audit_flags = [arg for advisory in AUDIT_IGNORES for arg in ("--ignore", advisory)]
+    check_audit_exceptions(MANIFEST_DIRS)
     for directory in MANIFEST_DIRS:
         run("cargo", "deny", "--manifest-path", str(directory / "Cargo.toml"),
             "--config", "deny.toml", "check", "--hide-inclusion-graph")
-        run("cargo", "audit", "--file", str(directory / "Cargo.lock"), *audit_flags)
+        audit_lockfile(directory)
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
+    if sys.argv[1:2] == ["--scheduled-audit"]:
+        parser.add_argument("--scheduled-audit", action="store_true")
+        parser.parse_args()
+        try:
+            check_audit_exceptions(MANIFEST_DIRS)
+            audit_lockfile(Path("."))
+        except (RuntimeError, OSError) as error:
+            parser.exit(1, f"FAIL scheduled RustSec audit: {error}\n")
+        print("OK scheduled RustSec audit")
+        return 0
     if sys.argv[1:2] == ["--check-source-tag"]:
         parser.add_argument("--check-source-tag", required=True)
         args = parser.parse_args()
