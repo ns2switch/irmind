@@ -183,6 +183,18 @@ fn event_index_keys(
     }
 }
 
+#[derive(Clone, Copy)]
+struct ScanPredicates<'a> {
+    native: Option<&'a parquet::arrow::ProjectionMask>,
+    classification: Option<&'a parquet::arrow::ProjectionMask>,
+}
+
+impl<'a> ScanPredicates<'a> {
+    fn projection(self) -> Option<&'a parquet::arrow::ProjectionMask> {
+        self.native.or(self.classification)
+    }
+}
+
 impl<'case> Scan<'case> {
     fn check_catalog_coverage(&mut self) {
         let query = self.query;
@@ -304,11 +316,11 @@ impl<'case> Scan<'case> {
                 .map_err(storage)?;
         let native_mask =
             native_keys::active_projection(self.native, &metadata, self.guard_identity.as_deref());
-        let predicate = native_mask
-            .as_ref()
-            .map(|mask| (mask, Some(self.native)))
-            .or_else(|| predicate_mask.as_ref().map(|mask| (mask, None)));
-        let planning_mask = predicate.map_or(&mask, |(mask, _)| mask);
+        let predicate = ScanPredicates {
+            native: native_mask.as_ref(),
+            classification: predicate_mask.as_ref(),
+        };
+        let planning_mask = predicate.projection().unwrap_or(&mask);
         let candidates = self.ordered_groups(groups, time_column, source_column);
         for (index, group, edge) in candidates {
             if self.stop()? {
@@ -323,7 +335,7 @@ impl<'case> Scan<'case> {
             if load_pages
                 && (crosses_time_bound
                     || group_bytes > self.remaining_group_bytes()
-                    || predicate.is_some())
+                    || predicate.projection().is_some())
             {
                 if page_builder.is_none() {
                     page_builder = Some(read_page_metadata(file)?);
@@ -412,7 +424,7 @@ impl<'case> Scan<'case> {
         &mut self,
         planner: &pages::Group<'_>,
         mask: &parquet::arrow::ProjectionMask,
-        predicate: Option<(&parquet::arrow::ProjectionMask, Option<Keys>)>,
+        predicate: ScanPredicates<'_>,
         signed: &irmind_domain::ParquetArtifactV3,
         plan: pages::Plan,
     ) -> Result<(), AppError> {
@@ -428,7 +440,7 @@ impl<'case> Scan<'case> {
                 break;
             }
             if let Some(selection) = planner.select_next_part(
-                predicate.map_or(mask, |(mask, _)| mask),
+                predicate.projection().unwrap_or(mask),
                 &mut remaining,
                 false,
                 self.remaining_group_bytes(),
@@ -445,23 +457,36 @@ impl<'case> Scan<'case> {
         &mut self,
         planner: &pages::Group<'_>,
         mask: &parquet::arrow::ProjectionMask,
-        predicate: Option<(&parquet::arrow::ProjectionMask, Option<Keys>)>,
+        predicate: ScanPredicates<'_>,
         signed: &irmind_domain::ParquetArtifactV3,
         mut selection: pages::Selection,
     ) -> Result<(), AppError> {
         if selection.bytes == 0 || self.stop()? {
             return Ok(());
         }
-        if let Some((predicate, native)) = predicate {
+        if let Some(first) = predicate.projection() {
             self.decoded_bytes += selection.bytes;
-            selection.rows = if let Some(keys) = native {
+            if predicate.native.is_some() {
                 let (eligible, skipped) =
-                    native_keys::read_candidates(planner, predicate, &selection.rows, keys)?;
+                    native_keys::read_candidates(planner, first, &selection.rows, self.native)?;
                 self.answer.rows_pruned_by_index += skipped;
-                eligible
+                selection.rows = eligible;
+                if let Some(classification) = predicate.classification
+                    && selection.rows.selects_any()
+                    && let Some(bytes) = planner.projected_bytes(
+                        classification,
+                        &selection.rows,
+                        self.remaining_group_bytes(),
+                    )?
+                {
+                    self.decoded_bytes += bytes;
+                    selection.rows =
+                        self.classification_rows(planner, classification, signed, &selection.rows)?;
+                }
             } else {
-                self.classification_rows(planner, predicate, signed, &selection.rows)?
-            };
+                selection.rows =
+                    self.classification_rows(planner, first, signed, &selection.rows)?;
+            }
             if !selection.rows.selects_any() || self.stop()? {
                 return Ok(());
             }

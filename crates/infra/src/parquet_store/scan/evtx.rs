@@ -36,6 +36,7 @@ const COLUMNS: &[&str] = &[
     "text",
 ];
 
+mod native_selection;
 mod ordered;
 mod prefilter;
 #[cfg(test)]
@@ -137,7 +138,7 @@ impl Scan<'_> {
                 .filter(|_| self.native_filter.has_filter()),
         )
         .filter(|predicate| {
-            matches!(predicate, prefilter::Prefilter::Native(_))
+            matches!(predicate, prefilter::Prefilter::Native { .. })
                 || rows <= MAX_ROWS.saturating_sub(self.answer.rows_inspected)
         });
         if predicate.is_some() || bytes > self.remaining_group_bytes() {
