@@ -174,6 +174,9 @@ pub(super) enum Command {
         source_root: Option<PathBuf>,
         #[arg(long)]
         sample: Option<usize>,
+        /// Emit the verification summary as JSON.
+        #[arg(long)]
+        json: bool,
     },
     Seal {
         case_id: String,

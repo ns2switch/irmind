@@ -278,6 +278,11 @@ fn native_key_case_rebuilds_compacted_parquet_and_verifies_a_v12_export() {
         .unwrap();
     assert_eq!(report.checked, 2);
     assert!(report.missing_or_changed.is_empty());
+    assert_eq!(
+        report.native_index,
+        Some(irmind_app::NativeIndexCheck::Recalculated)
+    );
+    verify_with_unavailable_decoder(root.path(), &case, &engine, &parser, &cancel);
     engine.seal(&case.id).unwrap();
     let archive = root.path().join("native-key-case.irmind");
     let key =
@@ -289,6 +294,37 @@ fn native_key_case_rebuilds_compacted_parquet_and_verifies_a_v12_export() {
         verified.format_version,
         irmind_app::case_format::EXPORT_VERSION
     );
+}
+
+fn verify_with_unavailable_decoder(
+    root: &std::path::Path,
+    case: &Case,
+    engine: &Engine<'_>,
+    parser: &dyn irmind_app::StreamingEventParser,
+    cancel: &CancellationToken,
+) {
+    let foreign = LocalStore::open_mapped(root, Arc::new(MappingCatalog::default())).unwrap();
+    let verification = LargeCaseUseCases {
+        engine,
+        store: &foreign,
+        parser,
+    };
+    let check = || {
+        verification
+            .verify_sources(&case.id, root, irmind_app::SourceCheckMode::Full, cancel)
+            .unwrap()
+    };
+    assert_eq!(
+        check().native_index,
+        Some(irmind_app::NativeIndexCheck::SignedHashOnly)
+    );
+    let path = root.join("a.json");
+    let original = fs::read(&path).unwrap();
+    fs::write(&path, b"changed").unwrap();
+    let changed = check();
+    assert_eq!(changed.missing_or_changed.len(), 1);
+    assert_eq!(changed.native_index, None);
+    fs::write(path, original).unwrap();
 }
 
 pub(super) fn create_native_key_case(store: &LocalStore, engine: &Engine<'_>) -> Case {

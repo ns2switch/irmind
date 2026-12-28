@@ -65,6 +65,7 @@ impl AutomationContext<'_, '_> {
             case_id,
             source_root,
             sample,
+            json,
         } = command
         else {
             return Err(anyhow!("invalid command dispatch"));
@@ -91,25 +92,21 @@ impl AutomationContext<'_, '_> {
             eprintln!("{notice}");
         }
         let folder = irmind_app::ingest_outcome::FileOutcomeReview::read(&signed)?;
-        if folder.skipped + folder.failed + folder.matched + folder.mismatched != 0 {
+        let has_folder_outcomes =
+            folder.skipped + folder.failed + folder.matched + folder.mismatched != 0;
+        if !json && has_folder_outcomes {
             println!("Folder outcomes: {}", folder.summary());
             if folder.mismatched != 0 {
                 println!("WARNING: SHA-256 MISMATCH");
             }
         }
         if let Some(report) = report {
-            println!(
-                "verified {entries} audit entries; checked {} of {} original sources; {} unchanged; {} missing or changed",
-                report.checked,
-                report.total,
-                report.checked - report.missing_or_changed.len(),
-                report.missing_or_changed.len()
+            print_source_verification(
+                entries,
+                &report,
+                json,
+                has_folder_outcomes.then(|| folder.summary()).as_deref(),
             );
-            if report.original_authorization_limited {
-                println!(
-                    "Originals checked; the session's original-view capacity was reached. Use indexed raw_records."
-                );
-            }
             if !report.missing_or_changed.is_empty() {
                 return Err(anyhow!(
                     "one or more original sources are missing or changed"
@@ -121,6 +118,11 @@ impl AutomationContext<'_, '_> {
             ));
         } else if source_root.is_some() || sample.is_some() {
             return Err(anyhow!("case has no source manifests to sample"));
+        } else if json {
+            println!(
+                "{}",
+                serde_json::json!({"audit_entries": entries, "verified": true})
+            );
         } else {
             println!("verified {entries} audit entries");
         }
@@ -368,6 +370,56 @@ impl AutomationContext<'_, '_> {
             _ => return Err(anyhow!("invalid command dispatch")),
         }
         Ok(false)
+    }
+}
+
+fn print_source_verification(
+    entries: usize,
+    report: &irmind_app::SourceCheckReport,
+    json: bool,
+    folder_outcomes: Option<&str>,
+) {
+    let unchanged = report.checked - report.missing_or_changed.len();
+    let signed_hash_only =
+        report.native_index == Some(irmind_app::NativeIndexCheck::SignedHashOnly);
+    if json {
+        println!(
+            "{}",
+            serde_json::json!({
+                "verified": report.missing_or_changed.is_empty(),
+                "audit_entries": entries,
+                "original_sources": {
+                    "total": report.total,
+                    "checked": report.checked,
+                    "unchanged": unchanged,
+                    "missing_or_changed": report.missing_or_changed,
+                    "unchecked": report.unchecked,
+                    "original_authorization_limited": report.original_authorization_limited,
+                },
+                "native_index": report.native_index.map(|status| serde_json::json!({
+                    "status": status,
+                    "recalculation_requires": signed_hash_only.then_some("case_creating_version"),
+                })),
+                "folder_outcomes": folder_outcomes,
+            })
+        );
+        return;
+    }
+    println!(
+        "verified {entries} audit entries; checked {} of {} original sources; {unchanged} unchanged; {} missing or changed",
+        report.checked,
+        report.total,
+        report.missing_or_changed.len()
+    );
+    if report.original_authorization_limited {
+        println!(
+            "Originals checked; the session's original-view capacity was reached. Use indexed raw_records."
+        );
+    }
+    if signed_hash_only {
+        println!(
+            "The native key index is covered by the signed hash. It was not recalculated from originals. To recalculate it, use the IRMind version that created the case and its matching decoder."
+        );
     }
 }
 
