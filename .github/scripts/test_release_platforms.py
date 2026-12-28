@@ -168,21 +168,21 @@ class MacOSReleaseTests(unittest.TestCase):
         self.assertIn("github.event_name == 'push'", caller)
         self.assertIn("startsWith(github.ref, 'refs/tags/v')", caller)
         self.assertNotIn('needs.native_macos', caller)
-        workflow = RELEASE.read_text()
-        for name in ('verify_install_linux', 'verify_install_macos', 'verify_install_windows'):
-            with self.subTest(job=name):
-                job = workflow.split(f'  {name}:\n', 1)[1]
-                condition = re.search(r'^    if: (.+)$', job, re.MULTILINE).group(1)
-                self.assertIn('!cancelled()', condition)
-                self.assertIn("github.event_name == 'push'", condition)
-                self.assertIn("startsWith(github.ref, 'refs/tags/v')", condition)
-                self.assertNotIn('needs.native_macos', condition)
+        job = RELEASE.read_text().split('  verify_published_install:\n', 1)[1]
+        condition = re.search(r'^    if: (.+)$', job, re.MULTILINE).group(1)
+        self.assertIn('!cancelled()', condition)
+        self.assertIn("github.event_name == 'push'", condition)
+        self.assertIn("startsWith(github.ref, 'refs/tags/v')", condition)
+        self.assertNotIn('needs.native_macos', condition)
 
-    def test_clean_installation_runs_on_both_native_architectures(self):
-        job = RELEASE.read_text().split('  verify_install_macos:\n', 1)[1].split('  verify_install_windows:', 1)[0]
-        self.assertIn('runner: [macos-26, macos-15-intel]', job)
+    def test_published_installation_covers_all_release_targets(self):
+        job = RELEASE.read_text().split('  verify_published_install:\n', 1)[1].split('  rehearse_install_unix:', 1)[0]
+        runners = re.search(r'runner: \[([^\]]+)\]', job).group(1).split(', ')
+        self.assertCountEqual(runners, ('ubuntu-26.04', 'ubuntu-24.04-arm', 'macos-26',
+                                        'macos-15-intel', 'windows-2025-vs2026'))
         self.assertIn('attestations: read', job)
-        self.assertIn('sh install.sh "$GITHUB_REF_NAME"', job)
+        self.assertIn('cosign-installer@', job)
+        self.assertIn('.github/scripts/check_published_install.py', job)
         self.assertNotIn('contents: write', job)
 
 
