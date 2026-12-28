@@ -41,7 +41,7 @@ portable Sigma cases only. It does not exercise release packaging.
 | --- | --- |
 | Create or update the GitHub release and append its code signing policy | These steps write to a public release and require a tag push. |
 | `native_macos` | Developer ID signing is disabled. If activated separately, it requires a protected tag deployment with Apple credentials. |
-| `verify_install_linux`, `verify_install_macos`, `verify_install_windows` | These jobs use the public release URL and the tag's signing identity. The rehearsal runs the offline installer tests in the platform matrix and exercises the staged signed payload via `rehearse_install_windows`. |
+| `verify_published_install` | Installs from the public release URL on each release target using the tag's signing identity. For v0.8.15 it also upgrades v0.8.14 and compares the installed executables with a clean installation. The rehearsal tests installation and upgrade with the branch-signed payload in `rehearse_install_unix` and `rehearse_install_windows`. |
 | `update_homebrew` | The tap updates a published tag after the protected `release` environment is approved. |
 | `release_profile` and its profile benchmark and reproducibility jobs | These are separate manual performance experiments. The five-target reproducibility gate runs in the rehearsal. |
 
