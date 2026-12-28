@@ -90,6 +90,18 @@ impl ParquetStore {
         context: EventReadContext<'_>,
         cancel: &CancellationToken,
     ) -> Result<EventQueryAnswer, AppError> {
+        self.event_query_with_time_limit(id, catalog, query, scope, (context, MAX_TIME), cancel)
+    }
+
+    pub(crate) fn event_query_with_time_limit(
+        &self,
+        id: &CaseId,
+        catalog: &QueryCatalog,
+        query: &EventQuery,
+        scope: &CaseScope,
+        (context, time_limit): (EventReadContext<'_>, Duration),
+        cancel: &CancellationToken,
+    ) -> Result<EventQueryAnswer, AppError> {
         let (from, to) = query.time.time_range().ok_or_else(invalid_source)?;
         let instant = |time| {
             IndexedTime::from_rfc3339(time, false)
@@ -97,7 +109,7 @@ impl ParquetStore {
                 .map_err(|_| invalid_source())
         };
         let interval = (instant(from)?, instant(to)?);
-        let deadline = Instant::now() + MAX_TIME;
+        let deadline = Instant::now() + time_limit;
         let linux_context = catalog.source_decoders.iter().any(|(hash, decoder)| {
             decoder.as_ref().is_some_and(|(parser, _)| {
                 parser == "parser-linux" && query.admits_source(hash, parser)

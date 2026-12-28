@@ -649,19 +649,30 @@ fn classification_query_preserves_scattered_large_rows_with_small_text_pages() {
         }
         .ingest_local_batch(&case.id, root.path(), &[file.into()], false, &cancel)
         .unwrap();
+        let catalog = store.query_catalog(&case.id).unwrap();
+        // Exercise the fixed page and byte budgets independently of CI scheduling.
         store
-            .query_indexed_events(
+            .parquet
+            .event_query_with_time_limit(
                 &case.id,
+                &catalog,
                 &query,
-                EventReadContext {
-                    guard: engine.guard.as_ref(),
-                    decoders: None,
-                    organization_scope: None,
-                },
+                &irmind_domain::CaseScope::LocalOnly,
+                (
+                    EventReadContext {
+                        guard: engine.guard.as_ref(),
+                        decoders: None,
+                        organization_scope: None,
+                    },
+                    std::time::Duration::from_secs(30),
+                ),
                 &cancel,
             )
             .unwrap()
     });
+    for answer in [&historical, &indexed] {
+        assert!(!answer.reasons.contains(&EventQueryLimit::TimeLimit));
+    }
     assert!(historical.rows.len() > 1);
     assert_eq!(indexed.rows_pruned_by_index, 0);
     assert!(indexed.rows_inspected >= historical.rows_inspected);
