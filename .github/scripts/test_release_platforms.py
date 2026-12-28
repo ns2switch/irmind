@@ -175,6 +175,14 @@ class MacOSReleaseTests(unittest.TestCase):
         self.assertIn("startsWith(github.ref, 'refs/tags/v')", condition)
         self.assertNotIn('needs.native_macos', condition)
 
+    def test_release_actions_are_pinned_to_full_commit_ids(self):
+        actions = re.findall(r"^\s*-?\s*uses:\s+([^@\s]+)@([^\s]+)",
+                             RELEASE.read_text(), re.MULTILINE)
+        self.assertTrue(actions)
+        for action, revision in actions:
+            with self.subTest(action=action, revision=revision):
+                self.assertRegex(revision, r"^[0-9a-f]{40}$")
+
     def test_published_installation_covers_all_release_targets(self):
         job = RELEASE.read_text().split('  verify_published_install:\n', 1)[1].split('  rehearse_install_unix:', 1)[0]
         runners = re.search(r'runner: \[([^\]]+)\]', job).group(1).split(', ')
