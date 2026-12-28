@@ -84,6 +84,19 @@ fn fingerprint_changes_with_screening_bytes_and_versions_only() {
         );
         fs::write(path, original).unwrap();
     }
+    let api = target.join("crates/security/src/app_api.rs");
+    let original_api = fs::read_to_string(&api).unwrap();
+    fs::write(
+        &api,
+        original_api.replace(
+            "AdapterGuardError,",
+            "AdapterGuardError, UntrackedApplicationDependency,",
+        ),
+    )
+    .unwrap();
+    assert!(fingerprint::policy_sources(&target).is_err());
+    fs::write(api, original_api).unwrap();
+
     fs::write(
         target.join("crates/security/src/new_dependency.rs"),
         "use irmind_app::UntrackedApplicationDependency;",

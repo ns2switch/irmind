@@ -7,9 +7,7 @@ use sha2::{Digest, Sha256};
 use std::sync::Arc;
 use unicode_normalization::UnicodeNormalization;
 
-mod app_api {
-    include!(concat!(env!("OUT_DIR"), "/policy-app-api.rs"));
-}
+mod app_api;
 mod email_scope;
 mod response_identifiers;
 mod structured;

@@ -7,12 +7,13 @@ use std::{
 use toml::{Table, Value};
 
 const SECURITY_SRC: &str = "crates/security/src";
+const APP_API: &str = "crates/security/src/app_api.rs";
 const SECURITY_MANIFEST: &str = "crates/security/Cargo.toml";
 const LOCK: &str = "Cargo.lock";
 
-// The bindings are generated from the same inventory as the hash. Types used
+// The app API is checked against the same inventory as the hash. Types used
 // only to pass a failure through the app port have no screening implementation.
-const ERROR_BINDINGS: &str = "AppError, AdapterGuardError, FixedAppError";
+const ERROR_BINDINGS: &[&str] = &["AdapterGuardError", "AppError", "FixedAppError"];
 const APP_BINDINGS: &[(&str, &str)] = &[
     (
         "crates/app/src/ports/content_guard.rs",
@@ -42,14 +43,58 @@ const KEY_INPUTS: &[&str] = &[
     "crates/infra/src/parquet_store/scan/native_keys.rs",
 ];
 
-pub(crate) fn app_api() -> String {
-    use std::fmt::Write as _;
-    let mut bindings = format!("pub(super) use irmind_app::{{{ERROR_BINDINGS}}};\n");
-    for (_, binding) in APP_BINDINGS {
-        let _ = writeln!(bindings, "pub(super) use irmind_app::{{{binding}}};");
+fn check_app_api(contents: &[u8]) -> io::Result<()> {
+    let compact = |source: &str| {
+        source
+            .chars()
+            .filter(|c| !c.is_whitespace())
+            .collect::<String>()
+    };
+    let source = compact(std::str::from_utf8(contents).map_err(io::Error::other)?);
+    let prefix = "#[cfg(test)]pub(super)useirmind_app::startup_check;pub(super)useirmind_app::{";
+    let Some(bindings) = source
+        .strip_prefix(prefix)
+        .and_then(|s| s.strip_suffix("};"))
+    else {
+        return Err(io::Error::other(
+            "unexpected structure of the policy app API",
+        ));
+    };
+    let entries = |bindings: &str| {
+        // The allowlist contains individual imports or nested groups. Compare
+        // their exact paths regardless of order or rustfmt's trailing commas.
+        let mut depth = 0;
+        let mut entries = bindings
+            .split(|c| match c {
+                '{' => {
+                    depth += 1;
+                    false
+                }
+                '}' => {
+                    depth -= 1;
+                    false
+                }
+                ',' => depth == 0,
+                _ => false,
+            })
+            .filter(|item| !item.is_empty())
+            .map(|item| item.replace(",}", "}"))
+            .collect::<Vec<_>>();
+        entries.sort_unstable();
+        entries
+    };
+    let expected = ERROR_BINDINGS
+        .iter()
+        .copied()
+        .chain(APP_BINDINGS.iter().map(|(_, binding)| *binding))
+        .collect::<Vec<_>>()
+        .join(",");
+    if entries(bindings) != entries(&compact(&expected)) {
+        return Err(io::Error::other(
+            "policy app API imports must match the fingerprint inventory",
+        ));
     }
-    bindings.push_str("#[cfg(test)] pub(super) use irmind_app::startup_check;\n");
-    bindings
+    Ok(())
 }
 
 fn input_paths() -> impl Iterator<Item = &'static str> {
@@ -86,7 +131,9 @@ fn add_path(root: &Path, path: &Path, hash: &mut Sha256) -> io::Result<()> {
             .collect::<Vec<_>>()
             .join("/");
         let contents = fs::read(path)?;
-        if path.starts_with(root.join(SECURITY_SRC))
+        if path == root.join(APP_API) {
+            check_app_api(&contents)?;
+        } else if path.starts_with(root.join(SECURITY_SRC))
             && path
                 .extension()
                 .is_some_and(|ext| ext.eq_ignore_ascii_case("rs"))
@@ -220,7 +267,6 @@ pub(crate) fn policy_sources(root: &Path) -> io::Result<[u8; 32]> {
     for input in input_paths() {
         add_path(root, &root.join(input), &mut hash)?;
     }
-    add_bytes(&mut hash, app_api().as_bytes());
     add_dependencies(root, &mut hash)?;
     Ok(hash.finalize().into())
 }

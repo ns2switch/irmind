@@ -1,6 +1,6 @@
 #![forbid(unsafe_code)]
 mod policy_fingerprint;
-use policy_fingerprint::{app_api, policy_sources, watched_paths};
+use policy_fingerprint::{policy_sources, watched_paths};
 use std::{env, fs, io, path::Path};
 
 fn main() -> io::Result<()> {
@@ -11,6 +11,5 @@ fn main() -> io::Result<()> {
     for input in watched_paths(&root) {
         println!("cargo:rerun-if-changed={}", input.display());
     }
-    fs::write(out.join("policy-app-api.rs"), app_api())?;
     fs::write(out.join("policy-sources"), policy_sources(&root)?)
 }
