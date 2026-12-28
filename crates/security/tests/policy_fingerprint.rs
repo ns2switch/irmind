@@ -32,6 +32,12 @@ impl Drop for Remove {
     }
 }
 
+fn with_test_version(lock: &str, name: &str, newline: &str) -> String {
+    let header = format!("name = \"{name}\"{newline}version = \"");
+    let (before, after) = lock.split_once(&header).unwrap();
+    format!("{before}{header}99.{after}")
+}
+
 #[test]
 fn build_identity_matches_the_policy_inventory() {
     let source = root();
@@ -53,18 +59,19 @@ fn fingerprint_changes_with_screening_bytes_and_versions_only() {
     let initial = fingerprint::policy_sources(&target).unwrap();
     let lock = target.join("Cargo.lock");
     let original_lock = fs::read_to_string(&lock).unwrap();
-    let update_version = |name| {
-        let header = format!("name = \"{name}\"\nversion = \"");
-        let (before, after) = original_lock.split_once(&header).unwrap();
-        fs::write(&lock, format!("{before}{header}99.{after}")).unwrap();
-    };
-    update_version("irmind");
     let parser = target.join("crates/modules/parser-evtx/src/lib.rs");
     fs::create_dir_all(parser.parent().unwrap()).unwrap();
     fs::write(parser, "// Unrelated parser change\n").unwrap();
-    assert_eq!(fingerprint::policy_sources(&target).unwrap(), initial);
-    update_version("regex");
-    assert_ne!(fingerprint::policy_sources(&target).unwrap(), initial);
+    let lf_lock = original_lock.replace("\r\n", "\n");
+    for (lock_contents, newline) in [
+        (lf_lock.clone(), "\n"),
+        (lf_lock.replace('\n', "\r\n"), "\r\n"),
+    ] {
+        fs::write(&lock, with_test_version(&lock_contents, "irmind", newline)).unwrap();
+        assert_eq!(fingerprint::policy_sources(&target).unwrap(), initial);
+        fs::write(&lock, with_test_version(&lock_contents, "regex", newline)).unwrap();
+        assert_ne!(fingerprint::policy_sources(&target).unwrap(), initial);
+    }
     fs::write(lock, original_lock).unwrap();
     for file in [
         "crates/security/src/structured.rs",
