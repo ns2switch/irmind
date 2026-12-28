@@ -514,27 +514,38 @@ mod tests {
             hits: Vec::new(),
             incomplete: None,
         };
-        let rows = RowSelection::from_consecutive_ranges(std::iter::once(0..1), 1);
         let predicate = Prefilter::Native {
             keys: mask(&[8, 9, 10]),
             common: Some(mask(&[0, 1, 2, 3, 4, 5, 6])),
         };
+        read_protected_selection(&mut scan, &planner, &open, &predicate, &hash);
+        scan.answer
+    }
+
+    fn read_protected_selection(
+        scan: &mut Scan<'_>,
+        planner: &pages::Group<'_>,
+        open: &OpenArtifact,
+        predicate: &Prefilter,
+        hash: &EvidenceHash,
+    ) {
+        let rows = RowSelection::from_consecutive_ranges(std::iter::once(0..1), 1);
         let bytes = planner
             .projected_bytes(predicate.projection(), &rows, 3 * 1024 * 1024)
             .unwrap()
             .unwrap();
         assert!(
             scan.read_selected(
-                &planner,
-                &open,
-                Some(&predicate),
+                planner,
+                open,
+                Some(predicate),
                 pages::Selection { rows, bytes },
-                &[hash]
+                std::slice::from_ref(hash),
             )
             .unwrap()
         );
-        scan.answer
     }
+
     fn protected_fixture(event: &CommonEventV1) -> std::fs::File {
         use crate::parquet_store::native_index::COLUMNS as KEYS;
         use arrow_array::{
