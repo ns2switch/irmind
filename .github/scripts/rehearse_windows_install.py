@@ -47,17 +47,24 @@ def main():
         root = Path(temp)
         script = root / "install-rehearsal.ps1"
         script.write_text(source, encoding="utf-8")
-        installed = root / "bin"
-        subprocess.run(["pwsh", "-NoProfile", "-File", script, "-Version", f"v{version}",
-                        "-InstallDir", installed],
-                       env=os.environ | {"IRMIND_REHEARSAL_ASSETS": str(assets)}, check=True)
-        for name, asset in names.items():
-            if (installed / name).read_bytes() != (assets / asset).read_bytes():
-                raise SystemExit(f"The installed binary differs from its signed artifact: {name}")
-        reported = subprocess.check_output([installed / "irmind.exe", "--version"], text=True).strip()
-        if reported != f"irmind {version}":
-            raise SystemExit(f"Unexpected installed version: {reported}")
-    print(f"Signed Windows release rehearsal installed and ran {reported}")
+        clean = root / "clean"
+        upgrade = root / "upgrade"
+        run_installer(Path("install.ps1").resolve(), "v0.8.14", upgrade, os.environ)
+        env = os.environ | {"IRMIND_REHEARSAL_ASSETS": str(assets)}
+        for installed in (clean, upgrade):
+            run_installer(script, f"v{version}", installed, env)
+            for name, asset in names.items():
+                if (installed / name).read_bytes() != (assets / asset).read_bytes():
+                    raise SystemExit(f"The installed binary differs from its signed artifact: {name}")
+    print("Signed Windows installer and previous-release upgrade passed")
+
+
+def run_installer(script, version, destination, env):
+    subprocess.run(["pwsh", "-NoProfile", "-File", script, "-Version", version,
+                    "-InstallDir", destination], env=env, check=True)
+    reported = subprocess.check_output([destination / "irmind.exe", "--version"], text=True).strip()
+    if reported != f"irmind {version.removeprefix('v')}":
+        raise SystemExit("Installed CLI reported the wrong version")
 
 
 if __name__ == "__main__":
