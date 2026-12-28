@@ -615,23 +615,8 @@ fn classification_query_preserves_scattered_large_rows_with_small_text_pages() {
             .create_case("Synthetic small pages", "local only")
             .unwrap(),
     ];
-    let raw = serde_json::to_vec(
-        &(0..8192)
-            .map(|ordinal| {
-                serde_json::json!({
-                    "eventTime": "2026-01-03T02:05:00Z",
-                    "eventVersion": "1.11",
-                    "eventName": if ordinal % 3 == 2 { "ConsoleLogin" } else { "ListExample" },
-                    "eventSource": "signin.amazonaws.com",
-                    "responseElements": {"ConsoleLogin":"Success"},
-                    "requestParameters": {"detail": format!("{ordinal:04}-{}", "synthetic detail ".repeat(110))}
-                })
-            })
-            .collect::<Vec<_>>(),
-    )
-    .unwrap();
     let file = "classification-pages.json";
-    fs::write(root.path().join(file), &raw).unwrap();
+    fs::write(root.path().join(file), scattered_classification_fixture()).unwrap();
     let cancel = CancellationToken::new();
     let query = EventQuery::parse(&BTreeMap::from([
         ("from".into(), "2026-01-03T02:00:00Z".into()),
@@ -678,6 +663,24 @@ fn classification_query_preserves_scattered_large_rows_with_small_text_pages() {
     assert!(indexed.rows_inspected >= historical.rows_inspected);
     let ordinals = indexed.rows.iter().map(|row| row.record_index);
     assert!(ordinals.eq((2..8192).step_by(3).take(20)));
+}
+
+fn scattered_classification_fixture() -> Vec<u8> {
+    serde_json::to_vec(
+        &(0..8192)
+            .map(|ordinal| {
+                serde_json::json!({
+                    "eventTime": "2026-01-03T02:05:00Z",
+                    "eventVersion": "1.11",
+                    "eventName": if ordinal % 3 == 2 { "ConsoleLogin" } else { "ListExample" },
+                    "eventSource": "signin.amazonaws.com",
+                    "responseElements": {"ConsoleLogin":"Success"},
+                    "requestParameters": {"detail": format!("{ordinal:04}-{}", "synthetic detail ".repeat(110))}
+                })
+            })
+            .collect::<Vec<_>>(),
+    )
+    .unwrap()
 }
 
 #[test]
