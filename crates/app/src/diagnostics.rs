@@ -17,6 +17,17 @@ pub(crate) fn tool_finished(tool: &Tool, succeeded: bool, elapsed: Duration) {
     );
 }
 
+pub(crate) fn native_index_exclusions(tool: &Tool, rows_pruned_by_index: usize) {
+    if rows_pruned_by_index != 0 {
+        tracing::info!(
+            target: "irmind::operations",
+            tool = tool.as_str(),
+            rows_pruned_by_index,
+            "authenticated native key checks"
+        );
+    }
+}
+
 pub(crate) fn model_input_size(request: &crate::CompletionRequest) {
     if !tracing::enabled!(target: "irmind::operations", tracing::Level::DEBUG) {
         return;

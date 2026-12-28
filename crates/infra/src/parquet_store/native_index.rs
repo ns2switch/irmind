@@ -6,6 +6,7 @@ use sha2::{Digest, Sha256};
 mod guard;
 pub(super) use guard::Preparation;
 
+pub(super) const MAX_SOURCE_BYTES: usize = 64 * 1024;
 pub(super) const VERSION: &str = "native-keys-guarded-v3";
 pub(super) const GUARD_METADATA: &str = "irmind.native.guard";
 const PROTECTED: u64 = u64::MAX;
@@ -171,5 +172,3 @@ mod tests {
         assert_ne!(fingerprint("Microsoft-Windows-Security-Auditing"), 0);
     }
 }
-
-pub(super) const MAX_SOURCE_BYTES: usize = 64 * 1024;

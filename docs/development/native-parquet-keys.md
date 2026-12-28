@@ -14,7 +14,8 @@ presentation policy. A protected key itself cannot exclude a row. Compaction
 keeps the first screening identity and disables pruning on rows taken from
 files with a different identity. Exact original verification uses the recorded index version and case guard.
 
-The local result records indexed exclusions separately. In model responses
+The local result and private operational log record indexed exclusions
+separately. In model responses
 “rows inspected” counts every checked row, including those ruled out by an
 authenticated key. The query suppresses alternative
 category counts after an index exclusion because the discarded rows were not

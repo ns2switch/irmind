@@ -22,6 +22,10 @@ impl Engine<'_> {
             },
             cancel,
         )?;
+        crate::diagnostics::native_index_exclusions(
+            &crate::Tool::EventQuery,
+            result.rows_pruned_by_index,
+        );
         serde_json::to_vec(&result).map_err(|_| invalid())
     }
 
