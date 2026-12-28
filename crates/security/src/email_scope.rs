@@ -1,13 +1,11 @@
+use crate::app_api::{AppError, CaseEmailPseudonyms, ContentGuard, GuardRecordSchema, Screened};
 use crate::{MandatoryGuard, structured_v2};
-use irmind_app::{
-    AppError, ContentGuard, GuardRecordSchema, Screened, case_email::CaseEmailPseudonyms,
-};
 use std::ops::Range;
 
 pub(super) struct Scope<'a> {
     pub(super) guard: &'a MandatoryGuard,
     pub(super) tags: Option<CaseEmailPseudonyms>,
-    pub(super) aws_keys: Option<irmind_app::case_aws_key::CaseAwsKeyPseudonyms>,
+    pub(super) aws_keys: Option<crate::app_api::CaseAwsKeyPseudonyms>,
 }
 
 impl ContentGuard for Scope<'_> {
@@ -34,7 +32,7 @@ impl ContentGuard for Scope<'_> {
         {
             hash.update(marker);
         }
-        Some(irmind_app::hex(&hash.finalize()))
+        Some(crate::app_api::hex(&hash.finalize()))
     }
 
     fn self_test(&self) -> Result<(), AppError> {

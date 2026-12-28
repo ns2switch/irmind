@@ -1,4 +1,4 @@
-use irmind_app::{GuardRecordSchema, StructuredRecord};
+use crate::app_api::{GuardRecordSchema, StructuredRecord};
 use serde_json::Value;
 
 // The exact field labels reviewed with the synthetic Defender vectors.

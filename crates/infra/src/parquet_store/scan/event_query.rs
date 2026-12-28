@@ -37,7 +37,7 @@ const MAX_DISTINCT_SOURCES: usize = 32_768;
 const MAX_DECODED_BYTES: usize = 128 * 1024 * 1024;
 const MAX_GROUP_PAGE_BYTES: usize = 3 * 1024 * 1024;
 const MAX_RETURNED_BYTES: usize = 32 * 1024;
-pub(in crate::parquet_store) const MAX_SOURCE_BYTES: usize = 64 * 1024;
+use crate::parquet_store::native_index::MAX_SOURCE_BYTES;
 const BATCH_ROWS: usize = 128;
 const COLUMNS: &[&str] = &[
     "event_time",

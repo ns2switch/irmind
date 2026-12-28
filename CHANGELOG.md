@@ -4,6 +4,26 @@ This file records user-visible changes. IRMind remains a pre-release for evaluat
 
 ## Unreleased
 
+## 0.8.15
+
+### English
+
+- Use authenticated native keys to narrow Windows, CloudTrail and supported
+  Linux and HTTP event queries before reading whole records. Verify matches
+  against their original fields.
+- Create new cases in format 12. Earlier versions cannot open them. Import
+  the original evidence into a new case to add the index to earlier evidence.
+
+### Español
+
+- Usa claves nativas autenticadas para acotar las consultas de Windows,
+  CloudTrail y los registros Linux y HTTP compatibles antes de leer el registro
+  completo. Comprueba las coincidencias contra los campos originales.
+- Crea los casos nuevos en formato 12. Las versiones anteriores no los abren.
+  Importa los originales en un caso nuevo para añadir el índice a evidencia anterior.
+
+## 0.8.14
+
 ### English
 
 - Keep events from several sources searchable by their valid common fields

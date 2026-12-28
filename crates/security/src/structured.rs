@@ -1,5 +1,5 @@
 use super::{MandatoryGuard, normalize_guard_text};
-use irmind_app::{Screened, StructuredRecord, StructuredRecordError};
+use crate::app_api::{Screened, StructuredRecord, StructuredRecordError};
 use serde_json::Value;
 use std::{collections::BTreeSet, fmt::Write as _};
 

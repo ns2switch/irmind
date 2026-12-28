@@ -345,3 +345,32 @@ fn cloudtrail_key_selectors_only_compare_guarded_authenticated_witnesses() {
         );
     }
 }
+
+#[test]
+fn model_header_counts_native_checks_as_inspected_without_exposing_the_index() {
+    let query = EventQuery::parse(&argument_map(&json!({
+        "from": "2025-01-01T10:00:00Z",
+        "to": "2025-01-01T11:00:00Z",
+        "parser": "parser-json"
+    })))
+    .unwrap();
+    let baseline = EventQueryAnswer {
+        sources_inspected: 1,
+        files_inspected: 1,
+        rows_inspected: 8,
+        ..EventQueryAnswer::default()
+    };
+    let indexed = EventQueryAnswer {
+        sources_inspected: 1,
+        files_inspected: 1,
+        rows_inspected: 3,
+        rows_pruned_by_index: 5,
+        ..EventQueryAnswer::default()
+    };
+    let text = indexed.render_for_model(&query, 2048).unwrap();
+    assert_eq!(text, baseline.render_for_model(&query, 2048).unwrap());
+    assert_eq!(
+        text,
+        "Event query [2025-01-01T10:00:00Z, 2025-01-01T11:00:00Z): complete 1 sources, 1 files and 8 rows inspected; 0 hits returned.\n"
+    );
+}

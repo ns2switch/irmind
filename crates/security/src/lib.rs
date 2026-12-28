@@ -1,12 +1,15 @@
 #![forbid(unsafe_code)]
 
-use irmind_app::{AppError, CaseId, ContentGuard, GuardRecordSchema, Screened, SecretBackend};
+use crate::app_api::{AppError, CaseId, ContentGuard, GuardRecordSchema, Screened, SecretBackend};
 use rand::RngCore;
 use regex::Regex;
 use sha2::{Digest, Sha256};
 use std::sync::Arc;
 use unicode_normalization::UnicodeNormalization;
 
+mod app_api {
+    include!(concat!(env!("OUT_DIR"), "/policy-app-api.rs"));
+}
 mod email_scope;
 mod response_identifiers;
 mod structured;
@@ -180,7 +183,7 @@ impl MandatoryGuard {
         hash.update(kind.as_bytes());
         hash.update(value.as_bytes());
         let bytes = hash.finalize();
-        format!("<{kind}_{}>", irmind_app::hex(&bytes[..4]))
+        format!("<{kind}_{}>", crate::app_api::hex(&bytes[..4]))
     }
 
     fn clean(&self, input: &str) -> Screened {
@@ -301,28 +304,30 @@ impl ContentGuard for MandatoryGuard {
         }
         format!(
             "irmind-security/0.1.0:{}",
-            irmind_app::hex(&hash.finalize())
+            crate::app_api::hex(&hash.finalize())
         )
     }
 
     fn native_index_identity(&self) -> Option<String> {
         let mut hash = Sha256::new();
-        hash.update(b"irmind-native-index-evidence-v2\0");
+        hash.update(b"irmind-native-index-evidence-v3\0");
         hash.update(self.fingerprint());
         hash.update(include_bytes!(concat!(env!("OUT_DIR"), "/policy-sources")));
         // Detect JSON configurations that change scalar or member presentation.
         let serialization = serde_json::json!({"z": 1, "a": 2});
         hash.update(serialization.to_string());
-        Some(irmind_app::hex(&hash.finalize()))
+        Some(crate::app_api::hex(&hash.finalize()))
     }
 
     fn self_test(&self) -> Result<(), AppError> {
         for (input, forbidden) in INJECTION_CORPUS {
             let result = self.clean(input);
             if result.text.contains(forbidden) || result.detections.is_empty() {
-                return Err(AppError::Fixed(irmind_app::FixedAppError::AdapterGuard(
-                    irmind_app::AdapterGuardError::StartupInjectionCorpusFailed,
-                )));
+                return Err(AppError::Fixed(
+                    crate::app_api::FixedAppError::AdapterGuard(
+                        crate::app_api::AdapterGuardError::StartupInjectionCorpusFailed,
+                    ),
+                ));
             }
         }
         let pii = self.clean("alice@example.com bearer abcdefghijklmnop ASIAABCDEFGHIJKLMNOP secretAccessKey=wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY client_secret=abcdefgh12345678");
@@ -334,26 +339,30 @@ impl ContentGuard for MandatoryGuard {
                 .contains("wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY")
             || pii.text.contains("abcdefgh12345678")
         {
-            return Err(AppError::Fixed(irmind_app::FixedAppError::AdapterGuard(
-                irmind_app::AdapterGuardError::StartupRedactionSelfTestFailed,
-            )));
+            return Err(AppError::Fixed(
+                crate::app_api::FixedAppError::AdapterGuard(
+                    crate::app_api::AdapterGuardError::StartupRedactionSelfTestFailed,
+                ),
+            ));
         }
         let key =
             self.clean("-----BEGIN PRIVATE KEY-----\nabcdefgh12345678\n-----END PRIVATE KEY-----");
         if key.text.contains("abcdefgh12345678") || key.text.contains("BEGIN PRIVATE KEY") {
-            return Err(AppError::Fixed(irmind_app::FixedAppError::AdapterGuard(
-                irmind_app::AdapterGuardError::StartupPrivateKeySelfTestFailed,
-            )));
+            return Err(AppError::Fixed(
+                crate::app_api::FixedAppError::AdapterGuard(
+                    crate::app_api::AdapterGuardError::StartupPrivateKeySelfTestFailed,
+                ),
+            ));
         }
         Ok(())
     }
 
     fn provision_new_case(&self, case: &CaseId) -> Result<(), AppError> {
         if let Some(keys) = &self.email_keystore {
-            irmind_app::case_email::provision_case_email_key(keys.as_ref(), case, |key| {
+            crate::app_api::provision_case_email_key(keys.as_ref(), case, |key| {
                 rand::rngs::OsRng.try_fill_bytes(key).is_ok()
             })?;
-            irmind_app::case_aws_key::provision_case_aws_key(keys.as_ref(), case, |key| {
+            crate::app_api::provision_case_aws_key(keys.as_ref(), case, |key| {
                 rand::rngs::OsRng.try_fill_bytes(key).is_ok()
             })?;
         }
@@ -367,9 +376,8 @@ impl ContentGuard for MandatoryGuard {
 
     fn case_evidence_guard(&self, case: &CaseId) -> Option<Box<dyn ContentGuard + '_>> {
         let keys = self.email_keystore.as_ref()?;
-        let tags = irmind_app::case_email::CaseEmailPseudonyms::from_keystore(keys.as_ref(), case);
-        let aws_keys =
-            irmind_app::case_aws_key::CaseAwsKeyPseudonyms::from_keystore(keys.as_ref(), case);
+        let tags = crate::app_api::CaseEmailPseudonyms::from_keystore(keys.as_ref(), case);
+        let aws_keys = crate::app_api::CaseAwsKeyPseudonyms::from_keystore(keys.as_ref(), case);
         Some(Box::new(email_scope::Scope {
             guard: self,
             tags,
@@ -401,9 +409,11 @@ impl ContentGuard for MandatoryGuard {
 
     fn screen(&self, input: &str) -> Result<Screened, AppError> {
         if input.len() > 1_000_000 {
-            return Err(AppError::Fixed(irmind_app::FixedAppError::AdapterGuard(
-                irmind_app::AdapterGuardError::ContentExceedsGuardLimit,
-            )));
+            return Err(AppError::Fixed(
+                crate::app_api::FixedAppError::AdapterGuard(
+                    crate::app_api::AdapterGuardError::ContentExceedsGuardLimit,
+                ),
+            ));
         }
         Ok(self.clean(input))
     }
@@ -443,7 +453,7 @@ mod tests {
         let mut guard = MandatoryGuard::new().unwrap();
         guard.injection = Regex::new("$^").unwrap();
         assert!(guard.self_test().is_err());
-        assert!(irmind_app::startup_check(&guard).is_err());
+        assert!(crate::app_api::startup_check(&guard).is_err());
     }
 
     #[test]

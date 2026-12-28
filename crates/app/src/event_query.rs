@@ -844,14 +844,6 @@ impl EventQueryLimit {
     }
 }
 
-pub(crate) fn native_index_count_note(pruned: usize) -> String {
-    if pruned == 0 {
-        String::new()
-    } else {
-        format!(" {pruned} rows excluded by the native key index.")
-    }
-}
-
 impl EventQueryAnswer {
     /// Keep each verified coordinate outside its evidence block. Omit the
     /// whole row if its representation cannot fit the caller's byte budget.
@@ -924,10 +916,12 @@ impl EventQueryAnswer {
         } else {
             String::new()
         };
-        let pruned = native_index_count_note(self.rows_pruned_by_index);
         let header = format!(
-            "Event query [{from}, {to}): {plain} {} sources, {} files and {} rows inspected; {count} hits returned.{pruned}{details}\n",
-            self.sources_inspected, self.files_inspected, self.rows_inspected
+            "Event query [{from}, {to}): {plain} {} sources, {} files and {} rows inspected; {count} hits returned.{details}\n",
+            self.sources_inspected,
+            self.files_inspected,
+            self.rows_inspected
+                .saturating_add(self.rows_pruned_by_index)
         );
         if header.len() + lines.len() > limit {
             return Ok(crate::ports::model::output::utf8_prefix(

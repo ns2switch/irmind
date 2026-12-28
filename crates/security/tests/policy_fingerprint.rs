@@ -2,42 +2,92 @@
 #[path = "../policy_fingerprint.rs"]
 mod fingerprint;
 
-#[test]
-fn build_identity_matches_the_entire_source_inventory() {
-    let source = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
-    let expected = fingerprint::policy_sources(&source).unwrap();
-    let built = include_bytes!(concat!(env!("OUT_DIR"), "/policy-sources"));
-    assert_eq!(&built[..32], &expected);
+use std::{fs, path::Path};
+
+fn root() -> &'static Path {
+    Path::new(env!("CARGO_MANIFEST_DIR"))
+        .parent()
+        .unwrap()
+        .parent()
+        .unwrap()
+}
+
+fn copy_input(source: &Path, target: &Path) {
+    if source.is_dir() {
+        fs::create_dir_all(target).unwrap();
+        for entry in source.read_dir().unwrap() {
+            let entry = entry.unwrap();
+            copy_input(&entry.path(), &target.join(entry.file_name()));
+        }
+    } else {
+        fs::create_dir_all(target.parent().unwrap()).unwrap();
+        fs::copy(source, target).unwrap();
+    }
+}
+
+struct Remove(std::path::PathBuf);
+impl Drop for Remove {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.0);
+    }
 }
 
 #[test]
-fn policy_fingerprint_follows_new_sources_and_changes_to_dependencies() {
-    use std::{fs, path::PathBuf};
-    struct Remove(PathBuf);
-    impl Drop for Remove {
-        fn drop(&mut self) {
-            let _ = fs::remove_dir_all(&self.0);
-        }
-    }
-    let root =
+fn build_identity_matches_the_policy_inventory() {
+    let source = root();
+    let expected = fingerprint::policy_sources(source).unwrap();
+    let built = include_bytes!(concat!(env!("OUT_DIR"), "/policy-sources"));
+    assert_eq!(built, &expected);
+}
+
+#[test]
+fn fingerprint_changes_with_screening_bytes_and_versions_only() {
+    let source = root();
+    let target =
         std::env::temp_dir().join(format!("irmind-policy-fingerprint-{}", std::process::id()));
-    fs::create_dir(&root).unwrap();
-    let _remove = Remove(root.clone());
-    fs::create_dir_all(root.join("crates/security/src/nested")).unwrap();
-    fs::create_dir_all(root.join("vendor/dependency/src")).unwrap();
-    fs::write(root.join("Cargo.toml"), b"workspace").unwrap();
-    fs::write(root.join("Cargo.lock"), b"locked").unwrap();
-    let initial = fingerprint::policy_sources(&root).unwrap();
-    let mut previous = initial;
+    fs::create_dir(&target).unwrap();
+    let _remove = Remove(target.clone());
+    for path in fingerprint::watched_paths(source) {
+        copy_input(&path, &target.join(path.strip_prefix(source).unwrap()));
+    }
+    let initial = fingerprint::policy_sources(&target).unwrap();
+    let lock = target.join("Cargo.lock");
+    let original_lock = fs::read_to_string(&lock).unwrap();
+    let update_version = |name| {
+        let header = format!("name = \"{name}\"\nversion = \"");
+        let (before, after) = original_lock.split_once(&header).unwrap();
+        fs::write(&lock, format!("{before}{header}99.{after}")).unwrap();
+    };
+    update_version("irmind");
+    let parser = target.join("crates/modules/parser-evtx/src/lib.rs");
+    fs::create_dir_all(parser.parent().unwrap()).unwrap();
+    fs::write(parser, "// Unrelated parser change\n").unwrap();
+    assert_eq!(fingerprint::policy_sources(&target).unwrap(), initial);
+    update_version("regex");
+    assert_ne!(fingerprint::policy_sources(&target).unwrap(), initial);
+    fs::write(lock, original_lock).unwrap();
     for file in [
         "crates/security/src/structured.rs",
-        "crates/security/src/nested/new_rule.rs",
-        "vendor/dependency/src/lib.rs",
-        "Cargo.lock",
+        "crates/security/src/structured_v2/xml.rs",
+        "crates/app/src/dispatch/structured_json.rs",
+        "crates/app/src/case_email.rs",
+        "crates/app/src/case_aws_key.rs",
+        "crates/app/src/mapped_ingest/native_guard.rs",
     ] {
-        fs::write(root.join(file), b"changed").unwrap();
-        let next = fingerprint::policy_sources(&root).unwrap();
-        assert_ne!(previous, next, "{file}");
-        previous = next;
+        let path = target.join(file);
+        let original = fs::read(&path).unwrap();
+        fs::write(&path, b"// Different guarded policy\n").unwrap();
+        assert_ne!(
+            fingerprint::policy_sources(&target).unwrap(),
+            initial,
+            "{file}"
+        );
+        fs::write(path, original).unwrap();
     }
+    fs::write(
+        target.join("crates/security/src/new_dependency.rs"),
+        "use irmind_app::UntrackedApplicationDependency;",
+    )
+    .unwrap();
+    assert!(fingerprint::policy_sources(&target).is_err());
 }

@@ -1,7 +1,6 @@
 //! Certify standalone keys from decoded evidence. Full-record screening is
 //! still required whenever a candidate is presented.
-use super::{Keys, PROTECTED, fingerprint, lookup};
-use crate::parquet_store::scan::event_query::MAX_SOURCE_BYTES;
+use super::{Keys, MAX_SOURCE_BYTES, PROTECTED, fingerprint, lookup};
 use irmind_app::{ContentGuard, GuardRecordSchema, StructuredRecord};
 use irmind_domain::{CommonEventV1, SourceDiscriminator, SourceRecordV1, SourceValue};
 
