@@ -93,15 +93,16 @@ impl Engine<'_> {
             .as_deref()
             .unwrap_or(self.guard.as_ref())
             .native_index_identity();
-        let result = self.graph.query_guarded_indexed_evtx(
+        let mut result = self.graph.query_guarded_indexed_evtx(
             call.case_id(),
             &query,
             identity.as_deref(),
             cancel,
         )?;
-        crate::diagnostics::native_index_exclusions(
+        crate::diagnostics::finish_native_index_count(
             &crate::Tool::EvtxQuery,
-            result.rows_pruned_by_index,
+            &mut result.rows_inspected,
+            &mut result.rows_pruned_by_index,
         );
         serde_json::to_vec(&result).map_err(|_| invalid_result())
     }
