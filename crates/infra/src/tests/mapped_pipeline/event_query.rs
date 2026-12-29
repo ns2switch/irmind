@@ -905,10 +905,10 @@ fn cloudtrail_transfer_reduces_guarded_citable_rows_with_or_without_the_index() 
         .unwrap();
     let name = "transfers.json";
     let raw = br#"{"Records":[
-        {"eventTime":"2026-03-05T00:00:00Z","eventName":"GetObject","eventSource":"s3.amazonaws.com","recipientAccountId":"123456789012","awsRegion":"eu-west-1","requestParameters":{"bucketName":"archive","key":"logs/first"},"additionalEventData":{"bytesTransferredOut":31,"bytesTransferredIn":0}},
-        {"eventTime":"2026-03-05T00:00:01Z","eventName":"GetObject","eventSource":"s3.amazonaws.com","recipientAccountId":"123456789012","awsRegion":"eu-west-1","requestParameters":{"bucketName":"archive","key":"logs/second"},"additionalEventData":{"bytesTransferredOut":21}},
-        {"eventTime":"2026-03-05T00:00:02Z","eventName":"GetObject","eventSource":"s3.amazonaws.com","recipientAccountId":"123456789012","awsRegion":"eu-west-1","requestParameters":{"bucketName":"archive","key":"data/other"},"additionalEventData":{"bytesTransferredOut":99}},
-        {"eventTime":"2026-03-05T00:00:03Z","eventName":"ListObjects","eventSource":"s3.amazonaws.com","recipientAccountId":"123456789012","awsRegion":"eu-west-1","requestParameters":{"bucketName":"archive","key":"logs/not-matching"},"additionalEventData":{"bytesTransferredOut":80}}
+        {"eventVersion":"1.09","eventTime":"2026-03-05T00:00:00Z","eventName":"GetObject","eventSource":"s3.amazonaws.com","recipientAccountId":"123456789012","awsRegion":"eu-west-1","requestParameters":{"bucketName":"archive","key":"logs/first"},"additionalEventData":{"bytesTransferredOut":31,"bytesTransferredIn":0}},
+        {"eventVersion":"1.09","eventTime":"2026-03-05T00:00:01Z","eventName":"GetObject","eventSource":"s3.amazonaws.com","recipientAccountId":"123456789012","awsRegion":"eu-west-1","requestParameters":{"bucketName":"archive","key":"logs/second"},"additionalEventData":{"bytesTransferredOut":21}},
+        {"eventVersion":"1.09","eventTime":"2026-03-05T00:00:02Z","eventName":"GetObject","eventSource":"s3.amazonaws.com","recipientAccountId":"123456789012","awsRegion":"eu-west-1","requestParameters":{"bucketName":"archive","key":"data/other"},"additionalEventData":{"bytesTransferredOut":99}},
+        {"eventVersion":"1.09","eventTime":"2026-03-05T00:00:03Z","eventName":"ListObjects","eventSource":"s3.amazonaws.com","recipientAccountId":"123456789012","awsRegion":"eu-west-1","requestParameters":{"bucketName":"archive","key":"logs/not-matching"},"additionalEventData":{"bytesTransferredOut":80}}
     ]}"#;
     fs::write(root.path().join(name), raw).unwrap();
     let cancel = CancellationToken::new();
@@ -956,7 +956,7 @@ fn cloudtrail_transfer_reduces_guarded_citable_rows_with_or_without_the_index() 
             .unwrap()
     };
     let indexed = read(&inventory);
-    assert!(indexed.reasons.is_empty());
+    assert!(indexed.reasons.is_empty(), "{:?}", indexed.reasons);
     assert_eq!(indexed.rows_pruned_by_index, 1);
     let indexed = indexed.cloudtrail_transfer.unwrap();
     assert_eq!(indexed.totals.incoming.recorded, 1);
@@ -976,7 +976,7 @@ fn cloudtrail_transfer_reduces_guarded_citable_rows_with_or_without_the_index() 
 
     inventory.native_keys_admitted = false;
     let full = read(&inventory);
-    assert!(full.reasons.is_empty());
+    assert!(full.reasons.is_empty(), "{:?}", full.reasons);
     assert_eq!(
         serde_json::to_value(indexed).unwrap(),
         serde_json::to_value(full.cloudtrail_transfer.unwrap()).unwrap()
