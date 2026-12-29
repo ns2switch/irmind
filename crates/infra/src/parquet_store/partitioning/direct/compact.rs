@@ -238,6 +238,7 @@ pub(super) fn replay(
     let ordering = decoder.compact_ordering().ok_or_else(invalid_source)?;
     let routes = mapped::projection_routes_for_direct(&catalog)?;
     let aggregate = replay_aggregate(store, request);
+    let native_guard = native_preparation(store.native_index, request.native_guard);
     let (run, mut receipts, _disk) = prepare_replay(store, request.case_id, runs, count, cancel)?;
     let mut account = ReorderedRecords::new(
         SourceRecordAccumulator::new(metadata, id, size, &catalog)?,
@@ -272,6 +273,8 @@ pub(super) fn replay(
                     aggregate
                         .as_ref()
                         .map(|aggregate| (aggregate, prepared.source())),
+                    prepared.source(),
+                    (store.native_index, native_guard.as_ref()),
                 )
             })?;
             ensure_row_matches_locator(&row, locator)?;
@@ -293,6 +296,15 @@ pub(super) fn replay(
         account,
         receipts.as_file_mut(),
     )
+}
+
+fn native_preparation(
+    indexed: bool,
+    guard: Option<&dyn irmind_app::ContentGuard>,
+) -> Option<crate::parquet_store::native_index::Preparation<'_>> {
+    indexed
+        .then(|| crate::parquet_store::native_index::Preparation::new(guard?))
+        .flatten()
 }
 
 fn replay_aggregate<'a>(

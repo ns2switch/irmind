@@ -12,6 +12,7 @@ pub(crate) struct CloudTrailInventory {
 }
 
 pub(crate) struct QueryCatalog {
+    pub(crate) native_keys_admitted: bool,
     pub(crate) artifacts: Vec<ParquetArtifact>,
     record_limits: std::collections::BTreeMap<EvidenceHash, u64>,
     pub(crate) empty_evtx_sources: std::collections::BTreeSet<EvidenceHash>,
@@ -26,6 +27,7 @@ impl QueryCatalog {
         record_limits: std::collections::BTreeMap<EvidenceHash, u64>,
     ) -> Self {
         Self {
+            native_keys_admitted: false,
             artifacts,
             evtx_sources: record_limits.keys().cloned().collect(),
             record_limits,
@@ -450,6 +452,16 @@ impl EvidenceGraph for LocalStore {
         query: &irmind_domain::EvtxQuery,
         cancel: &CancellationToken,
     ) -> Result<irmind_app::EvtxQueryAnswer, AppError> {
+        self.query_guarded_indexed_evtx(id, query, None, cancel)
+    }
+
+    fn query_guarded_indexed_evtx(
+        &self,
+        id: &CaseId,
+        query: &irmind_domain::EvtxQuery,
+        identity: Option<&str>,
+        cancel: &CancellationToken,
+    ) -> Result<irmind_app::EvtxQueryAnswer, AppError> {
         if cancel.is_cancelled() {
             return Err(AppError::Cancelled);
         }
@@ -471,8 +483,9 @@ impl EvidenceGraph for LocalStore {
                 ..irmind_app::EvtxQueryAnswer::default()
             });
         }
+        let identity = identity.filter(|_| matches!(scope, CaseScope::LocalOnly));
         self.parquet
-            .evtx_query(id, &catalog, query, &scope, deadline, cancel)
+            .evtx_query(id, &catalog, query, &scope, (deadline, identity), cancel)
     }
 }
 

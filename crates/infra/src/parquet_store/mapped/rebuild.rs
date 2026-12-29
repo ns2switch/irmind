@@ -12,7 +12,8 @@ use irmind_domain::{
 use std::collections::BTreeMap;
 
 #[derive(Default)]
-struct Inputs {
+struct Inputs<'a> {
+    native_guard: Option<&'a dyn irmind_app::ContentGuard>,
     sources: BTreeMap<EvidenceHash, SourceManifestV2>,
     ordered_sources: Vec<(u64, SourceManifestV2)>,
     artifact_sequences: BTreeMap<String, u64>,
@@ -22,7 +23,7 @@ struct Inputs {
     profiles: BTreeMap<EvidenceHash, MappingProfileV1>,
     runs: BTreeMap<EvidenceHash, irmind_domain::MappingRunV1>,
 }
-impl Inputs {
+impl Inputs<'_> {
     fn from_entries(entries: &[SignedEntry]) -> Result<Self, AppError> {
         let mut value = Self {
             partial_evtx: irmind_app::evtx_inactive::signed_partial_sources(entries)?,
@@ -85,10 +86,16 @@ impl ParquetStore {
         case: &CaseId,
         root: &Path,
         entries: &[SignedEntry],
+        guard: &dyn irmind_app::ContentGuard,
         cancel: &CancellationToken,
     ) -> Result<usize, AppError> {
+        let root_entry = entries.first().ok_or_else(invalid_source)?;
+        let version = irmind_app::case_format::case_root_version(root_entry)?;
+        let mut store = self.clone();
+        store.native_index = irmind_app::case_format::permits_native_keys(version);
         let inventory = irmind_app::artifact_catalog(entries)?;
-        let inputs = Inputs::from_entries(entries)?;
+        let mut inputs = Inputs::from_entries(entries)?;
+        inputs.native_guard = store.native_index.then_some(guard);
         let workspace = TempWorkspace::new(&self.spool_dir(case)?)?;
         let mut rebuilt = BTreeMap::new();
         let mut seed = Vec::new();
@@ -104,7 +111,7 @@ impl ParquetStore {
             }
             match mapped.pipeline().derivation() {
                 ArtifactDerivationV1::Mapped => {
-                    let generated = self.rebuild_mapping_source(
+                    let generated = store.rebuild_mapping_source(
                         (case, root, &workspace.path),
                         mapped,
                         &inputs,

@@ -4,7 +4,7 @@ mod defender;
 mod xml;
 
 use super::{MandatoryGuard, normalize_guard_text};
-use irmind_app::{GuardRecordSchema, Screened, StructuredRecord};
+use crate::app_api::{GuardRecordSchema, Screened, StructuredRecord};
 use serde_json::Value;
 use std::{collections::BTreeSet, fmt::Write as _, ops::Range};
 
@@ -559,7 +559,7 @@ fn cloudtrail_key_alias(
         || overlap
         || span.rule != "secret"
         || span.bytes != (0..scalar.raw.len())
-        || !irmind_app::case_aws_key::AWS_ACCESS_KEY_FIELDS.contains(&path)
+        || !crate::app_api::AWS_ACCESS_KEY_FIELDS.contains(&path)
     {
         return None;
     }

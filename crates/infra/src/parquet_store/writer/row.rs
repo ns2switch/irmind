@@ -25,6 +25,10 @@ pub(in crate::parquet_store) struct RecordRow {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(in crate::parquet_store) aggregate:
         Option<super::super::scan::event_query::cloudtrail_hourly::GuardedDimensions>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(in crate::parquet_store) native_keys: Option<crate::parquet_store::native_index::Keys>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(in crate::parquet_store) native_guard: Option<String>,
     pub(in crate::parquet_store) profile: u8,
     pub(in crate::parquet_store) scope_account: String,
     pub(in crate::parquet_store) scope_region: String,
@@ -113,6 +117,8 @@ impl RecordRow {
             scope_host: String::new(),
             scope_cluster: String::new(),
             aggregate: None,
+            native_keys: None,
+            native_guard: None,
         })
     }
 
@@ -143,6 +149,7 @@ impl RecordRow {
             + self.aggregate.as_ref().map_or(0, |(fields, _)| {
                 2048 + fields.values().map(String::len).sum::<usize>()
             })
+            + self.native_keys.as_ref().map_or(0, std::mem::size_of_val)
             + self.text.len()
             + self.entities.len()
             + self.relations.len()

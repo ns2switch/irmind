@@ -12,7 +12,7 @@ impl Engine<'_> {
         let query = EventQuery::parse(call.proposal_args())?;
         let policy = self.policy_for_case_unlocked(call.case_id())?;
         let scoped = self.guard.case_evidence_guard(call.case_id());
-        let result = self.graph.query_indexed_events(
+        let mut result = self.graph.query_indexed_events(
             call.case_id(),
             &query,
             EventReadContext {
@@ -22,6 +22,11 @@ impl Engine<'_> {
             },
             cancel,
         )?;
+        crate::diagnostics::finish_native_index_count(
+            &crate::Tool::EventQuery,
+            &mut result.rows_inspected,
+            &mut result.rows_pruned_by_index,
+        );
         serde_json::to_vec(&result).map_err(|_| invalid())
     }
 

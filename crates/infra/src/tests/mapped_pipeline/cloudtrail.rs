@@ -476,7 +476,7 @@ fn signed_new_case_cloudtrail_derivative_is_recalculated_before_sealing() {
     let root_entry = store.entries(&case.id).unwrap().remove(0);
     assert_eq!(
         irmind_app::case_format::case_root_version(&root_entry).unwrap(),
-        irmind_app::case_format::COMMON_EVENT_V2_CASE_VERSION
+        irmind_app::case_format::NATIVE_KEY_CASE_VERSION
     );
     let parser = catalog
         .decoder_selection("parser-json", "json-source-v1")

@@ -41,8 +41,7 @@ impl Module for LinuxParser {
 }
 impl LogParser for LinuxParser {
     fn indexed_event_fields(&self, line: &str) -> Option<irmind_app::source_mapping::SourceValue> {
-        let header = auth::header(line)?;
-        source_frames::auth::project(&header).ok()
+        irmind_app::SourceDecoder::indexed_event_fields(&LinuxSourceDecoder, line)
     }
 
     fn description(&self) -> &'static str {

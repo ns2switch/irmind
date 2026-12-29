@@ -17,6 +17,7 @@ fn cloudtrail_capture_preserves_group_headroom_and_exact_physical_length() {
         copy_original: true,
         parser: &irmind_mod_parser_json::JsonParser,
         cloudtrail_guard: None,
+        native_guard: None,
         committed_artifacts: CommittedArtifacts::Slice(&[]),
         limits: irmind_app::PartitionLimits::default(),
     };
@@ -60,6 +61,7 @@ fn cloudtrail_gzip_admission_cannot_be_reused_after_file_replacement() {
         copy_original: false,
         parser: &irmind_mod_parser_json::JsonParser,
         cloudtrail_guard: None,
+        native_guard: None,
         committed_artifacts: CommittedArtifacts::Slice(&[]),
         limits: irmind_app::PartitionLimits::default(),
     };
@@ -125,6 +127,7 @@ fn azure_sort_space_is_checked_before_creating_normalized_files() {
         copy_original: true,
         parser: &parser,
         cloudtrail_guard: None,
+        native_guard: None,
         committed_artifacts: CommittedArtifacts::Slice(&[]),
         limits: irmind_app::PartitionLimits::default(),
     };
@@ -195,6 +198,7 @@ fn metadata_planning_bounds_raw_bytes_but_accepts_one_large_source() {
         copy_original: false,
         parser: &irmind_mod_parser_json::JsonParser,
         cloudtrail_guard: None,
+        native_guard: None,
         committed_artifacts: CommittedArtifacts::Slice(&[]),
         limits: irmind_app::PartitionLimits::default(),
     };
@@ -266,6 +270,7 @@ fn mixed_order_group_only_creates_row_spools_for_disordered_sources() {
         copy_original: false,
         parser: &parser,
         cloudtrail_guard: None,
+        native_guard: None,
         committed_artifacts: CommittedArtifacts::Slice(&[]),
         limits: irmind_app::PartitionLimits::default(),
     };
@@ -325,6 +330,7 @@ fn check_capture_replacement(mutation: impl FnOnce(usize) -> usize) {
         copy_original: false,
         parser: &parser,
         cloudtrail_guard: None,
+        native_guard: None,
         committed_artifacts: CommittedArtifacts::Slice(&[]),
         limits: irmind_app::PartitionLimits::default(),
     };
@@ -398,6 +404,7 @@ fn fdr_direct_group_aborts_when_the_gzip_grows_after_admission() {
         copy_original: false,
         parser: &parser,
         cloudtrail_guard: None,
+        native_guard: None,
         committed_artifacts: CommittedArtifacts::Slice(&[]),
         limits: irmind_app::PartitionLimits::default(),
     };
@@ -456,6 +463,7 @@ fn cloudtrail_gzip_replacement_after_preparation_does_not_publish() {
         copy_original: false,
         parser: &irmind_mod_parser_json::JsonParser,
         cloudtrail_guard: None,
+        native_guard: None,
         committed_artifacts: CommittedArtifacts::Slice(&[]),
         limits: irmind_app::PartitionLimits::default(),
     };
@@ -510,6 +518,7 @@ fn cloudtrail_gzip_late_crc_failure_leaves_the_group_unpublished() {
         copy_original: true,
         parser: &irmind_mod_parser_json::JsonParser,
         cloudtrail_guard: None,
+        native_guard: None,
         committed_artifacts: CommittedArtifacts::Slice(&[]),
         limits: irmind_app::PartitionLimits::default(),
     };
@@ -577,6 +586,7 @@ fn cloudtrail_gzip_uses_the_captured_digest_for_uncopied_sources() {
         copy_original: false,
         parser: &parser,
         cloudtrail_guard: None,
+        native_guard: None,
         committed_artifacts: CommittedArtifacts::Slice(&[]),
         limits: irmind_app::PartitionLimits::default(),
     };
@@ -701,6 +711,7 @@ fn parallel_cloudtrail_reassigns_overflow_and_keeps_canonical_artifacts() {
         copy_original: false,
         parser: &parser,
         cloudtrail_guard: None,
+        native_guard: None,
         committed_artifacts: CommittedArtifacts::Slice(&[]),
         limits: PartitionLimits {
             account: 1,
@@ -823,6 +834,7 @@ fn too_little_space_refuses_a_gzip_group_before_capture_and_allows_retry() {
         copy_original: false,
         parser: &irmind_mod_parser_json::JsonParser,
         cloudtrail_guard: None,
+        native_guard: None,
         committed_artifacts: CommittedArtifacts::Slice(&[]),
         limits: irmind_app::PartitionLimits::default(),
     };

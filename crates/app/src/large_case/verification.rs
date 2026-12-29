@@ -1,6 +1,6 @@
 use super::{
-    AppError, CancellationToken, CaseId, LargeCaseUseCases, Path, SourceCheckMode,
-    SourceCheckReport, read_manifest_index, select_sources,
+    AppError, CancellationToken, CaseId, LargeCaseUseCases, NativeIndexCheck, Path,
+    SourceCheckMode, SourceCheckReport, read_manifest_index, select_sources,
 };
 
 impl LargeCaseUseCases<'_, '_> {
@@ -39,8 +39,20 @@ impl LargeCaseUseCases<'_, '_> {
         mode: SourceCheckMode,
         cancel: &CancellationToken,
     ) -> Result<SourceCheckReport, AppError> {
-        let index = read_manifest_index(&self.engine.audit_log.entries(id)?)?;
+        let entries = self.engine.audit_log.entries(id)?;
+        let needs_key_verification = match entries.first() {
+            Some(root) => crate::case_format::permits_native_keys(
+                crate::case_format::case_root_version(root)?,
+            ),
+            None => false,
+        };
+        let index = read_manifest_index(&entries)?;
         let total = index.sources.len();
+        let sources_for_rebuild = if needs_key_verification && mode == SourceCheckMode::Full {
+            index.sources.clone()
+        } else {
+            Vec::new()
+        };
         let selected = select_sources(index.sources, mode)?;
         let checked = selected.len();
         let mut missing_or_changed = Vec::new();
@@ -64,6 +76,21 @@ impl LargeCaseUseCases<'_, '_> {
                 missing_or_changed.push(source.sha256.as_str().to_owned());
             }
         }
+        let native_index = if needs_key_verification
+            && mode == SourceCheckMode::Full
+            && missing_or_changed.is_empty()
+            && !index.artifacts.is_empty()
+        {
+            Some(self.verify_native_index(
+                id,
+                source_root,
+                &sources_for_rebuild,
+                &index.artifacts,
+                cancel,
+            )?)
+        } else {
+            None
+        };
         let mut original_authorization_limited = false;
         if !authorized.is_empty()
             && let Some(reader) = &self.engine.source_evidence_reader
@@ -82,7 +109,37 @@ impl LargeCaseUseCases<'_, '_> {
             missing_or_changed,
             unchecked: total - checked,
             original_authorization_limited,
+            native_index,
         })
+    }
+
+    fn verify_native_index(
+        &self,
+        id: &CaseId,
+        source_root: &Path,
+        sources: &[irmind_domain::SourceManifestV1],
+        artifacts: &[irmind_domain::ParquetArtifact],
+        cancel: &CancellationToken,
+    ) -> Result<NativeIndexCheck, AppError> {
+        let scoped = self.engine.guard.case_evidence_guard(id);
+        let guard = scoped.as_deref().unwrap_or(self.engine.guard.as_ref());
+        match self.store.rebuild_compare(
+            id,
+            source_root,
+            sources,
+            artifacts,
+            (self.parser, guard),
+            cancel,
+        ) {
+            Ok(_) => Ok(NativeIndexCheck::Recalculated),
+            Err(AppError::ReconstructionUnavailable) => {
+                for artifact in artifacts {
+                    self.store.verify_artifact(id, artifact, cancel)?;
+                }
+                Ok(NativeIndexCheck::SignedHashOnly)
+            }
+            Err(error) => Err(error),
+        }
     }
 
     pub fn verify_parquet(
@@ -118,12 +175,14 @@ impl LargeCaseUseCases<'_, '_> {
         if index.sources.is_empty() {
             return Ok(0);
         }
+        let scoped = self.engine.guard.case_evidence_guard(id);
+        let guard = scoped.as_deref().unwrap_or(self.engine.guard.as_ref());
         let rebuilt = self.store.rebuild_compare(
             id,
             source_root,
             &index.sources,
             &index.artifacts,
-            self.parser,
+            (self.parser, guard),
             cancel,
         );
         if matches!(rebuilt, Err(AppError::ReconstructionUnavailable)) {

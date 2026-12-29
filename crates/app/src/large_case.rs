@@ -35,6 +35,14 @@ pub struct SourceCheckReport {
     pub missing_or_changed: Vec<String>,
     pub unchecked: usize,
     pub original_authorization_limited: bool,
+    pub native_index: Option<NativeIndexCheck>,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, serde::Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum NativeIndexCheck {
+    Recalculated,
+    SignedHashOnly,
 }
 
 pub(crate) struct ManifestIndex {

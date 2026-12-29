@@ -24,6 +24,7 @@ fn v3_readers_and_layout_keep_exact_query_results_and_parent_files() {
             copy_original: false,
             parser: &crate::parquet_store::fixtures::parser(),
             cloudtrail_guard: None,
+            native_guard: None,
             committed_artifacts: irmind_app::mapped_ingest::CommittedArtifacts::Slice(&[]),
             limits: irmind_app::PartitionLimits::default(),
         },

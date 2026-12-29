@@ -1,3 +1,4 @@
+use crate::event_query::native_index_count_is_zero;
 use crate::{AppError, AuditEventKind, AuthorizedCall, CancellationToken, CaseId, Engine};
 use irmind_domain::{EvidenceHash, EvtxProjectionField, EvtxQuery, IndexedTime};
 use serde::{Deserialize, Serialize};
@@ -63,6 +64,8 @@ pub struct EvtxQueryAnswer {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub coverage_boundary: Option<String>,
     pub rows: Vec<EvtxQueryRow>,
+    #[serde(default, skip_serializing_if = "native_index_count_is_zero")]
+    pub rows_pruned_by_index: usize,
 }
 
 impl EvtxQueryStatus {
@@ -85,9 +88,22 @@ impl Engine<'_> {
         cancel: &CancellationToken,
     ) -> Result<Vec<u8>, AppError> {
         let query = EvtxQuery::parse(call.proposal_args()).map_err(|_| invalid_result())?;
-        let result = self
-            .graph
-            .query_indexed_evtx(call.case_id(), &query, cancel)?;
+        let scoped = self.guard.case_evidence_guard(call.case_id());
+        let identity = scoped
+            .as_deref()
+            .unwrap_or(self.guard.as_ref())
+            .native_index_identity();
+        let mut result = self.graph.query_guarded_indexed_evtx(
+            call.case_id(),
+            &query,
+            identity.as_deref(),
+            cancel,
+        )?;
+        crate::diagnostics::finish_native_index_count(
+            &crate::Tool::EvtxQuery,
+            &mut result.rows_inspected,
+            &mut result.rows_pruned_by_index,
+        );
         serde_json::to_vec(&result).map_err(|_| invalid_result())
     }
 
@@ -109,7 +125,7 @@ impl Engine<'_> {
         let mut response_limited = false;
         let scoped = self.guard.case_evidence_guard(id);
         let guard = scoped.as_deref().unwrap_or(self.guard.as_ref());
-        for row in result.rows {
+        for row in &result.rows {
             let source = EvidenceHash::parse(&row.source_sha256).map_err(|_| invalid_result())?;
             let time =
                 IndexedTime::from_rfc3339(&row.timestamp, false).map_err(|_| invalid_result())?;
@@ -147,13 +163,7 @@ impl Engine<'_> {
             lines.push_str(&line);
             visible += 1;
         }
-        let mut header = format!(
-            "EVTX [{from}, {to}): {}; {} files and {} rows inspected; {} unavailable rows; {visible} hits returned.\n",
-            status.label(),
-            result.files_inspected,
-            result.rows_inspected,
-            result.unavailable_rows,
-        );
+        let mut header = evtx_header((from, to), status, &result, visible);
         if header.len() > max {
             return Ok(crate::ports::model::output::utf8_prefix("EVTX response limit", max).into());
         }
@@ -180,6 +190,23 @@ impl Engine<'_> {
         }
         Ok(format!("{header}{lines}"))
     }
+}
+
+fn evtx_header(
+    (from, to): (&str, &str),
+    status: EvtxQueryStatus,
+    result: &EvtxQueryAnswer,
+    visible: usize,
+) -> String {
+    format!(
+        "EVTX [{from}, {to}): {}; {} files and {} rows inspected; {} unavailable rows; {visible} hits returned.\n",
+        status.label(),
+        result.files_inspected,
+        result
+            .rows_inspected
+            .saturating_add(result.rows_pruned_by_index),
+        result.unavailable_rows,
+    )
 }
 
 fn project_screened_fields(text: &str, fields: &[EvtxProjectionField]) -> Result<String, AppError> {
@@ -218,6 +245,31 @@ fn invalid_result() -> AppError {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn model_header_counts_native_checks_as_inspected_without_exposing_the_index() {
+        let baseline = EvtxQueryAnswer {
+            files_inspected: 1,
+            rows_inspected: 8,
+            ..EvtxQueryAnswer::default()
+        };
+        let indexed = EvtxQueryAnswer {
+            files_inspected: 1,
+            rows_inspected: 3,
+            rows_pruned_by_index: 5,
+            ..EvtxQueryAnswer::default()
+        };
+        let interval = ("2025-01-01T10:00:00Z", "2025-01-01T11:00:00Z");
+        let text = evtx_header(interval, EvtxQueryStatus::Complete, &indexed, 1);
+        assert_eq!(
+            text,
+            evtx_header(interval, EvtxQueryStatus::Complete, &baseline, 1)
+        );
+        assert_eq!(
+            text,
+            "EVTX [2025-01-01T10:00:00Z, 2025-01-01T11:00:00Z): complete; 1 files and 8 rows inspected; 0 unavailable rows; 1 hits returned.\n"
+        );
+    }
 
     #[test]
     fn projection_keeps_guard_decision_and_returns_only_requested_fields() {

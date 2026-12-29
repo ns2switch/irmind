@@ -173,6 +173,7 @@ fn direct_physical_fixture() -> BTreeMap<String, serde_json::Value> {
                 copy_original: false,
                 parser: &parser,
                 cloudtrail_guard: None,
+                native_guard: None,
                 committed_artifacts: CommittedArtifacts::Slice(&[]),
                 limits: PartitionLimits::default(),
             },

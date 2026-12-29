@@ -1,4 +1,5 @@
 mod audit;
+mod content_guard;
 mod local;
 pub(crate) mod model;
 mod object_source;
@@ -9,12 +10,12 @@ pub use audit::{
     hex, seal_challenge, sha256, sha256_stream,
 };
 pub(crate) use audit::{isolate_untrusted, remote_tool_error, run_async, safe_markdown};
+pub use content_guard::{ContentGuard, GuardRecordSchema, Screened, startup_check};
 pub use local::{
-    AuditLog, CaseExporter, CaseLock, CaseMutation, Clock, ContentGuard, EvidenceGraph,
-    EvidenceStore, EvtxDecodeSummary, ExportVerification, ExportVerifier, GuardRecordSchema,
-    LargeCaseExporter, LargeCaseStore, LogParser, MAX_COPIED_EVIDENCE_BYTES, ParseReport,
-    ParserConfidence, ParserIdentity, Repository, Screened, Signer, SourceParallelism,
-    StreamingEventParser, VerifiedIndexedCase, Verifier, startup_check,
+    AuditLog, CaseExporter, CaseLock, CaseMutation, Clock, EvidenceGraph, EvidenceStore,
+    EvtxDecodeSummary, ExportVerification, ExportVerifier, LargeCaseExporter, LargeCaseStore,
+    LogParser, MAX_COPIED_EVIDENCE_BYTES, ParseReport, ParserConfidence, ParserIdentity,
+    Repository, Signer, SourceParallelism, StreamingEventParser, VerifiedIndexedCase, Verifier,
 };
 pub use model::{
     CacheUsage, CacheWriteLifetime, CompletionMessage, CompletionRequest, LlmPort, MessageRole,

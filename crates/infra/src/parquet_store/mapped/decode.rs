@@ -20,7 +20,7 @@ impl ParquetStore {
         &self,
         case: &CaseId,
         input: &mut VerifiedInput<'_>,
-        guard: Option<&dyn irmind_app::ContentGuard>,
+        (guard, native_guard): irmind_app::mapped_ingest::EvidenceGuards<'_>,
         emit: &mut dyn FnMut(RecordRow) -> Result<(), AppError>,
     ) -> Result<(irmind_app::ParseReport, DecodedSourceCommitmentV1), AppError> {
         let catalog = self.mapping_catalog.as_deref().ok_or_else(invalid_source)?;
@@ -72,13 +72,17 @@ impl ParquetStore {
                 }
             })
         });
+        let native_guard = self
+            .native_index
+            .then(|| native_guard.and_then(crate::parquet_store::native_index::Preparation::new))
+            .flatten();
         let report = super::prepare::decode_projected(
             self,
             input,
             decoder,
             metadata,
             &routes,
-            aggregate.as_ref(),
+            (aggregate.as_ref(), native_guard.as_ref()),
             super::prepare::OrderedOutput {
                 acc: &mut acc,
                 spool: &mut tuple_spool,

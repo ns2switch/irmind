@@ -4,11 +4,40 @@ use super::{
     time_cell,
 };
 use crate::parquet_store::scan::event_query::{pages, read_bound_event};
+use crate::parquet_store::scan::native_keys;
 use irmind_domain::{COMMON_EVENT_V2, CommonEventV1, CommonField, CommonValue};
 use parquet::arrow::{ProjectionMask, arrow_reader::RowSelection};
 use std::ops::Range;
 
-pub(super) fn mask(metadata: &ArrowReaderMetadata) -> Option<ProjectionMask> {
+pub(super) enum Prefilter {
+    Native {
+        keys: ProjectionMask,
+        common: Option<ProjectionMask>,
+    },
+    Common(ProjectionMask),
+}
+
+impl Prefilter {
+    pub(super) const fn projection(&self) -> &ProjectionMask {
+        match self {
+            Self::Native { keys, .. } => keys,
+            Self::Common(mask) => mask,
+        }
+    }
+}
+
+pub(super) fn mask(
+    metadata: &ArrowReaderMetadata,
+    native_guard: Option<&str>,
+) -> Option<Prefilter> {
+    let common = common_mask(metadata);
+    match native_keys::projection(metadata, native_guard) {
+        Some(keys) => Some(Prefilter::Native { keys, common }),
+        None => common.map(Prefilter::Common),
+    }
+}
+
+fn common_mask(metadata: &ArrowReaderMetadata) -> Option<ProjectionMask> {
     let schema = metadata.schema();
     if schema.metadata().get("irmind.common.schema")?.as_str() != COMMON_EVENT_V2 {
         return None;
@@ -57,16 +86,37 @@ impl Scan<'_> {
         &mut self,
         planner: &pages::Group<'_>,
         open: &OpenArtifact,
-        predicate: Option<&ProjectionMask>,
+        predicate: Option<&Prefilter>,
         selection: pages::Selection,
         sources: &[EvidenceHash],
     ) -> Result<bool, AppError> {
         let Some(predicate) = predicate else {
             return self.read_page_selection(planner, open, selection, sources);
         };
-        let Some(rows) = self.prefilter(planner, predicate, selection, sources)? else {
-            return Ok(false);
+        let rows = match predicate {
+            Prefilter::Native { keys, common } => {
+                let Some(rows) = self.apply_native_prefilter(
+                    planner,
+                    keys,
+                    common.as_ref(),
+                    &selection,
+                    sources,
+                )?
+                else {
+                    return Ok(false);
+                };
+                rows
+            }
+            Prefilter::Common(mask) => {
+                let Some(rows) = self.prefilter(planner, mask, selection, sources)? else {
+                    return Ok(false);
+                };
+                rows
+            }
         };
+        if self.stop()? {
+            return Ok(false);
+        }
         if !rows.selects_any() {
             return Ok(true);
         }
@@ -88,13 +138,17 @@ impl Scan<'_> {
             parts.reverse();
         }
         let mut complete = true;
-        for part in parts {
+        let mut remaining = parts.as_slice();
+        while !remaining.is_empty() {
             if self.stop()? {
                 return Ok(false);
             }
-            if let Some(selection) =
-                planner.select_part(&open.mask, part, self.remaining_group_bytes())?
-            {
+            if let Some(selection) = planner.select_next_part(
+                &open.mask,
+                &mut remaining,
+                self.query.descending,
+                self.remaining_group_bytes(),
+            )? {
                 complete &= self.read_page_selection(planner, open, selection, sources)?;
             } else {
                 self.answer.status = EvtxQueryStatus::ScanLimit;
@@ -102,6 +156,52 @@ impl Scan<'_> {
             }
         }
         Ok(complete)
+    }
+
+    fn apply_native_prefilter(
+        &mut self,
+        planner: &pages::Group<'_>,
+        keys: &ProjectionMask,
+        common: Option<&ProjectionMask>,
+        selection: &pages::Selection,
+        sources: &[EvidenceHash],
+    ) -> Result<Option<RowSelection>, AppError> {
+        self.decoded_bytes += selection.bytes;
+        let candidates =
+            super::native_selection::select(planner, keys, &selection.rows, self.native_filter);
+        self.answer.rows_pruned_by_index += candidates.excluded;
+        if self.stop()? {
+            return Ok(None);
+        }
+        let mut undecided = candidates.undecided;
+        if let Some(mask) = common
+            && undecided.selects_any()
+            && pages::selected_ranges(&undecided)
+                .map(|range| range.len())
+                .sum::<usize>()
+                <= super::MAX_ROWS.saturating_sub(self.answer.rows_inspected)
+            && let Some(bytes) =
+                planner.projected_bytes(mask, &undecided, self.remaining_group_bytes())?
+        {
+            let Some(rows) = self.prefilter(
+                planner,
+                mask,
+                pages::Selection {
+                    rows: undecided,
+                    bytes,
+                },
+                sources,
+            )?
+            else {
+                return Ok(None);
+            };
+            undecided = rows;
+        }
+        Ok(Some(if candidates.known.selects_any() {
+            candidates.known.union(&undecided)
+        } else {
+            undecided
+        }))
     }
 
     fn prefilter(
@@ -316,5 +416,187 @@ mod tests {
         .unwrap();
         assert!(!differs(&query, &common([None, None, None])));
         assert!(!differs(&query, &common([Some("unknown"), None, None])));
+    }
+
+    #[test]
+    fn protected_candidates_reach_only_the_legacy_mismatch_filter() {
+        let query = EvtxQuery::parse(&BTreeMap::from([
+            ("from".into(), "2026-01-02T00:00:00Z".into()),
+            ("to".into(), "2026-01-03T00:00:00Z".into()),
+            ("event_id".into(), "17".into()),
+        ]))
+        .unwrap();
+        for (code, unavailable) in [("23", 0), ("17", 1)] {
+            let answer = scan_unreadable_protected_candidate(&query, code);
+            assert!(answer.rows.is_empty());
+            assert_eq!(answer.unavailable_rows, unavailable);
+            assert_eq!(
+                answer.status,
+                if unavailable == 0 {
+                    EvtxQueryStatus::Complete
+                } else {
+                    EvtxQueryStatus::Unavailable
+                }
+            );
+        }
+    }
+
+    fn scan_unreadable_protected_candidate(
+        query: &EvtxQuery,
+        code: &str,
+    ) -> irmind_app::EvtxQueryAnswer {
+        use crate::graph_port::QueryCatalog;
+        use crate::parquet_store::scan::{ScanSpec, event_query::read_page_metadata};
+        use std::time::{Duration, Instant};
+
+        let event = common([Some(code), None, None]);
+        let hash = event.origin().source().clone();
+        let file = protected_fixture(&event);
+        let metadata = read_page_metadata(&file).unwrap();
+        let mask = |columns: &[usize]| {
+            ProjectionMask::leaves(
+                metadata.metadata().file_metadata().schema_descr(),
+                columns.iter().copied(),
+            )
+        };
+        let open = OpenArtifact {
+            file,
+            metadata: metadata.clone(),
+            mask: mask(&[0, 1, 2, 3, 4, 5, 7]),
+            time_column: 0,
+            pages: Some(metadata.clone()),
+        };
+        let mut catalog =
+            QueryCatalog::for_evtx_test(Vec::new(), BTreeMap::from([(hash.clone(), 1)]));
+        catalog
+            .source_decoders
+            .insert(hash.clone(), Some(("parser-evtx".into(), "1".into())));
+        let cancel = irmind_app::CancellationToken::new();
+        let case = irmind_app::CaseId::parse("00000000-0000-0000-0000-000000000075").unwrap();
+        let scope = irmind_domain::CaseScope::LocalOnly;
+        let deadline = Instant::now() + Duration::from_secs(30);
+        let (from, to) = query.time.time_range().unwrap();
+        let parse = |time| {
+            irmind_app::IndexedTime::from_rfc3339(time, false)
+                .unwrap()
+                .instant()
+        };
+        let interval = (parse(from), parse(to));
+        let planner = pages::Group {
+            file: &open.file,
+            metadata: &metadata,
+            index: 0,
+            page_sizes: std::cell::RefCell::default(),
+            time_column: 0,
+            interval,
+            deadline,
+            cancel: &cancel,
+        };
+        let mut scan = Scan {
+            query,
+            scope: &scope,
+            catalog: &catalog,
+            native_filter: super::super::Keys::evtx_filter(query),
+            native_guard: None,
+            spec: ScanSpec {
+                id: &case,
+                artifacts: &catalog,
+                filter: &query.time,
+                schema: "",
+                columns: &[],
+                predicates: &[],
+                deadline,
+                cancel: &cancel,
+            },
+            interval,
+            decoded_bytes: 0,
+            answer: irmind_app::EvtxQueryAnswer::default(),
+            hits: Vec::new(),
+            incomplete: None,
+        };
+        let predicate = Prefilter::Native {
+            keys: mask(&[8, 9, 10]),
+            common: Some(mask(&[0, 1, 2, 3, 4, 5, 6])),
+        };
+        read_protected_selection(&mut scan, &planner, &open, &predicate, &hash);
+        scan.answer
+    }
+
+    fn read_protected_selection(
+        scan: &mut Scan<'_>,
+        planner: &pages::Group<'_>,
+        open: &OpenArtifact,
+        predicate: &Prefilter,
+        hash: &EvidenceHash,
+    ) {
+        let rows = RowSelection::from_consecutive_ranges(std::iter::once(0..1), 1);
+        let bytes = planner
+            .projected_bytes(predicate.projection(), &rows, 3 * 1024 * 1024)
+            .unwrap()
+            .unwrap();
+        assert!(
+            scan.read_selected(
+                planner,
+                open,
+                Some(predicate),
+                pages::Selection { rows, bytes },
+                std::slice::from_ref(hash),
+            )
+            .unwrap()
+        );
+    }
+
+    fn protected_fixture(event: &CommonEventV1) -> std::fs::File {
+        use crate::parquet_store::native_index::COLUMNS as KEYS;
+        use arrow_array::{
+            ArrayRef, BooleanArray, RecordBatch, StringArray, TimestampMicrosecondArray,
+            UInt8Array, UInt16Array, UInt64Array,
+        };
+        use parquet::arrow::ArrowWriter;
+        use parquet::file::properties::{EnabledStatistics, WriterProperties};
+        use std::sync::Arc;
+
+        let columns: Vec<(&str, ArrayRef)> = vec![
+            (
+                "event_time",
+                Arc::new(TimestampMicrosecondArray::from(vec![None])),
+            ),
+            ("submicro_nanos", Arc::new(UInt16Array::from(vec![None]))),
+            ("time_precision", Arc::new(UInt8Array::from(vec![0]))),
+            ("time_inferred", Arc::new(BooleanArray::from(vec![false]))),
+            (
+                "source_hash",
+                Arc::new(StringArray::from(vec![event.origin().source().as_str()])),
+            ),
+            ("record_index", Arc::new(UInt64Array::from(vec![0]))),
+            (
+                "common_payload",
+                Arc::new(StringArray::from(vec![
+                    irmind_app::encode_common_event(event).unwrap(),
+                ])),
+            ),
+            (
+                "text",
+                Arc::new(StringArray::from(vec!["incomplete EVTX projection"])),
+            ),
+            (KEYS[0], Arc::new(UInt64Array::from(vec![u64::MAX]))),
+            (KEYS[1], Arc::new(UInt64Array::from(vec![u64::MAX]))),
+            (KEYS[2], Arc::new(UInt64Array::from(vec![u64::MAX]))),
+        ];
+        let batch = RecordBatch::try_from_iter(columns).unwrap();
+        let file = tempfile::tempfile().unwrap();
+        let mut writer = ArrowWriter::try_new(
+            file.try_clone().unwrap(),
+            batch.schema(),
+            Some(
+                WriterProperties::builder()
+                    .set_statistics_enabled(EnabledStatistics::Page)
+                    .build(),
+            ),
+        )
+        .unwrap();
+        writer.write(&batch).unwrap();
+        writer.close().unwrap();
+        file
     }
 }

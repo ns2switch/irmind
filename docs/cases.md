@@ -242,3 +242,5 @@ matching EVTX helper. This error does not indicate evidence alteration.
 You can still query the signed projections, use `verify --source-root` to
 check the chain and the originals, and use `verify-export` on an existing
 export. An integrity mismatch is reported separately.
+
+For cases with a native key index, full `verify --source-root` also tries to recalculate the index from the originals. If the recorded decoder or mapping is unavailable, the command checks the originals and the signed artifact hashes. It reports that recalculation requires the IRMind version that created the case and its matching decoder. Use `--json` for the same verification status in structured output.

@@ -289,6 +289,16 @@ impl EventQuery {
                 unavailable = true;
                 continue;
             };
+            if let Some(member) = audit_member(parser, predicate.field()) {
+                match predicate.matches_audit_members(raw, visible, member) {
+                    EventMatch::Match => continue,
+                    EventMatch::Different => return EventMatch::Different,
+                    EventMatch::Unavailable => {
+                        unavailable = true;
+                        continue;
+                    }
+                }
+            }
             let value = descriptor.get(raw);
             let screened = descriptor.get(visible);
             if predicate.is_aws_key_filter() {
@@ -332,7 +342,15 @@ impl EventQuery {
         let mut output = Map::new();
         let mut unavailable = false;
         for field in &self.fields {
-            let value = if let Some(descriptor) = fields::lookup_for_row(parser, &field.0, schema) {
+            let value = if let Some(member) = audit_member(parser, &field.0) {
+                audit_records(visible).map_or(Value::Null, |rows| {
+                    Value::Array(
+                        rows.iter()
+                            .filter_map(|row| row.get(member).cloned())
+                            .collect(),
+                    )
+                })
+            } else if let Some(descriptor) = fields::lookup_for_row(parser, &field.0, schema) {
                 descriptor.get(visible).cloned().unwrap_or(Value::Null)
             } else {
                 unavailable = true;
@@ -341,6 +359,30 @@ impl EventQuery {
             output.insert(field.0.clone(), value);
         }
         (output, unavailable)
+    }
+
+    /// Reuse an existing typed equality selector without adding tool arguments.
+    pub fn native_equality(&self, path: &str) -> Option<&str> {
+        self.predicates
+            .iter()
+            .find_map(|predicate| match predicate {
+                Predicate::Eq { field, value } if field.strip_prefix("source.") == Some(path) => {
+                    value.as_str()
+                }
+                _ => None,
+            })
+    }
+
+    /// Reuse a typed equality selector for a numeric native key.
+    pub fn native_unsigned_equality(&self, path: &str) -> Option<u64> {
+        self.predicates
+            .iter()
+            .find_map(|predicate| match predicate {
+                Predicate::Eq { field, value } if field.strip_prefix("source.") == Some(path) => {
+                    value.as_u64()
+                }
+                _ => None,
+            })
     }
 
     pub fn requests_source_fields(&self) -> bool {
@@ -459,6 +501,19 @@ impl Field {
     }
 }
 
+fn audit_member<'a>(parser: &str, field: &'a str) -> Option<&'a str> {
+    if parser != "parser-linux" {
+        return None;
+    }
+    field
+        .strip_prefix("source.records.")
+        .filter(|field| matches!(*field, "type" | "key"))
+}
+
+fn audit_records(projection: &Value) -> Option<&Vec<Value>> {
+    projection.get("source")?.get("records")?.as_array()
+}
+
 impl Predicate {
     fn field(&self) -> &str {
         match self {
@@ -500,6 +555,35 @@ impl Predicate {
         }
         if value.as_str() == Some(alias) {
             EventMatch::Match
+        } else {
+            EventMatch::Different
+        }
+    }
+
+    fn matches_audit_members(&self, raw: &Value, visible: &Value, member: &str) -> EventMatch {
+        let Some(raw) = audit_records(raw) else {
+            return EventMatch::Unavailable;
+        };
+        let Some(visible) = audit_records(visible).filter(|rows| rows.len() == raw.len()) else {
+            return EventMatch::Unavailable;
+        };
+        let mut hidden = false;
+        for (original, screened) in raw.iter().zip(visible) {
+            let Some(original) = original.get(member).filter(|value| !value.is_null()) else {
+                continue;
+            };
+            if screened.get(member) != Some(original) {
+                hidden = true;
+                continue;
+            }
+            match self.compare(fields::Kind::Text, original) {
+                Some(true) => return EventMatch::Match,
+                Some(false) => (),
+                None => hidden = true,
+            }
+        }
+        if hidden {
+            EventMatch::Unavailable
         } else {
             EventMatch::Different
         }
@@ -639,8 +723,18 @@ pub struct EventQueryAnswer {
     pub sources_inspected: usize,
     pub files_inspected: usize,
     pub rows_inspected: usize,
+    #[serde(default, skip_serializing_if = "native_index_count_is_zero")]
+    pub rows_pruned_by_index: usize,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub alternative_categories: Vec<(String, usize)>,
+}
+
+#[allow(
+    clippy::trivially_copy_pass_by_ref,
+    reason = "Serde requires a reference"
+)]
+pub(crate) fn native_index_count_is_zero(value: &usize) -> bool {
+    *value == 0
 }
 
 #[derive(Debug, serde::Serialize, Deserialize)]
@@ -824,7 +918,10 @@ impl EventQueryAnswer {
         };
         let header = format!(
             "Event query [{from}, {to}): {plain} {} sources, {} files and {} rows inspected; {count} hits returned.{details}\n",
-            self.sources_inspected, self.files_inspected, self.rows_inspected
+            self.sources_inspected,
+            self.files_inspected,
+            self.rows_inspected
+                .saturating_add(self.rows_pruned_by_index)
         );
         if header.len() + lines.len() > limit {
             return Ok(crate::ports::model::output::utf8_prefix(

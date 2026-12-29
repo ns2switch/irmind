@@ -293,7 +293,14 @@ impl ParquetStore {
     ) -> Result<StagedSource, AppError> {
         let (metadata, hash, size) =
             stream::initial_hash(&mut input.file, cancel, self.profile.as_deref())?;
-        self.stage_hashed_source(case, input, parser, copied, cancel, (metadata, hash, size))
+        self.stage_hashed_source(
+            case,
+            input,
+            parser,
+            (copied, None),
+            cancel,
+            (metadata, hash, size),
+        )
     }
 
     pub(super) fn stage_hashed_source(
@@ -301,7 +308,7 @@ impl ParquetStore {
         case: &CaseId,
         mut input: Input,
         parser: &dyn StreamingEventParser,
-        copied: bool,
+        (copied, native_guard): (bool, Option<&dyn irmind_app::ContentGuard>),
         cancel: &CancellationToken,
         initial: (std::fs::Metadata, [u8; 32], u64),
     ) -> Result<StagedSource, AppError> {
@@ -314,7 +321,7 @@ impl ParquetStore {
             copied,
             cancel,
             initial,
-            None,
+            (None, native_guard),
             &mut |row| {
                 order.observe(&row)?;
                 spool.push(&row)
@@ -346,7 +353,7 @@ impl ParquetStore {
             request.copy_original,
             cancel,
             initial,
-            request.cloudtrail_guard,
+            (request.cloudtrail_guard, request.native_guard),
             &mut |row| {
                 order.observe(&row)?;
                 if let Some(spool) = &mut spool {
@@ -403,7 +410,7 @@ impl ParquetStore {
         copied: bool,
         cancel: &CancellationToken,
         (metadata, hash, size): (std::fs::Metadata, [u8; 32], u64),
-        guard: Option<&dyn irmind_app::ContentGuard>,
+        guards: irmind_app::mapped_ingest::EvidenceGuards<'_>,
         emit: &mut dyn FnMut(RecordRow) -> Result<(), AppError>,
     ) -> Result<(super::ordered::ParsedSource, Option<NormalizedSourceBudget>), AppError> {
         let _stage = self
@@ -426,7 +433,7 @@ impl ParquetStore {
             parser,
             decode_budget: input.decode_budget,
         };
-        let (report, mapping) = self.decode_mapped(case, &mut verified, guard, &mut |row| {
+        let (report, mapping) = self.decode_mapped(case, &mut verified, guards, &mut |row| {
             if cancel.is_cancelled() {
                 return Err(AppError::Cancelled);
             }

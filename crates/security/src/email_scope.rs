@@ -1,19 +1,40 @@
+use crate::app_api::{AppError, CaseEmailPseudonyms, ContentGuard, GuardRecordSchema, Screened};
 use crate::{MandatoryGuard, structured_v2};
-use irmind_app::{
-    AppError, ContentGuard, GuardRecordSchema, Screened, case_email::CaseEmailPseudonyms,
-};
 use std::ops::Range;
 
 pub(super) struct Scope<'a> {
     pub(super) guard: &'a MandatoryGuard,
     pub(super) tags: Option<CaseEmailPseudonyms>,
-    pub(super) aws_keys: Option<irmind_app::case_aws_key::CaseAwsKeyPseudonyms>,
+    pub(super) aws_keys: Option<crate::app_api::CaseAwsKeyPseudonyms>,
 }
 
 impl ContentGuard for Scope<'_> {
     fn fingerprint(&self) -> String {
         self.guard.fingerprint()
     }
+    fn native_index_identity(&self) -> Option<String> {
+        use sha2::{Digest, Sha256};
+        let mut hash = Sha256::new();
+        hash.update(self.guard.native_index_identity()?);
+        hash.update(b"\0case-evidence\0");
+        if let Some(marker) = self
+            .tags
+            .as_ref()
+            .and_then(|tags| tags.marker("index-policy@example.invalid"))
+        {
+            hash.update(marker);
+        }
+        hash.update([0]);
+        if let Some(marker) = self
+            .aws_keys
+            .as_ref()
+            .and_then(|keys| keys.marker("AKIA0000000000000000"))
+        {
+            hash.update(marker);
+        }
+        Some(crate::app_api::hex(&hash.finalize()))
+    }
+
     fn self_test(&self) -> Result<(), AppError> {
         self.guard.self_test()
     }

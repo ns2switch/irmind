@@ -43,7 +43,7 @@ binarios y los casos portables de Sigma. No ejecuta el empaquetado final.
 | --- | --- |
 | Crear o actualizar la release de GitHub y añadir su política de firma | Estos pasos escriben en la release pública y requieren un push del tag. |
 | `native_macos` | La firma Developer ID está desactivada. Su activación requiere un despliegue protegido desde un tag y las credenciales de Apple. |
-| `verify_install_linux`, `verify_install_macos`, `verify_install_windows` | Usan la URL pública de descarga y la identidad de firma del tag. El ensayo ejecuta las pruebas de instaladores sin conexión en la matriz y prueba los ficheros firmados de prueba con `rehearse_install_windows`. |
+| `verify_published_install` | Instala desde la URL pública en cada destino de la release con la identidad de firma del tag. Para v0.8.15 también actualiza v0.8.14 y compara los ejecutables instalados con los de una instalación limpia. El ensayo comprueba la instalación y la actualización con los archivos firmados de la rama en `rehearse_install_unix` y `rehearse_install_windows`. |
 | `update_homebrew` | El tap usa una release publicada y necesita la aprobación del entorno protegido `release`. |
 | `release_profile` y sus pruebas de rendimiento y reproducibilidad | Son experimentos manuales separados. El ensayo sí comprueba la reproducibilidad en los cinco destinos. |
 

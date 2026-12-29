@@ -1,4 +1,5 @@
 use super::{CommonRow, ObservationRow};
+use crate::parquet_store::native_index;
 use crate::parquet_store::{AppError, RecordBatch, RecordRow, invalid_source, storage};
 use arrow_array::{ArrayRef, StringArray, UInt8Array, UInt16Array, UInt32Array, UInt64Array};
 use arrow_schema::{Field, Schema};
@@ -54,6 +55,21 @@ pub(in crate::parquet_store::writer) fn events(
             )) as ArrayRef,
         ),
     ]);
+    let has_native_keys = rows.first().is_some_and(|row| row.native_keys.is_some());
+    if rows
+        .iter()
+        .any(|row| row.native_keys.is_some() != has_native_keys)
+    {
+        return Err(invalid_source());
+    }
+    if has_native_keys {
+        for (index, name) in native_index::COLUMNS.into_iter().enumerate() {
+            let values = rows
+                .iter()
+                .map(|row| row.native_keys.unwrap_or_default().column(index));
+            columns.push((name, Arc::new(UInt64Array::from_iter_values(values))));
+        }
+    }
     extend(&base, columns, rows)
 }
 
@@ -167,6 +183,19 @@ fn extend(
     };
     let mut metadata =
         std::collections::HashMap::from([("irmind.common.schema".into(), schema.into())]);
+    if fields
+        .iter()
+        .any(|field| field.name() == native_index::COLUMNS[0])
+    {
+        metadata.insert(native_index::METADATA.into(), native_index::VERSION.into());
+        if let Some(identity) = rows.first().and_then(|row| row.native_guard.as_ref())
+            && rows
+                .iter()
+                .all(|row| row.native_guard.as_ref() == Some(identity))
+        {
+            metadata.insert(native_index::GUARD_METADATA.into(), identity.clone());
+        }
+    }
     if batch.column_by_name("scope_cluster").is_some() {
         metadata.insert("irmind.cluster.context".into(), "source-cluster-v1".into());
     }

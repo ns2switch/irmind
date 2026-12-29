@@ -38,17 +38,26 @@ impl LargeCaseUseCases<'_, '_> {
             return Ok(Some(ingested));
         }
         let cloudtrail_enabled = self.engine.cloudtrail_ingest_enabled(request.id)?;
-        let scoped = cloudtrail_enabled
+        let native_enabled =
+            crate::case_format::native_index_root(&self.engine.audit_log.entries(request.id)?);
+        let scoped = (cloudtrail_enabled || native_enabled)
             .then(|| self.engine.guard.case_evidence_guard(request.id))
             .flatten();
-        let cloudtrail_guard =
-            cloudtrail_enabled.then(|| scoped.as_deref().unwrap_or(self.engine.guard.as_ref()));
+        let guard = scoped.as_deref().unwrap_or(self.engine.guard.as_ref());
+        let native_guard =
+            native_enabled.then(|| crate::mapped_ingest::native_guard::NativeGuard::new(guard));
+        let guards = (
+            cloudtrail_enabled.then_some(guard),
+            native_guard
+                .as_ref()
+                .map(|guard| guard as &dyn crate::ContentGuard),
+        );
         let mut verified_existing = false;
         let mut used_direct = false;
         let mut prepared_window = VecDeque::new();
         while !pending.is_empty() {
             if prepared_window.is_empty() {
-                prepared_window = self.prepare_window(request, &pending, cloudtrail_guard)?;
+                prepared_window = self.prepare_window(request, &pending, guards)?;
             }
             let ready = prepared_window
                 .iter()
@@ -80,7 +89,7 @@ impl LargeCaseUseCases<'_, '_> {
                 let attempt = prepared_window.pop_front().map_or_else(
                     || {
                         self.store.prepare_mapped_ingest(
-                            self.mapped_request(request, &paths, cloudtrail_guard),
+                            self.mapped_request(request, &paths, guards),
                             request.cancel,
                         )
                     },
@@ -287,7 +296,7 @@ impl LargeCaseUseCases<'_, '_> {
         &self,
         request: &Request<'_>,
         pending: &VecDeque<String>,
-        cloudtrail_guard: Option<&dyn crate::ContentGuard>,
+        guards: crate::mapped_ingest::EvidenceGuards<'_>,
     ) -> Result<crate::mapped_ingest::PreparedMappedWindow, AppError> {
         if pending.len() <= MAPPED_GROUP_SOURCES || request.copy_original {
             return Ok(VecDeque::new());
@@ -297,17 +306,15 @@ impl LargeCaseUseCases<'_, '_> {
             .take(MAPPED_GROUP_SOURCES * MAPPED_WINDOW_GROUPS)
             .cloned()
             .collect::<Vec<_>>();
-        self.store.prepare_mapped_window(
-            self.mapped_request(request, &paths, cloudtrail_guard),
-            request.cancel,
-        )
+        self.store
+            .prepare_mapped_window(self.mapped_request(request, &paths, guards), request.cancel)
     }
 
     fn mapped_request<'a>(
         &'a self,
         request: &'a Request<'_>,
         paths: &'a [String],
-        cloudtrail_guard: Option<&'a dyn crate::ContentGuard>,
+        (cloudtrail_guard, native_guard): crate::mapped_ingest::EvidenceGuards<'a>,
     ) -> MappedIngestRequest<'a> {
         MappedIngestRequest {
             case_id: request.id,
@@ -316,6 +323,7 @@ impl LargeCaseUseCases<'_, '_> {
             copy_original: request.copy_original,
             parser: self.parser,
             cloudtrail_guard,
+            native_guard,
             committed_artifacts: crate::mapped_ingest::CommittedArtifacts::IndexedWithSources {
                 artifacts: request.known_artifacts,
                 sources: &request.known_indexed_hashes,

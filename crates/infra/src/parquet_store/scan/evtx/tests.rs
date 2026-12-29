@@ -110,7 +110,7 @@ fn assert_scan_orders(undated: bool) {
                         &catalog,
                         &query(descending, limit),
                         &scope,
-                        Instant::now() + Duration::from_secs(30),
+                        (Instant::now() + Duration::from_secs(30), None),
                         &cancel,
                     )
                     .unwrap();
@@ -136,7 +136,7 @@ fn assert_scan_orders(undated: bool) {
             &catalog,
             &query(true, 5),
             &scope,
-            Instant::now(),
+            (Instant::now(), None),
             &cancel,
         )
         .unwrap();
@@ -186,7 +186,7 @@ fn continuation_keeps_boundary_ties_and_merges_each_coordinate_once() {
                 &catalog,
                 query,
                 &scope,
-                Instant::now() + Duration::from_secs(30),
+                (Instant::now() + Duration::from_secs(30), None),
                 &CancellationToken::new(),
             )
             .unwrap()

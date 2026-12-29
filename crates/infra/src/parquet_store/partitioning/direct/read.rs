@@ -220,7 +220,7 @@ fn plan_hashed(
             request.case_id,
             input,
             request.parser,
-            request.copy_original,
+            (request.copy_original, request.native_guard),
             cancel,
             initial,
         ),

@@ -1,5 +1,6 @@
 //! Bounded direct local ingestion contracts. The application owns all signatures.
 mod binding;
+pub(crate) mod native_guard;
 mod rejection;
 use crate::source_mapping::DecodedSourceCommitmentV1;
 use crate::{
@@ -26,9 +27,15 @@ pub struct MappedIngestRequest<'a> {
     pub copy_original: bool,
     pub parser: &'a dyn StreamingEventParser,
     pub cloudtrail_guard: Option<&'a dyn crate::ContentGuard>,
+    pub native_guard: Option<&'a dyn crate::ContentGuard>,
     pub committed_artifacts: CommittedArtifacts<'a>,
     pub limits: PartitionLimits,
 }
+
+pub type EvidenceGuards<'a> = (
+    Option<&'a dyn crate::ContentGuard>,
+    Option<&'a dyn crate::ContentGuard>,
+);
 
 /// Borrow the authenticated inventory without copying it to probe an optional
 /// preparation path. Historical adapters return None without traversing it.

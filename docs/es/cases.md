@@ -257,3 +257,6 @@ no indica una alteración de la evidencia. Puedes seguir consultando las
 proyecciones firmadas, comprobar la cadena y los originales con
 `verify --source-root` y verificar un export existente con `verify-export`.
 Las discrepancias de integridad se notifican por separado.
+
+
+En casos con índice de claves nativas, `verify --source-root` completo también intenta recalcular el índice a partir de los originales. Si el decodificador o el mapping registrado no está disponible, el comando verifica los originales y los hashes de los artefactos firmados. Indica que para recalcular el índice hace falta la versión de IRMind que creó el caso y su decodificador correspondiente. Usa `--json` para obtener el mismo estado en una salida estructurada.

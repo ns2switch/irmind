@@ -3,6 +3,7 @@ use super::{
     time_bounds::{TimeBound, compare_event_rows},
 };
 use crate::graph_port::QueryCatalog;
+use crate::parquet_store::native_index::Keys;
 use crate::parquet_store::{format, invalid_source, query, time_cell};
 use irmind_app::{
     CancellationToken, EvtxFieldResult, EvtxFields, EvtxQueryAnswer, EvtxQueryRow, EvtxQueryStatus,
@@ -35,6 +36,7 @@ const COLUMNS: &[&str] = &[
     "text",
 ];
 
+mod native_selection;
 mod ordered;
 mod prefilter;
 #[cfg(test)]
@@ -44,6 +46,8 @@ type RowKey = (IndexedInstant, EvidenceHash, u64);
 
 struct Scan<'a> {
     query: &'a EvtxQuery,
+    native_filter: Keys,
+    native_guard: Option<&'a str>,
     scope: &'a CaseScope,
     catalog: &'a QueryCatalog,
     spec: ScanSpec<'a>,
@@ -61,7 +65,7 @@ impl ParquetStore {
         catalog: &QueryCatalog,
         query: &EvtxQuery,
         scope: &CaseScope,
-        deadline: Instant,
+        (deadline, native_guard): (Instant, Option<&str>),
         cancel: &CancellationToken,
     ) -> Result<EvtxQueryAnswer, AppError> {
         let (from, to) = query.time.time_range().ok_or_else(invalid_source)?;
@@ -70,8 +74,15 @@ impl ParquetStore {
                 .map(IndexedTime::instant)
                 .map_err(|_| invalid_source())
         };
+        let native_filter = if catalog.native_keys_admitted {
+            Keys::evtx_filter(query)
+        } else {
+            Keys::default()
+        };
         let mut scan = Scan {
             query,
+            native_filter,
+            native_guard,
             scope,
             catalog,
             spec: ScanSpec {
@@ -121,9 +132,15 @@ impl Scan<'_> {
         let bytes = projected_group_bytes(group, &open.mask)?;
         let rows = usize::try_from(group.num_rows()).map_err(|_| invalid_source())?;
         // Reserve room for both the confirmed rejections and the retained records.
-        let predicate = (rows <= MAX_ROWS.saturating_sub(self.answer.rows_inspected))
-            .then(|| prefilter::mask(&open.metadata))
-            .flatten();
+        let predicate = prefilter::mask(
+            &open.metadata,
+            self.native_guard
+                .filter(|_| self.native_filter.has_filter()),
+        )
+        .filter(|predicate| {
+            matches!(predicate, prefilter::Prefilter::Native { .. })
+                || rows <= MAX_ROWS.saturating_sub(self.answer.rows_inspected)
+        });
         if predicate.is_some() || bytes > self.remaining_group_bytes() {
             open.load_page_index(artifact.size())?;
         }
@@ -144,6 +161,7 @@ impl Scan<'_> {
             file: &open.file,
             metadata,
             index,
+            page_sizes: std::cell::RefCell::default(),
             time_column: open.time_column,
             interval: self.interval,
             deadline: self.spec.deadline,
@@ -160,11 +178,11 @@ impl Scan<'_> {
         &mut self,
         planner: &super::event_query::pages::Group<'_>,
         open: &ordered::OpenArtifact,
-        predicate: Option<&parquet::arrow::ProjectionMask>,
+        predicate: Option<&prefilter::Prefilter>,
         sources: &[EvidenceHash],
     ) -> Result<bool, AppError> {
         use super::event_query::pages::Plan;
-        let mask = predicate.unwrap_or(&open.mask);
+        let mask = predicate.map_or(&open.mask, prefilter::Prefilter::projection);
         let capacity = self.remaining_group_bytes();
         let Some(plan) = planner.select(mask, capacity, &mut self.decoded_bytes)? else {
             if !self.stop()? {
@@ -182,11 +200,17 @@ impl Scan<'_> {
             parts.reverse();
         }
         let mut complete = true;
-        for part in parts {
+        let mut remaining = parts.as_slice();
+        while !remaining.is_empty() {
             if self.stop()? {
                 return Ok(false);
             }
-            let Some(selection) = planner.select_part(mask, part, self.remaining_group_bytes())?
+            let Some(selection) = planner.select_next_part(
+                mask,
+                &mut remaining,
+                self.query.descending,
+                self.remaining_group_bytes(),
+            )?
             else {
                 self.answer.status = EvtxQueryStatus::ScanLimit;
                 complete = false;

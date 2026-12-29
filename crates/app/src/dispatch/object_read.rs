@@ -282,7 +282,14 @@ impl Engine<'_> {
                 select_object_parser(&catalog, &root, &relative, &manifest.source)?;
             let logical_source = manifest.source.clone();
             let routed = crate::SourceParser::new(parser.as_ref(), &logical_source);
-            let index = crate::large_case::read_manifest_index(&local.audit_log.entries(&id)?)?;
+            let entries = local.audit_log.entries(&id)?;
+            let index = crate::large_case::read_manifest_index(&entries)?;
+            let use_index = crate::case_format::native_index_root(&entries);
+            let scoped = use_index
+                .then(|| local.guard.case_evidence_guard(&id))
+                .flatten();
+            let native_guard = use_index.then(|| scoped.as_deref().unwrap_or(local.guard.as_ref()));
+
             let paths = [relative.clone()];
             let mut prepared = store
                 .prepare_mapped_ingest(
@@ -293,6 +300,7 @@ impl Engine<'_> {
                         copy_original: manifest.copied,
                         parser: &routed,
                         cloudtrail_guard: None,
+                        native_guard,
                         committed_artifacts: crate::mapped_ingest::CommittedArtifacts::Slice(
                             &index.artifacts,
                         ),

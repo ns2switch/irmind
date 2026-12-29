@@ -1,4 +1,5 @@
 import copy
+from datetime import date
 from pathlib import Path
 import sys
 from tempfile import TemporaryDirectory
@@ -15,6 +16,40 @@ PR = {"number": 12, "base": {"ref": "main", "sha": BASE}, "head": {"sha": HEAD}}
 
 
 class ReleasePreflightTest(unittest.TestCase):
+    def test_audit_exceptions_cover_every_manifest_and_target_through_expiry(self):
+        with patch.object(check, "run", return_value="irmind v0.8.15\nzbus-lock-only v4.4.0 (*)") as run:
+            check.check_audit_exceptions(check.MANIFEST_DIRS, date(2027, 1, 24))
+        self.assertEqual(len(run.call_args_list), len(check.MANIFEST_DIRS))
+        for call, directory in zip(run.call_args_list, check.MANIFEST_DIRS, strict=True):
+            self.assertEqual(call.args, (
+                "cargo", "tree", "--manifest-path", str(directory / "Cargo.toml"), "--locked",
+                "--workspace", "--all-features", "--target", "all",
+                "--edges", "normal,build,dev", "--prefix", "none", "--format", "{p}",
+            ))
+
+    def test_audit_exceptions_reject_active_crates_empty_graph_and_expiry(self):
+        for crate in check.AUDIT_IGNORES.values():
+            with self.subTest(crate=crate):
+                with patch.object(check, "run", return_value=f"irmind v0.8.15\n{crate} v4.4.0 (*)"):
+                    with self.assertRaisesRegex(RuntimeError, rf"\b{crate} in the resolved Cargo graph"):
+                        check.check_audit_exceptions(check.MANIFEST_DIRS, date(2027, 1, 24))
+        with patch.object(check, "run", return_value="") as run:
+            with self.assertRaisesRegex(RuntimeError, "No packages"):
+                check.check_audit_exceptions(check.MANIFEST_DIRS, date(2027, 1, 24))
+            run.reset_mock()
+            with self.assertRaisesRegex(RuntimeError, "expired"):
+                check.check_audit_exceptions(check.MANIFEST_DIRS, date(2027, 1, 25))
+            run.assert_not_called()
+
+    def test_audit_passes_only_the_documented_advisory_ids(self):
+        with patch.object(check, "run") as run:
+            check.audit_lockfile(Path("."))
+        run.assert_called_once_with("cargo", "audit", "--file", "Cargo.lock",
+                                    "--ignore", "RUSTSEC-2026-0370",
+                                    "--ignore", "RUSTSEC-2026-0371",
+                                    "--ignore", "RUSTSEC-2026-0372",
+                                    "--ignore", "RUSTSEC-2026-0724")
+
     def test_source_release_version_and_stale_helper_lock(self):
         with TemporaryDirectory() as directory:
             root = Path(directory)

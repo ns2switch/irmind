@@ -74,6 +74,7 @@ pub(super) fn write_inputs(
     let properties = compact_properties(optimized);
     let mut output = Some(output);
     let mut writer: Option<ArrowWriter<File>> = None;
+    let mut guard_identity = None;
     for source in sources {
         if cancel.is_cancelled() {
             return Err(AppError::Cancelled);
@@ -97,6 +98,15 @@ pub(super) fn write_inputs(
             .precise_metadata()
             .is_some_and(|v| v.schema.is_common())
             .then(|| builder.schema().clone());
+        let source_guard = builder
+            .schema()
+            .metadata()
+            .get(super::native_index::GUARD_METADATA)
+            .cloned();
+        if writer.is_none() {
+            guard_identity.clone_from(&source_guard);
+        }
+        let different_guard = guard_identity.is_some() && guard_identity != source_guard;
         let reader = builder.with_batch_size(8192).build().map_err(storage)?;
         for batch in reader {
             if cancel.is_cancelled() {
@@ -105,6 +115,8 @@ pub(super) fn write_inputs(
             let batch = batch.map_err(storage)?;
             let batch = if optimized {
                 sort_entity_batch(&batch)?
+            } else if different_guard {
+                without_native_keys(&batch)?
             } else {
                 batch
             };
@@ -113,7 +125,10 @@ pub(super) fn write_inputs(
                     ArrowWriter::try_new(
                         output.take().ok_or_else(invalid_source)?,
                         common_schema.clone().unwrap_or_else(|| batch.schema()),
-                        Some(properties.clone()),
+                        Some(compact_input_properties(
+                            &properties,
+                            common_schema.as_deref().unwrap_or(batch.schema_ref()),
+                        )),
                     )
                     .map_err(storage)?,
                 );
@@ -132,11 +147,35 @@ pub(super) fn write_inputs(
             }
         }
     }
-    writer
-        .ok_or_else(invalid_source)?
-        .close()
-        .map_err(storage)?;
+    let writer = writer.ok_or_else(invalid_source)?;
+    writer.close().map_err(storage)?;
     finish_output(output_path, cancel)
+}
+
+fn compact_input_properties(
+    properties: &WriterProperties,
+    schema: &arrow_schema::Schema,
+) -> WriterProperties {
+    if schema
+        .metadata()
+        .contains_key(super::native_index::METADATA)
+    {
+        super::writer::small_text_pages(properties.clone().into_builder()).build()
+    } else {
+        properties.clone()
+    }
+}
+
+fn without_native_keys(batch: &RecordBatch) -> Result<RecordBatch, AppError> {
+    use arrow_array::UInt64Array;
+    use std::sync::Arc;
+    let schema = batch.schema();
+    let mut columns = batch.columns().to_vec();
+    for key in super::native_index::COLUMNS {
+        let index = schema.index_of(key).map_err(storage)?;
+        columns[index] = Arc::new(UInt64Array::from_value(u64::MAX, batch.num_rows()));
+    }
+    RecordBatch::try_new(schema, columns).map_err(storage)
 }
 
 fn finish_output(

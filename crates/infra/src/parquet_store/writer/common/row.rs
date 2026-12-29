@@ -189,6 +189,8 @@ impl RecordRow {
             scope_host: partition.host().into(),
             scope_cluster: partition.cluster().into(),
             aggregate: None,
+            native_keys: None,
+            native_guard: None,
         })
     }
 }

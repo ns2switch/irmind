@@ -1,8 +1,10 @@
 pub(crate) mod cloudtrail_hourly;
 pub(super) mod pages;
 
+use super::native_keys;
 use super::{AppError, CaseId, ParquetStore, ScanSpec, partition_matches, projection, storage};
 use crate::graph_port::QueryCatalog;
+use crate::parquet_store::native_index::Keys;
 use crate::parquet_store::{format, invalid_source, query, time_cell};
 use irmind_app::event_query::{
     EventMatch, EventQuery, EventQueryAnswer, EventQueryLimit, EventQueryRow, EventReadContext,
@@ -35,7 +37,7 @@ const MAX_DISTINCT_SOURCES: usize = 32_768;
 const MAX_DECODED_BYTES: usize = 128 * 1024 * 1024;
 const MAX_GROUP_PAGE_BYTES: usize = 3 * 1024 * 1024;
 const MAX_RETURNED_BYTES: usize = 32 * 1024;
-const MAX_SOURCE_BYTES: usize = 64 * 1024;
+use crate::parquet_store::native_index::MAX_SOURCE_BYTES;
 const BATCH_ROWS: usize = 128;
 const COLUMNS: &[&str] = &[
     "event_time",
@@ -73,6 +75,8 @@ struct Scan<'a> {
     sources: BTreeSet<EvidenceHash>,
     hits: Vec<(Key, EventQueryRow, Fields)>,
     categories: BTreeMap<EventCategory, usize>,
+    native: Keys,
+    guard_identity: Option<String>,
     answer: EventQueryAnswer,
 }
 
@@ -86,6 +90,18 @@ impl ParquetStore {
         context: EventReadContext<'_>,
         cancel: &CancellationToken,
     ) -> Result<EventQueryAnswer, AppError> {
+        self.event_query_with_time_limit(id, catalog, query, scope, (context, MAX_TIME), cancel)
+    }
+
+    pub(crate) fn event_query_with_time_limit(
+        &self,
+        id: &CaseId,
+        catalog: &QueryCatalog,
+        query: &EventQuery,
+        scope: &CaseScope,
+        (context, time_limit): (EventReadContext<'_>, Duration),
+        cancel: &CancellationToken,
+    ) -> Result<EventQueryAnswer, AppError> {
         let (from, to) = query.time.time_range().ok_or_else(invalid_source)?;
         let instant = |time| {
             IndexedTime::from_rfc3339(time, false)
@@ -93,7 +109,7 @@ impl ParquetStore {
                 .map_err(|_| invalid_source())
         };
         let interval = (instant(from)?, instant(to)?);
-        let deadline = Instant::now() + MAX_TIME;
+        let deadline = Instant::now() + time_limit;
         let linux_context = catalog.source_decoders.iter().any(|(hash, decoder)| {
             decoder.as_ref().is_some_and(|(parser, _)| {
                 parser == "parser-linux" && query.admits_source(hash, parser)
@@ -103,7 +119,6 @@ impl ParquetStore {
             query,
             scope,
             catalog,
-            context,
             interval,
             decoded_bytes: 0,
             scanned_rows: 0,
@@ -124,7 +139,13 @@ impl ParquetStore {
             sources: BTreeSet::new(),
             hits: Vec::new(),
             categories: BTreeMap::new(),
+            native: event_index_keys(catalog.native_keys_admitted, query, scope, &context),
+            guard_identity: catalog
+                .native_keys_admitted
+                .then(|| context.guard.native_index_identity())
+                .flatten(),
             answer: EventQueryAnswer::default(),
+            context,
         };
         scan.check_catalog_coverage();
         let root = self.case_dir(id)?;
@@ -153,6 +174,36 @@ impl ParquetStore {
             }
         }
         scan.finish()
+    }
+}
+
+fn event_index_keys(
+    admitted: bool,
+    query: &EventQuery,
+    scope: &CaseScope,
+    context: &EventReadContext<'_>,
+) -> Keys {
+    if admitted
+        && matches!(scope, CaseScope::LocalOnly)
+        && context
+            .organization_scope
+            .is_none_or(|scope| matches!(scope, CaseScope::LocalOnly))
+    {
+        Keys::event_filter(query)
+    } else {
+        Keys::default()
+    }
+}
+
+#[derive(Clone, Copy)]
+struct ScanPredicates<'a> {
+    native: Option<&'a parquet::arrow::ProjectionMask>,
+    classification: Option<&'a parquet::arrow::ProjectionMask>,
+}
+
+impl<'a> ScanPredicates<'a> {
+    fn projection(self) -> Option<&'a parquet::arrow::ProjectionMask> {
+        self.native.or(self.classification)
     }
 }
 
@@ -268,16 +319,20 @@ impl<'case> Scan<'case> {
             return Ok(());
         }
         let mask = projection(builder, self.spec.columns)?;
-        let predicate_mask = (self.spec.columns.len() == COLUMNS.len()
-            && self.query.has_classification_selector())
-        .then(|| projection(builder, &COLUMNS[..COLUMNS.len() - 1]))
-        .transpose()?;
-        let planning_mask = predicate_mask.as_ref().unwrap_or(&mask);
+        let predicate_mask = self.classification_projection(builder)?;
+
         let load_pages = pages::bounded_index(builder.metadata(), signed.core().size);
         let mut page_builder = None;
         let metadata =
             ArrowReaderMetadata::try_new(builder.metadata().clone(), ArrowReaderOptions::default())
                 .map_err(storage)?;
+        let native_mask =
+            native_keys::active_projection(self.native, &metadata, self.guard_identity.as_deref());
+        let predicate = ScanPredicates {
+            native: native_mask.as_ref(),
+            classification: predicate_mask.as_ref(),
+        };
+        let planning_mask = predicate.projection().unwrap_or(&mask);
         let candidates = self.ordered_groups(groups, time_column, source_column);
         for (index, group, edge) in candidates {
             if self.stop()? {
@@ -291,8 +346,8 @@ impl<'case> Scan<'case> {
                 .is_some_and(|(first, last)| first < self.interval.0 || last >= self.interval.1);
             if load_pages
                 && (crosses_time_bound
-                    || group_bytes > MAX_GROUP_PAGE_BYTES
-                    || predicate_mask.is_some())
+                    || group_bytes > self.remaining_group_bytes()
+                    || predicate.projection().is_some())
             {
                 if page_builder.is_none() {
                     page_builder = Some(read_page_metadata(file)?);
@@ -302,6 +357,7 @@ impl<'case> Scan<'case> {
                         file,
                         metadata,
                         index,
+                        page_sizes: std::cell::RefCell::default(),
                         time_column,
                         interval: self.interval,
                         deadline: self.spec.deadline,
@@ -312,7 +368,7 @@ impl<'case> Scan<'case> {
                         self.remaining_group_bytes(),
                         &mut self.decoded_bytes,
                     )? {
-                        self.read_pages(&planner, &mask, predicate_mask.as_ref(), signed, plan)?;
+                        self.read_pages(&planner, &mask, predicate, signed, plan)?;
                         continue;
                     }
                 }
@@ -334,6 +390,15 @@ impl<'case> Scan<'case> {
             self.read_rows(reader, signed)?;
         }
         Ok(())
+    }
+
+    fn classification_projection(
+        &self,
+        builder: &ParquetRecordBatchReaderBuilder<File>,
+    ) -> Result<Option<parquet::arrow::ProjectionMask>, AppError> {
+        (self.spec.columns.len() == COLUMNS.len() && self.query.has_classification_selector())
+            .then(|| projection(builder, &COLUMNS[..COLUMNS.len() - 1]))
+            .transpose()
     }
 
     fn ordered_groups<'a>(
@@ -371,7 +436,7 @@ impl<'case> Scan<'case> {
         &mut self,
         planner: &pages::Group<'_>,
         mask: &parquet::arrow::ProjectionMask,
-        predicate: Option<&parquet::arrow::ProjectionMask>,
+        predicate: ScanPredicates<'_>,
         signed: &irmind_domain::ParquetArtifactV3,
         plan: pages::Plan,
     ) -> Result<(), AppError> {
@@ -381,13 +446,15 @@ impl<'case> Scan<'case> {
             }
             pages::Plan::Parts(parts) => parts,
         };
-        for part in parts {
+        let mut remaining = parts.as_slice();
+        while !remaining.is_empty() {
             if self.stop()? {
                 break;
             }
-            if let Some(selection) = planner.select_part(
-                predicate.unwrap_or(mask),
-                part,
+            if let Some(selection) = planner.select_next_part(
+                predicate.projection().unwrap_or(mask),
+                &mut remaining,
+                false,
                 self.remaining_group_bytes(),
             )? {
                 self.read_selection(planner, mask, predicate, signed, selection)?;
@@ -402,17 +469,36 @@ impl<'case> Scan<'case> {
         &mut self,
         planner: &pages::Group<'_>,
         mask: &parquet::arrow::ProjectionMask,
-        predicate: Option<&parquet::arrow::ProjectionMask>,
+        predicate: ScanPredicates<'_>,
         signed: &irmind_domain::ParquetArtifactV3,
         mut selection: pages::Selection,
     ) -> Result<(), AppError> {
         if selection.bytes == 0 || self.stop()? {
             return Ok(());
         }
-        if let Some(predicate) = predicate {
+        if let Some(first) = predicate.projection() {
             self.decoded_bytes += selection.bytes;
-            selection.rows =
-                self.classification_rows(planner, predicate, signed, &selection.rows)?;
+            if predicate.native.is_some() {
+                let (eligible, skipped) =
+                    native_keys::read_candidates(planner, first, &selection.rows, self.native)?;
+                self.answer.rows_pruned_by_index += skipped;
+                selection.rows = eligible;
+                if let Some(classification) = predicate.classification
+                    && selection.rows.selects_any()
+                    && let Some(bytes) = planner.projected_bytes(
+                        classification,
+                        &selection.rows,
+                        self.remaining_group_bytes(),
+                    )?
+                {
+                    self.decoded_bytes += bytes;
+                    selection.rows =
+                        self.classification_rows(planner, classification, signed, &selection.rows)?;
+                }
+            } else {
+                selection.rows =
+                    self.classification_rows(planner, first, signed, &selection.rows)?;
+            }
             if !selection.rows.selects_any() || self.stop()? {
                 return Ok(());
             }
@@ -421,13 +507,17 @@ impl<'case> Scan<'case> {
             {
                 selection.bytes = bytes;
             } else if let Some(parts) = planner.partition_selection(mask, &selection.rows)? {
-                for part in parts {
+                let mut remaining = parts.as_slice();
+                while !remaining.is_empty() {
                     if self.stop()? {
                         break;
                     }
-                    if let Some(selection) =
-                        planner.select_part(mask, part, self.remaining_group_bytes())?
-                    {
+                    if let Some(selection) = planner.select_next_part(
+                        mask,
+                        &mut remaining,
+                        false,
+                        self.remaining_group_bytes(),
+                    )? {
                         self.read_presentation(planner, mask, signed, selection)?;
                     } else if !self.stop()? {
                         self.limit(EventQueryLimit::ScanLimit);
@@ -746,12 +836,13 @@ impl<'case> Scan<'case> {
         }
         let origin = event.origin();
         let source = source_fields(raw, parser, origin.parser_version(), self.context.decoders);
-        let raw = json!({
-            "source": source,
-            "unstructured": source.is_none().then_some(raw),
-            "common": common_values(event, self.query.requests_event_code()),
-            "entities": event.observations().values().iter().map(|observation| observation.entity().value()).collect::<Vec<_>>(),
-        });
+        let has_source = source.is_some();
+        let raw = evidence_projection(
+            event,
+            raw,
+            source.as_ref(),
+            self.query.requests_event_code(),
+        );
         let screened = self
             .context
             .guard
@@ -777,7 +868,7 @@ impl<'case> Scan<'case> {
         }
         match self.query.matches_fields(parser, &raw, &visible, schema) {
             EventMatch::Match => {}
-            EventMatch::Different if source.is_some() || !self.query.requests_source_fields() => {
+            EventMatch::Different if has_source || !self.query.requests_source_fields() => {
                 return Ok(None);
             }
             EventMatch::Unavailable | EventMatch::Different => {
@@ -785,7 +876,7 @@ impl<'case> Scan<'case> {
                 return Ok(None);
             }
         }
-        let fields = self.project_fields(event, parser, &visible, source.is_some(), schema);
+        let fields = self.project_fields(event, parser, &visible, has_source, schema);
         let hints = if ssh_context {
             ssh_hints(&visible, event)
         } else {
@@ -859,6 +950,7 @@ impl<'case> Scan<'case> {
         if self.hits.is_empty()
             && self.answer.reasons.is_empty()
             && let Some(category) = self.query.category()
+            && self.answer.rows_pruned_by_index == 0
             && !self.categories.contains_key(&category)
         {
             let mut categories = self.categories.into_iter().collect::<Vec<_>>();
@@ -1012,7 +1104,22 @@ fn within_row_scope(scope: &CaseScope, event: &CommonEventV1, parser: &str) -> b
         && matches(projects, CommonField::CloudProjectId)
 }
 
-fn source_fields(
+pub(in crate::parquet_store) fn evidence_projection(
+    event: &CommonEventV1,
+    raw: &str,
+    source: Option<&Value>,
+    include_code: bool,
+) -> Value {
+    let unstructured = source.is_none().then_some(raw);
+    json!({
+        "source": source,
+        "unstructured": unstructured,
+        "common": common_values(event, include_code),
+        "entities": event.observations().values().iter().map(|observation| observation.entity().value()).collect::<Vec<_>>(),
+    })
+}
+
+pub(in crate::parquet_store) fn source_fields(
     raw: &str,
     parser: &str,
     version: &str,
@@ -1022,8 +1129,65 @@ fn source_fields(
         let decoder = decoders?.get_version(parser, version).ok()?;
         return source_value(decoder.indexed_event_fields(raw)?);
     }
-    let row = StructuredRecord::parse_guard_v2(raw).ok()?;
-    structured_value(row)
+    let mut source = structured_source(raw)?;
+    if parser == "parser-linux" {
+        journald_native_fields(&mut source);
+    } else if parser == "parser-syslog"
+        && let Some(fields) = source.as_object_mut()
+    {
+        let fields_by_query_name = [
+            ("timestamp", "timestamp"),
+            ("hostname", "hostname"),
+            ("appname", "app-name"),
+            ("procid", "procid"),
+            ("msg", "message"),
+        ]
+        .into_iter()
+        .filter_map(|(query, original)| {
+            fields
+                .get(original)
+                .cloned()
+                .map(|value| (query.to_owned(), value))
+        })
+        .collect();
+        fields.insert("syslog".to_owned(), Value::Object(fields_by_query_name));
+    }
+    Some(source)
+}
+
+fn structured_source(raw: &str) -> Option<Value> {
+    structured_value(StructuredRecord::parse_guard_v2(raw).ok()?)
+}
+
+fn journald_native_fields(source: &mut Value) {
+    // The historical journald projection keeps the authenticated native JSON
+    // in its raw member. Keep the existing fields and screen the native keys
+    // together with them, exactly as with native JSON rows.
+    let Some(fields) = source.as_object_mut() else {
+        return;
+    };
+    if fields.get("action").and_then(Value::as_str) != Some("journal_entry") {
+        return;
+    }
+    let Some(native) = fields
+        .get("raw")
+        .and_then(Value::as_str)
+        .and_then(structured_source)
+    else {
+        return;
+    };
+    if native
+        .get("__REALTIME_TIMESTAMP")
+        .and_then(Value::as_str)
+        .is_none()
+    {
+        return;
+    }
+    for key in ["MESSAGE_ID", "_SYSTEMD_UNIT", "SYSLOG_IDENTIFIER"] {
+        if let Some(value) = native.get(key) {
+            fields.entry(key).or_insert_with(|| value.clone());
+        }
+    }
 }
 
 fn structured_value(row: StructuredRecord) -> Option<Value> {
@@ -1044,7 +1208,9 @@ fn structured_value(row: StructuredRecord) -> Option<Value> {
     })
 }
 
-fn source_value(value: irmind_app::source_mapping::SourceValue) -> Option<Value> {
+pub(in crate::parquet_store) fn source_value(
+    value: irmind_app::source_mapping::SourceValue,
+) -> Option<Value> {
     use irmind_app::source_mapping::SourceValue;
     Some(match value {
         SourceValue::Null => Value::Null,

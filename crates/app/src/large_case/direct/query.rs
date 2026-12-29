@@ -181,6 +181,17 @@ impl QueryPublication<'_> {
             .file_name()
             .and_then(|name| name.to_str())
             .ok_or(SourceQueryError::Invalid)?;
+        let entries = self.query_signer.audit_log.entries(self.case)?;
+
+        let use_index = crate::case_format::native_index_root(&entries);
+        let scoped = use_index
+            .then(|| self.query_signer.guard.case_evidence_guard(self.case))
+            .flatten();
+        let native_guard = use_index.then(|| {
+            scoped
+                .as_deref()
+                .unwrap_or(self.query_signer.guard.as_ref())
+        });
         store.prepare_source_query_capture(
             &MappedIngestRequest {
                 case_id: self.case,
@@ -189,6 +200,7 @@ impl QueryPublication<'_> {
                 copy_original: true,
                 parser,
                 cloudtrail_guard: None,
+                native_guard,
                 committed_artifacts: CommittedArtifacts::Indexed(artifacts),
                 limits: PartitionLimits::default(),
             },

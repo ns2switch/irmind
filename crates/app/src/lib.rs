@@ -141,7 +141,9 @@ pub use irmind_mapping_contracts::{
 mod indexed_parser;
 pub use indexed_parser::indexed_rfc3339;
 pub use keystore::{KeystoreCapability, KeystoreManifest, SecretBackend, SignerBackend};
-pub use large_case::{LargeCaseUseCases, ParserSelection, SourceCheckMode, SourceCheckReport};
+pub use large_case::{
+    LargeCaseUseCases, NativeIndexCheck, ParserSelection, SourceCheckMode, SourceCheckReport,
+};
 mod partition_preparation;
 pub use partition_preparation::PartitionLimits;
 pub use ports::*;

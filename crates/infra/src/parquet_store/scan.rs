@@ -13,6 +13,7 @@ mod bloom;
 mod common;
 pub(crate) mod event_query;
 mod evtx;
+mod native_keys;
 mod selection;
 pub(super) use selection::partition_matches;
 use selection::{required_columns, rules_for_artifact};

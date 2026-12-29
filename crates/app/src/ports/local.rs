@@ -1,3 +1,4 @@
+use super::content_guard::ContentGuard;
 use crate::{
     Actor, AppError, CancellationToken, Case, CaseId, CaseSeal, GraphQueryFilter, SignedEntry,
     SignedOperation, TimelineEvent,
@@ -259,6 +260,16 @@ pub trait EvidenceGraph: Send + Sync {
             ..crate::EvtxQueryAnswer::default()
         })
     }
+    fn query_guarded_indexed_evtx(
+        &self,
+        id: &CaseId,
+        query: &irmind_domain::EvtxQuery,
+        _identity: Option<&str>,
+        cancel: &crate::CancellationToken,
+    ) -> Result<crate::EvtxQueryAnswer, AppError> {
+        self.query_indexed_evtx(id, query, cancel)
+    }
+
     /// Resolve evidence for a registered claim against an authenticated indexed row.
     fn indexed_citation_record(
         &self,
@@ -651,7 +662,7 @@ pub trait LargeCaseStore: Send + Sync {
         source_root: &Path,
         sources: &[SourceManifestV1],
         artifacts: &[ParquetArtifact],
-        parser: &dyn StreamingEventParser,
+        context: (&dyn StreamingEventParser, &dyn ContentGuard),
         cancel: &CancellationToken,
     ) -> Result<usize, AppError>;
 }
@@ -732,61 +743,4 @@ pub trait CaseExporter: Send + Sync {
 
 pub trait Clock: Send + Sync {
     fn now(&self) -> Result<u64, AppError>;
-}
-
-pub struct Screened {
-    pub text: String,
-    pub detections: Vec<String>,
-}
-
-/// Schema obtained from the authenticated source inventory, never from row text.
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub enum GuardRecordSchema {
-    Generic,
-    Evtx,
-    EvtxSourceProjection,
-    CloudTrail,
-}
-
-pub trait ContentGuard: Send + Sync {
-    fn fingerprint(&self) -> String;
-    fn self_test(&self) -> Result<(), AppError>;
-    fn screen(&self, input: &str) -> Result<Screened, AppError>;
-
-    fn provision_new_case(&self, _case: &CaseId) -> Result<(), AppError> {
-        Ok(())
-    }
-
-    /// Protect identifiers before signing an investigation prompt for a case
-    /// with authenticated `CloudTrail` sources.
-    fn protect_cloudtrail_prompt<'a>(&self, input: &'a str) -> std::borrow::Cow<'a, str> {
-        std::borrow::Cow::Borrowed(input)
-    }
-
-    /// Scope a presentation to an authenticated case after admission.
-    fn case_evidence_guard(&self, _case: &CaseId) -> Option<Box<dyn ContentGuard + '_>> {
-        None
-    }
-
-    /// Screen a complete response before the analyst sees it.
-    fn screen_model_response(&self, input: &str) -> Result<Screened, AppError> {
-        self.screen(input)
-    }
-
-    /// Call only for the complete structured text of a verified evidence row.
-    fn screen_structured_record(&self, input: &str) -> Result<Screened, AppError> {
-        self.screen(input)
-    }
-
-    fn screen_evidence_record(
-        &self,
-        input: &str,
-        _schema: GuardRecordSchema,
-    ) -> Result<Screened, AppError> {
-        self.screen_structured_record(input)
-    }
-}
-
-pub fn startup_check(guard: &dyn ContentGuard) -> Result<(), AppError> {
-    guard.self_test()
 }
