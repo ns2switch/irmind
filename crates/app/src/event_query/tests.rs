@@ -220,7 +220,7 @@ fn approved_event_query_vectors() {
 fn cloudtrail_investigation_paths_keep_types_and_stay_scoped_to_json() {
     let source = json!({"source": {
         "readOnly": true,
-        "additionalEventData": {"bytesTransferredOut": 4096},
+        "additionalEventData": {"bytesTransferredOut": 4096, "bytesTransferredIn": 16384},
         "userIdentity": {"sessionContext": {"sessionIssuer": {"type": "Role"}}},
         "requestParameters": {"bucketName": "synthetic-bucket", "key": "object"},
         "responseElements": {"accessKey": {"accessKeyId": "synthetic-id"}}
@@ -230,6 +230,10 @@ fn cloudtrail_investigation_paths_keep_types_and_stay_scoped_to_json() {
         (
             "source.additionalEventData.bytesTransferredOut",
             json!(4096),
+        ),
+        (
+            "source.additionalEventData.bytesTransferredIn",
+            json!(16384),
         ),
         (
             "source.userIdentity.sessionContext.sessionIssuer.type",

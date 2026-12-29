@@ -13,10 +13,18 @@ fn invalid() -> AppError {
 }
 
 mod arguments;
+mod transfer;
 pub(crate) use arguments::{DESCRIPTION, parameters};
 
 pub(super) fn argument_error(args: &crate::BTreeMap<String, String>) -> Option<&'static str> {
-    arguments::parse(args).err()
+    if args
+        .get("operation")
+        .is_some_and(|operation| operation == "transfer")
+    {
+        transfer::parse(args).err()
+    } else {
+        arguments::parse(args).err()
+    }
 }
 
 impl Engine<'_> {
@@ -25,6 +33,9 @@ impl Engine<'_> {
         call: &AuthorizedCall,
         cancel: &CancellationToken,
     ) -> Result<Vec<u8>, AppError> {
+        if call.arg("operation") == Some("transfer") {
+            return self.execute_cloudtrail_transfer(call, cancel);
+        }
         let (interval, query, limit) =
             arguments::parse(call.proposal_args()).map_err(|_| invalid())?;
         let id = call.case_id();

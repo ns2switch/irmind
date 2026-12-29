@@ -99,8 +99,10 @@ const CLOUDTRAIL_ADDITIONAL: &[&str] = &[
     "requestParameters.userName",
     "requestParameters.policyArn",
 ];
-const TYPED_CLOUDTRAIL_ADDITIONAL: &[&str] =
-    &["readOnly", "additionalEventData.bytesTransferredOut"];
+const CLOUDTRAIL_TRANSFER_FIELDS: &[&str] = &[
+    "additionalEventData.bytesTransferredOut",
+    "additionalEventData.bytesTransferredIn",
+];
 
 pub(super) fn lookup_for_row<'a>(
     parser: &str,
@@ -111,7 +113,8 @@ pub(super) fn lookup_for_row<'a>(
         && schema != crate::GuardRecordSchema::CloudTrail
         && name.strip_prefix("source.").is_some_and(|field| {
             CLOUDTRAIL_ADDITIONAL.contains(&field)
-                || TYPED_CLOUDTRAIL_ADDITIONAL.contains(&field)
+                || field == "readOnly"
+                || CLOUDTRAIL_TRANSFER_FIELDS.contains(&field)
                 || crate::case_aws_key::AWS_ACCESS_KEY_FIELDS.contains(&field)
         })
     {
@@ -252,7 +255,7 @@ pub(super) fn lookup<'a>(parser: &str, name: &'a str) -> Option<Descriptor<'a>> 
         "parser-linux" if field == "request.method" || LINUX.contains(&field) => Kind::Text,
         "parser-syslog" if field.starts_with("syslog.") && LINUX.contains(&field) => Kind::Text,
         "parser-json" if field == "readOnly" => Kind::Boolean,
-        "parser-json" if field == "additionalEventData.bytesTransferredOut" => Kind::Unsigned,
+        "parser-json" if CLOUDTRAIL_TRANSFER_FIELDS.contains(&field) => Kind::Unsigned,
         "parser-json"
             if CLOUDTRAIL.contains(&field)
                 || CLOUDTRAIL_ADDITIONAL.contains(&field)
@@ -370,7 +373,7 @@ pub(crate) fn cloudtrail_excerpt(screened: &str, limit: usize) -> Option<String>
         .copied()
         .chain(CLOUDTRAIL_ADDITIONAL.iter().copied())
         .chain(crate::case_aws_key::AWS_ACCESS_KEY_FIELDS.iter().copied())
-        .chain(TYPED_CLOUDTRAIL_ADDITIONAL.iter().copied())
+        .chain(["readOnly", "additionalEventData.bytesTransferredOut"])
     {
         let value = field
             .split('.')
@@ -396,7 +399,7 @@ pub(crate) fn cloudtrail_excerpt(screened: &str, limit: usize) -> Option<String>
             json!(
                 CLOUDTRAIL.len()
                     + CLOUDTRAIL_ADDITIONAL.len()
-                    + TYPED_CLOUDTRAIL_ADDITIONAL.len()
+                    + 2
                     + crate::case_aws_key::AWS_ACCESS_KEY_FIELDS.len()
             ),
         );

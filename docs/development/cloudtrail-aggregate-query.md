@@ -86,3 +86,36 @@ verifiable only in the local case. The package still verifies row coordinates
 and signatures. Independent aggregate recalculation in V12 is tracked in
 [#539](https://github.com/ns2switch/irmind/issues/539). Scope-aware aggregation is
 tracked in [#541](https://github.com/ns2switch/irmind/issues/541).
+
+## Reported transfer volume
+
+Use `operation=transfer` for `additionalEventData.bytesTransferredIn` and
+`additionalEventData.bytesTransferredOut`. Set `transfer_group` to `identity`,
+`access_key`, `address`, `bucket` or `object`, or leave it at `all`. Object
+groups include the bucket when it is available. The optional `object_prefix`
+matches the beginning of the guarded object key. Set `grain` to `day` or
+`hour` for UTC buckets. Exact filters can narrow the source-native action,
+service or error before the original records are read.
+
+AWS documents the counters from the reporting service's perspective. A
+downloaded object can contribute to the outbound counter and an upload to
+the inbound counter. The service can also report bytes for other API
+operations or for errors. The counters alone establish neither the size of
+an object nor data exfiltration. See [AWS Transfer Family download events](https://docs.aws.amazon.com/transfer/latest/userguide/cloudtrail-logging.html),
+[AWS S3 Tables event examples](https://docs.aws.amazon.com/AmazonS3/latest/userguide/s3-tables-log-files.html)
+and [AWS directory-bucket event examples](https://docs.aws.amazon.com/AmazonS3/latest/userguide/s3-express-log-files.html).
+
+The result lists the number of matching events with each counter, without
+it, and with an unavailable value. Only visible nonnegative integer values
+contribute to the sum. A recorded zero is valid. An absent value adds no
+number and can leave the result a partial sum. A scan limit or an acquisition
+gap also makes the result partial. Directional sums are decimals represented
+as strings to preserve integer precision. The result gives sample citations
+of the signed rows used in the reduction. Use `event_query` with
+`source.additionalEventData.bytesTransferredIn` and
+`source.additionalEventData.bytesTransferredOut` to inspect those fields.
+
+This operation reads the authenticated event rows. It writes no fields into
+the signed CloudTrail combination table or the export. Every candidate passes
+through the existing row ContentGuard before its counters and grouping fields
+can contribute to the response.

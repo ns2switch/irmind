@@ -4,6 +4,22 @@ This file records user-visible changes. IRMind remains a pre-release for evaluat
 
 ## Unreleased
 
+## 0.8.16
+
+### English
+
+- Summarize CloudTrail transfer bytes reported by AWS, grouped by identity,
+  access-key pseudonym, source address, bucket, object, or time. Distinguish
+  recorded values, missing values, and values unavailable to the query.
+- Use `event_query` to read cited records and inspect transfer fields.
+
+### Español
+
+- Resume los bytes de transferencia registrados por AWS en CloudTrail. Agrupa
+  por identidad, seudónimo de clave de acceso, dirección de origen, bucket,
+  objeto o tiempo. Distingue entre valores registrados, ausentes y no disponibles.
+- Usa `event_query` para leer los registros citados y consultar los campos de transferencia.
+
 ## 0.8.15
 
 ### English

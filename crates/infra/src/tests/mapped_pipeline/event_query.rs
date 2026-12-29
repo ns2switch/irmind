@@ -882,3 +882,103 @@ fn write_large_native_fixture(root: &Path, parser: &str) -> &'static str {
     output.flush().unwrap();
     name
 }
+
+#[test]
+fn cloudtrail_transfer_reduces_guarded_citable_rows_with_or_without_the_index() {
+    use irmind_app::event_query::{CloudTrailTransferPlan, TransferGrain, TransferGroup};
+    use irmind_domain::EvidenceHash;
+
+    let root = tempfile::tempdir().unwrap();
+    let catalog = Arc::new(
+        MappingCatalog::freeze(
+            vec![Arc::new(JsonSourceDecoder)],
+            vec![Arc::new(
+                irmind_mod_mapping_cloudtrail::CloudTrailMapping::new().unwrap(),
+            )],
+        )
+        .unwrap(),
+    );
+    let (store, engine, catalog) = fixture_catalog(root.path(), catalog);
+    let case = super::direct::create_native_key_case(&store, &engine);
+    let parser = catalog
+        .decoder_selection("parser-json", "json-source-v1")
+        .unwrap();
+    let name = "transfers.json";
+    let raw = br#"{"Records":[
+        {"eventTime":"2026-03-05T00:00:00Z","eventName":"GetObject","eventSource":"s3.amazonaws.com","recipientAccountId":"123456789012","awsRegion":"eu-west-1","requestParameters":{"bucketName":"archive","key":"logs/first"},"additionalEventData":{"bytesTransferredOut":31,"bytesTransferredIn":0}},
+        {"eventTime":"2026-03-05T00:00:01Z","eventName":"GetObject","eventSource":"s3.amazonaws.com","recipientAccountId":"123456789012","awsRegion":"eu-west-1","requestParameters":{"bucketName":"archive","key":"logs/second"},"additionalEventData":{"bytesTransferredOut":21}},
+        {"eventTime":"2026-03-05T00:00:02Z","eventName":"GetObject","eventSource":"s3.amazonaws.com","recipientAccountId":"123456789012","awsRegion":"eu-west-1","requestParameters":{"bucketName":"archive","key":"data/other"},"additionalEventData":{"bytesTransferredOut":99}},
+        {"eventTime":"2026-03-05T00:00:03Z","eventName":"ListObjects","eventSource":"s3.amazonaws.com","recipientAccountId":"123456789012","awsRegion":"eu-west-1","requestParameters":{"bucketName":"archive","key":"logs/not-matching"},"additionalEventData":{"bytesTransferredOut":80}}
+    ]}"#;
+    fs::write(root.path().join(name), raw).unwrap();
+    let cancel = CancellationToken::new();
+    LargeCaseUseCases {
+        engine: &engine,
+        store: store.as_ref(),
+        parser: &parser,
+    }
+    .ingest_local_batch(&case.id, root.path(), &[name.into()], false, &cancel)
+    .unwrap();
+
+    let mut query = EventQuery::parse(&BTreeMap::from([
+        ("from".into(), "2026-03-05T00:00:00Z".into()),
+        ("to".into(), "2026-03-06T00:00:00Z".into()),
+        ("parser".into(), "parser-json".into()),
+        (
+            "predicates".into(),
+            r#"[{"field":"source.eventName","op":"eq","value":"GetObject"}]"#.into(),
+        ),
+    ]))
+    .unwrap();
+    let source = EvidenceHash::from_bytes(sha256(raw));
+    query.cloudtrail_transfer = Some(CloudTrailTransferPlan {
+        sources: [source.clone()].into_iter().collect(),
+        group: TransferGroup::Bucket,
+        grain: Some(TransferGrain::Day),
+        prefix: Some("logs/".into()),
+    });
+    let mut inventory = store.query_catalog(&case.id).unwrap();
+    let read = |inventory: &crate::graph_port::QueryCatalog| {
+        store
+            .parquet
+            .event_query(
+                &case.id,
+                inventory,
+                &query,
+                &irmind_domain::CaseScope::LocalOnly,
+                EventReadContext {
+                    guard: engine.guard.as_ref(),
+                    decoders: None,
+                    organization_scope: None,
+                },
+                &cancel,
+            )
+            .unwrap()
+    };
+    let indexed = read(&inventory);
+    assert!(indexed.reasons.is_empty());
+    assert_eq!(indexed.rows_pruned_by_index, 1);
+    let indexed = indexed.cloudtrail_transfer.unwrap();
+    assert_eq!(indexed.totals.incoming.recorded, 1);
+    assert_eq!(indexed.totals.incoming.missing, 1);
+    assert_eq!(indexed.totals.incoming.bytes, 0);
+    assert_eq!(indexed.totals.outgoing.bytes, 52);
+    assert_eq!(indexed.totals.outgoing.recorded, 2);
+    assert_eq!(indexed.rows[0].group.as_deref(), Some("archive"));
+    assert_eq!(indexed.rows[0].bucket.as_deref(), Some("2026-03-05"));
+    assert_eq!(
+        indexed.totals.reported_citations,
+        [
+            format!("[{}#0]", source.as_str()),
+            format!("[{}#1]", source.as_str())
+        ]
+    );
+
+    inventory.native_keys_admitted = false;
+    let full = read(&inventory);
+    assert!(full.reasons.is_empty());
+    assert_eq!(
+        serde_json::to_value(indexed).unwrap(),
+        serde_json::to_value(full.cloudtrail_transfer.unwrap()).unwrap()
+    );
+}

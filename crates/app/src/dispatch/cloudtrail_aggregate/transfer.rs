@@ -1,0 +1,303 @@
+use super::{arguments, invalid, timestamp};
+use crate::{
+    AppError, AuthorizedCall, CancellationToken, Engine, GraphQueryFilter,
+    cloudtrail_aggregate::{Dimension, Interval, InvestigationQuery, current_descriptors},
+    event_query::{
+        CloudTrailTransferPlan, EventQuery, EventReadContext, TransferDirection, TransferGrain,
+        TransferGroup, TransferTotals,
+    },
+};
+use irmind_domain::EvidenceHash;
+use serde_json::{Value, json};
+use std::collections::{BTreeMap, BTreeSet};
+
+const HELP: &str = "transfer accepts optional transfer_group (all, identity, access_key, address, bucket, object), grain (hour or day), object_prefix, and exact filter pairs. Example {\"operation\":\"transfer\",\"transfer_group\":\"bucket\"}.";
+
+pub(super) struct Arguments {
+    interval: Option<Interval>,
+    group: TransferGroup,
+    grain: Option<TransferGrain>,
+    prefix: Option<String>,
+    predicates: String,
+    selectors: Vec<Value>,
+    limit: usize,
+}
+
+pub(super) fn parse(args: &BTreeMap<String, String>) -> Result<Arguments, &'static str> {
+    if !irmind_domain::cloudtrail_args::valid(args) {
+        return Err(HELP);
+    }
+    let get = |key: &str| args.get(key).map(String::as_str);
+    let interval = arguments::parse_interval(get("from"), get("to"))?;
+    let group = TransferGroup::parse(get("transfer_group").unwrap_or("all")).ok_or(HELP)?;
+    let grain = get("grain")
+        .map(|raw| TransferGrain::parse(raw).ok_or(HELP))
+        .transpose()?;
+    let prefix = get("object_prefix")
+        .map(|raw| {
+            (!raw.is_empty() && raw.len() <= 512 && !raw.chars().any(char::is_control))
+                .then(|| raw.to_owned())
+                .ok_or(HELP)
+        })
+        .transpose()?;
+    let InvestigationQuery::AbsenceWhere { filters, .. } = arguments::filtered_query("count", get)?
+    else {
+        return Err(HELP);
+    };
+    let predicates = filters
+        .into_iter()
+        .map(|(field, value)| {
+            let path = match field {
+                Dimension::EventName => "source.eventName",
+                Dimension::EventSource => "source.eventSource",
+                Dimension::Region => "source.awsRegion",
+                Dimension::Account => "source.recipientAccountId",
+                Dimension::PrincipalId => "source.userIdentity.principalId",
+                Dimension::PrincipalArn => "source.userIdentity.arn",
+                Dimension::PrincipalType => "source.userIdentity.type",
+                Dimension::AccessKey => "source.userIdentity.accessKeyId",
+                Dimension::SourceIp if value.parse::<std::net::IpAddr>().is_ok() => {
+                    "common.source.ip"
+                }
+                Dimension::SourceIp => "source.sourceIPAddress",
+                Dimension::ErrorCode => "source.errorCode",
+            };
+            json!({"field":path,"op":"eq","value":value})
+        })
+        .collect::<Vec<_>>();
+    let limit = get("limit")
+        .and_then(|value| value.parse().ok())
+        .unwrap_or(8);
+    Ok(Arguments {
+        interval,
+        group,
+        grain,
+        prefix,
+        predicates: serde_json::to_string(&predicates).map_err(|_| HELP)?,
+        selectors: predicates,
+        limit,
+    })
+}
+
+impl Engine<'_> {
+    pub(super) fn execute_cloudtrail_transfer(
+        &self,
+        call: &AuthorizedCall,
+        cancel: &CancellationToken,
+    ) -> Result<Vec<u8>, AppError> {
+        let args = parse(call.proposal_args()).map_err(|_| invalid())?;
+        let id = call.case_id();
+        let (entries, _) = self.verify_indexed_read_prefix(id, cancel)?;
+        let descriptor = current_descriptors(&entries)?.pop().ok_or_else(|| {
+            AppError::Policy("No current CloudTrail aggregate is available".into())
+        })?;
+        let observed = descriptor.observed;
+        let interval = args.interval.unwrap_or_else(|| {
+            observed
+                .first
+                .zip(observed.last)
+                .and_then(|(first, last)| {
+                    Some(Interval {
+                        start: first.0,
+                        end: last.0.checked_add(1)?,
+                    })
+                })
+                .unwrap_or(descriptor.coverage.requested)
+        });
+        let from = timestamp(interval.start, 0).ok_or_else(invalid)?;
+        let to = timestamp(interval.end, 0).ok_or_else(invalid)?;
+        let time = GraphQueryFilter::parse(Some(&from), Some(&to), None, None, None)
+            .map_err(|_| invalid())?;
+        let sources = descriptor
+            .coverage
+            .sources
+            .keys()
+            .map(|hash| EvidenceHash::parse(hash))
+            .collect::<Result<BTreeSet<_>, _>>()
+            .map_err(|_| invalid())?;
+        let mut query = EventQuery::for_cloudtrail_transfer(
+            time,
+            &args.predicates,
+            CloudTrailTransferPlan {
+                sources,
+                group: args.group,
+                grain: args.grain,
+                prefix: args.prefix,
+            },
+        )?;
+        query.limit = args.limit;
+        let policy = self.policy_for_case_unlocked(id)?;
+        let scoped = self.guard.case_evidence_guard(id);
+        let mut result = self.graph.query_indexed_events(
+            id,
+            &query,
+            EventReadContext {
+                guard: scoped.as_deref().unwrap_or(self.guard.as_ref()),
+                decoders: self.parser_catalog.as_ref(),
+                organization_scope: policy.scope.as_ref(),
+            },
+            cancel,
+        )?;
+        let transfer = result.cloudtrail_transfer.take().ok_or_else(invalid)?;
+        let mut reasons = result
+            .reasons
+            .iter()
+            .map(|reason| json!(reason))
+            .collect::<Vec<_>>();
+        let mut rejected = 0u64;
+        for source in descriptor.coverage.sources.values() {
+            rejected = rejected
+                .checked_add(source.rejected_records)
+                .ok_or_else(invalid)?;
+        }
+        if rejected != 0 || descriptor.coverage.unavailable_files != 0 {
+            reasons.push(json!("acquisition_incomplete"));
+        }
+        if transfer.totals.has_unavailable() {
+            reasons.push(json!("transfer_fields_unavailable"));
+        }
+        if transfer.grouping_partial {
+            reasons.push(json!("grouping_incomplete"));
+        }
+        let partial = !reasons.is_empty();
+        let first = observed.first.and_then(|(s, ns)| timestamp(s, ns));
+        let last = observed.last.and_then(|(s, ns)| timestamp(s, ns));
+        let outside = observed.outside(interval);
+        let rows = transfer.rows.iter().map(|row| json!({
+            "group":row.group,"object_bucket":row.object_bucket,"bucket_utc":row.bucket,"transfer":figures(&row.totals, partial)
+        })).collect::<Vec<_>>();
+        let mut output = json!({
+            "operation":"transfer",
+            // Read-time reduction has no registered aggregate artifact or aggregate citation.
+            "content_sha256":null,
+            "citations":sample_citations(&transfer.totals),
+            "filters":args.selectors,
+            "requested":{"from_inclusive":from,"to_exclusive":to},
+            "observed":{"first":first,"last":last},
+            "outside_observed":{
+                "before_first":outside.before_first.and_then(|(s, ns)| timestamp(s, ns)),
+                "after_last":outside.after_last.and_then(|(s, ns)| timestamp(s, ns)),
+            },
+            "coverage":if partial {"partial"} else {"complete for the acquired rows searched"},
+            "account_coverage":"Not established. Selectors, regions, accounts, trail start and continuity can limit CloudTrail evidence.",
+            "meaning":"AWS service perspectives. Only reported counters are summed. Missing values are unknown. Volume alone does not establish data exfiltration.",
+            "next_query":if partial {Some("Narrow the time range or add a source-native action or service filter, then read the cited rows with event_query.")} else {None},
+            "reasons":reasons,
+            "rejected_records":rejected,
+            "unavailable_files":descriptor.coverage.unavailable_files,
+            "transfer":figures(&transfer.totals, partial),
+            "groups":transfer.groups,
+            "rows":rows,
+        });
+        encode(&mut output, self.policy.max_model_result_bytes)
+    }
+}
+
+fn figures(totals: &TransferTotals, partial: bool) -> Value {
+    let report = |direction: &TransferDirection| {
+        json!({
+            "reported_bytes":(direction.recorded != 0).then(|| direction.bytes.to_string()),
+            "events_with_value":direction.recorded,
+            "events_without_value":direction.missing,
+            "events_with_unavailable_value":direction.unavailable,
+            "status":if direction.recorded == 0 {"not recorded"} else if partial || direction.missing > 0
+                || direction.unavailable > 0 {"partial sum"} else {"complete for acquired matches"},
+        })
+    };
+    json!({"incoming":report(&totals.incoming),"outgoing":report(&totals.outgoing),
+           "sample_record_citations":sample_citations(totals)})
+}
+
+fn sample_citations(totals: &TransferTotals) -> Vec<&str> {
+    totals
+        .reported_citations
+        .iter()
+        .chain(&totals.citations)
+        .take(3)
+        .map(String::as_str)
+        .collect()
+}
+
+fn encode(output: &mut Value, budget: usize) -> Result<Vec<u8>, AppError> {
+    loop {
+        let rows = output["rows"].as_array().ok_or_else(invalid)?.len();
+        let groups = output["groups"].as_u64().ok_or_else(invalid)?;
+        output["groups_omitted_from_display"] =
+            json!(groups.checked_sub(rows as u64).ok_or_else(invalid)?);
+        let heading = b"CloudTrail transfer bytes reported in acquired evidence. Check each direction's status.\n";
+        let bytes = serde_json::to_vec(output).map_err(|_| invalid())?;
+        if heading.len().saturating_add(bytes.len()) <= budget {
+            let mut answer = heading.to_vec();
+            answer.extend(bytes);
+            return Ok(answer);
+        }
+        if output["rows"].as_array_mut().and_then(Vec::pop).is_none() {
+            return Err(AppError::Policy(
+                "CloudTrail transfer coverage and citations exceed the tool result budget".into(),
+            ));
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn transfer_uses_native_selectors_and_rejects_an_invalid_prefix() {
+        let mut args = BTreeMap::from([
+            ("operation".into(), "transfer".into()),
+            ("transfer_group".into(), "object".into()),
+            ("filter_field".into(), "event.action".into()),
+            ("filter_value".into(), "GetObject".into()),
+        ]);
+        assert_eq!(
+            parse(&args).ok().map(|parsed| parsed.predicates),
+            Some(r#"[{"field":"source.eventName","op":"eq","value":"GetObject"}]"#.into())
+        );
+        args.insert("object_prefix".into(), "invalid\nvalue".into());
+        assert!(parse(&args).is_err());
+    }
+
+    #[test]
+    fn missing_metrics_are_not_zero_and_partial_is_explicit() {
+        let totals = TransferTotals::default();
+        assert_eq!(
+            figures(&totals, true)["incoming"]["reported_bytes"],
+            Value::Null
+        );
+        let measured = TransferTotals {
+            outgoing: TransferDirection {
+                recorded: 1,
+                missing: 1,
+                unavailable: 0,
+                bytes: 0,
+            },
+            ..TransferTotals::default()
+        };
+        assert_eq!(figures(&measured, false)["outgoing"]["reported_bytes"], "0");
+        assert_eq!(
+            figures(&measured, false)["outgoing"]["status"],
+            "partial sum"
+        );
+    }
+    #[test]
+    fn response_preserves_the_read_result_envelope_without_an_aggregate_hash() {
+        let mut payload = json!({
+            "content_sha256": null,
+            "citations": ["[record]"],
+            "groups": 1,
+            "rows": [format!("large {}", "x".repeat(4096))]
+        });
+        let result = encode(&mut payload, 400).unwrap();
+        let body = std::str::from_utf8(&result)
+            .unwrap()
+            .split_once('\n')
+            .unwrap()
+            .1;
+        let result: Value = serde_json::from_str(body).unwrap();
+        assert_eq!(result["groups_omitted_from_display"], 1);
+        assert!(result["content_sha256"].is_null());
+        assert_eq!(result["citations"], json!(["[record]"]));
+    }
+}
