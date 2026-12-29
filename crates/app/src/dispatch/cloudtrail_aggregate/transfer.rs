@@ -228,13 +228,19 @@ fn presentation(
 
 fn figures(totals: &TransferTotals, partial: bool) -> Value {
     let report = |direction: &TransferDirection| {
+        let status = match (direction.recorded, partial) {
+            (0, true) => "no value confirmed in evaluated matches",
+            (0, false) => "not recorded",
+            (_, true) => "partial sum",
+            (_, false) if direction.missing != 0 || direction.unavailable != 0 => "partial sum",
+            _ => "complete for acquired matches",
+        };
         json!({
             "reported_bytes":(direction.recorded != 0).then(|| direction.bytes.to_string()),
             "events_with_value":direction.recorded,
             "events_without_value":direction.missing,
             "events_with_unavailable_value":direction.unavailable,
-            "status":if direction.recorded == 0 {"not recorded"} else if partial || direction.missing > 0
-                || direction.unavailable > 0 {"partial sum"} else {"complete for acquired matches"},
+            "status":status,
         })
     };
     json!({"incoming":report(&totals.incoming),"outgoing":report(&totals.outgoing)})
