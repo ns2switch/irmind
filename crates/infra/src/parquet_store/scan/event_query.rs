@@ -831,11 +831,9 @@ impl<'case> Scan<'case> {
         schema: GuardRecordSchema,
     ) -> Result<Option<ScreenedProjection>, AppError> {
         let presentation_required = self.query.requests_screening();
-        let ssh_context = parser == "parser-linux"
-            && event
-                .event()
-                .categories()
-                .contains(EventCategory::Authentication);
+        let categories = event.event().categories();
+        let ssh_context =
+            parser == "parser-linux" && categories.contains(EventCategory::Authentication);
         let default = || {
             Some((
                 default_projection(event),
