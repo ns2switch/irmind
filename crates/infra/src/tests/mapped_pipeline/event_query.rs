@@ -959,6 +959,21 @@ fn cloudtrail_transfer_reduces_guarded_citable_rows_with_or_without_the_index() 
     assert!(indexed.reasons.is_empty(), "{:?}", indexed.reasons);
     assert_eq!(indexed.rows_pruned_by_index, 1);
     let indexed = indexed.cloudtrail_transfer.unwrap();
+    assert_cloudtrail_transfer_totals(&indexed, &source);
+
+    inventory.native_keys_admitted = false;
+    let full = read(&inventory);
+    assert!(full.reasons.is_empty(), "{:?}", full.reasons);
+    assert_eq!(
+        serde_json::to_value(indexed).unwrap(),
+        serde_json::to_value(full.cloudtrail_transfer.unwrap()).unwrap()
+    );
+}
+
+fn assert_cloudtrail_transfer_totals(
+    indexed: &irmind_app::event_query::TransferAnswer,
+    source: &irmind_domain::EvidenceHash,
+) {
     assert_eq!(indexed.totals.incoming.recorded, 1);
     assert_eq!(indexed.totals.incoming.missing, 1);
     assert_eq!(indexed.totals.incoming.bytes, 0);
@@ -972,13 +987,5 @@ fn cloudtrail_transfer_reduces_guarded_citable_rows_with_or_without_the_index() 
             format!("[{}#0]", source.as_str()),
             format!("[{}#1]", source.as_str())
         ]
-    );
-
-    inventory.native_keys_admitted = false;
-    let full = read(&inventory);
-    assert!(full.reasons.is_empty(), "{:?}", full.reasons);
-    assert_eq!(
-        serde_json::to_value(indexed).unwrap(),
-        serde_json::to_value(full.cloudtrail_transfer.unwrap()).unwrap()
     );
 }

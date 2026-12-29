@@ -649,20 +649,7 @@ fn cloudtrail_transfer_tool_binds_the_signed_source_inventory() {
                 )?;
                 (vec![call], String::new())
             } else {
-                let output = request
-                    .messages
-                    .iter()
-                    .find(|message| message.tool_call_id.as_deref() == Some("transfer"))
-                    .unwrap();
-                assert!(
-                    output.content.contains(r#""reported_bytes":"57""#),
-                    "{}",
-                    output.content
-                );
-                assert!(output.content.contains(r#""events_with_value":3"#));
-                assert!(output.content.contains(r#""events_without_value":3"#));
-                assert!(output.content.contains(r#""content_sha256":null"#));
-                assert!(!output.content.contains("[cloudtrail-aggregate:"));
+                assert_cloudtrail_transfer_reply(&request);
                 (Vec::new(), "Reported outbound bytes were recorded.".into())
             };
             Ok(irmind_app::single_completion_stream(
@@ -716,4 +703,21 @@ fn cloudtrail_transfer_tool_binds_the_signed_source_inventory() {
         .investigate(&case.id, "Summarize reported bytes", &capture)
         .unwrap();
     assert_eq!(capture.0.load(Ordering::SeqCst), 2);
+}
+
+fn assert_cloudtrail_transfer_reply(request: &irmind_app::CompletionRequest) {
+    let output = request
+        .messages
+        .iter()
+        .find(|message| message.tool_call_id.as_deref() == Some("transfer"))
+        .unwrap();
+    assert!(
+        output.content.contains(r#""reported_bytes":"57""#),
+        "{}",
+        output.content
+    );
+    assert!(output.content.contains(r#""events_with_value":3"#));
+    assert!(output.content.contains(r#""events_without_value":3"#));
+    assert!(output.content.contains(r#""content_sha256":null"#));
+    assert!(!output.content.contains("[cloudtrail-aggregate:"));
 }
