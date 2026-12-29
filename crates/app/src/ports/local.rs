@@ -235,6 +235,17 @@ pub trait EvidenceGraph: Send + Sync {
         limit: usize,
     ) -> Result<String, AppError>;
     fn raw_record(&self, id: &CaseId, hash: &str, index: usize) -> Result<String, AppError>;
+    fn network_summary(
+        &self,
+        _id: &CaseId,
+        _query: &irmind_domain::network_summary::NetworkSummaryQuery,
+        _guard: &dyn ContentGuard,
+        _cancel: &crate::CancellationToken,
+    ) -> Result<String, AppError> {
+        Err(AppError::Policy(
+            "Network summary unavailable for this store".into(),
+        ))
+    }
     fn query_indexed_events(
         &self,
         _id: &CaseId,

@@ -46,6 +46,7 @@ pub struct DecodeBudget {
     workers: std::num::NonZeroUsize,
     queued_bytes: usize,
     decoded_byte_ceiling: Option<u64>,
+    packet_ceiling: Option<u64>,
 }
 
 impl DecodeBudget {
@@ -54,6 +55,7 @@ impl DecodeBudget {
             workers: std::num::NonZeroUsize::MIN,
             queued_bytes: 0,
             decoded_byte_ceiling: None,
+            packet_ceiling: None,
         }
     }
 
@@ -62,6 +64,7 @@ impl DecodeBudget {
             workers,
             queued_bytes,
             decoded_byte_ceiling: None,
+            packet_ceiling: None,
         }
     }
 
@@ -73,6 +76,16 @@ impl DecodeBudget {
 
     pub const fn decoded_byte_ceiling(self) -> Option<u64> {
         self.decoded_byte_ceiling
+    }
+
+    #[must_use]
+    pub const fn with_packet_ceiling(mut self, ceiling: Option<u64>) -> Self {
+        self.packet_ceiling = ceiling;
+        self
+    }
+
+    pub const fn packet_ceiling(self) -> Option<u64> {
+        self.packet_ceiling
     }
 
     pub const fn workers(self) -> usize {

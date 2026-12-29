@@ -11,11 +11,11 @@ use std::{
 const LIMIT: u64 = NormalizedSourceBudget::MAX_DECODED_BYTES;
 pub(super) const SAMPLE_BYTES: usize = 64 * 1024;
 
-pub(super) fn is_gzip(bytes: &[u8]) -> bool {
+pub fn is_gzip(bytes: &[u8]) -> bool {
     bytes.starts_with(&[0x1f, 0x8b])
 }
 
-pub(super) fn prefix(mut input: impl Read) -> Result<(bool, impl Read), AppError> {
+pub fn prefix(mut input: impl Read) -> Result<(bool, impl Read), AppError> {
     let mut prefix = Vec::with_capacity(2);
     (&mut input)
         .take(2)
@@ -24,7 +24,7 @@ pub(super) fn prefix(mut input: impl Read) -> Result<(bool, impl Read), AppError
     Ok((is_gzip(&prefix), Cursor::new(prefix).chain(input)))
 }
 
-pub(super) fn sample(input: &[u8]) -> Vec<u8> {
+pub fn sample(input: &[u8]) -> Vec<u8> {
     let mut output = Vec::new();
     // A truncated sample can positively identify the format. The full
     // decode authenticates every member before staged output can be published.
@@ -34,14 +34,14 @@ pub(super) fn sample(input: &[u8]) -> Vec<u8> {
     output
 }
 
-pub(super) type Reader<'a, R> = BoundedSourceReader<'a, MultiGzDecoder<BoundedSourceReader<'a, R>>>;
+pub type Reader<'a, R> = BoundedSourceReader<'a, MultiGzDecoder<BoundedSourceReader<'a, R>>>;
 
-pub(super) fn reader<R: Read>(input: R, cancel: &CancellationToken, ceiling: u64) -> Reader<'_, R> {
+pub fn reader<R: Read>(input: R, cancel: &CancellationToken, ceiling: u64) -> Reader<'_, R> {
     let compressed = BoundedSourceReader::new(input, cancel, LIMIT);
     BoundedSourceReader::new(MultiGzDecoder::new(compressed), cancel, ceiling.min(LIMIT))
 }
 
-pub(super) fn check<R: Read, T>(
+pub fn check<R: Read, T>(
     input: &Reader<'_, R>,
     cancel: &CancellationToken,
     result: Result<T, AppError>,

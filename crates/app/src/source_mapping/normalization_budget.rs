@@ -4,6 +4,12 @@ use crate::{AppError, FixedAppError};
 pub enum NormalizedExpansionProfile {
     CompactFlow32,
     DecodedJson16,
+    PcapPackets {
+        packets: u64,
+        row_bytes: u64,
+        date_partitions: u64,
+        needs_sort: bool,
+    },
 }
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct NormalizedSourceBudget {
@@ -30,14 +36,28 @@ impl NormalizedSourceBudget {
     pub const fn profile(self) -> NormalizedExpansionProfile {
         self.profile
     }
+    pub const MAX_PCAP_PACKETS: u64 = 10_000_000;
+
     pub fn allowance(self) -> Result<u64, AppError> {
-        let factor = match self.profile {
-            NormalizedExpansionProfile::CompactFlow32 => 32,
-            NormalizedExpansionProfile::DecodedJson16 => 16,
+        let rows = match self.profile {
+            NormalizedExpansionProfile::CompactFlow32 => self.decoded_bytes.checked_mul(32),
+            NormalizedExpansionProfile::DecodedJson16 => self.decoded_bytes.checked_mul(16),
+            NormalizedExpansionProfile::PcapPackets {
+                packets,
+                row_bytes,
+                date_partitions,
+                ..
+            } => {
+                if packets > Self::MAX_PCAP_PACKETS
+                    || date_partitions > packets
+                    || row_bytes > packets * (48 * 1024)
+                {
+                    return Err(AppError::Fixed(FixedAppError::SourceLimit));
+                }
+                Some(row_bytes)
+            }
         };
-        self.decoded_bytes
-            .checked_mul(factor)
-            .and_then(|n| n.checked_add(64 * 1024 * 1024))
+        rows.and_then(|n| n.checked_add(64 * 1024 * 1024))
             .ok_or(AppError::Fixed(
                 FixedAppError::StorageNormalizedStagingSpace,
             ))

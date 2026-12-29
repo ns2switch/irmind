@@ -174,6 +174,29 @@ const GCP_FLOW: &[(&str, Kind)] = &[
     ("jsonPayload.end_time", Kind::Time),
     ("jsonPayload.reporter", Kind::Text),
 ];
+const PACKET_FIELDS: &[(&str, Kind)] = &[
+    ("packet_index", Kind::Unsigned),
+    ("decoded_offset", Kind::Text),
+    ("captured_length", Kind::Unsigned),
+    ("original_length", Kind::Unsigned),
+    ("transport_data_bytes", Kind::Unsigned),
+    ("source_ip", Kind::Ip),
+    ("destination_ip", Kind::Ip),
+    ("source_port", Kind::Unsigned),
+    ("destination_port", Kind::Unsigned),
+    ("transport", Kind::Text),
+    ("network_protocol", Kind::Text),
+    ("tcp_flags", Kind::Unsigned),
+    ("snapshot_truncated", Kind::Boolean),
+    ("dns.name", Kind::Text),
+    ("dns.response", Kind::Boolean),
+    ("http.method", Kind::Text),
+    ("http.host", Kind::Text),
+    ("http.uri", Kind::Text),
+    ("tls.sni", Kind::Text),
+    ("tls.offered_version", Kind::Text),
+    ("notice", Kind::Text),
+];
 const PARSERS: &[&str] = &[
     "parser-evtx",
     "parser-linux",
@@ -183,6 +206,7 @@ const PARSERS: &[&str] = &[
     "parser-vpc-flow",
     "parser-azure-flow",
     "parser-gcp-flow",
+    "parser-pcap",
 ];
 
 pub(super) fn family(request: &str, parser: &str) -> bool {
@@ -270,6 +294,7 @@ pub(super) fn lookup<'a>(parser: &str, name: &'a str) -> Option<Descriptor<'a>> 
         "parser-vpc-flow" if AWS_FLOW.contains(&field) => Kind::Text,
         "parser-azure-flow" if AZURE_FLOW.contains(&field) => Kind::Text,
         "parser-gcp-flow" => GCP_FLOW.iter().find(|(path, _)| *path == field)?.1,
+        "parser-pcap" => PACKET_FIELDS.iter().find(|(path, _)| *path == field)?.1,
         _ => return None,
     };
     Some(Descriptor {
