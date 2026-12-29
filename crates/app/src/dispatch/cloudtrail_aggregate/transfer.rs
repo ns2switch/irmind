@@ -321,22 +321,23 @@ mod tests {
         );
     }
     #[test]
-    fn response_preserves_the_read_result_envelope_without_an_aggregate_hash() {
+    fn response_preserves_the_read_result_envelope_without_an_aggregate_hash()
+    -> Result<(), Box<dyn std::error::Error>> {
         let mut payload = json!({
             "content_sha256": null,
             "citations": ["[record]"],
             "groups": 1,
             "rows": [format!("large {}", "x".repeat(4096))]
         });
-        let result = encode(&mut payload, 400).unwrap();
-        let body = std::str::from_utf8(&result)
-            .unwrap()
+        let result = encode(&mut payload, 400)?;
+        let body = std::str::from_utf8(&result)?
             .split_once('\n')
-            .unwrap()
+            .ok_or("missing transfer JSON result")?
             .1;
-        let result: Value = serde_json::from_str(body).unwrap();
+        let result: Value = serde_json::from_str(body)?;
         assert_eq!(result["groups_omitted_from_display"], 1);
         assert!(result["content_sha256"].is_null());
         assert_eq!(result["citations"], json!(["[record]"]));
+        Ok(())
     }
 }

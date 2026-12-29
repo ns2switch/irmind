@@ -148,8 +148,8 @@ impl ParquetStore {
             answer: EventQueryAnswer::default(),
             transfer: query
                 .cloudtrail_transfer
-                .as_ref()
-                .map(|_| Default::default()),
+                .is_some()
+                .then(irmind_app::event_query::TransferAccumulator::default),
             context,
         };
         scan.check_catalog_coverage();
@@ -798,8 +798,13 @@ impl<'case> Scan<'case> {
             self.limit(EventQueryLimit::IndexIncomplete);
             return Ok(());
         };
+        let schema = guard_schema(parser, binding);
+        if self.transfer.is_some() && schema != GuardRecordSchema::CloudTrail {
+            self.limit(EventQueryLimit::IndexIncomplete);
+            return Ok(());
+        }
         let Some((fields, notice, detections, hints)) =
-            self.project(&event, raw, parser, guard_schema(parser, binding))?
+            self.project(&event, raw, parser, schema)?
         else {
             return Ok(());
         };
@@ -825,10 +830,6 @@ impl<'case> Scan<'case> {
         parser: &str,
         schema: GuardRecordSchema,
     ) -> Result<Option<ScreenedProjection>, AppError> {
-        if self.transfer.is_some() && schema != GuardRecordSchema::CloudTrail {
-            self.limit(EventQueryLimit::IndexIncomplete);
-            return Ok(None);
-        }
         let presentation_required = self.query.requests_screening();
         let ssh_context = parser == "parser-linux"
             && event
@@ -895,22 +896,7 @@ impl<'case> Scan<'case> {
                 return Ok(None);
             }
         }
-        if let Some((accumulator, plan)) = self
-            .transfer
-            .as_mut()
-            .zip(self.query.cloudtrail_transfer.as_ref())
-        {
-            if !has_source
-                || !accumulator.observe(
-                    plan,
-                    event,
-                    event.timestamp().ok_or_else(invalid_source)?,
-                    &raw,
-                    &visible,
-                )?
-            {
-                self.limit(EventQueryLimit::FieldUnavailable);
-            }
+        if self.observe_transfer(event, &raw, &visible, has_source)? {
             return Ok(None);
         }
         let fields = self.project_fields(event, parser, &visible, has_source, schema);
@@ -925,6 +911,34 @@ impl<'case> Scan<'case> {
             screened.detections,
             hints,
         )))
+    }
+
+    fn observe_transfer(
+        &mut self,
+        event: &CommonEventV1,
+        raw: &Value,
+        visible: &Value,
+        has_source: bool,
+    ) -> Result<bool, AppError> {
+        if let Some((accumulator, plan)) = self
+            .transfer
+            .as_mut()
+            .zip(self.query.cloudtrail_transfer.as_ref())
+        {
+            if !has_source
+                || !accumulator.observe(
+                    plan,
+                    event,
+                    event.timestamp().ok_or_else(invalid_source)?,
+                    raw,
+                    visible,
+                )?
+            {
+                self.limit(EventQueryLimit::FieldUnavailable);
+            }
+            return Ok(true);
+        }
+        Ok(false)
     }
 
     fn project_fields(
