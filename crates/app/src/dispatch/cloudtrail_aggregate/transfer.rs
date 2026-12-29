@@ -1,6 +1,6 @@
 use super::{arguments, invalid, timestamp};
 use crate::{
-    AppError, AuthorizedCall, CancellationToken, Engine, GraphQueryFilter,
+    AppError, AuthorizedCall, CancellationToken, Engine, GraphQueryFilter, VerifiedIndexedCase,
     cloudtrail_aggregate::{
         Descriptor, Dimension, Interval, InvestigationQuery, current_descriptors,
     },
@@ -89,10 +89,22 @@ impl Engine<'_> {
     ) -> Result<Vec<u8>, AppError> {
         let args = parse(call.proposal_args()).map_err(|_| invalid())?;
         let id = call.case_id();
-        let (entries, _) = self.verify_indexed_read_prefix(id, cancel)?;
-        let descriptor = current_descriptors(&entries)?.pop().ok_or_else(|| {
-            AppError::Policy("No current CloudTrail aggregate is available".into())
-        })?;
+        let (entries, operation_head) = self.verify_indexed_read_prefix(id, cancel)?;
+        let verified = VerifiedIndexedCase {
+            id,
+            entries: &entries,
+            operation_head,
+        };
+        let mut descriptor = current_descriptors(verified.entries())?
+            .pop()
+            .ok_or_else(|| {
+                AppError::Policy("No current CloudTrail aggregate is available".into())
+            })?;
+        self.graph
+            .bind_cloudtrail_aggregate_inventory(&verified, &mut descriptor)?;
+        if descriptor.coverage.sources.is_empty() {
+            return Err(invalid());
+        }
         let observed = descriptor.observed;
         let interval = args.interval.unwrap_or_else(|| {
             observed

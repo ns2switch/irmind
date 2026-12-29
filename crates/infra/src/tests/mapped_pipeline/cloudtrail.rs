@@ -621,3 +621,99 @@ fn signed_new_case_cloudtrail_derivative_is_recalculated_before_sealing() {
     assert_eq!(verified.format_version, 12);
     assert!(verified.cloudtrail_aggregates_local_only);
 }
+
+#[test]
+fn cloudtrail_transfer_tool_binds_the_signed_source_inventory() {
+    use irmind_app::{CompletionRequest, LlmPort, ModelResponse, ModelStream, ModelToolCall};
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    struct CaptureTransfer(AtomicUsize);
+
+    #[irmind_app::async_trait]
+    impl LlmPort for CaptureTransfer {
+        async fn complete(
+            &self,
+            request: CompletionRequest,
+            _: &CancellationToken,
+        ) -> Result<ModelStream, AppError> {
+            let first = self.0.fetch_add(1, Ordering::SeqCst) == 0;
+            let name = "cloudtrail_aggregate";
+            let (calls, text) = if first {
+                assert!(request.tools.iter().any(|tool| tool.name == name));
+                let call = ModelToolCall::from_proposal(
+                    "transfer",
+                    irmind_domain::ProposedCall {
+                        tool: irmind_domain::Tool::CloudTrailAggregate,
+                        args: BTreeMap::from([("operation".into(), "transfer".into())]),
+                    },
+                )?;
+                (vec![call], String::new())
+            } else {
+                let output = request
+                    .messages
+                    .iter()
+                    .find(|message| message.tool_call_id.as_deref() == Some("transfer"))
+                    .unwrap();
+                assert!(
+                    output.content.contains(r#""reported_bytes":"57""#),
+                    "{}",
+                    output.content
+                );
+                assert!(output.content.contains(r#""events_with_value":3"#));
+                assert!(output.content.contains(r#""events_without_value":3"#));
+                assert!(output.content.contains(r#""content_sha256":null"#));
+                assert!(!output.content.contains("[cloudtrail-aggregate:"));
+                (Vec::new(), "Reported outbound bytes were recorded.".into())
+            };
+            Ok(irmind_app::single_completion_stream(
+                ModelResponse {
+                    raw: String::new(),
+                    text,
+                    calls,
+                    truncated: false,
+                },
+                None,
+            ))
+        }
+    }
+
+    let root = tempfile::tempdir().unwrap();
+    let catalog = Arc::new(
+        MappingCatalog::freeze(
+            vec![Arc::new(JsonSourceDecoder)],
+            vec![Arc::new(
+                irmind_mod_mapping_cloudtrail::CloudTrailMapping::new().unwrap(),
+            )],
+        )
+        .unwrap(),
+    );
+    let (store, engine, catalog) = fixture_catalog(root.path(), catalog);
+    let case = engine
+        .create_case("Synthetic transfer totals", "local only")
+        .unwrap();
+    let parser = catalog
+        .decoder_selection("parser-json", "json-source-v1")
+        .unwrap();
+    let cancel = CancellationToken::new();
+    let large = LargeCaseUseCases {
+        engine: &engine,
+        store: store.as_ref(),
+        parser: &parser,
+    };
+    ingest(&large, &case.id, root.path(), &cancel, |record| {
+        record["additionalEventData"] = serde_json::json!({"bytesTransferredOut":19});
+    });
+    let interval = irmind_app::cloudtrail_aggregate::Interval::from_utc(
+        "2026-11-01T00:00:00Z",
+        "2026-11-01T01:00:00Z",
+    )
+    .unwrap();
+    engine
+        .materialize_cloudtrail_aggregate(&case.id, interval, &cancel)
+        .unwrap();
+    let capture = CaptureTransfer(AtomicUsize::new(0));
+    engine
+        .investigate(&case.id, "Summarize reported bytes", &capture)
+        .unwrap();
+    assert_eq!(capture.0.load(Ordering::SeqCst), 2);
+}
