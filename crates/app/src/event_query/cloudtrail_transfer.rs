@@ -1,4 +1,4 @@
-//! Reduces only the guarded view of authenticated CloudTrail rows.
+//! Reduces only the guarded view of authenticated `CloudTrail` rows.
 use super::{EventQuery, Predicate, parse_predicates};
 use crate::{AppError, IndexedTime, event_query::invalid};
 use irmind_domain::{CommonEventV1, EvidenceHash, GraphQueryFilter};
@@ -214,6 +214,39 @@ struct GroupKey {
     object_bucket: Option<String>,
 }
 
+impl GroupKey {
+    fn from_plan(
+        plan: &CloudTrailTransferPlan,
+        time: IndexedTime,
+        raw: &Value,
+        visible: &Value,
+    ) -> Result<Self, ()> {
+        let find = |group, path| {
+            grouped_value(group, raw.pointer(path), visible.pointer(path))
+                .map(|value| value.map(str::to_owned))
+        };
+        let value = plan
+            .group
+            .pointer()
+            .map(|path| find(plan.group, path))
+            .transpose()?
+            .flatten();
+        let object_bucket = if matches!(plan.group, TransferGroup::Object) {
+            find(
+                TransferGroup::Bucket,
+                "/source/requestParameters/bucketName",
+            )?
+        } else {
+            None
+        };
+        Ok(Self {
+            value,
+            bucket_time: plan.grain.and_then(|grain| grain.bucket(time)),
+            object_bucket,
+        })
+    }
+}
+
 #[derive(Default)]
 pub struct TransferAccumulator {
     totals: TransferTotals,
@@ -248,38 +281,9 @@ impl TransferAccumulator {
             }
         }
         self.totals.observe(raw, visible, event.origin())?;
-        let group = match plan.group.pointer() {
-            None => None,
-            Some(path) => match grouped_value(plan.group, raw.pointer(path), visible.pointer(path))
-            {
-                Ok(value) => value.map(str::to_owned),
-                Err(()) => {
-                    self.grouping_partial = true;
-                    return Ok(false);
-                }
-            },
-        };
-        let object_bucket = if matches!(plan.group, TransferGroup::Object) {
-            let path = "/source/requestParameters/bucketName";
-            match grouped_value(
-                TransferGroup::Bucket,
-                raw.pointer(path),
-                visible.pointer(path),
-            ) {
-                Ok(value) => value.map(str::to_owned),
-                Err(()) => {
-                    self.grouping_partial = true;
-                    return Ok(false);
-                }
-            }
-        } else {
-            None
-        };
-        let bucket_time = plan.grain.and_then(|grain| grain.bucket(time));
-        let key = GroupKey {
-            value: group,
-            bucket_time,
-            object_bucket,
+        let Ok(key) = GroupKey::from_plan(plan, time, raw, visible) else {
+            self.grouping_partial = true;
+            return Ok(false);
         };
         let entry_bytes = 768
             + [&key.value, &key.bucket_time, &key.object_bucket]
