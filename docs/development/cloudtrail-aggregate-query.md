@@ -51,6 +51,17 @@ Narrowing row queries using the aggregate is tracked in [#543](https://github.co
 Use `common.source.ip` for a normalized IP when following a pivot back to
 `event_query`.
 
+Use `activity` for first and last observations of an ARN, a case access-key
+pseudonym, or an address. Compare exact counts or ranks over separate UTC
+intervals to check a change in behavior. For an issued session, inspect the
+issuing event's `source.responseElements.credentials.accessKeyId` and query
+subsequent use through `source.userIdentity.accessKeyId` with that pseudonym.
+The records must establish the relationship.
+
+Use a typed action, service or error filter in `event_query` to benefit from
+the native index. A string in a free-text search can occur anywhere in the
+record, so a different native key alone cannot rule out a text match.
+
 Count and absence queries return the confirmed minimum and the possible upper
 bound when coverage allows one. A zero is conclusive only when both bounds are
 zero. Rankings distinguish a confirmed first place from a rank that could
@@ -63,7 +74,7 @@ activity from outside that scope, including through a zero or distinct count.
 A query under an organization grant requires independently scoped inputs
 before aggregation and proof of which inputs it covered.
 
-Case format 9 builds the signed combination table after local ingestion.
+Local CloudTrail ingestion builds the signed combination table in cases that support it.
 Its descriptor commits to the authenticated inventories and coverage. The
 temporary reduction database is private to the case and is discarded after
 publishing the ordered, dictionary-compressed Parquet.
@@ -73,7 +84,7 @@ the answer. Buckets are UTC dates or RFC 3339 hours, and observation endpoints
 use RFC 3339. A distinct ranking states its dimension and provides each
 group's confirmed event count separately from its distinct value count.
 
-Each aggregate result returns `[cloudtrail-aggregate:<content_sha256>]`
+Each signed combination-table result returns `[cloudtrail-aggregate:<content_sha256>]`
 before any row citations, including results with zero matches. For each
 aggregate citation in an answer, IRMind checks that the digest is registered
 in the case's authenticated audit chain and that the model received it as a
