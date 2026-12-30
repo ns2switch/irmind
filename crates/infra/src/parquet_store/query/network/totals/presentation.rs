@@ -76,6 +76,12 @@ struct RowValue {
 }
 
 #[derive(Default)]
+struct IntervalCoverage {
+    cut_bucket: bool,
+    undated_bucket: bool,
+}
+
+#[derive(Default)]
 struct ResultSet {
     total: Volume,
     other: Volume,
@@ -84,8 +90,7 @@ struct ResultSet {
     direction: BTreeMap<&'static str, Volume>,
     rows: BTreeMap<Row, RowValue>,
     hidden_names: u64,
-    partial_edge: bool,
-    omitted_unknown_time: bool,
+    interval_coverage: IntervalCoverage,
     rows_limited: bool,
     partial_scan: bool,
 }
@@ -158,11 +163,11 @@ impl ResultSet {
             Inclusion::All => true,
             Inclusion::None => false,
             Inclusion::Edge => {
-                self.partial_edge = true;
+                self.interval_coverage.cut_bucket = true;
                 false
             }
             Inclusion::UnknownTime => {
-                self.omitted_unknown_time = true;
+                self.interval_coverage.undated_bucket = true;
                 false
             }
         }
@@ -202,7 +207,9 @@ impl ResultSet {
         view: NetworkView,
         internal: &InternalNetworks,
     ) -> Result<String, AppError> {
-        let total_complete = !self.partial_edge && !self.omitted_unknown_time && !self.partial_scan;
+        let total_complete = !self.interval_coverage.cut_bucket
+            && !self.interval_coverage.undated_bucket
+            && !self.partial_scan;
         let detail_complete = total_complete
             && self.other.packets == 0
             && !self.rows_limited
@@ -222,8 +229,8 @@ impl ResultSet {
             "basis":"authenticated totals collected during import", "packets_covered":self.total.packets,
             "coverage_notice":"Counts describe the capture. A high volume is a lead to investigate.",
             "scope_notice":query.time.coverage_notice(),
-            "interval_edges_omitted":self.partial_edge,
-            "undated_buckets_omitted":self.omitted_unknown_time, "other_groups":self.other.json(),
+            "interval_edges_omitted":self.interval_coverage.cut_bucket,
+            "undated_buckets_omitted":self.interval_coverage.undated_bucket, "other_groups":self.other.json(),
             "rank_groups_limited":self.rows_limited, "unknown_dns_question_names":self.hidden_names,
             "internal_ranges":internal.labels().collect::<Vec<_>>(),
             "total":self.total.json(), "dns_volume":self.dns.json(), "icmp_volume":self.icmp.json(),
@@ -443,7 +450,7 @@ mod tests {
         let mut result = ResultSet::default();
         assert!(result.included(&Window(None), &volume));
         assert!(!result.included(&Window(Some(((200, 0), (300, 0)))), &volume));
-        assert!(result.omitted_unknown_time);
-        assert!(!result.partial_edge);
+        assert!(result.interval_coverage.undated_bucket);
+        assert!(!result.interval_coverage.cut_bucket);
     }
 }
