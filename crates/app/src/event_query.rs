@@ -9,7 +9,7 @@ pub(crate) use cloudtrail_transfer::{TransferDirection, TransferTotals};
 pub(crate) use fields::cloudtrail_excerpt;
 pub use fields::common_values;
 
-use crate::{AppError, FixedAppError, IndexedTime};
+use crate::{AppError, FixedAppError, IndexedTime, cloudtrail_aggregate::selector};
 use irmind_domain::{
     CommonEventV1, EntityRole, EventCategory, EventOutcome, EventType, EvidenceHash,
     GraphQueryFilter, ObservedEntityKind,
@@ -107,6 +107,17 @@ fn parse_predicates(
         return Err("predicates accepts at most four conditions. Remove extra conditions.");
     }
     for predicate in &predicates {
+        if predicate.has_display_marker() {
+            return Err(selector::MASKED_HELP);
+        }
+        if predicate.field() == selector::ARN
+            && let Predicate::Eq { value, .. } = predicate
+            && value.as_str().is_some_and(|text| {
+                text.starts_with("name:") && selector::iam_selector(text).is_none()
+            })
+        {
+            return Err("Use name:user/Name or name:role/Name for an exact CloudTrail IAM name.");
+        }
         predicate.validate(parser).map_err(|_| "predicates has an unsupported field, operator or value. For CloudTrail use source.userIdentity.arn with eq and the exact ARN, or a common.* field from the schema. Do not copy CloudTrail aggregate dimension names into predicates.")?;
     }
     Ok(predicates)
@@ -144,6 +155,9 @@ impl EventQuery {
             .map(EventOutcome::parse)
             .transpose()
             .map_err(|_| "Use an outcome allowed by the event_query schema.")?;
+        if get("entity_value").is_some_and(selector::display_marker) {
+            return Err(selector::MASKED_HELP);
+        }
         let entity = parse_entity(get("entity_kind"), get("entity_value"), get("entity_role")).map_err(|_| "entity_kind and entity_value must be supplied together. Choose an allowed entity_kind and an optional valid entity_role.")?;
         let observe_bounds = parse_observation(
             get("observation"),
@@ -312,8 +326,13 @@ impl EventQuery {
             }
             let value = descriptor.get(raw);
             let screened = descriptor.get(visible);
-            if predicate.is_aws_key_filter() {
-                match predicate.matches_aws_witness(value, screened, schema) {
+            let comparison = if predicate.is_aws_key_filter() {
+                Some(predicate.matches_aws_witness(value, screened, schema))
+            } else {
+                predicate.matches_iam_name(value, screened, schema)
+            };
+            if let Some(comparison) = comparison {
+                match comparison {
                     EventMatch::Match => continue,
                     EventMatch::Different => return EventMatch::Different,
                     EventMatch::Unavailable => {
@@ -537,6 +556,52 @@ impl Predicate {
         self.field()
             .strip_prefix("source.")
             .is_some_and(|field| crate::case_aws_key::AWS_ACCESS_KEY_FIELDS.contains(&field))
+    }
+
+    fn has_display_marker(&self) -> bool {
+        let masked = |value: &Value| value.as_str().is_some_and(selector::display_marker);
+        match self {
+            Self::Eq { value, .. } => {
+                masked(value)
+                    && !(self.is_aws_key_filter()
+                        && value
+                            .as_str()
+                            .is_some_and(crate::case_aws_key::is_aws_key_alias))
+            }
+            Self::Contains { value, .. } => selector::display_marker(value),
+            Self::Range { min, max, .. } => masked(min) || masked(max),
+        }
+    }
+
+    fn matches_iam_name(
+        &self,
+        raw: Option<&Value>,
+        visible: Option<&Value>,
+        schema: crate::GuardRecordSchema,
+    ) -> Option<EventMatch> {
+        let Self::Eq { field, value } = self else {
+            return None;
+        };
+        let expected = value.as_str()?;
+        if field != selector::ARN || selector::iam_selector(expected).is_none() {
+            return None;
+        }
+        if schema != crate::GuardRecordSchema::CloudTrail {
+            return Some(EventMatch::Unavailable);
+        }
+        Some(match (raw, visible.and_then(Value::as_str)) {
+            (None | Some(Value::Null), _) => EventMatch::Different,
+            (Some(Value::String(raw)), Some(visible))
+                if selector::same_visible_iam_name(raw, visible) =>
+            {
+                if selector::iam_matches(raw, expected) {
+                    EventMatch::Match
+                } else {
+                    EventMatch::Different
+                }
+            }
+            _ => EventMatch::Unavailable,
+        })
     }
 
     fn matches_aws_witness(

@@ -95,7 +95,7 @@ impl Engine<'_> {
     }
 }
 
-use crate::cloudtrail_aggregate::{AggregateRow, DenialGrain, TupleRow};
+use crate::cloudtrail_aggregate::{AggregateRow, DenialGrain, TupleRow, selector};
 use std::collections::{BTreeMap, BTreeSet};
 #[derive(Serialize)]
 struct PresentedRow<'a> {
@@ -107,6 +107,8 @@ struct PresentedRow<'a> {
     maximum_possible: Option<u64>,
     first: Option<String>,
     last: Option<String>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    follow_up: Vec<serde_json::Value>,
     #[serde(flatten)]
     evidence: RowEvidence,
 }
@@ -120,6 +122,8 @@ struct PresentedTuple<'a> {
     confirmed_events: Option<u64>,
     first: Option<String>,
     last: Option<String>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    follow_up: Vec<serde_json::Value>,
     #[serde(flatten)]
     evidence: RowEvidence,
 }
@@ -165,9 +169,12 @@ impl RowEvidence {
             end.and_then(|end| {
                 let from = timestamp(seconds, nanos)?;
                 let to = timestamp(end.0, end.1)?;
-                let predicates = filters.filter(|(field, value)| *field != Dimension::PrincipalArn || !value.starts_with("name:")).take(4).map(|(field, value)| {
-                    serde_json::json!({"field":field.event_query_field(),"op":"eq","value":value})
-                }).collect::<Vec<_>>();
+                let predicates = filters.filter_map(|(field, value)| {
+                    let name = (field == Dimension::PrincipalArn).then(|| selector::iam_name(value)).flatten();
+                    let value = name.as_deref().unwrap_or(value);
+                    (!selector::display_marker(value) || field == Dimension::AccessKey)
+                        .then(|| serde_json::json!({"field":field.event_query_field(),"op":"eq","value":value}))
+                }).take(4).collect::<Vec<_>>();
                 Some(serde_json::json!({
                     "parser":"parser-json","from":from,"to":to,"order":"asc","limit":"20",
                     "predicates":serde_json::to_string(&predicates).ok()?
@@ -496,9 +503,29 @@ fn render(
         InvestigationQuery::DenialTrend { grain, .. } => *grain,
         _ => DenialGrain::Hour,
     };
-    let summary = format!("{} {summary}", describe_query(query, requested));
+    let mut summary = format!("{} {summary}", describe_query(query, requested));
     let omitted_for_selection = omitted_rows(&answer, query);
     let matching_records = matching_records(&answer, query);
+    let identity_count = matches!(
+        query,
+        InvestigationQuery::Count { .. } | InvestigationQuery::CountWhere { .. }
+    ) && query_filters(query).any(|(field, _)| {
+        matches!(
+            field,
+            Dimension::PrincipalArn | Dimension::PrincipalId | Dimension::AccessKey
+        )
+    });
+    if identity_count {
+        use std::fmt::Write as _;
+        let cite = crate::citation_support::aggregate_citation(&answer.descriptor.content_sha256);
+        let _ = write!(summary, " Summary citation: {cite}.");
+        if let Some(record) = matching_records
+            .as_ref()
+            .and_then(|row| row.first_citation.as_ref())
+        {
+            let _ = write!(summary, " First matching record: {record}.");
+        }
+    }
     let presentation = Presentation {
         citations: Vec::new(),
         specification: &answer.descriptor.specification,
@@ -624,6 +651,9 @@ impl<'a> Presentation<'a> {
                 maximum_possible: row.maximum_possible,
                 first: timestamp(row.first_seconds_utc, row.first_subsecond_nanos),
                 last: timestamp(row.last_seconds_utc, row.last_subsecond_nanos),
+                follow_up: selector::follow_up(row.dimension, &row.value)
+                    .into_iter()
+                    .collect(),
                 evidence: RowEvidence::new(
                     &row.first,
                     &row.last,
@@ -645,6 +675,11 @@ impl<'a> Presentation<'a> {
                 confirmed_events: self.tuple_distinct_by.map(|_| row.event_count),
                 first: timestamp(row.first_time.0, row.first_time.1),
                 last: timestamp(row.last_time.0, row.last_time.1),
+                follow_up: row
+                    .values
+                    .iter()
+                    .filter_map(|(field, value)| selector::follow_up(*field, value.as_deref()?))
+                    .collect(),
                 evidence: RowEvidence::new(
                     &row.first,
                     &row.last,

@@ -17,6 +17,7 @@ mod commitment;
 pub use commitment::{COMBINATION_SPECIFICATION, CombinationDescriptor};
 mod query;
 mod receipt;
+pub(crate) mod selector;
 pub use receipt::{
     CloudTrailIngestCleanup, current_descriptors, is_evidence_checkpoint, registered_descriptors,
 };

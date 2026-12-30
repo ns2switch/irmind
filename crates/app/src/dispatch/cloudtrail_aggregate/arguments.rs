@@ -31,7 +31,7 @@ const ALIASES: [(&str, Dimension); 10] = [
 
 pub(crate) const DESCRIPTION: &str = concat!(
     "Query signed local CloudTrail coverage. Count includes zero when coverage is complete; rank defaults to event.action and orders groups by events or distinct values; denials returns a trend; activity gives first and last observations. ",
-    "Use exact filters with count, rank, or transfer. Each exact filter pairs filter_field with filter_value (same suffix). For count or rank, use missing_field alone for an absent field. For a masked IAM ARN, count and rank can select an exact resource name with filter_field=aws.cloudtrail.user_identity.arn and filter_value=name:user/Name or name:role/Name. A name can match multiple accounts. Group by ARN to distinguish them. ",
+    "Use exact filters with count, rank, or transfer. Each exact filter pairs filter_field with filter_value (same suffix). For count or rank, use missing_field alone for an absent field. Copy the follow_up field and value from the matching identity row. For an IAM ARN with a protected account, use name:user/Name or name:role/Name with aws.cloudtrail.user_identity.arn. Group by ARN to distinguish accounts. ",
     "For activity use pivot and value alone to select an IP, ARN or access-key pseudonym. For rank, distinct_by must differ from each group_by. Omit distinct_by to rank by event count. With distinct_by set, tuple count is distinct values and confirmed_events counts events. The group count describes how many groups matched. Use case access-key pseudonyms. Dates and hours are UTC. Copy the returned citations. Transfer sums reported incoming and outgoing bytes, with separate missing and unavailable counts. Set operation=transfer, optional transfer_group (all, identity, access_key, address, bucket, object), object_prefix, grain, and exact filter pairs. A partial sum or high volume does not establish a leak. Examples:\n",
     r#"{"operation":"count","filter_field":"event.action","filter_value":"DescribeRegions","missing_field":"error.code"}"#,
     "\n",
@@ -92,7 +92,7 @@ fn dimension(field: &str) -> Option<Dimension> {
         })
 }
 
-fn value(dimension: Dimension, raw: &str) -> Result<String, &'static str> {
+pub(super) fn value(dimension: Dimension, raw: &str) -> Result<String, &'static str> {
     let value = if dimension == Dimension::SourceIp {
         raw.parse::<std::net::IpAddr>()
             .map_or_else(|_| raw.to_owned(), |ip| ip.to_string())
@@ -105,11 +105,9 @@ fn value(dimension: Dimension, raw: &str) -> Result<String, &'static str> {
     })
     .valid_public_selector()
     {
-        return Err(if dimension == Dimension::AccessKey {
-            "The value for aws.cloudtrail.user_identity.access_key_id must be a case access-key pseudonym copied verbatim. Omit the filter if none is available."
-        } else {
-            FILTER_ERROR
-        });
+        return Err(crate::cloudtrail_aggregate::selector::help_for_aggregate(
+            dimension, raw,
+        ));
     }
     Ok(value)
 }
@@ -192,8 +190,7 @@ fn activity_query<'a>(
         .and_then(dimension)
         .filter(|d| PIVOTS.contains(d))
         .ok_or(ACTIVITY_EXAMPLE)?;
-    let value =
-        value(pivot, get("value").ok_or(ACTIVITY_EXAMPLE)?).map_err(|_| ACTIVITY_EXAMPLE)?;
+    let value = value(pivot, get("value").ok_or(ACTIVITY_EXAMPLE)?)?;
     let query = InvestigationQuery::Activity { pivot, value };
     query
         .valid_public_selector()

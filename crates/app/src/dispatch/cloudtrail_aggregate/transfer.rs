@@ -2,7 +2,7 @@ use super::{arguments, invalid, timestamp};
 use crate::{
     AppError, AuthorizedCall, CancellationToken, Engine, GraphQueryFilter, VerifiedIndexedCase,
     cloudtrail_aggregate::{
-        Descriptor, Dimension, Interval, InvestigationQuery, current_descriptors,
+        Descriptor, Dimension, Interval, InvestigationQuery, current_descriptors, selector,
     },
     event_query::{
         CloudTrailTransferPlan, EventQuery, EventQueryAnswer, EventReadContext, TransferDirection,
@@ -37,6 +37,9 @@ pub(super) fn parse(args: &BTreeMap<String, String>) -> Result<Arguments, &'stat
         .transpose()?;
     let prefix = get("object_prefix")
         .map(|raw| {
+            if selector::display_marker(raw) {
+                return Err(selector::MASKED_HELP);
+            }
             (!raw.is_empty() && raw.len() <= 512 && !raw.chars().any(char::is_control))
                 .then(|| raw.to_owned())
                 .ok_or(HELP)
@@ -46,14 +49,6 @@ pub(super) fn parse(args: &BTreeMap<String, String>) -> Result<Arguments, &'stat
     else {
         return Err(HELP);
     };
-    if filters
-        .get(&Dimension::PrincipalArn)
-        .is_some_and(|arn| arn.starts_with("name:"))
-    {
-        return Err(
-            "Transfer requires an exact ARN. Use count or rank to select an IAM resource by name.",
-        );
-    }
     let predicates = filters
         .into_iter()
         .map(|(field, value)| {
@@ -160,8 +155,14 @@ impl Engine<'_> {
             },
             cancel,
         )?;
-        let mut output =
-            presentation(result, &descriptor, interval, (&from, &to), &args.selectors)?;
+        let mut output = presentation(
+            result,
+            &descriptor,
+            interval,
+            (&from, &to),
+            &args.selectors,
+            args.group,
+        )?;
         encode(&mut output, self.policy.max_model_result_bytes)
     }
 }
@@ -172,6 +173,7 @@ fn presentation(
     interval: Interval,
     (from, to): (&str, &str),
     selectors: &[Value],
+    group: TransferGroup,
 ) -> Result<Value, AppError> {
     let observed = descriptor.observed;
     let transfer = result.cloudtrail_transfer.ok_or_else(invalid)?;
@@ -203,11 +205,22 @@ fn presentation(
         .rows
         .iter()
         .map(|row| {
-            json!({
+            let dimension = match group {
+                TransferGroup::Identity => Some(Dimension::PrincipalArn),
+                TransferGroup::AccessKey => Some(Dimension::AccessKey),
+                _ => None,
+            };
+            let follow_up = dimension.zip(row.group.as_deref())
+                .and_then(|(dimension, value)| selector::follow_up(dimension, value));
+            let mut item = json!({
                 "group":row.group, "object_bucket":row.object_bucket, "bucket_utc":row.bucket,
                 "transfer":figures(&row.totals, partial), "citations":sample_citations(&row.totals),
                 "first_citation":row.totals.first_citation(), "last_citation":row.totals.last_citation()
-            })
+            });
+            if let Some(follow_up) = follow_up {
+                item["follow_up"] = follow_up;
+            }
+            item
         })
         .collect::<Vec<_>>();
     Ok(json!({

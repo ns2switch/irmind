@@ -26,6 +26,27 @@ use crate::{
 };
 
 fn invalid_structured_proposal(proposal: &ProposedCall) -> Option<&'static str> {
+    use crate::cloudtrail_aggregate::selector;
+    let searchable: &[&str] = match proposal.tool {
+        Tool::EvidenceSearch | Tool::TextSearch => &["query"],
+        Tool::EntityLookup | Tool::EntityTimeline | Tool::Neighbors => &["value"],
+        Tool::GraphPath => &["from_value", "to_value"],
+        _ => &[],
+    };
+    if searchable.iter().any(|key| {
+        proposal
+            .args
+            .get(*key)
+            .is_some_and(|value| selector::display_marker(value))
+    }) {
+        return Some(selector::MASKED_HELP);
+    }
+    if proposal.tool == Tool::EventQuery
+        && crate::event_query::EventQuery::parse_with_argument_feedback(&proposal.args)
+            .is_err_and(|reason| reason == selector::MASKED_HELP)
+    {
+        return Some(selector::MASKED_HELP);
+    }
     match proposal.tool {
         Tool::SourceQuery
             if crate::source_queries::SourceQueryV1::from_proposal(&proposal.args).is_err() =>

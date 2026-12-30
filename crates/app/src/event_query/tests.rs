@@ -378,3 +378,46 @@ fn model_header_counts_native_checks_as_inspected_without_exposing_the_index() {
         "Event query [2025-01-01T10:00:00Z, 2025-01-01T11:00:00Z): complete 1 sources, 1 files and 8 rows inspected; 0 hits returned.\n"
     );
 }
+
+#[test]
+fn cloudtrail_iam_selector_uses_only_the_visible_resource_name() -> Result<(), AppError> {
+    let args = |value| {
+        [
+            ("parser".into(), "parser-json".into()),
+            (
+                "predicates".into(),
+                json!([{
+                    "field":"source.userIdentity.arn","op":"eq","value":value,
+                }])
+                .to_string(),
+            ),
+        ]
+        .into()
+    };
+    let raw = json!({"userIdentity":{"arn":"arn:aws:iam::123456789012:user/team/Reader"}});
+    let visible = json!({"userIdentity":{"arn":"arn:aws:iam::[PHONE_test]:user/team/Reader"}});
+    let hidden = json!({"userIdentity":{"arn":"arn:aws:iam::[PHONE_test]:user/[REDACTED_r1]"}});
+    assert_eq!(
+        EventQuery::parse_with_argument_feedback(&args(
+            "arn:aws:iam::[PHONE_test]:user/team/Reader"
+        ))
+        .err(),
+        Some(crate::cloudtrail_aggregate::selector::MASKED_HELP),
+    );
+    let query = EventQuery::parse(&args("name:user/Reader"))?;
+    let schema = crate::GuardRecordSchema::CloudTrail;
+    assert_eq!(
+        query.matches_fields("parser-json", &raw, &visible, schema),
+        EventMatch::Match
+    );
+    assert_eq!(
+        query.matches_fields("parser-json", &raw, &hidden, schema),
+        EventMatch::Unavailable
+    );
+    let query = EventQuery::parse(&args("name:role/Reader"))?;
+    assert_eq!(
+        query.matches_fields("parser-json", &raw, &visible, schema),
+        EventMatch::Different
+    );
+    Ok(())
+}

@@ -116,16 +116,14 @@ impl InvestigationQuery {
             }
             Self::AccessDenied {} | Self::Top { .. } | Self::Distinct { .. } => return true,
         };
-        if *dimension == Dimension::AccessKey {
-            return value.is_empty() || aws_key_alias(value);
-        }
         if *dimension == Dimension::PrincipalArn
-            && value.starts_with(IAM_NAME_PREFIX)
-            && (iam_name_selector(value).is_none() || matches!(self, Self::Activity { .. }))
+            && value.starts_with("name:")
+            && matches!(self, Self::Activity { .. })
         {
             return false;
         }
-        value.len() <= 512
+        super::selector::allowed(*dimension, value)
+            && value.len() <= 512
             && !value.chars().any(char::is_control)
             && !value.as_bytes().windows(20).any(|part| {
                 (part[..4].eq_ignore_ascii_case(b"AKIA") || part[..4].eq_ignore_ascii_case(b"ASIA"))
@@ -275,48 +273,12 @@ impl InvestigationQuery {
     }
 }
 
-const IAM_NAME_PREFIX: &str = "name:";
-
-fn iam_name_selector(value: &str) -> Option<(&str, &str)> {
-    let (kind, name) = value.strip_prefix(IAM_NAME_PREFIX)?.split_once('/')?;
-    ((kind == "user" || kind == "role")
-        && !name.is_empty()
-        && name.len() <= 64
-        && name
-            .bytes()
-            .all(|byte| byte.is_ascii_alphanumeric() || b"+=,.@_-".contains(&byte)))
-    .then_some((kind, name))
-}
-
 fn matches_dimension(dimension: Dimension, actual: &str, expected: &str) -> bool {
-    if dimension != Dimension::PrincipalArn || !expected.starts_with(IAM_NAME_PREFIX) {
-        return actual == expected;
+    if dimension == Dimension::PrincipalArn && expected.starts_with("name:") {
+        super::selector::iam_matches(actual, expected)
+    } else {
+        actual == expected
     }
-    let Some((kind, name)) = iam_name_selector(expected) else {
-        return false;
-    };
-    let mut parts = actual.splitn(6, ':');
-    let (Some("arn"), Some(partition), Some("iam"), Some(""), Some(account), Some(resource)) = (
-        parts.next(),
-        parts.next(),
-        parts.next(),
-        parts.next(),
-        parts.next(),
-        parts.next(),
-    ) else {
-        return false;
-    };
-    if !partition.starts_with("aws")
-        || account.len() != 12
-        || !account.bytes().all(|b| b.is_ascii_digit())
-    {
-        return false;
-    }
-    resource
-        .split_once('/')
-        .is_some_and(|(resource_kind, path)| {
-            resource_kind == kind && path.rsplit('/').next() == Some(name)
-        })
 }
 
 #[derive(Clone, Copy)]
