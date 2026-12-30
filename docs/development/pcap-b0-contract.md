@@ -184,7 +184,7 @@ mapping family. Sigma does not opt into PCAP in this patch. Preserve
 packet records in the existing evidence tools and filter them with the
 current time and worker budgets.
 
-An optional, deterministic local flow summary groups supported packet
+The bounded packet-scan fallback groups supported packet
 rows by protocol, ordered endpoint pair (IP and port), and VLAN stack.
 It runs within one source, section and interface. The first observed
 direction sets forward/reverse. A 60-second inactivity gap or 15-minute
@@ -201,6 +201,24 @@ length in the same direction. Do not treat repeats as unique delivered data
 or reassemble packets. A client SYN without ACK can establish the initiator
 when the capture has consistent opening evidence. Otherwise the initiator is
 unknown. Report first and last times, duration and packet citations.
+
+Cases with captures can record import-time totals in the authenticated
+CommonEvents Parquet footer. The recipe is recorded in its signed artifact
+entry, and verification from originals rebuilds the footer. The case and
+export containers are unchanged. Only the packet pipeline writes this
+recipe. Existing captures without it use the packet-scan fallback.
+
+The totals keep both endpoints, the protocol, VLAN stack, source, section,
+interface, and UTC hour. They include complete captured packet and wire-byte
+counts, known transport bytes, and source citations. TCP matches against a
+bounded sequence-and-length history identify possible repeats within a
+group. Storage can combine excess conversations into “other” while
+preserving overall counts. Endpoint rankings are partial when this happens.
+A request that cuts through a stored group is partial unless the group's
+actual first and last times fit entirely in the requested interval.
+DNS names retained in the footer pass ContentGuard individually. Query-time
+results still pass the normal content filter. Unretained DNS names are
+counted separately.
 
 Use IPv4 private ranges and IPv6 unique-local addresses as the default
 internal ranges. The analyst can supply alternative CIDRs and the answer
@@ -241,8 +259,7 @@ command can recompute those counters from the admitted data. The local summary a
 reports unknown control blocks and flows and evictions for a flow view.
 Those three counters are not stored as new signed scalars. Inspect the
 original capture when an independent recount of unknown blocks is needed.
-If exact signed file-level counters beyond those derived from existing V12
-records become a requirement, take a format contract to v0.9.
+Import-time volume counters use the signed artifact hash described above.
 
 ## Ingestion summary and recovery
 

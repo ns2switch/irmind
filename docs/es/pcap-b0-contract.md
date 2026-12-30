@@ -229,6 +229,24 @@ como desconocida. Las posibles retransmisiones se cuentan por separado
 y pueden inflar el volumen observado. Solo se identifica al iniciador
 si la apertura de la conexión queda acreditada en la captura.
 
+La importación puede guardar totales en el pie del Parquet autenticado
+de eventos comunes. La entrada firmada del artefacto identifica la receta
+y la verificación con originales reconstruye el pie. Se mantienen los
+contenedores del caso y de exportación. Las capturas anteriores sin estos
+totales usan la lectura acotada de paquetes.
+
+Los totales conservan ambos extremos, el protocolo, las VLAN, la fuente,
+la sección, la interfaz y la hora UTC. Incluyen paquetes capturados, bytes
+en red, bytes de transporte conocidos y citas. Las coincidencias de
+secuencia y longitud en un historial acotado señalan posibles retransmisiones
+dentro de cada grupo. Si se agota el espacio, «otros» conserva los paquetes y
+bytes de las conversaciones omitidas. En ese caso, el desglose por equipo
+es parcial. Una consulta que corta un grupo es parcial, salvo que su primera
+y última observación queden dentro del intervalo.
+Los nombres DNS que se guardan pasan individualmente por ContentGuard.
+Los resultados siguen pasando por el filtro habitual. Los nombres DNS que no
+se conservan se cuentan por separado.
+
 La consulta indica qué rangos internos ha usado y distingue tráfico
 saliente, entrante, interno, externo e indeterminado. El tráfico local,
 multicast y de difusión se cuenta aparte. ARP e ICMP reconocidos quedan
@@ -260,9 +278,8 @@ sobre los datos admitidos. El resumen local también cuenta bloques
 de control desconocidos, flujos y desalojos. Esos tres recuentos se
 derivan localmente sin nuevos campos escalares firmados. Para contar
 los bloques desconocidos de forma independiente, inspecciona el
-original. Si se necesitan recuentos por fichero firmados adicionales
-a los derivados de los registros V12, se propone un contrato de
-formato para v0.9.
+original. Los contadores de volumen guardados al importar quedan cubiertos por el
+hash firmado del artefacto.
 
 ### Volumen y sentido
 
