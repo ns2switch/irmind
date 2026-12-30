@@ -23,7 +23,7 @@ impl LargeCaseUseCases<'_, '_> {
         for group in groups.values() {
             if group
                 .iter()
-                .any(|a| a.core().builder_version == irmind_domain::COMMON_EVENT_DIRECT_BUILDER)
+                .any(|a| irmind_domain::is_direct_builder(&a.core().builder_version))
                 && group
                     .iter()
                     .filter(|a| a.core().size < 64 * 1024 * 1024)

@@ -41,6 +41,7 @@ pub(super) fn validate_metadata(
             builder,
             BUILDER
                 | irmind_domain::COMMON_EVENT_DIRECT_BUILDER
+                | irmind_domain::PCAP_TOTALS_BUILDER
                 | irmind_domain::PARQUET_LAYOUT_BUILDER_V1
         ) || schema
             .metadata()
@@ -54,6 +55,7 @@ pub(super) fn validate_metadata(
         builder,
         BUILDER
             | irmind_domain::COMMON_EVENT_DIRECT_BUILDER
+            | irmind_domain::PCAP_TOTALS_BUILDER
             | irmind_domain::PARQUET_LAYOUT_BUILDER_V1
     ) || schema.metadata().contains_key("irmind.common.schema")
     {

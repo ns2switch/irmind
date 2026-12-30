@@ -157,7 +157,7 @@ fn validate_manifest_links(
         .iter()
         .filter(|artifact| {
             artifact.core().source_hashes.len() == 1
-                || artifact.core().builder_version == irmind_domain::COMMON_EVENT_DIRECT_BUILDER
+                || irmind_domain::is_direct_builder(&artifact.core().builder_version)
         })
         .flat_map(|artifact| {
             let version = artifact.core().parser_version.as_str();

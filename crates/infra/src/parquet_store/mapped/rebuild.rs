@@ -168,7 +168,7 @@ impl ParquetStore {
 }
 
 fn rebuilt_sources(artifact: &ParquetArtifactV3, inputs: &Inputs) -> Result<usize, AppError> {
-    if artifact.core().builder_version != irmind_domain::COMMON_EVENT_DIRECT_BUILDER {
+    if !irmind_domain::is_direct_builder(&artifact.core().builder_version) {
         return Ok(1);
     }
     let binding = artifact.bindings().first().ok_or_else(invalid_source)?;

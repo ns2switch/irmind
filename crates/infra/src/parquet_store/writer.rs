@@ -62,6 +62,8 @@ pub(super) struct ArtifactSink {
     writer: Option<ArrowWriter<ProfiledFile>>,
     kind: ArtifactKind,
     profile: Option<Arc<super::ParquetProfile>>,
+    packet_totals: Option<super::query::network::PacketTotals>,
+    packet_recipe: bool,
 }
 
 #[derive(Clone, Copy, Eq, PartialEq, Ord, PartialOrd)]
@@ -153,6 +155,8 @@ impl ArtifactSink {
                 writer: Some(writer),
                 kind,
                 profile,
+                packet_totals: None,
+                packet_recipe: false,
             })
         })();
         if result.is_err() {
@@ -216,6 +220,9 @@ impl ArtifactSink {
         }
         let mut writer = self.writer.take().ok_or_else(invalid_source)?;
         let started = self.profile.as_ref().map(|_| std::time::Instant::now());
+        if let Some(totals) = self.packet_totals.take() {
+            writer.append_key_value_metadata(totals.metadata()?);
+        }
         let metadata = writer.finish().map_err(parquet_write_error)?;
         if let (Some(profile), Some(started)) = (&self.profile, started) {
             profile.record_concurrency(super::profile::ConcurrencyPhase::Encode, started.elapsed());

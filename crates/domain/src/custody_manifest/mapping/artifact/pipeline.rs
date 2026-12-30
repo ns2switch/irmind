@@ -95,7 +95,9 @@ impl ArtifactPipelineV1 {
         match self.derivation {
             ArtifactDerivationV1::Mapped => matches!(
                 builder,
-                crate::COMMON_EVENT_BUILDER | crate::COMMON_EVENT_DIRECT_BUILDER
+                crate::COMMON_EVENT_BUILDER
+                    | crate::COMMON_EVENT_DIRECT_BUILDER
+                    | crate::PCAP_TOTALS_BUILDER
             ),
             ArtifactDerivationV1::Layout { .. } => builder == PARQUET_LAYOUT_BUILDER_V1,
         }

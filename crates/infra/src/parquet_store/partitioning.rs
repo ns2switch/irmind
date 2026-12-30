@@ -195,7 +195,9 @@ pub(super) fn replay_limits(artifacts: &[ParquetArtifact]) -> Result<PartitionLi
 pub(super) fn supported_builder(version: &str) -> bool {
     matches!(
         version,
-        irmind_domain::COMMON_EVENT_DIRECT_BUILDER | irmind_domain::PARQUET_LAYOUT_BUILDER_V1
+        irmind_domain::COMMON_EVENT_DIRECT_BUILDER
+            | irmind_domain::PCAP_TOTALS_BUILDER
+            | irmind_domain::PARQUET_LAYOUT_BUILDER_V1
     )
 }
 

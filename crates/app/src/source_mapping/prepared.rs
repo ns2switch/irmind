@@ -24,7 +24,9 @@ impl MappedArtifactProjection {
             || !physical.schema.is_common()
             || !matches!(
                 physical.builder_version.as_str(),
-                COMMON_EVENT_BUILDER | irmind_domain::COMMON_EVENT_DIRECT_BUILDER
+                COMMON_EVENT_BUILDER
+                    | irmind_domain::COMMON_EVENT_DIRECT_BUILDER
+                    | irmind_domain::PCAP_TOTALS_BUILDER
             )
             || !physical.superseded_hashes.is_empty()
         {

@@ -214,7 +214,12 @@ pub(super) fn manifest(
         source_hashes: vec![hash.clone()],
         time_semantics: ARTIFACT_V2_TIME_SEMANTICS.into(),
         stable_order: ARTIFACT_V2_STABLE_ORDER.into(),
-        builder_version: irmind_domain::COMMON_EVENT_DIRECT_BUILDER.into(),
+        builder_version: if sink.packet_recipe {
+            irmind_domain::PCAP_TOTALS_BUILDER
+        } else {
+            irmind_domain::COMMON_EVENT_DIRECT_BUILDER
+        }
+        .into(),
         superseded_hashes: Vec::new(),
     })
 }

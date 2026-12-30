@@ -169,6 +169,12 @@ mod tests;
 
 /// Deterministic construction of the first typed physical schemas.
 pub const COMMON_EVENT_DIRECT_BUILDER: &str = "parquet-builder-common-event-direct-v1";
+pub const PCAP_TOTALS_BUILDER: &str = "parquet-builder-common-event-pcap-totals-v1";
+
+pub fn is_direct_builder(builder: &str) -> bool {
+    matches!(builder, COMMON_EVENT_DIRECT_BUILDER | PCAP_TOTALS_BUILDER)
+}
+
 pub const COMMON_EVENT_BUILDER: &str = "parquet-builder-common-event-v1";
 
 #[cfg(test)]

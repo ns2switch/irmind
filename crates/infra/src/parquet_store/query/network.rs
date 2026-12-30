@@ -1,4 +1,6 @@
 //! Read-only aggregation over authenticated packet metadata.
+pub(in crate::parquet_store) mod totals;
+pub(in crate::parquet_store) use totals::PacketTotals;
 mod flows;
 mod internal;
 mod names;
@@ -750,6 +752,18 @@ impl QueryStore<'_> {
         let budget = Duration::from_secs(u64::from(
             self.store.query_limits.record.load(Ordering::Relaxed),
         ));
+        if let Some(result) = totals::try_read(
+            self,
+            id,
+            artifacts,
+            query,
+            view,
+            &internal,
+            started + budget,
+            cancel,
+        )? {
+            return Ok(result);
+        }
         let scan_budget = view.scan_budget(budget);
         let mut scan = PacketScan::new(view);
         let status = self.scan_artifacts(
