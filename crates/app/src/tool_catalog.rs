@@ -29,8 +29,22 @@ pub fn catalog() -> Vec<ToolSpec> {
 /// A methodology may name an available-on-scope tool without adding it to
 /// the default model catalog. Runtime admission still applies independently.
 pub fn known_skill_tool(name: &str) -> bool {
-    name == irmind_domain::Tool::CloudTrailAggregate.as_str()
+    matches!(name, "cloudtrail_aggregate" | "network_summary")
         || catalog().iter().any(|spec| spec.name == name)
+}
+
+pub(crate) fn network_summary() -> ToolSpec {
+    ToolSpec {
+        name: "network_summary",
+        description: "Summarize captured network metadata in UTC. Specify internal CIDRs to change the default ranges. Inspect packet citations to correlate endpoints with host activity. Captured bytes and repeated packets do not establish that data was delivered or exposed.",
+        parameters: json!({"type":"object","properties":{
+            "view":{"type":"string","enum":irmind_domain::network_summary::VIEWS},
+            "from":{"type":"string","description":"Inclusive RFC 3339 UTC start"},
+            "to":{"type":"string","description":"Exclusive RFC 3339 UTC end"},
+            "internal_ranges":{"type":"string","description":"Comma-separated internal CIDRs"},
+            "limit":{"type":"integer","minimum":1,"maximum":20}
+        },"additionalProperties":false}),
+    }
 }
 
 pub(crate) fn mcp_call() -> ToolSpec {

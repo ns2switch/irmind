@@ -16,12 +16,61 @@ impl Engine<'_> {
             }
             Tool::EvtxQuery => self.execute_evtx_query(call, cancel),
             Tool::EventQuery => self.execute_event_query(call, cancel),
+            Tool::NetworkSummary => self.execute_network_summary(call, cancel),
             Tool::CloudTrailAggregate => self.execute_cloudtrail_aggregate(call, cancel),
             Tool::CaseAddFinding => self.execute_finding_tool(call),
             _ => Err(AppError::Fixed(
                 crate::FixedAppError::PolicyInvalidLocalTool,
             )),
         }
+    }
+
+    fn execute_network_summary(
+        &self,
+        call: &AuthorizedCall,
+        cancel: &crate::CancellationToken,
+    ) -> Result<Vec<u8>, AppError> {
+        let query =
+            irmind_domain::network_summary::NetworkSummaryQuery::parse(call.proposal_args())
+                .map_err(|_| AppError::Policy("Invalid network summary arguments".into()))?;
+        let id = call.case_id();
+        let guard = self.guard.case_evidence_guard(id);
+        let policy = self.policy_for_case_unlocked(id)?;
+        if policy
+            .scope
+            .as_ref()
+            .is_some_and(|scope| !matches!(scope, irmind_domain::CaseScope::LocalOnly))
+        {
+            return Err(AppError::Policy(
+                "Network summary requires local organization scope".into(),
+            ));
+        }
+        let result = self.graph.network_summary(
+            id,
+            &query,
+            guard.as_deref().unwrap_or(self.guard.as_ref()),
+            cancel,
+        )?;
+        let limit = policy.max_model_result_bytes;
+        if result.len() <= limit {
+            return Ok(result.into_bytes());
+        }
+        let mut result: serde_json::Value =
+            serde_json::from_str(&result).map_err(|error| AppError::Storage(error.to_string()))?;
+        for omitted in 1..=query.limit {
+            if result["rows"].as_array_mut().and_then(Vec::pop).is_none() {
+                break;
+            }
+            result["rows_omitted_from_display"] = omitted.into();
+            let bytes = serde_json::to_vec(&result)
+                .map_err(|error| AppError::Storage(error.to_string()))?;
+            if bytes.len() <= limit {
+                return Ok(bytes);
+            }
+        }
+        Err(AppError::Policy(
+            "Network summary exceeds the result budget".into(),
+        ))
     }
 
     fn execute_evidence_tool(&self, call: &AuthorizedCall) -> Result<Vec<u8>, AppError> {
@@ -40,6 +89,17 @@ impl Engine<'_> {
                 let hash = call
                     .arg("hash")
                     .ok_or(AppError::Fixed(crate::FixedAppError::PolicyMissingHash))?;
+                let originals = crate::packet_evidence::original_hashes(
+                    &self.audit_log.entries(call.case_id())?,
+                )?;
+                if originals
+                    .iter()
+                    .any(|source| source.as_str().eq_ignore_ascii_case(hash))
+                {
+                    return Err(AppError::Policy(
+                        "Use indexed raw_records for packet metadata".into(),
+                    ));
+                }
                 let bytes = self.evidence_store.get_evidence(call.case_id(), hash)?;
                 let limit = call
                     .arg("limit")

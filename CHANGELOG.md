@@ -19,6 +19,9 @@ This file records user-visible changes. IRMind remains a pre-release for evaluat
   its original files with the recorded decoder.
 - Retry eligible transient model provider failures within the existing case
   budget. Keep each attempt in the audit trail.
+- Import PCAP and PCAPNG captures offline. Review filtered network metadata,
+  directional wire and data volumes, and possible retransmissions with
+  citations to captured packets.
 
 ### Español
 
@@ -32,6 +35,9 @@ This file records user-visible changes. IRMind remains a pre-release for evaluat
   de sus originales con el decodificador registrado.
 - Reintenta los fallos transitorios del proveedor que admite el presupuesto
   del caso. Cada intento queda en la auditoría.
+- Importa capturas PCAP y PCAPNG sin conexión. Consulta los metadatos de red
+  filtrados, los bytes en red y de datos por sentido y las posibles
+  retransmisiones, con citas a los paquetes capturados.
 
 ## 0.8.15
 

@@ -25,13 +25,8 @@ impl Engine<'_> {
                     .is_ok_and(|receipt| receipt.retained_records != 0)
         });
         let (prior_summary, history) = self.conversation_history(&entries)?;
-        let copied_sources = crate::large_case::read_manifest_index(&entries)?
-            .sources
-            .into_iter()
-            .filter(|source| source.copied && source.size <= crate::MAX_COPIED_EVIDENCE_BYTES)
-            .take(32)
-            .map(|source| source.sha256.as_str().to_owned())
-            .collect();
+        let packet_originals = crate::packet_evidence::original_hashes(&entries)?;
+        let copied_sources = readable_copied_sources(&entries, &packet_originals)?;
         let findings = self.findings_unlocked(id_owned, &entries)?;
         let detection_context = detection_context(&entries, &findings)?;
         let findings = findings
@@ -70,6 +65,15 @@ impl Engine<'_> {
         let timeline = self.screen_and_audit(id_owned, &timeline_text, "Timeline", None)?;
         let has_cloudtrail_aggregates = self.allows_cloudtrail_aggregate(&case)
             && !crate::cloudtrail_aggregate::current_descriptors(&entries)?.is_empty();
+        let has_local_packets = !packet_originals.is_empty()
+            && matches!(
+                irmind_domain::CaseScope::parse(&case.scope),
+                Ok(irmind_domain::CaseScope::LocalOnly)
+            )
+            && self
+                .policy_for_case_unlocked(id_owned)?
+                .scope
+                .is_none_or(|scope| matches!(scope, irmind_domain::CaseScope::LocalOnly));
         Ok(PreparedInvestigation {
             case,
             screened,
@@ -84,6 +88,7 @@ impl Engine<'_> {
             copied_sources,
             has_indexed_evtx,
             has_cloudtrail_aggregates,
+            has_local_packets,
             key_scope,
         })
     }
@@ -212,6 +217,23 @@ impl Engine<'_> {
         }
         Ok((prior_summary, history))
     }
+}
+
+fn readable_copied_sources(
+    entries: &[SignedEntry],
+    packet_originals: &std::collections::BTreeSet<irmind_domain::EvidenceHash>,
+) -> Result<Vec<String>, AppError> {
+    Ok(crate::large_case::read_manifest_index(entries)?
+        .sources
+        .into_iter()
+        .filter(|source| {
+            source.copied
+                && source.size <= crate::MAX_COPIED_EVIDENCE_BYTES
+                && !packet_originals.contains(&source.sha256)
+        })
+        .take(32)
+        .map(|source| source.sha256.as_str().to_owned())
+        .collect())
 }
 
 fn detection_context(entries: &[SignedEntry], findings: &[Finding]) -> Result<String, AppError> {

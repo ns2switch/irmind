@@ -174,7 +174,15 @@ impl EvidenceStore for LocalStore {
         limit: usize,
     ) -> Result<Vec<String>, AppError> {
         let mut result = Vec::new();
+        let originals = irmind_app::packet_evidence::original_hashes(&self.entries(id)?)?;
+        let originals = originals
+            .iter()
+            .map(irmind_domain::EvidenceHash::as_str)
+            .collect::<std::collections::BTreeSet<_>>();
         for hash in self.evidence_hashes(id)? {
+            if originals.contains(hash.as_str()) {
+                continue;
+            }
             let bytes = self.get_evidence(id, &hash)?;
             let text = String::from_utf8_lossy(&bytes);
             if let Some(offset) = text.to_ascii_lowercase().find(&query.to_ascii_lowercase()) {

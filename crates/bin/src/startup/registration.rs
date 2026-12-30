@@ -14,6 +14,7 @@
     feature = "mapping-identity",
     feature = "mapping-guardduty",
     feature = "mapping-cloud-flow",
+    feature = "parser-pcap",
     feature = "mapping-s3-access",
     feature = "mapping-elb",
     feature = "mapping-iis-w3c",
@@ -63,6 +64,7 @@ use super::{
     feature = "parser-m365",
     feature = "parser-okta",
     feature = "parser-guardduty",
+    feature = "parser-pcap",
     feature = "parser-vpc-flow",
     feature = "parser-s3-access",
     feature = "parser-elb",
@@ -233,6 +235,7 @@ fn register_enabled_parsers(
         feature = "parser-m365",
         feature = "parser-okta",
         feature = "parser-guardduty",
+        feature = "parser-pcap",
         feature = "parser-vpc-flow",
         feature = "parser-s3-access",
         feature = "parser-elb",
@@ -284,6 +287,7 @@ fn register_enabled_parsers(
     feature = "parser-m365",
     feature = "parser-okta",
     feature = "parser-guardduty",
+    feature = "parser-pcap",
     feature = "parser-vpc-flow",
     feature = "parser-s3-access",
     feature = "parser-elb",
@@ -331,6 +335,7 @@ fn register_parsers(
         feature = "mapping-identity",
         feature = "mapping-guardduty",
         feature = "mapping-cloud-flow",
+        feature = "parser-pcap",
         feature = "mapping-s3-access",
         feature = "mapping-elb",
         feature = "mapping-iis-w3c",
@@ -350,6 +355,7 @@ fn register_parsers(
         feature = "parser-m365",
         feature = "parser-okta",
         feature = "parser-guardduty",
+        feature = "parser-pcap",
         feature = "parser-vpc-flow",
         feature = "parser-fdr",
         feature = "parser-defender",
@@ -840,6 +846,7 @@ fn register_chronicle(
     feature = "parser-m365",
     feature = "parser-okta",
     feature = "parser-guardduty",
+    feature = "parser-pcap",
     feature = "parser-vpc-flow",
     feature = "parser-fdr",
     feature = "parser-defender",
@@ -851,6 +858,11 @@ fn register_chronicle(
     feature = "parser-falco"
 ))]
 fn register_contextual_parsers(registry: &mut ModuleRegistry) -> Result<()> {
+    #[cfg(feature = "parser-pcap")]
+    registry.register(
+        Box::new(irmind_mod_parser_pcap::PcapParser),
+        &irmind_app::modules::ModuleConfig::new(),
+    )?;
     #[cfg(feature = "parser-fdr")]
     registry.register(
         Box::new(irmind_mod_parser_fdr::FdrParser),

@@ -36,6 +36,7 @@ struct PreparedInvestigation {
     copied_sources: Vec<String>,
     has_indexed_evtx: bool,
     has_cloudtrail_aggregates: bool,
+    has_local_packets: bool,
     key_scope: InvestigationKeyScope,
 }
 
@@ -373,6 +374,7 @@ impl Engine<'_> {
             copied_sources,
             has_indexed_evtx,
             has_cloudtrail_aggregates,
+            has_local_packets,
             key_scope,
         } = prepared;
         let nonce = uuid::Uuid::new_v4();
@@ -382,7 +384,7 @@ impl Engine<'_> {
             "Scope: {}\nCase: {}\nTimeline:\n{}\nConfirmed findings:\n{}\n{original_access}",
             scope.text, title.text, timeline.text, findings
         );
-        let catalog = self.investigation_tool_catalog(
+        let mut catalog = self.investigation_tool_catalog(
             &screened.text,
             allow_delegation,
             has_readable_sources,
@@ -390,6 +392,9 @@ impl Engine<'_> {
             has_cloudtrail_aggregates.then(crate::tool_catalog::cloudtrail_aggregate),
             key_scope,
         );
+        if has_local_packets {
+            catalog.push(crate::tool_catalog::network_summary());
+        }
         let mut messages = vec![
             CompletionMessage::text(
                 MessageRole::System,
