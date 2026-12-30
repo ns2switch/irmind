@@ -18,6 +18,7 @@ enum Inclusion {
     All,
     None,
     Edge,
+    UnknownTime,
 }
 
 impl Window {
@@ -41,13 +42,14 @@ impl Window {
         let Some((from, to)) = self.0 else {
             return Inclusion::All;
         };
-        let Some(last) = volume.last.and_then(|point| point.0) else {
-            return Inclusion::None;
-        };
         let first = volume.first.and_then(|point| point.0);
-        if last < from || first.is_some_and(|at| at > to) {
+        let last = volume.last.and_then(|point| point.0);
+        let (Some(first), Some(last)) = (first, last) else {
+            return Inclusion::UnknownTime;
+        };
+        if last < from || first > to {
             Inclusion::None
-        } else if last <= to && first.is_some_and(|at| at >= from) {
+        } else if last <= to && first >= from {
             Inclusion::All
         } else {
             Inclusion::Edge
@@ -83,6 +85,7 @@ struct ResultSet {
     rows: BTreeMap<Row, RowValue>,
     hidden_names: u64,
     partial_edge: bool,
+    omitted_unknown_time: bool,
     rows_limited: bool,
     partial_scan: bool,
 }
@@ -158,6 +161,10 @@ impl ResultSet {
                 self.partial_edge = true;
                 false
             }
+            Inclusion::UnknownTime => {
+                self.omitted_unknown_time = true;
+                false
+            }
         }
     }
 
@@ -195,7 +202,7 @@ impl ResultSet {
         view: NetworkView,
         internal: &InternalNetworks,
     ) -> Result<String, AppError> {
-        let total_complete = !self.partial_edge && !self.partial_scan;
+        let total_complete = !self.partial_edge && !self.omitted_unknown_time && !self.partial_scan;
         let detail_complete = total_complete
             && self.other.packets == 0
             && !self.rows_limited
@@ -215,7 +222,8 @@ impl ResultSet {
             "basis":"authenticated totals collected during import", "packets_covered":self.total.packets,
             "coverage_notice":"Counts describe the capture. A high volume is a lead to investigate.",
             "scope_notice":query.time.coverage_notice(),
-            "interval_edges_omitted":self.partial_edge, "other_groups":self.other.json(),
+            "interval_edges_omitted":self.partial_edge,
+            "undated_buckets_omitted":self.omitted_unknown_time, "other_groups":self.other.json(),
             "rank_groups_limited":self.rows_limited, "unknown_dns_question_names":self.hidden_names,
             "internal_ranges":internal.labels().collect::<Vec<_>>(),
             "total":self.total.json(), "dns_volume":self.dns.json(), "icmp_volume":self.icmp.json(),
@@ -418,4 +426,24 @@ fn read_file_totals(metadata: &parquet::file::metadata::FileMetaData) -> Result<
         return Err(invalid_source());
     }
     read(value, u64::try_from(metadata.num_rows()).map_err(storage)?)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn bounded_intervals_do_not_claim_coverage_of_undated_packets() {
+        let volume = Volume {
+            packets: 2,
+            first: Some(Point(None, [1; 32], 0, 0)),
+            last: Some(Point(Some((100, 0)), [1; 32], 1, 16)),
+            ..Volume::default()
+        };
+        let mut result = ResultSet::default();
+        assert!(result.included(&Window(None), &volume));
+        assert!(!result.included(&Window(Some(((200, 0), (300, 0)))), &volume));
+        assert!(result.omitted_unknown_time);
+        assert!(!result.partial_edge);
+    }
 }
