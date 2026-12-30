@@ -116,7 +116,9 @@ fn parse_predicates(
                 text.starts_with("name:") && selector::iam_selector(text).is_none()
             })
         {
-            return Err("Use name:user/Name or name:role/Name for an exact CloudTrail IAM name.");
+            return Err(
+                "Use an exact AWS resource name copied from the row, such as name:user/Name or name:assumed-role/Role/Session.",
+            );
         }
         predicate.validate(parser).map_err(|_| "predicates has an unsupported field, operator or value. For CloudTrail use source.userIdentity.arn with eq and the exact ARN, or a common.* field from the schema. Do not copy CloudTrail aggregate dimension names into predicates.")?;
     }

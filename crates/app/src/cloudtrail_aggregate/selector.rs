@@ -2,7 +2,7 @@
 use super::Dimension;
 
 pub(crate) const ARN: &str = "source.userIdentity.arn";
-pub(crate) const MASKED_HELP: &str = "A masked value is not a filter and cannot establish absence. Copy the follow-up field and value from a CloudTrail row. For an IAM user or role, use its exact name:user/Name or name:role/Name selector. Use an AWSKEY_V1 case pseudonym only with the access-key field.";
+pub(crate) const MASKED_HELP: &str = "A masked value is not a filter and cannot establish absence. Copy the follow-up field and value from a CloudTrail row. For a named AWS identity, copy its exact name selector from the row. Use an AWSKEY_V1 case pseudonym only with the access-key field.";
 
 pub(crate) fn display_marker(value: &str) -> bool {
     value
@@ -18,33 +18,57 @@ pub(crate) fn display_marker(value: &str) -> bool {
                 || tag.starts_with("BLOB_")
                 || tag.starts_with("AWS_ACCESS_KEY_")
                 || tag.starts_with("AWSKEY_V1_")
-                || matches!(tag, "REDACTED" | "MASKED")
+                || matches!(
+                    tag,
+                    "REDACTED"
+                        | "MASKED"
+                        | "ENCODED_BLOB"
+                        | "HIDDEN_CONTENT_REMOVED"
+                        | "EVIDENCE_FIELD_UNAVAILABLE"
+                        | "STRUCTURED_RECORD_FORMAT_UNAVAILABLE"
+                        | "STRUCTURED_RECORD_LIMIT"
+                        | "UNTRUSTED_FIELD_REMOVED"
+                        | "UNTRUSTED_INSTRUCTION_REMOVED"
+                )
         })
 }
 
 pub(crate) fn iam_selector(value: &str) -> Option<(&str, &str)> {
     let (kind, name) = value.strip_prefix("name:")?.split_once('/')?;
-    ((kind == "user" || kind == "role")
-        && !name.is_empty()
-        && name.len() <= 64
-        && name
-            .bytes()
-            .all(|b| b.is_ascii_alphanumeric() || b"+=,.@_-".contains(&b)))
-    .then_some((kind, name))
+    let atom = |component: &str| {
+        !component.is_empty()
+            && component.len() <= 64
+            && component
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b"+=,.@_-".contains(&b))
+    };
+    let valid = match kind {
+        "user" | "role" | "federated-user" => atom(name),
+        "assumed-role" => name
+            .split_once('/')
+            .is_some_and(|(role, session)| atom(role) && atom(session)),
+        _ => false,
+    };
+    valid.then_some((kind, name))
 }
 
 fn arn_parts(arn: &str) -> Option<(&str, &str, &str)> {
     let mut parts = arn.splitn(6, ':');
-    if parts.next()? != "arn"
-        || !parts.next()?.starts_with("aws")
-        || parts.next()? != "iam"
-        || !parts.next()?.is_empty()
-    {
+    if parts.next()? != "arn" || !parts.next()?.starts_with("aws") {
+        return None;
+    }
+    let service = parts.next()?;
+    if !parts.next()?.is_empty() {
         return None;
     }
     let account = parts.next()?;
     let (kind, path) = parts.next()?.split_once('/')?;
-    Some((account, kind, path.rsplit('/').next()?))
+    let name = match (service, kind) {
+        ("iam", "user" | "role") => path.rsplit('/').next()?,
+        ("sts", "assumed-role" | "federated-user") => path,
+        _ => return None,
+    };
+    Some((account, kind, name))
 }
 
 pub(crate) fn iam_name(value: &str) -> Option<String> {
@@ -105,7 +129,7 @@ pub(crate) fn help_for_aggregate(dimension: Dimension, value: &str) -> &'static 
     }
     match dimension {
         Dimension::PrincipalArn => {
-            "Use an exact ARN or an exact IAM name:user/Name or name:role/Name from a row's follow-up selector. Name selectors can match multiple accounts."
+            "Use an exact ARN or copy the name selector from a row. A name selector can match multiple accounts."
         }
         Dimension::Account => {
             "Use a twelve-digit account ID if it is available. If it is protected, group by identity and use the returned name selector."
@@ -118,21 +142,22 @@ pub(crate) fn help_for_aggregate(dimension: Dimension, value: &str) -> &'static 
 }
 
 pub(crate) fn follow_up(field: Dimension, value: &str) -> Option<serde_json::Value> {
-    let name = (field == Dimension::PrincipalArn)
-        .then(|| iam_name(value))
-        .flatten();
-    let value = name.as_deref().unwrap_or(value);
-    if !matches!(
-        field,
-        Dimension::PrincipalArn | Dimension::PrincipalId | Dimension::AccessKey
-    ) || value.is_empty()
-        || !allowed(field, value)
-    {
+    let named;
+    let value = match field {
+        Dimension::PrincipalArn => {
+            named = iam_name(value)?;
+            &named
+        }
+        Dimension::PrincipalId | Dimension::AccessKey => value,
+        _ => return None,
+    };
+    if value.is_empty() || !allowed(field, value) {
         return None;
     }
     let mut selector = serde_json::json!({"filter_field":field.name(),"filter_value":value});
-    if name.is_some() {
-        selector["scope"] = serde_json::json!("Exact IAM name; it can match multiple accounts.");
+    if field == Dimension::PrincipalArn {
+        selector["scope"] =
+            serde_json::json!("Exact resource name. It can match multiple accounts.");
     }
     Some(selector)
 }
@@ -173,5 +198,24 @@ mod tests {
             "[EMAIL_V1_0123456789abcdef0123]"
         ));
         assert!(!allowed(Dimension::Account, "impossible"));
+    }
+    #[test]
+    fn assumed_role_selector_preserves_role_and_session() {
+        let arn = "arn:aws:sts::123456789012:assumed-role/Viewer/SyntheticSession";
+        let selected = iam_name(arn);
+        assert_eq!(
+            selected.as_deref(),
+            Some("name:assumed-role/Viewer/SyntheticSession")
+        );
+        assert!(iam_matches(
+            arn,
+            "name:assumed-role/Viewer/SyntheticSession"
+        ));
+        assert!(!iam_matches(
+            arn,
+            "name:assumed-role/Different/SyntheticSession"
+        ));
+        assert!(follow_up(Dimension::PrincipalArn, "arn:aws:iam::123456789012:root").is_none());
+        assert!(display_marker("[UNTRUSTED_FIELD_REMOVED]"));
     }
 }
