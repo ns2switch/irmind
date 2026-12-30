@@ -188,9 +188,9 @@ An optional, deterministic local flow summary groups supported packet
 rows by protocol, ordered endpoint pair (IP and port), and VLAN stack.
 It runs within one source, section and interface. The first observed
 direction sets forward/reverse. A 60-second inactivity gap or 15-minute
-window closes a flow. A bounded table holds at most 65,536 active flows,
-capped at 32 MiB before a run. At capacity, evict the oldest active entry
-by last observed packet ordinal and then the canonical key. Keep counts
+window closes a flow. The active table holds at most 16,384 flows.
+The active table and ordered packet input share a 32 MiB logical cap.
+At capacity, evict the earliest last-seen entry, using the canonical key to break ties. Keep counts
 and surface evictions. Only timestamped, fully identified tuples enter
 the summary. On a time regression retain file order and flag the row.
 The flow's last-seen clock is monotonic. Keep packet count, original
@@ -206,7 +206,8 @@ Use IPv4 private ranges and IPv6 unique-local addresses as the default
 internal ranges. The analyst can supply alternative CIDRs and the answer
 echoes them. Classify conversations as outgoing, incoming, internal,
 external or indeterminate. Report local, multicast and broadcast traffic
-separately. Group outgoing data by internal sender, external destination,
+separately. Known ARP and ICMP traffic does not count as unclassified
+traffic in TCP/UDP conversation results. Group outgoing data by internal sender, external destination,
 asymmetry, or time window and account separately for DNS and ICMP. Count
 DNS questions and their name lengths per observed domain. A DNS or SNI
 association needs its own citation and does not establish ownership.
@@ -216,7 +217,8 @@ completion. The totals cover captured packets in the requested interval.
 TCP repeats can inflate totals and address translation, tunnels or proxies
 can obscure endpoints. High volume identifies traffic to investigate.
 
-Use single-packet, bounded optional fields. Parse DNS names with at most
+Use single-packet, bounded optional fields. Parse DNS on TCP or UDP port 53.
+Parse DNS names with at most
 16 compression pointer hops, names up to 253 bytes and up to 16 answers,
 and report query name, type, rcode and bounded answers. A complete
 TLS ClientHello within one record and packet may expose SNI and up to

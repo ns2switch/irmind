@@ -106,6 +106,14 @@ struct Packet {
     arp: Option<Arp>,
 }
 
+impl Packet {
+    fn outside_flow_scope(&self, view: NetworkView) -> bool {
+        self.arp.is_some()
+            || matches!(self.transport.as_deref(), Some("icmp" | "icmpv6"))
+            || view == NetworkView::TcpBytes && self.transport.as_deref() == Some("udp")
+    }
+}
+
 #[derive(Deserialize)]
 struct Http {
     host: Option<String>,
@@ -273,6 +281,9 @@ impl Counts {
 }
 
 fn direction(packet: &Packet, internal: &InternalNetworks) -> &'static str {
+    if packet.arp.is_some() {
+        return "local";
+    }
     let Some((source, destination)) = packet.source_ip.zip(packet.destination_ip) else {
         return "indeterminate";
     };
@@ -648,6 +659,7 @@ struct PacketScan {
     matched: u64,
     protected: u64,
     unclassified: u64,
+    outside_flow_scope: u64,
 }
 
 impl PacketScan {
@@ -664,6 +676,7 @@ impl PacketScan {
             matched: 0,
             protected: 0,
             unclassified: 0,
+            outside_flow_scope: 0,
         }
     }
 
@@ -703,11 +716,10 @@ impl PacketScan {
                         return Ok(ScanFlow::Stop);
                     }
                     self.sequence.push(input);
+                } else if packet.outside_flow_scope(view) {
+                    add(&mut self.outside_flow_scope, 1)?;
                 } else {
-                    self.unclassified = self
-                        .unclassified
-                        .checked_add(1)
-                        .ok_or_else(invalid_source)?;
+                    add(&mut self.unclassified, 1)?;
                 }
             } else {
                 self.groups
@@ -761,6 +773,7 @@ impl QueryStore<'_> {
             matched,
             protected,
             unclassified,
+            outside_flow_scope,
         } = scan;
         let (rows, evictions, truncated) = if view.uses_flows() {
             flows::summarize(
@@ -788,7 +801,8 @@ impl QueryStore<'_> {
         serde_json::to_string(
             &json!({
                 "view":query.view, "packets_scanned":matched, "protected_packets":protected,
-                "unclassified_packets":unclassified, "partial":partial, "evictions":evictions,
+                "unclassified_packets":unclassified, "packets_outside_flow_scope":outside_flow_scope,
+                "partial":partial, "evictions":evictions,
                 "dns_associations_limited":names.limited,
                 "internal_ranges":internal.labels().collect::<Vec<_>>(),
                 "cites":"source hash and packet ordinal, with a separate decoded offset",
@@ -852,5 +866,36 @@ mod tests {
                 .map(|(before, after)| (before.point.ordinal, after.point.ordinal)),
             Some((3, 15))
         );
+    }
+
+    #[test]
+    fn known_non_flow_traffic_is_separate_from_unclassified_packets() -> Result<(), AppError> {
+        let packet = |metadata: Value| {
+            let mut record = json!({
+                "record_kind":"packet", "packet_index":0, "decoded_offset":"0x0",
+                "section":0, "interface":0, "original_length":60
+            });
+            record
+                .as_object_mut()
+                .ok_or_else(invalid_source)?
+                .extend(metadata.as_object().ok_or_else(invalid_source)?.clone());
+            serde_json::from_value::<Packet>(record).map_err(storage)
+        };
+        let arp = packet(json!({"arp":{
+            "sender_ip":"192.0.2.1", "sender_mac":"02:00:00:00:00:01",
+            "target_ip":"192.0.2.2", "target_mac":"02:00:00:00:00:02",
+            "probe":false, "gratuitous_reply":false
+        }}))?;
+        let icmp = packet(json!({"transport":"icmpv6"}))?;
+        let udp = packet(json!({"transport":"udp"}))?;
+        let unknown = packet(json!({}))?;
+        let networks = InternalNetworks::parse(None).ok_or_else(invalid_source)?;
+        assert_eq!(direction(&arp, &networks), "local");
+        assert!(arp.outside_flow_scope(NetworkView::FlowsBytes));
+        assert!(icmp.outside_flow_scope(NetworkView::FlowsBytes));
+        assert!(udp.outside_flow_scope(NetworkView::TcpBytes));
+        assert!(!udp.outside_flow_scope(NetworkView::FlowsBytes));
+        assert!(!unknown.outside_flow_scope(NetworkView::FlowsBytes));
+        Ok(())
     }
 }

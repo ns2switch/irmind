@@ -214,19 +214,32 @@ Una vista de flujos local, opcional y determinista agrupa las filas
 admitidas por protocolo, par ordenado de endpoints (IP y puerto) y
 pila VLAN. Opera en una fuente, sección e interfaz. El primer sentido
 observado fija ida y vuelta. Un flujo cierra a los 60 segundos de
-inactividad o 15 minutos de duración. La tabla admite hasta 65.536
-flujos activos, acotados a 32 MiB antes de la ejecución. Al agotarse
-se desaloja la entrada activa más antigua por último ordinal observado
-y, después, por la clave canónica. Se cuentan y muestran los desalojos.
+inactividad o 15 minutos de duración. La tabla admite hasta 16.384
+flujos activos. La tabla y la entrada ordenada de paquetes comparten
+un límite lógico de 32 MiB. Al agotarse, se desaloja la entrada con
+la observación más antigua y se usa la clave canónica en caso de empate. Se cuentan y muestran los desalojos.
 Solo entran tuplas completas con tiempo. Un retroceso mantiene el
 orden del fichero y marca la fila. El tiempo de última observación
 del flujo es monótono. Los contadores usan los tamaños originales
 observados y distinguen FIN, RST y estado TCP incompleto o desconocido.
 La vista, calculada a petición sobre filas autenticadas, remite a
-sus paquetes de origen.
+sus paquetes de origen. Se cuentan por separado los bytes en red y los
+bytes de datos de transporte en cada sentido. La longitud ausente queda
+como desconocida. Las posibles retransmisiones se cuentan por separado
+y pueden inflar el volumen observado. Solo se identifica al iniciador
+si la apertura de la conexión queda acreditada en la captura.
+
+La consulta indica qué rangos internos ha usado y distingue tráfico
+saliente, entrante, interno, externo e indeterminado. El tráfico local,
+multicast y de difusión se cuenta aparte. ARP e ICMP reconocidos quedan
+fuera de las conversaciones TCP/UDP. Se puede agrupar el volumen
+saliente por emisor interno, destino externo o tramo de tiempo.
+El resumen cita los paquetes y marca los totales parciales. La captura
+cubre solo los paquetes observados. Un volumen alto señala tráfico
+que conviene investigar.
 
 Los campos de aplicación son opcionales, acotados y de un solo paquete.
-DNS admite hasta 16 saltos de compresión, nombres de 253 bytes y 16
+DNS se lee en el puerto 53 de TCP o UDP y admite hasta 16 saltos de compresión, nombres de 253 bytes y 16
 respuestas. Expone nombre de consulta, tipo, rcode y respuestas
 acotadas. Un ClientHello TLS completo dentro de un registro y paquete
 permite exponer SNI y hasta ocho valores ALPN, con 64 extensiones y
