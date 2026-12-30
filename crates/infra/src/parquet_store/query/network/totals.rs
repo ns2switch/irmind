@@ -212,7 +212,7 @@ impl Group {
         packet: &Packet<'_>,
         point: Point,
         protocol: Protocol,
-    ) -> Result<bool, AppError> {
+    ) -> Result<(), AppError> {
         let segment = packet
             .tcp_sequence
             .zip(packet.transport_data_bytes)
@@ -222,8 +222,7 @@ impl Group {
             self.recent[self.cursor] = segment;
             self.cursor = (self.cursor + 1) % RECENT;
         }
-        self.volume.packet(packet, point, repeated)?;
-        Ok(repeated)
+        self.volume.packet(packet, point, repeated)
     }
 }
 
@@ -239,7 +238,6 @@ struct NameCount {
 pub(in crate::parquet_store) struct PacketTotals {
     groups: BTreeMap<Bucket, Group>,
     names: BTreeMap<(Option<i64>, String), NameCount>,
-    overall: Volume,
     other: Volume,
     other_dns: Volume,
     other_icmp: Volume,
@@ -313,7 +311,7 @@ impl PacketTotals {
                 dns: packet.dns.is_some(),
             },
         );
-        let repeated = match self.groups.entry(bucket) {
+        match self.groups.entry(bucket) {
             Entry::Occupied(mut entry) => entry.get_mut().observe(&packet, point, protocol)?,
             Entry::Vacant(entry) if budget.groups < GROUPS => {
                 budget.groups += 1;
@@ -329,10 +327,8 @@ impl PacketTotals {
                 if protocol == Protocol::Icmp {
                     self.other_icmp.packet(&packet, point, false)?;
                 }
-                false
             }
-        };
-        self.overall.packet(&packet, point, repeated)?;
+        }
         if let Some(dns) = packet.dns.as_ref().filter(|dns| !dns.response) {
             self.observe_dns(&packet, point, hour, dns, guard, budget)?;
         }
@@ -379,6 +375,10 @@ impl PacketTotals {
     }
 
     pub(in crate::parquet_store) fn metadata(self) -> Result<KeyValue, AppError> {
+        let mut overall = self.other;
+        for group in self.groups.values() {
+            overall.merge(group.volume)?;
+        }
         let mut record = Stored {
             groups: self
                 .groups
@@ -386,7 +386,7 @@ impl PacketTotals {
                 .map(|(key, group)| (key, group.volume))
                 .collect(),
             names: self.names.into_iter().collect(),
-            overall: self.overall,
+            overall,
             other: self.other,
             other_dns: self.other_dns,
             other_icmp: self.other_icmp,
