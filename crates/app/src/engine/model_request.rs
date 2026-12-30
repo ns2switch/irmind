@@ -497,6 +497,22 @@ fn join_continuation(first: &mut String, next: &str) {
                 && next.is_char_boundary(length)
                 && first.as_bytes()[start..] == next.as_bytes()[..length]
         })
+        .or_else(|| {
+            let open = first.rsplit_once('[')?.1;
+            let citation_prefix = !open.is_empty()
+                && open.len() < 96
+                && (open
+                    .bytes()
+                    .all(|byte| byte.is_ascii_hexdigit() || byte == b'#')
+                    || "cloudtrail-aggregate:".starts_with(open)
+                    || open
+                        .strip_prefix("cloudtrail-aggregate:")
+                        .is_some_and(|hash| hash.bytes().all(|byte| byte.is_ascii_hexdigit())));
+            let starting_again = next
+                .strip_prefix('[')
+                .is_some_and(|start| start.starts_with(open));
+            (citation_prefix && starting_again).then_some(open.len() + 1)
+        })
         .unwrap_or(0);
     first.push_str(&next[overlap..]);
 }
@@ -521,5 +537,8 @@ mod tests {
         let mut cut = format!("Result {}", &citation[..45]);
         join_continuation(&mut cut, &format!("{citation}."));
         assert_eq!(cut, format!("Result {citation}."));
+        let mut cut_early = format!("Result {}", &citation[..3]);
+        join_continuation(&mut cut_early, &format!("{citation}."));
+        assert_eq!(cut_early, format!("Result {citation}."));
     }
 }
