@@ -123,12 +123,6 @@ impl InvestigationQuery {
             return false;
         }
         super::selector::allowed(*dimension, value)
-            && value.len() <= 512
-            && !value.chars().any(char::is_control)
-            && !value.as_bytes().windows(20).any(|part| {
-                (part[..4].eq_ignore_ascii_case(b"AKIA") || part[..4].eq_ignore_ascii_case(b"ASIA"))
-                    && part[4..].iter().all(u8::is_ascii_alphanumeric)
-            })
     }
 
     pub(super) const fn uses_combination_reducer(&self) -> bool {

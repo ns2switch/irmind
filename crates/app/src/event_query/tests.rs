@@ -384,6 +384,8 @@ fn cloudtrail_iam_selector_uses_only_the_visible_resource_name() -> Result<(), A
     let args = |value| {
         [
             ("parser".into(), "parser-json".into()),
+            ("from".into(), "2026-01-02T03:04:00Z".into()),
+            ("to".into(), "2026-01-02T03:05:00Z".into()),
             (
                 "predicates".into(),
                 json!([{
@@ -394,9 +396,12 @@ fn cloudtrail_iam_selector_uses_only_the_visible_resource_name() -> Result<(), A
         ]
         .into()
     };
-    let raw = json!({"userIdentity":{"arn":"arn:aws:iam::123456789012:user/team/Reader"}});
-    let visible = json!({"userIdentity":{"arn":"arn:aws:iam::[PHONE_test]:user/team/Reader"}});
-    let hidden = json!({"userIdentity":{"arn":"arn:aws:iam::[PHONE_test]:user/[REDACTED_r1]"}});
+    let raw =
+        json!({"source":{"userIdentity":{"arn":"arn:aws:iam::123456789012:user/team/Reader"}}});
+    let visible =
+        json!({"source":{"userIdentity":{"arn":"arn:aws:iam::[PHONE_test]:user/team/Reader"}}});
+    let hidden =
+        json!({"source":{"userIdentity":{"arn":"arn:aws:iam::[PHONE_test]:user/[REDACTED_r1]"}}});
     assert_eq!(
         EventQuery::parse_with_argument_feedback(&args(
             "arn:aws:iam::[PHONE_test]:user/team/Reader"

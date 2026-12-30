@@ -31,6 +31,7 @@ fn invalid_structured_proposal(proposal: &ProposedCall) -> Option<&'static str> 
         Tool::EvidenceSearch | Tool::TextSearch => &["query"],
         Tool::EntityLookup | Tool::EntityTimeline | Tool::Neighbors => &["value"],
         Tool::GraphPath => &["from_value", "to_value"],
+        Tool::EvtxQuery => &["channel", "provider", "system_value", "data_value"],
         _ => &[],
     };
     if searchable.iter().any(|key| {
@@ -39,13 +40,11 @@ fn invalid_structured_proposal(proposal: &ProposedCall) -> Option<&'static str> 
             .get(*key)
             .is_some_and(|value| selector::display_marker(value))
     }) {
-        return Some(selector::MASKED_HELP);
-    }
-    if proposal.tool == Tool::EventQuery
-        && crate::event_query::EventQuery::parse_with_argument_feedback(&proposal.args)
-            .is_err_and(|reason| reason == selector::MASKED_HELP)
-    {
-        return Some(selector::MASKED_HELP);
+        return Some(if proposal.tool == Tool::EvtxQuery {
+            "Use an unmasked value in the Windows filter. To obtain it, remove that filter and project its field in a narrower time range. A masked value cannot establish absence."
+        } else {
+            selector::MASKED_HELP
+        });
     }
     match proposal.tool {
         Tool::SourceQuery
@@ -62,22 +61,22 @@ fn invalid_structured_proposal(proposal: &ProposedCall) -> Option<&'static str> 
             )
         }
         Tool::CloudTrailAggregate => cloudtrail_aggregate::argument_error(&proposal.args),
-        Tool::EventQuery
-            if proposal
-                .args
-                .get("parser")
-                .is_some_and(|parser| parser == "parser-json") =>
-        {
-            crate::event_query::EventQuery::parse_with_argument_feedback(&proposal.args).err()
-        }
-        Tool::EventQuery if crate::event_query::EventQuery::parse(&proposal.args).is_err() => {
-            Some(concat!(
-                "Event query arguments must match the bounded typed schema. ",
-                "Use the declared common.* or source.* fields. ",
-                "Use the top-level type selector or common.event.type instead of common.event_type. ",
-                "For Linux authentication use parser-linux and source.sshd.user, source.sshd.method or source.sshd.verb.",
-            ))
-        }
+        Tool::EventQuery => crate::event_query::EventQuery::parse_with_argument_feedback(&proposal.args)
+            .err()
+            .map(|reason| {
+                if reason == selector::MASKED_HELP
+                    || proposal.args.get("parser").is_some_and(|parser| parser=="parser-json")
+                {
+                    reason
+                } else {
+                    concat!(
+                        "Event query arguments must match the bounded typed schema. ",
+                        "Use the declared common.* or source.* fields. ",
+                        "Use the top-level type selector or common.event.type instead of common.event_type. ",
+                        "For Linux authentication use parser-linux and source.sshd.user, source.sshd.method or source.sshd.verb.",
+                    )
+                }
+            }),
         _ => None,
     }
 }

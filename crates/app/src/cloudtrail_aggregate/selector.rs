@@ -77,7 +77,14 @@ pub(super) fn allowed(dimension: Dimension, value: &str) -> bool {
     if dimension == Dimension::AccessKey {
         return value.is_empty() || crate::case_aws_key::is_aws_key_alias(value);
     }
-    if display_marker(value) {
+    if display_marker(value)
+        || value.len() > 512
+        || value.chars().any(char::is_control)
+        || value.as_bytes().windows(20).any(|part| {
+            (part[..4].eq_ignore_ascii_case(b"AKIA") || part[..4].eq_ignore_ascii_case(b"ASIA"))
+                && part[4..].iter().all(u8::is_ascii_alphanumeric)
+        })
+    {
         return false;
     }
     match dimension {
