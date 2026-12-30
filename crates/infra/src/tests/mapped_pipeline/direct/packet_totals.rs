@@ -5,15 +5,7 @@ use irmind_domain::{ArtifactSchemaV2, EvidenceHash};
 #[test]
 fn original_capture_detects_a_resigned_change_to_network_totals() {
     let root = tempfile::tempdir().unwrap();
-    let catalog = Arc::new(
-        MappingCatalog::freeze(
-            vec![Arc::new(irmind_mod_parser_pcap::PcapSourceDecoder)],
-            vec![Arc::new(
-                irmind_mod_mapping_pcap::PcapMapping::new().unwrap(),
-            )],
-        )
-        .unwrap(),
-    );
+    let catalog = capture_catalog();
     let (store, engine, catalog) = fixture_catalog(root.path(), catalog);
     let case = engine
         .create_capture_case("Synthetic volumes", Severity::Medium, "local only")
@@ -90,6 +82,18 @@ fn original_capture_detects_a_resigned_change_to_network_totals() {
             )
             .is_err()
     );
+}
+
+fn capture_catalog() -> Arc<MappingCatalog> {
+    Arc::new(
+        MappingCatalog::freeze(
+            vec![Arc::new(irmind_mod_parser_pcap::PcapSourceDecoder)],
+            vec![Arc::new(
+                irmind_mod_mapping_pcap::PcapMapping::new().unwrap(),
+            )],
+        )
+        .unwrap(),
+    )
 }
 
 fn write_capture(path: &Path, packets: u32) {

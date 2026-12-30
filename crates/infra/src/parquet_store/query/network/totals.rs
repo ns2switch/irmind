@@ -590,11 +590,12 @@ mod tests {
         let hash = "b".repeat(64);
         let mut budget = GroupBudget::default();
         let mut totals = PacketTotals::default();
+        let ports = u64::from(u16::MAX) + 1;
         for ordinal in 0..=GROUPS as u64 {
+            let port = u16::try_from(ordinal % ports).map_err(storage)?;
             let mut row: serde_json::Value =
-                serde_json::from_str(&packet(ordinal, ordinal as u16, None, Some(40)))
-                    .map_err(storage)?;
-            row["source_ip"] = json!(format!("192.168.10.{}", 1 + ordinal / 65_536));
+                serde_json::from_str(&packet(ordinal, port, None, Some(40))).map_err(storage)?;
+            row["source_ip"] = json!(format!("192.168.10.{}", 1 + ordinal / ports));
             totals.observe(&row.to_string(), &hash, ordinal, None, None, &mut budget)?;
         }
         assert_eq!(totals.groups.len(), GROUPS);
