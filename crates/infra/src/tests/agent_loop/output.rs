@@ -734,3 +734,176 @@ fn a_failed_automatic_continuation_retains_the_received_prefix_and_known_charge(
     );
     engine.verify(&id).unwrap();
 }
+
+struct InterruptOnce {
+    retry_after: std::time::Duration,
+    requests: Mutex<Vec<serde_json::Value>>,
+}
+
+#[async_trait]
+impl LlmPort for InterruptOnce {
+    fn case_request_bounds(
+        &self,
+        _: &CompletionRequest,
+    ) -> Result<Option<irmind_app::ModelRequestBounds>, AppError> {
+        Ok(Some(irmind_app::ModelRequestBounds {
+            input_tokens: 16_000,
+            output_tokens: std::num::NonZeroU32::new(4_000).unwrap(),
+        }))
+    }
+
+    async fn complete(
+        &self,
+        _: CompletionRequest,
+        _: &CancellationToken,
+    ) -> Result<ModelStream, AppError> {
+        panic!("request must pass through bounded admission")
+    }
+
+    async fn complete_case_request(
+        &self,
+        request: CompletionRequest,
+        _: Option<irmind_app::ModelRequestBounds>,
+        _: &CancellationToken,
+    ) -> Result<ModelStream, AppError> {
+        let mut requests = self.requests.lock().unwrap();
+        let messages = request
+            .messages
+            .iter()
+            .map(|message| {
+                assert!(message.tool_calls.is_empty());
+                (
+                    format!("{:?}", message.role),
+                    &message.content,
+                    &message.tool_call_id,
+                )
+            })
+            .collect::<Vec<_>>();
+        let tools = request
+            .tools
+            .iter()
+            .map(|tool| (tool.name, tool.description, &tool.parameters))
+            .collect::<Vec<_>>();
+        requests.push(serde_json::json!({"messages": messages, "tools": tools}));
+        if requests.len() == 1 {
+            return Err(AppError::ProviderRetryable {
+                reason: irmind_app::AdapterModelError::ProviderServerError,
+                retry_after: Some(self.retry_after),
+            });
+        }
+        Ok(irmind_app::single_completion_stream(
+            ModelResponse {
+                raw: "Synthetic answer.".into(),
+                text: "Synthetic answer.".into(),
+                calls: Vec::new(),
+                truncated: false,
+            },
+            Some(ModelUsage {
+                input_tokens: 20,
+                output_tokens: 2,
+                cache: None,
+            }),
+        ))
+    }
+}
+
+#[test]
+fn retry_preserves_request_and_accounts_for_the_interrupted_reservation() {
+    let (_root, store, engine, id) = engine_fixture();
+    let model = InterruptOnce {
+        retry_after: std::time::Duration::ZERO,
+        requests: Mutex::new(Vec::new()),
+    };
+    let result = engine
+        .investigate(&id, "Read the synthetic case.", &model)
+        .unwrap();
+    assert_eq!(result, "Synthetic answer.");
+    let requests = model.requests.lock().unwrap();
+    assert_eq!(requests.len(), 2);
+    assert_eq!(requests[0], requests[1]);
+    let entries = store.entries(&id).unwrap();
+    assert_eq!(
+        entries
+            .iter()
+            .filter(|entry| entry.kind == AuditEventKind::ModelRequest)
+            .count(),
+        2
+    );
+    assert_eq!(
+        entries
+            .iter()
+            .filter(|entry| entry.kind == AuditEventKind::ModelError)
+            .count(),
+        1
+    );
+    assert_eq!(
+        engine
+            .case_budget(&id)
+            .unwrap()
+            .usage
+            .unconfirmed_model_requests,
+        1
+    );
+}
+
+#[test]
+fn retry_obeys_the_remaining_case_budget() {
+    let (_root, store, engine, id) = engine_fixture();
+    engine
+        .change_case_budget(
+            &id,
+            irmind_app::CaseBudgetLimits {
+                model_tokens: 30_000,
+                tool_calls: 1000,
+                cloud_bytes: 536_870_912_000,
+            },
+            false,
+        )
+        .unwrap();
+    let model = InterruptOnce {
+        retry_after: std::time::Duration::ZERO,
+        requests: Mutex::new(Vec::new()),
+    };
+    engine
+        .investigate(&id, "Read the synthetic case.", &model)
+        .unwrap();
+    assert_eq!(model.requests.lock().unwrap().len(), 1);
+    let entries = store.entries(&id).unwrap();
+    assert_eq!(
+        entries
+            .iter()
+            .filter(|entry| entry.kind == AuditEventKind::ModelRequest)
+            .count(),
+        1
+    );
+    assert_eq!(
+        engine
+            .case_budget(&id)
+            .unwrap()
+            .usage
+            .unconfirmed_model_requests,
+        1
+    );
+}
+
+#[test]
+fn retry_does_not_send_before_a_long_provider_wait() {
+    let (_root, store, engine, id) = engine_fixture();
+    let model = InterruptOnce {
+        retry_after: std::time::Duration::from_secs(30),
+        requests: Mutex::new(Vec::new()),
+    };
+    assert!(matches!(
+        engine.investigate(&id, "Read the synthetic case.", &model),
+        Err(AppError::ProviderRetryable { .. })
+    ));
+    assert_eq!(model.requests.lock().unwrap().len(), 1);
+    let entries = store.entries(&id).unwrap();
+    assert_eq!(
+        entries
+            .iter()
+            .filter(|entry| entry.kind == AuditEventKind::ModelRequest)
+            .count(),
+        1
+    );
+}

@@ -1,7 +1,7 @@
 //! Shared argument envelope for the local-only `CloudTrail` aggregate read.
 use crate::BTreeMap;
 
-pub const OPERATIONS: [&str; 4] = ["count", "rank", "denials", "activity"];
+pub const OPERATIONS: [&str; 5] = ["count", "rank", "denials", "activity", "transfer"];
 pub const FILTERS: [(&str, &str); 4] = [
     ("filter_field", "filter_value"),
     ("filter_field_2", "filter_value_2"),
@@ -24,6 +24,12 @@ pub fn accepts_field(operation: &str, key: &str) -> bool {
         "rank" => filter || GROUPS.contains(&key) || key == "distinct_by",
         "denials" => matches!(key, "grain" | "codes"),
         "activity" => matches!(key, "pivot" | "value"),
+        "transfer" => {
+            FILTERS
+                .iter()
+                .any(|(field, value)| key == *field || key == *value)
+                || matches!(key, "transfer_group" | "object_prefix" | "grain")
+        }
         _ => false,
     }
 }

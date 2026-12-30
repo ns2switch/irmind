@@ -1,6 +1,11 @@
 //! Bounded, typed queries over a verified event projection. Source fields are
 //! selected from a decoder-specific table. No query can execute expressions.
+mod cloudtrail_transfer;
 mod fields;
+pub use cloudtrail_transfer::{
+    CloudTrailTransferPlan, TransferAccumulator, TransferAnswer, TransferGrain, TransferGroup,
+};
+pub(crate) use cloudtrail_transfer::{TransferDirection, TransferTotals};
 pub(crate) use fields::cloudtrail_excerpt;
 pub use fields::common_values;
 
@@ -55,6 +60,7 @@ pub struct EventQuery {
     pub descending: bool,
     pub limit: usize,
     pub observe_bounds: bool,
+    pub cloudtrail_transfer: Option<CloudTrailTransferPlan>,
 }
 
 #[derive(Clone, Debug)]
@@ -191,11 +197,16 @@ impl EventQuery {
             descending,
             limit,
             observe_bounds,
+            cloudtrail_transfer: None,
         })
     }
 
     pub fn admits_source(&self, source: &EvidenceHash, parser: &str) -> bool {
         self.source.as_ref().is_none_or(|value| value == source)
+            && self
+                .cloudtrail_transfer
+                .as_ref()
+                .is_none_or(|plan| plan.sources.contains(source))
             && self
                 .parser
                 .as_deref()
@@ -261,7 +272,7 @@ impl EventQuery {
     }
 
     pub fn requests_screening(&self) -> bool {
-        self.entity.is_some() || self.requests_fields()
+        self.entity.is_some() || self.requests_fields() || self.cloudtrail_transfer.is_some()
     }
 
     pub fn supports_fields(&self, parser: &str) -> bool {
@@ -727,6 +738,8 @@ pub struct EventQueryAnswer {
     pub rows_pruned_by_index: usize,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub alternative_categories: Vec<(String, usize)>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cloudtrail_transfer: Option<TransferAnswer>,
 }
 
 #[allow(

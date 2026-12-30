@@ -78,6 +78,7 @@ struct Scan<'a> {
     native: Keys,
     guard_identity: Option<String>,
     answer: EventQueryAnswer,
+    transfer: Option<irmind_app::event_query::TransferAccumulator>,
 }
 
 impl ParquetStore {
@@ -145,6 +146,10 @@ impl ParquetStore {
                 .then(|| context.guard.native_index_identity())
                 .flatten(),
             answer: EventQueryAnswer::default(),
+            transfer: query
+                .cloudtrail_transfer
+                .is_some()
+                .then(irmind_app::event_query::TransferAccumulator::default),
             context,
         };
         scan.check_catalog_coverage();
@@ -215,6 +220,16 @@ impl<'case> Scan<'case> {
             .as_ref()
             .is_some_and(|source| !self.catalog.source_decoders.contains_key(source))
         {
+            self.limit(EventQueryLimit::IndexIncomplete);
+        }
+        if query.cloudtrail_transfer.as_ref().is_some_and(|plan| {
+            plan.sources.iter().any(|source| {
+                !matches!(
+                    self.catalog.source_decoders.get(source),
+                    Some(Some((parser, _))) if query.admits_source(source, parser)
+                )
+            })
+        }) {
             self.limit(EventQueryLimit::IndexIncomplete);
         }
         if query.observe_bounds
@@ -783,8 +798,13 @@ impl<'case> Scan<'case> {
             self.limit(EventQueryLimit::IndexIncomplete);
             return Ok(());
         };
+        let schema = guard_schema(parser, binding);
+        if self.transfer.is_some() && schema != GuardRecordSchema::CloudTrail {
+            self.limit(EventQueryLimit::IndexIncomplete);
+            return Ok(());
+        }
         let Some((fields, notice, detections, hints)) =
-            self.project(&event, raw, parser, guard_schema(parser, binding))?
+            self.project(&event, raw, parser, schema)?
         else {
             return Ok(());
         };
@@ -811,11 +831,9 @@ impl<'case> Scan<'case> {
         schema: GuardRecordSchema,
     ) -> Result<Option<ScreenedProjection>, AppError> {
         let presentation_required = self.query.requests_screening();
-        let ssh_context = parser == "parser-linux"
-            && event
-                .event()
-                .categories()
-                .contains(EventCategory::Authentication);
+        let categories = event.event().categories();
+        let ssh_context =
+            parser == "parser-linux" && categories.contains(EventCategory::Authentication);
         let default = || {
             Some((
                 default_projection(event),
@@ -876,6 +894,9 @@ impl<'case> Scan<'case> {
                 return Ok(None);
             }
         }
+        if self.observe_transfer(event, &raw, &visible, has_source)? {
+            return Ok(None);
+        }
         let fields = self.project_fields(event, parser, &visible, has_source, schema);
         let hints = if ssh_context {
             ssh_hints(&visible, event)
@@ -888,6 +909,34 @@ impl<'case> Scan<'case> {
             screened.detections,
             hints,
         )))
+    }
+
+    fn observe_transfer(
+        &mut self,
+        event: &CommonEventV1,
+        raw: &Value,
+        visible: &Value,
+        has_source: bool,
+    ) -> Result<bool, AppError> {
+        if let Some((accumulator, plan)) = self
+            .transfer
+            .as_mut()
+            .zip(self.query.cloudtrail_transfer.as_ref())
+        {
+            if !has_source
+                || !accumulator.observe(
+                    plan,
+                    event,
+                    event.timestamp().ok_or_else(invalid_source)?,
+                    raw,
+                    visible,
+                )?
+            {
+                self.limit(EventQueryLimit::FieldUnavailable);
+            }
+            return Ok(true);
+        }
+        Ok(false)
     }
 
     fn project_fields(
@@ -947,6 +996,9 @@ impl<'case> Scan<'case> {
 
     fn finish(mut self) -> Result<EventQueryAnswer, AppError> {
         self.answer.sources_inspected = self.sources.len();
+        if let Some(transfer) = self.transfer.take() {
+            self.answer.cloudtrail_transfer = Some(transfer.finish(self.query.limit));
+        }
         if self.hits.is_empty()
             && self.answer.reasons.is_empty()
             && let Some(category) = self.query.category()

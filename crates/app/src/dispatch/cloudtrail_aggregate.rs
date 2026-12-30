@@ -13,10 +13,18 @@ fn invalid() -> AppError {
 }
 
 mod arguments;
+mod transfer;
 pub(crate) use arguments::{DESCRIPTION, parameters};
 
 pub(super) fn argument_error(args: &crate::BTreeMap<String, String>) -> Option<&'static str> {
-    arguments::parse(args).err()
+    if args
+        .get("operation")
+        .is_some_and(|operation| operation == "transfer")
+    {
+        transfer::parse(args).err()
+    } else {
+        arguments::parse(args).err()
+    }
 }
 
 impl Engine<'_> {
@@ -25,6 +33,9 @@ impl Engine<'_> {
         call: &AuthorizedCall,
         cancel: &CancellationToken,
     ) -> Result<Vec<u8>, AppError> {
+        if call.arg("operation") == Some("transfer") {
+            return self.execute_cloudtrail_transfer(call, cancel);
+        }
         let (interval, query, limit) =
             arguments::parse(call.proposal_args()).map_err(|_| invalid())?;
         let id = call.case_id();
@@ -96,6 +107,8 @@ struct PresentedRow<'a> {
     maximum_possible: Option<u64>,
     first: Option<String>,
     last: Option<String>,
+    #[serde(flatten)]
+    evidence: RowEvidence,
 }
 
 #[derive(Serialize)]
@@ -107,6 +120,68 @@ struct PresentedTuple<'a> {
     confirmed_events: Option<u64>,
     first: Option<String>,
     last: Option<String>,
+    #[serde(flatten)]
+    evidence: RowEvidence,
+}
+
+#[derive(Serialize)]
+struct RowEvidence {
+    first_citation: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    last_citation: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    first_record_query: Option<serde_json::Value>,
+}
+
+fn record_citation(coordinate: &AggregateCoordinate) -> Option<String> {
+    match coordinate {
+        AggregateCoordinate::Resolved(row) => {
+            Some(format!("[{}#{}]", row.original_sha256, row.record))
+        }
+        AggregateCoordinate::Indexed { .. } => None,
+    }
+}
+
+impl RowEvidence {
+    fn new<'a>(
+        first: &AggregateCoordinate,
+        last: &AggregateCoordinate,
+        first_time: (i64, u32),
+        filters: impl Iterator<Item = (Dimension, &'a str)>,
+        include_last: bool,
+    ) -> Self {
+        let first_citation = record_citation(first);
+        let last_citation = include_last
+            .then(|| record_citation(last))
+            .flatten()
+            .filter(|citation| Some(citation) != first_citation.as_ref());
+        let first_record_query = if first_citation.is_none() {
+            let (seconds, nanos) = first_time;
+            let end = if nanos == 999_999_999 {
+                seconds.checked_add(1).map(|next| (next, 0))
+            } else {
+                Some((seconds, nanos + 1))
+            };
+            end.and_then(|end| {
+                let from = timestamp(seconds, nanos)?;
+                let to = timestamp(end.0, end.1)?;
+                let predicates = filters.filter(|(field, value)| *field != Dimension::PrincipalArn || !value.starts_with("name:")).take(4).map(|(field, value)| {
+                    serde_json::json!({"field":field.event_query_field(),"op":"eq","value":value})
+                }).collect::<Vec<_>>();
+                Some(serde_json::json!({
+                    "parser":"parser-json","from":from,"to":to,"order":"asc","limit":"20",
+                    "predicates":serde_json::to_string(&predicates).ok()?
+                }))
+            })
+        } else {
+            None
+        };
+        Self {
+            first_citation,
+            last_citation,
+            first_record_query,
+        }
+    }
 }
 
 fn timestamp(seconds: i64, nanos: u32) -> Option<String> {
@@ -231,13 +306,20 @@ struct Presentation<'a> {
     absence_statement: Option<String>,
     absence_in_acquired_sources: bool,
     export_limitation: &'static str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    matching_records: Option<RowEvidence>,
     omitted_rows: bool,
+    rows_omitted_from_display: usize,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    more_rows: Option<&'static str>,
     omitted_by_dimension: crate::BTreeMap<Dimension, usize>,
     rows: Vec<PresentedRow<'a>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     tuple_distinct_by: Option<Dimension>,
     tuple_rows: Vec<PresentedTuple<'a>>,
 }
+
+const MORE_ROWS: &str = "Narrow the time window or add exact filters to inspect omitted rows.";
 
 fn present_bounds(bounds: Option<&crate::cloudtrail_aggregate::CountBounds>) -> serde_json::Value {
     bounds.map_or(serde_json::Value::Null, |b| {
@@ -359,6 +441,36 @@ fn summarize_rank(
     )
 }
 
+fn omitted_rows(answer: &AggregateAnswer<'_>, query: &InvestigationQuery) -> usize {
+    let rank_rows_omitted = answer
+        .distinct_bounds
+        .as_ref()
+        .filter(|_| {
+            matches!(
+                query,
+                InvestigationQuery::DistinctTuple { ranked: true, .. }
+            )
+        })
+        .and_then(|bounds| usize::try_from(bounds.minimum_confirmed).ok())
+        .map_or(0, |total| total.saturating_sub(answer.tuple_rows.len()));
+    rank_rows_omitted + answer.omitted_by_dimension.values().sum::<usize>()
+}
+
+fn matching_records(
+    answer: &AggregateAnswer<'_>,
+    query: &InvestigationQuery,
+) -> Option<RowEvidence> {
+    answer.matching_witness.as_ref().map(|(first, last)| {
+        RowEvidence::new(
+            &first.coordinate,
+            &last.coordinate,
+            (first.seconds_utc, first.subsecond_nanos),
+            query_filters(query),
+            true,
+        )
+    })
+}
+
 fn render(
     answer: AggregateAnswer<'_>,
     max_bytes: usize,
@@ -385,6 +497,8 @@ fn render(
         _ => DenialGrain::Hour,
     };
     let summary = format!("{} {summary}", describe_query(query, requested));
+    let omitted_for_selection = omitted_rows(&answer, query);
+    let matching_records = matching_records(&answer, query);
     let presentation = Presentation {
         citations: Vec::new(),
         specification: &answer.descriptor.specification,
@@ -422,7 +536,10 @@ fn render(
         absence_statement,
         absence_in_acquired_sources: answer.absence_in_acquired_sources,
         export_limitation: "Verifiable only in the local case",
-        omitted_rows: answer.omitted_rows,
+        matching_records,
+        omitted_rows: answer.omitted_rows || omitted_for_selection != 0,
+        rows_omitted_from_display: omitted_for_selection,
+        more_rows: (omitted_for_selection != 0).then_some(MORE_ROWS),
         omitted_by_dimension: answer.omitted_by_dimension,
         rows: Vec::new(),
         tuple_distinct_by,
@@ -438,6 +555,143 @@ fn render(
     )
 }
 
+fn query_filters(query: &InvestigationQuery) -> impl Iterator<Item = (Dimension, &str)> {
+    let (one, many) = match query {
+        InvestigationQuery::Count { dimension, value }
+        | InvestigationQuery::Absence { dimension, value }
+        | InvestigationQuery::Activity {
+            pivot: dimension,
+            value,
+        } => (Some((*dimension, value.as_str())), None),
+        InvestigationQuery::CountWhere { filters, .. }
+        | InvestigationQuery::AbsenceWhere { filters, .. }
+        | InvestigationQuery::DistinctTuple { filters, .. } => (None, Some(filters)),
+        _ => (None, None),
+    };
+    one.into_iter().chain(
+        many.into_iter()
+            .flatten()
+            .map(|(dim, value)| (*dim, value.as_str())),
+    )
+}
+
+impl<'a> Presentation<'a> {
+    fn set_optional_citations(
+        &mut self,
+        rows: &[&AggregateRow],
+        tuples: &[&TupleRow],
+        matching_last: Option<&String>,
+        mut remaining: usize,
+    ) {
+        fn offer(evidence: &mut RowEvidence, cite: Option<String>, remaining: &mut usize) {
+            if let Some(cite) = cite.filter(|cite| Some(cite) != evidence.first_citation.as_ref()) {
+                // Appending one JSON property adds its encoded length minus the
+                // two braces, plus a comma. Citation strings have fixed syntax.
+                let extra = serde_json::json!({"last_citation": cite}).to_string().len() - 1;
+                if let Some(left) = remaining.checked_sub(extra) {
+                    *remaining = left;
+                    evidence.last_citation = Some(cite);
+                }
+            }
+        }
+        if let Some(evidence) = &mut self.matching_records {
+            offer(evidence, matching_last.cloned(), &mut remaining);
+        }
+        for (row, presented) in rows.iter().zip(&mut self.rows) {
+            offer(
+                &mut presented.evidence,
+                record_citation(&row.last),
+                &mut remaining,
+            );
+        }
+        for (row, presented) in tuples.iter().zip(&mut self.tuple_rows) {
+            offer(
+                &mut presented.evidence,
+                record_citation(&row.last),
+                &mut remaining,
+            );
+        }
+    }
+
+    fn set_rows(&mut self, rows: &[&'a AggregateRow], tuples: &[&'a TupleRow], grain: DenialGrain) {
+        self.rows = rows
+            .iter()
+            .map(|row| PresentedRow {
+                bucket: row.hour_utc.and_then(|hour| bucket(hour, grain)),
+                dimension: row.dimension,
+                value: &row.value,
+                count: row.count,
+                maximum_possible: row.maximum_possible,
+                first: timestamp(row.first_seconds_utc, row.first_subsecond_nanos),
+                last: timestamp(row.last_seconds_utc, row.last_subsecond_nanos),
+                evidence: RowEvidence::new(
+                    &row.first,
+                    &row.last,
+                    (row.first_seconds_utc, row.first_subsecond_nanos),
+                    row.pivot
+                        .iter()
+                        .map(|(field, value)| (*field, value.as_str()))
+                        .chain(std::iter::once((row.dimension, row.value.as_str()))),
+                    false,
+                ),
+            })
+            .collect();
+        self.tuple_rows = tuples
+            .iter()
+            .map(|row| PresentedTuple {
+                values: &row.values,
+                count: row.count,
+                maximum_possible: row.maximum_possible,
+                confirmed_events: self.tuple_distinct_by.map(|_| row.event_count),
+                first: timestamp(row.first_time.0, row.first_time.1),
+                last: timestamp(row.last_time.0, row.last_time.1),
+                evidence: RowEvidence::new(
+                    &row.first,
+                    &row.last,
+                    row.first_time,
+                    row.values
+                        .iter()
+                        .filter_map(|(field, value)| Some((*field, value.as_deref()?))),
+                    false,
+                ),
+            })
+            .collect();
+    }
+
+    fn render_bytes(&self, summary: &str) -> Result<Vec<u8>, AppError> {
+        let mut bytes = format!("{summary}\n").into_bytes();
+        serde_json::to_writer(&mut bytes, self).map_err(|_| invalid())?;
+        Ok(bytes)
+    }
+}
+
+fn displayed_citations(
+    presentation: &Presentation<'_>,
+    rows: &[&AggregateRow],
+    tuples: &[&TupleRow],
+) -> Vec<String> {
+    let mut cited = BTreeSet::new();
+    std::iter::once(crate::citation_support::aggregate_citation(
+        presentation.content_sha256,
+    ))
+    .chain(
+        presentation
+            .matching_records
+            .iter()
+            .filter_map(|row| row.first_citation.clone())
+            .chain(
+                tuples
+                    .iter()
+                    .flat_map(|row| [&row.first, &row.last])
+                    .chain(rows.iter().flat_map(|row| [&row.first, &row.last]))
+                    .filter_map(record_citation),
+            )
+            .filter(|cite| cited.insert(cite.clone()))
+            .take(4),
+    )
+    .collect()
+}
+
 fn render_within_budget<'a>(
     mut presentation: Presentation<'a>,
     max_bytes: usize,
@@ -448,6 +702,10 @@ fn render_within_budget<'a>(
 ) -> Result<Vec<u8>, AppError> {
     // Omit lower ranks across all dimensions first. Keep coverage and
     // omission counters in the result instead of clipping the serialized JSON.
+    let matching_last = presentation
+        .matching_records
+        .as_mut()
+        .and_then(|row| row.last_citation.take());
     let mut ranks = std::collections::BTreeMap::<Dimension, usize>::new();
     let mut ranked: Vec<_> = rows
         .drain(..)
@@ -460,58 +718,28 @@ fn render_within_budget<'a>(
     ranked.sort_unstable_by_key(|(rank, row)| (*rank, row.dimension));
     rows = ranked.into_iter().map(|(_, row)| row).collect();
     loop {
-        let mut cited = BTreeSet::new();
-        presentation.citations = std::iter::once(crate::citation_support::aggregate_citation(
-            presentation.content_sha256,
-        ))
-        .chain(
-            tuple_rows
-                .iter()
-                .flat_map(|row| [&row.first, &row.last])
-                .chain(rows.iter().flat_map(|row| [&row.first, &row.last]))
-                .filter_map(|coordinate| match coordinate {
-                    AggregateCoordinate::Resolved(row) => {
-                        Some(format!("[{}#{}]", row.original_sha256, row.record))
-                    }
-                    AggregateCoordinate::Indexed { .. } => None,
-                })
-                .filter(|cite| cited.insert(cite.clone()))
-                .take(4),
-        )
-        .collect();
-        // Keep the summary first in the model-visible result and the JSON
-        // intact for the evaluator and the detail view.
-        presentation.rows = rows
-            .iter()
-            .map(|row| PresentedRow {
-                bucket: row.hour_utc.and_then(|hour| bucket(hour, grain)),
-                dimension: row.dimension,
-                value: &row.value,
-                count: row.count,
-                maximum_possible: row.maximum_possible,
-                first: timestamp(row.first_seconds_utc, row.first_subsecond_nanos),
-                last: timestamp(row.last_seconds_utc, row.last_subsecond_nanos),
-            })
-            .collect();
-        presentation.tuple_rows = tuple_rows
-            .iter()
-            .map(|row| PresentedTuple {
-                values: &row.values,
-                count: row.count,
-                maximum_possible: row.maximum_possible,
-                confirmed_events: presentation.tuple_distinct_by.map(|_| row.event_count),
-                first: timestamp(row.first_time.0, row.first_time.1),
-                last: timestamp(row.last_time.0, row.last_time.1),
-            })
-            .collect();
-        let mut bytes = format!("{summary}\n").into_bytes();
-        serde_json::to_writer(&mut bytes, &presentation).map_err(|_| invalid())?;
-        if bytes.len() <= max_bytes {
-            return Ok(bytes);
+        presentation.citations = displayed_citations(&presentation, &rows, &tuple_rows);
+        presentation.set_rows(&rows, &tuple_rows, grain);
+        let bytes = presentation.render_bytes(summary)?;
+        if let Some(remaining) = max_bytes.checked_sub(bytes.len()) {
+            presentation.set_optional_citations(
+                &rows,
+                &tuple_rows,
+                matching_last.as_ref(),
+                remaining,
+            );
+            let enriched = presentation.render_bytes(summary)?;
+            return Ok(if enriched.len() <= max_bytes {
+                enriched
+            } else {
+                bytes
+            });
         }
+        presentation.omitted_rows = true;
+        presentation.rows_omitted_from_display += 1;
+        presentation.more_rows = Some(MORE_ROWS);
         if tuple_rows.len() > 1 || (tuple_rows.len() == 1 && rows.is_empty()) {
             tuple_rows.pop();
-            presentation.omitted_rows = true;
             continue;
         }
         let row = rows.pop().ok_or_else(invalid)?;
@@ -528,6 +756,68 @@ fn render_within_budget<'a>(
 mod tests {
     use super::*;
     use crate::{BTreeMap, ProposedCall, Tool};
+
+    #[test]
+    fn row_citation_uses_a_complete_original_coordinate() {
+        let row = |record| {
+            AggregateCoordinate::Resolved(crate::cloudtrail_aggregate::Coordinate {
+                original_sha256: "a".repeat(64),
+                parquet_sha256: "b".repeat(64),
+                row: record,
+                record,
+            })
+        };
+        let evidence = RowEvidence::new(
+            &row(2),
+            &row(6),
+            (1_739_000_000, 0),
+            std::iter::empty(),
+            true,
+        );
+        assert_eq!(
+            evidence.first_citation,
+            Some(format!("[{}#2]", "a".repeat(64)))
+        );
+        assert_eq!(
+            evidence.last_citation,
+            Some(format!("[{}#6]", "a".repeat(64)))
+        );
+        assert!(evidence.first_record_query.is_none());
+        let same = RowEvidence::new(
+            &row(2),
+            &row(2),
+            (1_739_000_000, 0),
+            std::iter::empty(),
+            true,
+        );
+        assert!(same.last_citation.is_none());
+    }
+
+    #[test]
+    fn unresolved_row_supplies_a_parseable_narrow_record_query() {
+        let row = AggregateCoordinate::Indexed {
+            parquet: 0,
+            row: 1,
+            original: 0,
+            record: 1,
+        };
+        let evidence = RowEvidence::new(
+            &row,
+            &row,
+            (1_739_000_000, 0),
+            [(Dimension::EventName, "DescribeInstances")].into_iter(),
+            true,
+        );
+        assert!(evidence.first_citation.is_none());
+        let value = evidence.first_record_query.unwrap();
+        let args: BTreeMap<String, String> = serde_json::from_value(value.clone()).unwrap();
+        assert!(
+            crate::event_query::EventQuery::parse(&args).is_ok(),
+            "{value}"
+        );
+        let predicate: serde_json::Value = serde_json::from_str(&args["predicates"]).unwrap();
+        assert_eq!(predicate[0]["field"], "source.eventName");
+    }
 
     #[test]
     fn advertised_examples_execute_the_argument_parser() {

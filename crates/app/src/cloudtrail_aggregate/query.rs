@@ -1,3 +1,4 @@
+use super::Witness;
 use super::{
     AggregateCoordinate, AggregateError, Coverage, Descriptor, Dimension, Group, HourlyAggregate,
     Interval, aws_key_alias,
@@ -118,6 +119,12 @@ impl InvestigationQuery {
         if *dimension == Dimension::AccessKey {
             return value.is_empty() || aws_key_alias(value);
         }
+        if *dimension == Dimension::PrincipalArn
+            && value.starts_with(IAM_NAME_PREFIX)
+            && (iam_name_selector(value).is_none() || matches!(self, Self::Activity { .. }))
+        {
+            return false;
+        }
         value.len() <= 512
             && !value.chars().any(char::is_control)
             && !value.as_bytes().windows(20).any(|part| {
@@ -190,9 +197,10 @@ impl InvestigationQuery {
         absent: &BTreeSet<Dimension>,
     ) -> bool {
         let could_equal = |dimension: Dimension, wanted: &str| {
-            fields
-                .get(&dimension)
-                .map_or_else(|| !absent.contains(&dimension), |actual| actual == wanted)
+            fields.get(&dimension).map_or_else(
+                || !absent.contains(&dimension),
+                |actual| matches_dimension(dimension, actual, wanted),
+            )
         };
         match self {
             Self::CountWhere { filters, missing }
@@ -265,6 +273,50 @@ impl InvestigationQuery {
         }
         Ok(query)
     }
+}
+
+const IAM_NAME_PREFIX: &str = "name:";
+
+fn iam_name_selector(value: &str) -> Option<(&str, &str)> {
+    let (kind, name) = value.strip_prefix(IAM_NAME_PREFIX)?.split_once('/')?;
+    ((kind == "user" || kind == "role")
+        && !name.is_empty()
+        && name.len() <= 64
+        && name
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || b"+=,.@_-".contains(&byte)))
+    .then_some((kind, name))
+}
+
+fn matches_dimension(dimension: Dimension, actual: &str, expected: &str) -> bool {
+    if dimension != Dimension::PrincipalArn || !expected.starts_with(IAM_NAME_PREFIX) {
+        return actual == expected;
+    }
+    let Some((kind, name)) = iam_name_selector(expected) else {
+        return false;
+    };
+    let mut parts = actual.splitn(6, ':');
+    let (Some("arn"), Some(partition), Some("iam"), Some(""), Some(account), Some(resource)) = (
+        parts.next(),
+        parts.next(),
+        parts.next(),
+        parts.next(),
+        parts.next(),
+        parts.next(),
+    ) else {
+        return false;
+    };
+    if !partition.starts_with("aws")
+        || account.len() != 12
+        || !account.bytes().all(|b| b.is_ascii_digit())
+    {
+        return false;
+    }
+    resource
+        .split_once('/')
+        .is_some_and(|(resource_kind, path)| {
+            resource_kind == kind && path.rsplit('/').next() == Some(name)
+        })
 }
 
 #[derive(Clone, Copy)]
@@ -501,7 +553,7 @@ impl CombinedCount {
         let mut unknown = BTreeSet::new();
         for (dimension, expected) in filters {
             match group.fields.get(&dimension) {
-                Some(actual) if actual == expected => {}
+                Some(actual) if matches_dimension(dimension, actual, expected) => {}
                 Some(_) => return Ok(()),
                 None if group.absent.contains(&dimension) => return Ok(()),
                 None => {
@@ -649,6 +701,7 @@ pub struct AggregateAnswer<'a> {
     pub unresolved_hours: BTreeSet<i64>,
     /// Observed input extends into the requested interval beyond the derivative.
     pub outside_materialized_interval: bool,
+    pub(crate) matching_witness: Option<(Witness, Witness)>,
     pub(crate) activity_first: Option<(i64, u32)>,
     pub(crate) activity_last: Option<(i64, u32)>,
     pub rows: Vec<AggregateRow>,
@@ -793,10 +846,21 @@ impl HourlyAggregate {
         let (mut rows, omitted_by_dimension) = rank_rows(rows, visible_rows);
         let mut count_bounds = count_bounds;
         let mut distinct_bounds = distinct_bounds;
+        let mut matching_witness = matches!(
+            query,
+            InvestigationQuery::Count { .. }
+                | InvestigationQuery::CountWhere { .. }
+                | InvestigationQuery::Absence { .. }
+                | InvestigationQuery::AbsenceWhere { .. }
+        )
+        .then(|| self.combined.as_ref()?.witness.as_ref())
+        .flatten()
+        .map(|witness| (witness.first.clone(), witness.last.clone()));
         self.resolve_witnesses(
             &mut rows,
             &mut tuple_rows,
             count_bounds.iter_mut().chain(distinct_bounds.iter_mut()),
+            &mut matching_witness,
         )?;
         Ok(AggregateAnswer {
             query: query.clone(),
@@ -806,6 +870,7 @@ impl HourlyAggregate {
             status,
             rows,
             tuple_rows,
+            matching_witness,
             activity_first,
             activity_last,
             rejected_records,
@@ -831,6 +896,7 @@ impl HourlyAggregate {
         rows: &mut [AggregateRow],
         tuples: &mut [TupleRow],
         bounds: impl Iterator<Item = &'a mut CountBounds>,
+        matching_witness: &mut Option<(Witness, Witness)>,
     ) -> Result<(), AggregateError> {
         if self.descriptor.combination.is_some() {
             let files: Vec<_> = self
@@ -853,6 +919,10 @@ impl HourlyAggregate {
             for row in tuples {
                 row.first.resolve(&files, &originals)?;
                 row.last.resolve(&files, &originals)?;
+            }
+            if let Some((first, last)) = matching_witness {
+                first.coordinate.resolve(&files, &originals)?;
+                last.coordinate.resolve(&files, &originals)?;
             }
             for bounds in bounds {
                 for witness in &mut bounds.unresolved_witnesses {
@@ -1151,8 +1221,14 @@ fn accepted_value(query: &InvestigationQuery, value: &str) -> bool {
     match query {
         InvestigationQuery::AccessDenied {} => DENIAL_CODES.contains(&value),
         InvestigationQuery::DenialTrend { codes, .. } => codes.contains(value),
-        InvestigationQuery::Count { value: sought, .. }
-        | InvestigationQuery::Absence { value: sought, .. } => value == sought,
+        InvestigationQuery::Count {
+            dimension,
+            value: sought,
+        }
+        | InvestigationQuery::Absence {
+            dimension,
+            value: sought,
+        } => matches_dimension(*dimension, value, sought),
         _ => true,
     }
 }
@@ -1298,6 +1374,45 @@ impl Group {
 mod missing_filter_tests {
     use super::*;
     use crate::cloudtrail_aggregate::{CombinationRow, CombinationWitness, Coordinate, Witness};
+
+    #[test]
+    fn iam_name_query_respects_kind_case_and_the_projection_boundary() {
+        let user = "arn:aws:iam::111122223333:user/department/Operator";
+        let second = "arn:aws-us-gov:iam::444455556666:user/Operator";
+        let other = "arn:aws:iam::111122223333:role/Operator";
+        let session = "arn:aws:sts::111122223333:assumed-role/Operator/Session";
+        let query = InvestigationQuery::from_arguments(
+            r#"{"operation":"count_where","filters":{"aws.cloudtrail.user_identity.arn":"name:user/Operator"}}"#,
+        ).unwrap();
+        assert!(query.valid_public_selector());
+        let exact = InvestigationQuery::Count {
+            dimension: Dimension::PrincipalArn,
+            value: user.to_owned(),
+        };
+        for (arn, named, exact_match) in [
+            (user, true, true),
+            (second, true, false),
+            (other, false, false),
+            (session, false, false),
+            ("arn:aws:iam::111122223333:user/operator", false, false),
+            (
+                "arn:aws:iam::111122223333:user/AnotherOperator",
+                false,
+                false,
+            ),
+        ] {
+            let fields = BTreeMap::from([(Dimension::PrincipalArn, arn.to_owned())]);
+            assert_eq!(query.may_affect(&fields, &BTreeSet::new()), named);
+            assert_eq!(exact.may_affect(&fields, &BTreeSet::new()), exact_match);
+        }
+        assert!(query.may_affect(&BTreeMap::new(), &BTreeSet::new()));
+        assert!(!query.may_affect(&BTreeMap::new(), &[Dimension::PrincipalArn].into()));
+        let invalid = InvestigationQuery::Count {
+            dimension: Dimension::PrincipalArn,
+            value: "name:user/*".into(),
+        };
+        assert!(!invalid.valid_public_selector());
+    }
 
     #[test]
     fn missing_filter_counts_only_original_absence() {

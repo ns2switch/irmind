@@ -50,45 +50,45 @@ impl ParquetStore {
         if let Some(context) = first.0.cluster_context() {
             selection = selection.with_cluster_context(context)?;
         }
-        let mut prepared = self.prepare_direct_history(
-            location,
-            (&sources, &all_sources),
-            catalog,
-            (selection.as_ref(), inputs.native_guard),
-            seed,
-            cancel,
-        )?;
+        let receipt = inputs
+            .runs
+            .get(binding.profile())
+            .ok_or_else(invalid_source)?;
+        let cloudtrail_guard = inputs.cloudtrail_guard.filter(|_| {
+            receipt.routes().iter().any(|route| {
+                route
+                    .mapping()
+                    .is_some_and(|mapping| mapping.id() == "mapping-cloudtrail")
+            })
+        });
         let manifests = sources
             .iter()
-            .map(|(_, s)| (*s).clone())
+            .map(|(_, source)| (*source).clone())
             .collect::<Vec<_>>();
-        let mapped = irmind_app::PreparedMappedGroup {
-            sources: prepared
-                .metadata()
-                .sources
-                .iter()
-                .filter(|source| source.report.accepted != 0)
-                .cloned()
-                .collect(),
-            snapshots: prepared.metadata().snapshots.clone(),
-            projections: prepared.metadata().projections.clone(),
-        };
-        let bound = mapped.bind(&manifests)?;
-        for set in &bound.inputs {
-            if inputs
-                .sets
-                .get(&set.identity().map_err(|_| invalid_source())?)
-                != Some(set)
-            {
+        // Historical receipts do not record whether the writer captured
+        // CloudTrail partials. Those rows affect the writer's buffer size and
+        // thus the physical layout. Try only the two existing writer modes.
+        // Either must match the complete signed source and output commitments.
+        for guard in std::iter::once(cloudtrail_guard).chain(cloudtrail_guard.map(|_| None)) {
+            let mut prepared = self.prepare_direct_history(
+                location,
+                (&sources, &all_sources),
+                catalog.clone(),
+                (selection.as_ref(), (guard, inputs.native_guard)),
+                seed,
+                cancel,
+            )?;
+            let bound = bind_direct_replay(prepared.as_ref(), &manifests, inputs)?;
+            if &bound.profile != profile || bound.receipt.routes() != receipt.routes() {
                 return Err(invalid_source());
             }
+            if &bound.receipt == receipt {
+                prepared.publish(cancel)?;
+                prepared.retain_committed();
+                return Ok(bound.artifacts);
+            }
         }
-        if &bound.profile != profile || inputs.runs.get(binding.profile()) != Some(&bound.receipt) {
-            return Err(invalid_source());
-        }
-        prepared.publish(cancel)?;
-        prepared.retain_committed();
-        Ok(bound.artifacts)
+        Err(invalid_source())
     }
 
     fn prepare_direct_history(
@@ -99,7 +99,10 @@ impl ParquetStore {
             &[&SourceManifestV2],
         ),
         catalog: irmind_app::source_mapping::MappingCatalog,
-        (selection, native_guard): (&dyn LogParser, Option<&dyn irmind_app::ContentGuard>),
+        (selection, (cloudtrail_guard, native_guard)): (
+            &dyn LogParser,
+            irmind_app::mapped_ingest::EvidenceGuards<'_>,
+        ),
         seed: &[ParquetArtifact],
         cancel: &CancellationToken,
     ) -> Result<Box<dyn irmind_app::PreparedMappedIngest>, AppError> {
@@ -109,6 +112,9 @@ impl ParquetStore {
         let remote = all_sources.iter().any(|s| s.source.source.contains("://"));
         let mut fresh = Self::open_mapped(workspace, Arc::new(catalog))?;
         fresh.native_index = self.native_index;
+        if cloudtrail_guard.is_some() && !fresh.begin_cloudtrail_partials(case)? {
+            return Err(invalid_source());
+        }
         let (source_root, paths, capture_origin) = if let [(set, source)] = sources
             && set.reference().kind() == irmind_domain::SourceKind::ToolResult
         {
@@ -158,7 +164,7 @@ impl ParquetStore {
                     relative_paths: &paths,
                     copy_original: false,
                     parser,
-                    cloudtrail_guard: None,
+                    cloudtrail_guard,
                     native_guard,
                     committed_artifacts: irmind_app::mapped_ingest::CommittedArtifacts::Slice(seed),
                     limits: crate::parquet_store::partitioning::replay_limits(seed)?,
@@ -223,6 +229,35 @@ impl ParquetStore {
         }
         Ok(())
     }
+}
+
+fn bind_direct_replay(
+    prepared: &dyn irmind_app::PreparedMappedIngest,
+    manifests: &[SourceManifestV2],
+    inputs: &Inputs,
+) -> Result<irmind_app::mapped_ingest::BoundMappedGroup, AppError> {
+    let mapped = irmind_app::PreparedMappedGroup {
+        sources: prepared
+            .metadata()
+            .sources
+            .iter()
+            .filter(|source| source.report.accepted != 0)
+            .cloned()
+            .collect(),
+        snapshots: prepared.metadata().snapshots.clone(),
+        projections: prepared.metadata().projections.clone(),
+    };
+    let bound = mapped.bind(manifests)?;
+    for set in &bound.inputs {
+        if inputs
+            .sets
+            .get(&set.identity().map_err(|_| invalid_source())?)
+            != Some(set)
+        {
+            return Err(invalid_source());
+        }
+    }
+    Ok(bound)
 }
 
 fn group_sources<'a>(

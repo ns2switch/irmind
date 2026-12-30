@@ -109,7 +109,7 @@ fn system_prompt(
         ""
     };
     let aggregate_guidance = if has_aggregate {
-        "\nFor AWS investigations read the most appropriate available AWS forensic method before querying. Use cloudtrail_aggregate for counts, ranks, denial trends, first/last activity and absence. For aggregate claims, cite the returned [cloudtrail-aggregate:full-content-sha256] in place of the indexed row citation above, including zero with complete acquired coverage. A zero is about the acquired records, not the AWS account. Use event_query for individual records and cite their [source-sha256#record-index]."
+        "\nFor AWS investigations read the most appropriate available AWS forensic method before querying. Use cloudtrail_aggregate for counts, ranks, denial trends, first/last activity and absence. Support a count, rank, denial trend or absence with the returned [cloudtrail-aggregate:full-content-sha256]. A zero with complete acquired coverage applies to the acquired records. Support a specific event, identity, action, first or last observation with the corresponding row's [source-sha256#record-index]. Cite both when a sentence makes both claims. For transfer totals, state which events reported bytes and use the provided source citations to substantiate individual observations. Use event_query to check a cited or unresolved record."
     } else {
         ""
     };
@@ -268,9 +268,9 @@ impl Engine<'_> {
                 | AppError::Fixed(crate::FixedAppError::AdapterModel(
                     crate::AdapterModelError::UnknownProviderTool,
                 )) => "The provider requested an unknown tool. IRMind rejected that response.",
-                AppError::Model(_) | AppError::ProviderRejectedWithUsage { .. } => {
-                    "The model request or response failed."
-                }
+                AppError::Model(_)
+                | AppError::ProviderRejectedWithUsage { .. }
+                | AppError::ProviderRetryable { .. } => "The model request or response failed.",
                 AppError::InvalidChain(_)
                 | AppError::EvidenceMismatch(_)
                 | AppError::Signature(_) => "The engine could not verify case custody.",

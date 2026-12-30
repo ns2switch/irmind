@@ -1,8 +1,8 @@
 #![forbid(unsafe_code)]
 
 use irmind_app::{
-    AppError, CancellationToken, CompletionMessage, CompletionRequest, LlmPort, MessageRole,
-    ModelEvent, ModelRequestBounds, ModelStream, async_trait,
+    AdapterModelError, AppError, CancellationToken, CompletionMessage, CompletionRequest,
+    FixedAppError, LlmPort, MessageRole, ModelEvent, ModelRequestBounds, ModelStream, async_trait,
 };
 use secrecy::{ExposeSecret, SecretString};
 use serde_json::json;
@@ -10,6 +10,7 @@ use std::net::IpAddr;
 
 mod diagnostics;
 mod stream;
+mod transport;
 
 #[derive(Clone, Copy, Debug)]
 pub enum ChatProfile {
@@ -338,13 +339,10 @@ impl ChatCompletionsClient {
         let mut response = tokio::select! {
             biased;
             () = cancel.cancelled() => return Err(AppError::Cancelled),
-            result = http_request.json(&body).send() => result.map_err(|_| AppError::Fixed(irmind_app::FixedAppError::AdapterModel(irmind_app::AdapterModelError::ProviderRequestFailed)))?,
+            result = http_request.json(&body).send() => result.map_err(|error| transport::request_failure(&error))?,
         };
         if !response.status().is_success() {
-            return Err(AppError::Model(format!(
-                "provider status {}",
-                response.status()
-            )));
+            return Err(transport::status_failure(&response));
         }
         let cancel = cancel.clone();
         let usage_profile = match (self.profile, self.endpoint.host_str()) {
@@ -359,7 +357,7 @@ impl ChatCompletionsClient {
                 let chunk = tokio::select! {
                     biased;
                     () = cancel.cancelled() => Err(AppError::Cancelled),
-                    result = response.chunk() => result.map_err(|_| AppError::Fixed(irmind_app::FixedAppError::AdapterModel(irmind_app::AdapterModelError::ProviderResponseFailed))),
+                    result = response.chunk() => result.map_err(|error| transport::response_failure(&error)),
                 }?;
                 let Some(chunk) = chunk else { break };
                 if received.bytes.len().saturating_add(chunk.len()) > 2_000_000 {
@@ -373,7 +371,13 @@ impl ChatCompletionsClient {
             }
             let result = stream::parse_profile(received.bytes.as_slice(), usage_profile);
             drop(received);
-            let (response, usage) = result?;
+            let (response, usage) = result.map_err(|error| {
+                if matches!(error, AppError::Fixed(FixedAppError::AdapterModel(AdapterModelError::ProviderStreamIncomplete))) {
+                    transport::retryable(AdapterModelError::ProviderStreamIncomplete, None)
+                } else {
+                    error
+                }
+            })?;
             yield ModelEvent::Completed { response, usage };
         }))
     }
