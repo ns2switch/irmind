@@ -1,4 +1,4 @@
-//! Selectable CloudTrail identifiers and presentation-only markers.
+//! Selectable `CloudTrail` identifiers and presentation-only markers.
 use super::Dimension;
 
 pub(crate) const ARN: &str = "source.userIdentity.arn";
@@ -38,7 +38,7 @@ fn arn_parts(arn: &str) -> Option<(&str, &str, &str)> {
     if parts.next()? != "arn"
         || !parts.next()?.starts_with("aws")
         || parts.next()? != "iam"
-        || parts.next()? != ""
+        || !parts.next()?.is_empty()
     {
         return None;
     }

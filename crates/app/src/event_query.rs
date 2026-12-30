@@ -123,6 +123,21 @@ fn parse_predicates(
     Ok(predicates)
 }
 
+fn parse_limit(raw: Option<&str>) -> Result<usize, &'static str> {
+    Ok(match raw {
+        None => 20,
+        Some(value) => {
+            let limit: usize = value
+                .parse()
+                .map_err(|_| "limit must be an integer from 1 to 50.")?;
+            if !(1..=MAX_ROWS).contains(&limit) || limit.to_string() != value {
+                return Err("limit must be an integer from 1 to 50.");
+            }
+            limit
+        }
+    })
+}
+
 impl EventQuery {
     pub fn parse(args: &BTreeMap<String, String>) -> Result<Self, AppError> {
         Self::parse_with_argument_feedback(args).map_err(|_| invalid())
@@ -186,18 +201,7 @@ impl EventQuery {
             Some("asc") | None => false,
             _ => return Err("order must be asc or desc."),
         };
-        let limit = match get("limit") {
-            None => 20,
-            Some(value) => {
-                let limit: usize = value
-                    .parse()
-                    .map_err(|_| "limit must be an integer from 1 to 50.")?;
-                if !(1..=MAX_ROWS).contains(&limit) || limit.to_string() != value {
-                    return Err("limit must be an integer from 1 to 50.");
-                }
-                limit
-            }
-        };
+        let limit = parse_limit(get("limit"))?;
         Ok(Self {
             time,
             source,

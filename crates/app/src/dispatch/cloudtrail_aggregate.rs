@@ -478,6 +478,31 @@ fn matching_records(
     })
 }
 
+fn add_identity_citations(
+    summary: &mut String,
+    query: &InvestigationQuery,
+    hash: &str,
+    matching_records: Option<&RowEvidence>,
+) {
+    let identity_count = matches!(
+        query,
+        InvestigationQuery::Count { .. } | InvestigationQuery::CountWhere { .. }
+    ) && query_filters(query).any(|(field, _)| {
+        matches!(
+            field,
+            Dimension::PrincipalArn | Dimension::PrincipalId | Dimension::AccessKey
+        )
+    });
+    if identity_count {
+        use std::fmt::Write as _;
+        let cite = crate::citation_support::aggregate_citation(hash);
+        let _ = write!(summary, " Summary citation: {cite}.");
+        if let Some(record) = matching_records.and_then(|row| row.first_citation.as_ref()) {
+            let _ = write!(summary, " First matching record: {record}.");
+        }
+    }
+}
+
 fn render(
     answer: AggregateAnswer<'_>,
     max_bytes: usize,
@@ -506,26 +531,12 @@ fn render(
     let mut summary = format!("{} {summary}", describe_query(query, requested));
     let omitted_for_selection = omitted_rows(&answer, query);
     let matching_records = matching_records(&answer, query);
-    let identity_count = matches!(
+    add_identity_citations(
+        &mut summary,
         query,
-        InvestigationQuery::Count { .. } | InvestigationQuery::CountWhere { .. }
-    ) && query_filters(query).any(|(field, _)| {
-        matches!(
-            field,
-            Dimension::PrincipalArn | Dimension::PrincipalId | Dimension::AccessKey
-        )
-    });
-    if identity_count {
-        use std::fmt::Write as _;
-        let cite = crate::citation_support::aggregate_citation(&answer.descriptor.content_sha256);
-        let _ = write!(summary, " Summary citation: {cite}.");
-        if let Some(record) = matching_records
-            .as_ref()
-            .and_then(|row| row.first_citation.as_ref())
-        {
-            let _ = write!(summary, " First matching record: {record}.");
-        }
-    }
+        &answer.descriptor.content_sha256,
+        matching_records.as_ref(),
+    );
     let presentation = Presentation {
         citations: Vec::new(),
         specification: &answer.descriptor.specification,
