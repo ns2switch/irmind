@@ -133,7 +133,7 @@ fn valid_utc(value: &str) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::{SEVERITIES, move_focus, update, valid_utc};
+    use super::{CaseCreationMode, SEVERITIES, move_focus, update, valid_utc};
     use crate::home::HomeState;
     use crossterm::event::KeyCode;
 
