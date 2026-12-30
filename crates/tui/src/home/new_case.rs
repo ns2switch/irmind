@@ -10,6 +10,9 @@ pub(super) fn update(state: &mut HomeState, key: KeyCode) -> HomeAction {
             state.form_field = 2;
         }
         KeyCode::Esc => state.mode = Mode::List,
+        KeyCode::F(4) if !state.remote_scope_step.is_remote() => {
+            state.capture_case = !state.capture_case;
+        }
         KeyCode::Tab => move_focus(state, true),
         KeyCode::BackTab => move_focus(state, false),
         KeyCode::Up | KeyCode::Down
@@ -33,6 +36,7 @@ pub(super) fn update(state: &mut HomeState, key: KeyCode) -> HomeAction {
             state.form[state.form_field].push(ch);
         }
         KeyCode::Enter if !state.remote_scope_step.is_remote() && state.form_field == 2 => {
+            state.capture_case = false;
             state.remote_scope_step = RemoteScopeStep::Remote;
         }
         KeyCode::Enter => return HomeAction::CreateCase,
@@ -138,12 +142,15 @@ mod tests {
             update(&mut state, KeyCode::Enter),
             crate::home::HomeAction::CreateCase
         ));
+        update(&mut state, KeyCode::F(4));
+        assert!(state.capture_case);
         move_focus(&mut state, true);
         update(&mut state, KeyCode::Down);
         assert_eq!(state.form[1], SEVERITIES[2]);
         move_focus(&mut state, true);
         update(&mut state, KeyCode::Enter);
         assert!(state.remote_scope_step.is_remote());
+        assert!(!state.capture_case);
         assert_eq!(state.form_field, 2);
         update(&mut state, KeyCode::Esc);
         assert!(!state.remote_scope_step.is_remote());

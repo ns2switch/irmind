@@ -54,9 +54,11 @@ impl ParquetStore {
             .runs
             .get(binding.profile())
             .ok_or_else(invalid_source)?;
-        let mut replay = self.clone();
-        replay.packet_totals =
-            artifact.core().builder_version == irmind_domain::PCAP_TOTALS_BUILDER;
+        let packet_totals = self.packet_totals && first.0.decoder().id() == "parser-pcap";
+        if packet_totals != (artifact.core().builder_version == irmind_domain::PCAP_TOTALS_BUILDER)
+        {
+            return Err(invalid_source());
+        }
         let cloudtrail_guard = inputs.cloudtrail_guard.filter(|_| {
             receipt.routes().iter().any(|route| {
                 route
@@ -72,12 +74,8 @@ impl ParquetStore {
         // CloudTrail partials. Those rows affect the writer's buffer size and
         // thus the physical layout. Try only the two existing writer modes.
         // Either must match the complete signed source and output commitments.
-        for guard in std::iter::once(cloudtrail_guard).chain(
-            cloudtrail_guard
-                .filter(|_| !replay.packet_totals)
-                .map(|_| None),
-        ) {
-            let mut prepared = replay.prepare_direct_history(
+        for guard in std::iter::once(cloudtrail_guard).chain(cloudtrail_guard.map(|_| None)) {
+            let mut prepared = self.prepare_direct_history(
                 location,
                 (&sources, &all_sources),
                 catalog.clone(),

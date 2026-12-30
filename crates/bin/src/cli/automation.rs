@@ -160,10 +160,15 @@ impl AutomationContext<'_, '_> {
                     title,
                     scope,
                     severity,
+                    capture,
                 } => {
                     let severity = Severity::parse(&severity)
                         .map_err(|_| anyhow!("severity must be low, medium, high or critical"))?;
-                    let case = engine.create_case_with_severity(&title, severity, &scope)?;
+                    let case = if capture {
+                        engine.create_capture_case(&title, severity, &scope)?
+                    } else {
+                        engine.create_case_with_severity(&title, severity, &scope)?
+                    };
                     println!("{}", case.id.as_str());
                 }
                 CaseCommand::RotateWitnessKey => {

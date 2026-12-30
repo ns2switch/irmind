@@ -294,6 +294,9 @@ pub(super) enum CaseCommand {
         scope: String,
         #[arg(long, default_value = "medium")]
         severity: String,
+        /// Create a case for packet captures with authenticated network totals.
+        #[arg(long)]
+        capture: bool,
     },
     List,
     /// Rotate or resume rotating the installation's witness key. Close other sessions first.

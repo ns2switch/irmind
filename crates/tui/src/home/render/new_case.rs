@@ -85,7 +85,11 @@ fn draw_local(
         frame,
         area,
         16,
-        "Enter creates a local case.",
+        if state.capture_case {
+            "Enter creates a packet capture case · F4 returns to standard."
+        } else {
+            "Enter creates a local case · F4 enables capture totals."
+        },
         theme.muted(),
     );
     if !visual.notice.is_empty() {

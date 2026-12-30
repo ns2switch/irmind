@@ -15,7 +15,9 @@ fn original_capture_detects_a_resigned_change_to_network_totals() {
         .unwrap(),
     );
     let (store, engine, catalog) = fixture_catalog(root.path(), catalog);
-    let case = create_native_key_case(&store, &engine);
+    let case = engine
+        .create_capture_case("Synthetic volumes", Severity::Medium, "local only")
+        .unwrap();
     let decoder = irmind_mod_parser_pcap::PcapSourceDecoder;
     let parser = catalog
         .decoder_selection("parser-pcap", decoder.identity().version)

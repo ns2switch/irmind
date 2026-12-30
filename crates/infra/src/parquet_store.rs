@@ -95,7 +95,7 @@ impl ParquetStore {
             query_limits: Arc::default(),
             profile: None,
             native_index: false,
-            packet_totals: true,
+            packet_totals: false,
             mapping_catalog: None,
             cloudtrail_partials: Arc::default(),
             capture_origin: None,

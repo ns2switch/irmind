@@ -573,9 +573,15 @@ impl HomeRuntime<'_, '_, '_> {
         let result = severity
             .map_err(|_| "severity must be low, medium, high or critical".to_owned())
             .and_then(|severity| {
-                workflow
-                    .create_case(&self.state.form[0], severity, &scope_text)
-                    .map_err(|error| error.to_string())
+                let title = &self.state.form[0];
+                if self.state.capture_case {
+                    self.engine
+                        .create_capture_case(title, severity, &scope_text)
+                        .map(|case| case.id)
+                } else {
+                    workflow.create_case(title, severity, &scope_text)
+                }
+                .map_err(|error| error.to_string())
             });
         match result {
             Ok(case_id) => {

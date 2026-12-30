@@ -94,6 +94,7 @@ impl ParquetStore {
         let version = irmind_app::case_format::case_root_version(root_entry)?;
         let mut store = self.clone();
         store.native_index = irmind_app::case_format::permits_native_keys(version);
+        store.packet_totals = irmind_app::case_format::permits_packet_totals(version);
         let inventory = irmind_app::artifact_catalog(entries)?;
         let mut inputs = Inputs::from_entries(entries)?;
         inputs.native_guard = store.native_index.then_some(guard);
