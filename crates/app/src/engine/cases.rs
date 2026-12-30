@@ -321,6 +321,24 @@ impl<'a> Engine<'a> {
         )
     }
 
+    /// Advice for a planned PCAP import.
+    pub fn packet_import_notice(&self, id: &CaseId) -> Result<Option<&'static str>, AppError> {
+        let entries = self.audit_log.entries(id)?;
+        let root = entries.first().ok_or(AppError::InvalidChain(0))?;
+        let version = crate::case_format::case_root_version(root)?;
+        if crate::case_format::permits_packet_totals(version) {
+            return Ok(None);
+        }
+        let case = self.repo.get_case(id)?;
+        let scope = CaseScope::parse(&case.scope)
+            .map_err(|_| AppError::Fixed(crate::FixedAppError::PolicyInvalidStructuredScope))?;
+        Ok(Some(if scope == CaseScope::LocalOnly {
+            r#"This case does not save capture totals. Network summaries can be partial for large captures. This case cannot be converted. Create a capture case with `irmind case new --capture "Network capture" --scope "local only"` and import the capture there."#
+        } else {
+            r#"This case has remote scope and cannot save capture totals. Network summaries can be partial for large captures. This case cannot be converted. Create a separate local capture case with `irmind case new --capture "Network capture" --scope "local only"` and import the capture there."#
+        }))
+    }
+
     fn create_case_with_version(
         &self,
         title: &str,

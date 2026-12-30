@@ -830,22 +830,29 @@ impl QueryStore<'_> {
             || protected != 0
             || unclassified != 0
             || started.elapsed() >= budget;
-        serde_json::to_string(
-            &json!({
-                "view":query.view, "packets_scanned":matched, "protected_packets":protected,
-                "unclassified_packets":unclassified, "packets_outside_flow_scope":outside_flow_scope,
-                "partial":partial, "evictions":evictions,
-                "dns_associations_limited":names.limited,
-                "internal_ranges":internal.labels().collect::<Vec<_>>(),
-                "cites":"source hash and packet ordinal, with a separate decoded offset",
-                "volumes_by_packet_direction":volumes.into_iter().map(|(key,value)| (key,value.json())).collect::<BTreeMap<_,_>>(),
-                "row_limit":limit, "scope_notice":filter.coverage_notice(),
-                "coverage_notes":"Totals cover captured packets in the selected interval. Retransmissions can inflate counts. NAT, proxies and VPNs may change the observed endpoints. High volume identifies traffic to investigate.",
-                "rows":rows
-            }),
-        )
-        .map_err(storage)
+        let mut response = json!({
+            "view":query.view, "packets_scanned":matched, "protected_packets":protected,
+            "unclassified_packets":unclassified, "packets_outside_flow_scope":outside_flow_scope,
+            "partial":partial, "evictions":evictions,
+            "dns_associations_limited":names.limited,
+            "internal_ranges":internal.labels().collect::<Vec<_>>(),
+            "cites":"source hash and packet ordinal, with a separate decoded offset",
+            "volumes_by_packet_direction":volumes.into_iter().map(|(key,value)| (key,value.json())).collect::<BTreeMap<_,_>>(),
+            "row_limit":limit, "scope_notice":filter.coverage_notice(),
+            "coverage_notes":"Totals cover captured packets in the selected interval. Retransmissions can inflate counts. NAT, proxies and VPNs may change the observed endpoints. High volume identifies traffic to investigate.",
+            "rows":rows
+        });
+        if let Some(advice) = packet_scan_advice(self.store.packet_totals, status) {
+            response["scan_advice"] = json!(advice);
+        }
+        serde_json::to_string(&response).map_err(storage)
     }
+}
+
+fn packet_scan_advice(capture_case: bool, status: ScanStatus) -> Option<&'static str> {
+    (!capture_case && status != ScanStatus::Complete).then_some(
+        r#"The packet scan stopped before covering the full interval. This case does not save capture totals and cannot be converted. Narrow the interval or create a separate local capture case with `irmind case new --capture "Network capture" --scope "local only"` and import the capture there."#,
+    )
 }
 
 fn add(total: &mut u64, amount: u64) -> Result<(), AppError> {
@@ -856,6 +863,18 @@ fn add(total: &mut u64, amount: u64) -> Result<(), AppError> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn stopped_standard_capture_scan_explains_how_to_continue() {
+        for status in [ScanStatus::Stopped, ScanStatus::Deadline] {
+            assert!(packet_scan_advice(false, status).is_some_and(|advice| {
+                advice.contains("Narrow the interval")
+                    && advice.contains("irmind case new --capture")
+            }));
+            assert!(packet_scan_advice(true, status).is_none());
+        }
+        assert!(packet_scan_advice(false, ScanStatus::Complete).is_none());
+    }
 
     #[test]
     fn arp_transitions_keep_roles_and_capture_boundaries() {

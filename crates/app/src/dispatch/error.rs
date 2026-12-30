@@ -34,6 +34,7 @@ pub(crate) fn public_tool_error(error: AppError) -> AppError {
         }
         AppError::ParserSelection { .. }
         | AppError::ParserTimeContextRequired { .. }
+        | AppError::CaptureImportConfirmation(_)
         | AppError::ParserClusterContextRequired { .. } => {
             FixedAppError::AdapterPolicy(AdapterPolicyError::ToolSourceNeedsAnalystConfirmation)
                 .into()

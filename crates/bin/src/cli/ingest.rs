@@ -7,6 +7,7 @@ use irmind_app::{
     modules::{ParserCatalog, ParserSelectionRequest, ResolvedParserSelection},
 };
 use irmind_tui::WorkspaceIo;
+use std::cell::RefCell;
 use std::{
     collections::BTreeMap,
     io::IsTerminal as _,
@@ -30,6 +31,62 @@ fn invalid_argument(error: impl std::fmt::Display) -> clap::Error {
     clap::Error::raw(clap::error::ErrorKind::ValueValidation, error.to_string())
 }
 
+#[derive(Default, serde::Serialize)]
+struct IngestReport {
+    sources: Vec<IngestedSource>,
+    skipped: Vec<String>,
+    warnings: Vec<&'static str>,
+    summary: Option<String>,
+}
+
+#[derive(serde::Serialize)]
+struct IngestedSource {
+    sha256: String,
+    path: String,
+}
+
+struct IngestOutput(Option<IngestReport>);
+
+impl IngestOutput {
+    fn warning(&mut self, notice: &'static str) {
+        eprintln!("{notice}");
+        if let Some(report) = &mut self.0 {
+            report.warnings.push(notice);
+        }
+    }
+
+    fn committed(&mut self, hash: &str, path: &Path) {
+        let path = terminal_safe_path(path);
+        if let Some(report) = &mut self.0 {
+            report.sources.push(IngestedSource {
+                sha256: hash.into(),
+                path,
+            });
+        } else {
+            println!("{hash} {path}");
+        }
+    }
+
+    fn skipped(&mut self, path: &Path) {
+        let path = terminal_safe_path(path);
+        if let Some(report) = &mut self.0 {
+            report.skipped.push(path);
+        } else {
+            println!("skipped {path}");
+        }
+    }
+
+    fn finish(self, summary: Option<String>) -> Result<()> {
+        if let Some(mut report) = self.0 {
+            report.summary = summary;
+            println!("{}", serde_json::to_string(&report)?);
+        } else if let Some(summary) = summary {
+            println!("{summary}");
+        }
+        Ok(())
+    }
+}
+
 struct PlanExecution<'a> {
     id: &'a CaseId,
     source_root: &'a Path,
@@ -39,6 +96,7 @@ struct PlanExecution<'a> {
     store: &'a dyn LargeCaseStore,
     cancel: &'a irmind_app::CancellationToken,
     catalog: &'a ParserCatalog,
+    output: &'a mut IngestOutput,
 }
 
 impl AutomationContext<'_, '_> {
@@ -65,7 +123,9 @@ impl AutomationContext<'_, '_> {
                 year,
                 utc_offset,
                 no_year_rollover,
+                json,
             } => {
+                let output = RefCell::new(IngestOutput(json.then(IngestReport::default)));
                 let id = parse_id(&case_id).map_err(invalid_argument)?;
                 let time_context = irmind_app::command_time_context(
                     year.as_deref(),
@@ -107,12 +167,14 @@ impl AutomationContext<'_, '_> {
                             members: None,
                             skipped: &std::collections::BTreeSet::new(),
                         },
+                        |notice| {
+                            output.borrow_mut().warning(notice);
+                            Ok(())
+                        },
                         |committed| {
-                            println!(
-                                "{} {}",
-                                committed.hash,
-                                terminal_safe_path(&path.join(committed.source))
-                            );
+                            output
+                                .borrow_mut()
+                                .committed(committed.hash, &path.join(committed.source));
                             if show_progress
                                 && (committed.files == 1
                                     || committed.files.is_multiple_of(64)
@@ -121,8 +183,11 @@ impl AutomationContext<'_, '_> {
                                 eprintln!("{}", committed.status());
                             }
                         },
-                    )?;
-                    println!("{}", result.summary());
+                    );
+                    output
+                        .into_inner()
+                        .finish(result.as_ref().ok().map(irmind_tui::FolderPass::summary))?;
+                    let result = result?;
                     if result.has_failures() {
                         return Err(anyhow!(
                             "folder ingestion completed with failures; review the summary and signed dispositions"
@@ -133,6 +198,7 @@ impl AutomationContext<'_, '_> {
                     }
                     return Ok(false);
                 }
+                let mut output = output.into_inner();
                 let files = input_files_large(&path)?;
                 let indexed = indexed_sources(store.as_ref(), &id)?;
                 let source_root = if path.is_dir() {
@@ -151,7 +217,7 @@ impl AutomationContext<'_, '_> {
                         store
                             .as_ref()
                             .verify_local_source(source_root, existing, cancel)?;
-                        println!("skipped {}", terminal_safe_path(file));
+                        output.skipped(file);
                     }
                 }
                 let plan = plan_ingest(IngestPlanInput {
@@ -168,7 +234,14 @@ impl AutomationContext<'_, '_> {
                 })?;
                 drop(indexed);
                 drop(files);
-                perform_ingest_plan(PlanExecution {
+                if plan
+                    .iter()
+                    .any(|(_, resolved)| resolved.selection.parser_id == "parser-pcap")
+                    && let Some(notice) = engine.packet_import_notice(&id)?
+                {
+                    output.warning(notice);
+                }
+                let result = perform_ingest_plan(PlanExecution {
                     id: &id,
                     source_root,
                     plan,
@@ -177,7 +250,10 @@ impl AutomationContext<'_, '_> {
                     store: store.as_ref(),
                     cancel,
                     catalog: &catalog,
-                })?;
+                    output: &mut output,
+                });
+                output.finish(None)?;
+                result?;
             }
             _ => return Err(anyhow!("invalid command dispatch")),
         }
@@ -195,6 +271,7 @@ fn perform_ingest_plan(args: PlanExecution<'_>) -> Result<()> {
         store,
         cancel,
         catalog,
+        output,
     } = args;
     let _cloudtrail = engine.cloudtrail_ingest_cleanup(id);
     let start_seq = engine
@@ -233,11 +310,7 @@ fn perform_ingest_plan(args: PlanExecution<'_>) -> Result<()> {
             .ingest_local_batch_selected(id, source_root, &sources, copy_original, &choices, cancel)
             .map_err(|error| engine.annotate_parser_time_error(id, error, catalog, cancel, false))?
         {
-            println!(
-                "{} {}",
-                hash.as_str(),
-                terminal_safe_path(&source_root.join(source))
-            );
+            output.committed(hash.as_str(), &source_root.join(source));
         }
         cursor = end;
     }

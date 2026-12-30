@@ -226,6 +226,7 @@ impl FolderPass {
 pub fn import_folder(
     engine: &Engine<'_>,
     req: &FolderImport<'_>,
+    before_capture: impl FnOnce(&'static str) -> Result<(), AppError>,
     mut progress: impl FnMut(FolderProgress<'_>),
 ) -> Result<FolderPass, AppError> {
     let started = Instant::now();
@@ -364,6 +365,13 @@ pub fn import_folder(
             }
             Err(error) => return Err(error),
         }
+    }
+    if plan
+        .iter()
+        .any(|(_, resolved)| resolved.selection.parser_id == "parser-pcap")
+        && let Some(notice) = engine.packet_import_notice(req.id)?
+    {
+        before_capture(notice)?;
     }
     let mut files = 0;
     let mut bytes = 0u64;

@@ -73,6 +73,12 @@ If `config.toml` needs recovery, the TUI offers restoration or a field-by-field 
 
 The export can be checked on a second computer with `irmind verify-export <PACKAGE> --expected-key <FINGERPRINT>`. See the [CLI reference](development/cli.md) for automation.
 
+## Capture cases
+
+Use a capture case to keep network totals calculated from the whole capture at import. Create one with `irmind case new --capture "Network capture" --scope "local only"`, or enable capture totals with F4 in the new-case form. Import PCAP or PCAPNG with `irmind ingest <case-id> capture.pcap`. The same case can hold Windows, Linux and CloudTrail evidence.
+
+Capture cases are created with local-only scope and use case format 13. IRMind v0.8.15 cannot verify them or their exports. A standard case can import a capture with a warning and bounded packet scans, which may return partial network summaries. An existing case cannot be converted. To get capture totals, create a local capture case and import the originals there.
+
 ## Navigate the case
 
 The conversation fills the case workspace. The opening card shows the case, model, and signing backend. Tool proposals, approvals, results, and findings appear in order. Long results start folded with a one-line summary. If no expandable card is selected, Ctrl+O or `/expand` uses the last one and preserves your draft. See [terminal keymaps](platforms.md#card-expansion-and-terminal-keymaps). `/sidebar` shows or hides case panels. Tab moves from the prompt to the conversation and through visible panels; Esc returns. Use `Ctrl+O` or `/expand` to expand a selected result from any focus. On a selected approval, use Up/Down and Enter, or type 1/2/3 followed by Enter to approve, deny with a reason, or edit arguments.

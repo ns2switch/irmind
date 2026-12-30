@@ -29,7 +29,8 @@ impl CaseRuntime<'_, '_, '_> {
             prompt.paste(value);
             return;
         }
-        if self.state.picker.is_some()
+        if self.state.capture_import_notice.is_some()
+            || self.state.picker.is_some()
             || self.state.help.is_some()
             || self.state.confirmation.is_some()
             || self.state.parser_prompt.is_some()
@@ -282,7 +283,8 @@ impl CaseRuntime<'_, '_, '_> {
             MouseEventKind::ScrollDown => 3,
             _ => return,
         };
-        if self.state.picker.is_some()
+        if self.state.capture_import_notice.is_some()
+            || self.state.picker.is_some()
             || self.state.help.is_some()
             || self.state.confirmation.is_some()
             || self.state.palette.is_some()
@@ -297,7 +299,33 @@ impl CaseRuntime<'_, '_, '_> {
         }
     }
 
+    fn handle_capture_import_key(&mut self, code: KeyCode) {
+        match code {
+            KeyCode::Enter => {
+                self.state.capture_import_notice = None;
+                if let Some(pending) = self.state.pending_ingest.as_mut() {
+                    pending.capture_acknowledged = true;
+                    self.start_pending_ingest();
+                }
+            }
+            KeyCode::Esc => {
+                self.state.capture_import_notice = None;
+                self.state.pending_ingest = None;
+                self.state.folder_queue.clear();
+                self.state.folder_current = None;
+                self.state
+                    .messages
+                    .push("Capture import cancelled before importing the capture.".into());
+            }
+            _ => {}
+        }
+    }
+
     pub(super) fn handle_key(&mut self, code: KeyCode, modifiers: KeyModifiers) -> Result<bool> {
+        if self.state.capture_import_notice.is_some() {
+            self.handle_capture_import_key(code);
+            return Ok(false);
+        }
         if let Some(exit) = self.handle_session_key(code, modifiers)? {
             return Ok(exit);
         }

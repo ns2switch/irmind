@@ -141,6 +141,11 @@ pub(super) fn overlay_text(
     if let Some(help) = &state.help {
         return Ok(Some(engine.guard.screen(help)?.text));
     }
+    if let Some(notice) = state.capture_import_notice {
+        return Ok(Some(format!(
+            "{notice}\n\nEnter continues the import · Esc cancels"
+        )));
+    }
     if let Some(editor) = &state.budget.editor {
         return Ok(Some(engine.guard.screen(&editor.text())?.text));
     }

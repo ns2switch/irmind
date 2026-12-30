@@ -22,6 +22,8 @@ pub enum AppError {
         "The case write may have committed. Keep its artifacts and reopen the case to check the local head witness."
     )]
     CaseHeadCommitPending,
+    #[error("{0}")]
+    CaptureImportConfirmation(&'static str),
     #[error("operation cancelled")]
     Cancelled,
     #[error("remote tool execution failed")]

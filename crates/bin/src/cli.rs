@@ -105,6 +105,9 @@ pub(super) enum Command {
         utc_offset: Option<String>,
         #[arg(long)]
         no_year_rollover: bool,
+        /// Return the ingestion result and warnings as JSON.
+        #[arg(long)]
+        json: bool,
     },
     Ask {
         case_id: String,

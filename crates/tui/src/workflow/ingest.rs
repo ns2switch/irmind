@@ -15,6 +15,7 @@ pub(crate) struct IngestRequest<'a> {
     pub forced_parser: Option<&'a str>,
     pub analyst_choices: &'a BTreeMap<String, String>,
     pub cancel: &'a CancellationToken,
+    pub confirm_capture: bool,
     pub time_contexts: &'a BTreeMap<String, ParserTimeContext>,
     pub default_time_context: Option<ParserTimeContext>,
     pub cluster_contexts: &'a BTreeMap<String, irmind_app::SourceClusterContext>,
@@ -70,6 +71,7 @@ impl CaseWorkflow<'_, '_> {
                 cluster_contexts: &BTreeMap::new(),
                 default_cluster_context: None,
                 cancel,
+                confirm_capture: false,
             },
             &mut progress,
         )
@@ -196,6 +198,7 @@ impl CaseWorkflow<'_, '_> {
         };
         let mut integrity_files = 0;
         let selected = self.detect_sources(request, files, catalog, &mut integrity_files)?;
+        self.confirm_detected_capture(request, &selected)?;
         let store = self.io_ops.large_case_store().ok_or(AppError::Policy(
             "signed Parquet ingestion is unavailable".into(),
         ))?;
@@ -259,6 +262,22 @@ impl CaseWorkflow<'_, '_> {
             integrity_files,
             aggregation_notice: None,
         })
+    }
+
+    fn confirm_detected_capture(
+        &self,
+        request: IngestRequest<'_>,
+        selected: &[(String, ResolvedParserSelection)],
+    ) -> Result<(), AppError> {
+        if request.confirm_capture
+            && selected
+                .iter()
+                .any(|(_, resolved)| resolved.selection.parser_id == "parser-pcap")
+            && let Some(notice) = self.engine.packet_import_notice(request.id)?
+        {
+            return Err(AppError::CaptureImportConfirmation(notice));
+        }
+        Ok(())
     }
 
     fn detect_sources(

@@ -4,6 +4,12 @@ A case contains its signed journal, evidence references, Parquet graph, skill
 snapshots and subagent branches. Originals outside IRMind's data directory remain
 at their recorded locations. Sealing makes a case immutable.
 
+## Capture cases
+
+Use a capture case to keep network totals calculated from the whole capture at import. Create one with `irmind case new --capture "Network capture" --scope "local only"`, or enable capture totals with F4 in the new-case form. Import PCAP or PCAPNG with `irmind ingest <case-id> capture.pcap`. The same case can hold Windows, Linux and CloudTrail evidence.
+
+Capture cases are created with local-only scope and use case format 13. IRMind v0.8.15 cannot verify them or their exports. A standard case can import a capture with a warning and bounded packet scans, which may return partial network summaries. An existing case cannot be converted. To get capture totals, create a local capture case and import the originals there.
+
 ## Reopening a large case and consolidating its index
 
 Opening a case authenticates its custody history. The sidebar loads its timeline
