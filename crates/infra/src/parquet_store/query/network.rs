@@ -757,8 +757,7 @@ impl QueryStore<'_> {
             id,
             artifacts,
             query,
-            view,
-            &internal,
+            (view, &internal),
             started + budget,
             cancel,
         )? {

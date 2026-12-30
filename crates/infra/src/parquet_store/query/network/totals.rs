@@ -40,6 +40,7 @@ struct Packet<'a> {
     original_length: u32,
     transport_data_bytes: Option<u32>,
     tcp_sequence: Option<u32>,
+    tcp_flags: Option<u8>,
     source_ip: Option<IpAddr>,
     destination_ip: Option<IpAddr>,
     source_port: Option<u16>,
@@ -122,6 +123,7 @@ struct Volume {
     unknown: u64,
     repeated_packets: u64,
     repeated_data: u64,
+    first_syn: Option<Point>,
     first: Option<Point>,
     last: Option<Point>,
 }
@@ -143,6 +145,10 @@ impl Volume {
             } else {
                 0
             },
+            first_syn: packet
+                .tcp_flags
+                .filter(|flags| flags & 0x12 == 0x02)
+                .map(|_| point),
             first: Some(point),
             last: Some(point),
         })
@@ -155,6 +161,7 @@ impl Volume {
         add(&mut self.unknown, value.unknown)?;
         add(&mut self.repeated_packets, value.repeated_packets)?;
         add(&mut self.repeated_data, value.repeated_data)?;
+        self.first_syn = self.first_syn.into_iter().chain(value.first_syn).min();
         self.first = self.first.into_iter().chain(value.first).min();
         self.last = self.last.into_iter().chain(value.last).max();
         Ok(())

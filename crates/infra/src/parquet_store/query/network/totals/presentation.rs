@@ -67,6 +67,7 @@ enum Row {
 #[derive(Default)]
 struct RowValue {
     total: Volume,
+    forward: Volume,
     reverse: Volume,
     outgoing: Volume,
     name_bytes: u64,
@@ -172,10 +173,15 @@ impl ResultSet {
             self.rows_limited = true;
             return Ok(());
         }
+        let conversation = matches!(row, Row::Conversation(_));
         let entry = self.rows.entry(row).or_default();
         entry.total.merge(volume)?;
-        if reverse {
-            entry.reverse.merge(volume)?;
+        if conversation {
+            if reverse {
+                entry.reverse.merge(volume)?;
+            } else {
+                entry.forward.merge(volume)?;
+            }
         }
         if boundary == "outgoing" {
             entry.outgoing.merge(volume)?;
@@ -231,8 +237,13 @@ fn row_key(
         NetworkView::Hourly => Row::Hour(hour),
         NetworkView::Protocols => Row::Protocol(key.protocol.label()),
         NetworkView::Icmp if key.protocol == Protocol::Icmp => Row::Protocol("icmp"),
-        NetworkView::FlowsBytes | NetworkView::Asymmetry => {
-            if !matches!(key.protocol, Protocol::Tcp | Protocol::Udp) {
+        NetworkView::FlowsBytes
+        | NetworkView::FlowsPackets
+        | NetworkView::TcpBytes
+        | NetworkView::Asymmetry => {
+            if !matches!(key.protocol, Protocol::Tcp | Protocol::Udp)
+                || (view == NetworkView::TcpBytes && key.protocol != Protocol::Tcp)
+            {
                 return None;
             }
             let reverse = key.from > key.to;
@@ -252,6 +263,7 @@ fn rank(view: NetworkView, value: &RowValue) -> (u64, u64) {
         NetworkView::InternalSenders | NetworkView::ExternalDestinations => {
             (value.outgoing.data, value.outgoing.wire)
         }
+        NetworkView::FlowsPackets => (value.total.packets, value.total.wire),
         NetworkView::Asymmetry => (
             value
                 .outgoing
@@ -289,15 +301,23 @@ fn render_row(row: Row, entry: &RowValue) -> serde_json::Value {
             value["interface"] = json!(key.interface);
             value["vlan"] = json!(key.vlan.into_iter().flatten().collect::<Vec<_>>());
             value["right_to_left"] = entry.reverse.json();
-            // The total and reverse counters are authenticated independently.
-            value["left_to_right"] = json!({
-                "packets":entry.total.packets-entry.reverse.packets,
-                "wire_bytes":entry.total.wire-entry.reverse.wire,
-                "observed_data_bytes":entry.total.data-entry.reverse.data,
-                "data_length_unknown_packets":entry.total.unknown-entry.reverse.unknown,
-                "possible_repeated_packets":entry.total.repeated_packets-entry.reverse.repeated_packets,
-                "possible_repeated_data_bytes":entry.total.repeated_data-entry.reverse.repeated_data,
-            });
+            value["left_to_right"] = entry.forward.json();
+            let initiator = match (entry.forward.first_syn, entry.reverse.first_syn) {
+                (Some(point), None) if Some(point) == entry.total.first => Some((key.from, point)),
+                (None, Some(point)) if Some(point) == entry.total.first => Some((key.to, point)),
+                _ => None,
+            };
+            value["initiator"] =
+                json!(initiator.map(
+                    |(endpoint, point)| json!({"endpoint":endpoint,"packet":point.citation()})
+                ));
+            let duration = entry
+                .total
+                .first
+                .zip(entry.total.last)
+                .and_then(|(first, last)| first.0.zip(last.0))
+                .and_then(|((first, _), (last, _))| last.checked_sub(first));
+            value["duration_microseconds"] = json!(duration);
             value["outgoing"] = entry.outgoing.json();
         }
     }
@@ -309,14 +329,15 @@ pub(in crate::parquet_store::query::network) fn try_read(
     id: &CaseId,
     artifacts: &[ParquetArtifact],
     query: &NetworkSummaryQuery,
-    view: NetworkView,
-    internal: &InternalNetworks,
+    (view, internal): (NetworkView, &InternalNetworks),
     deadline: Instant,
     cancel: &CancellationToken,
 ) -> Result<Option<String>, AppError> {
     if !matches!(
         view,
         NetworkView::FlowsBytes
+            | NetworkView::FlowsPackets
+            | NetworkView::TcpBytes
             | NetworkView::Asymmetry
             | NetworkView::InternalSenders
             | NetworkView::ExternalDestinations
