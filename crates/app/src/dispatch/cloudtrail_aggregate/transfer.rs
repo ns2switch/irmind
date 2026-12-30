@@ -211,7 +211,7 @@ fn presentation(
                 _ => None,
             };
             let follow_up = dimension.zip(row.group.as_deref())
-                .and_then(|(dimension, value)| selector::follow_up_or_witness(dimension, value, row.totals.first_citation()));
+                .and_then(|(dimension, value)| selector::follow_up_or_witness(dimension, value, row.totals.first_citation().as_deref()));
             let mut item = json!({
                 "group":row.group, "object_bucket":row.object_bucket, "bucket_utc":row.bucket,
                 "transfer":figures(&row.totals, partial), "citations":sample_citations(&row.totals),

@@ -244,4 +244,24 @@ mod tests {
         assert!(follow_up(Dimension::PrincipalArn, "arn:aws:iam::123456789012:root").is_none());
         assert!(display_marker("[UNTRUSTED_FIELD_REMOVED]"));
     }
+    #[test]
+    fn protected_identity_falls_back_to_a_specific_evidence_record() {
+        let hash = "ab".repeat(32);
+        let citation = format!("[{hash}#17]");
+        let record = follow_up_or_witness(
+            Dimension::PrincipalArn,
+            "arn:aws:iam::<PHONE_aabbccdd>:root",
+            Some(&citation),
+        );
+        assert_eq!(
+            record.as_ref().and_then(|value| value["tool"].as_str()),
+            Some("raw_records")
+        );
+        assert_eq!(
+            record
+                .as_ref()
+                .and_then(|value| value["arguments"]["index"].as_str()),
+            Some("17")
+        );
+    }
 }
