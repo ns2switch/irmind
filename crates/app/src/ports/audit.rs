@@ -39,6 +39,11 @@ pub enum AppError {
         reason: crate::AdapterModelError,
         usage: crate::ModelUsage,
     },
+    #[error("{reason}")]
+    ProviderRetryable {
+        reason: crate::AdapterModelError,
+        retry_after: Option<std::time::Duration>,
+    },
     #[error("policy denied: {0}")]
     Policy(String),
     #[error("policy denied: {0}")]

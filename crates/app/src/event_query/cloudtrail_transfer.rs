@@ -154,12 +154,28 @@ impl TransferDirection {
     }
 }
 
+#[derive(Clone, Debug, Eq, Ord, PartialEq, PartialOrd, Serialize, serde::Deserialize)]
+struct TransferWitness {
+    micros: i64,
+    submicro_nanos: u16,
+    source: String,
+    record: u64,
+}
+
+impl TransferWitness {
+    fn citation(&self) -> String {
+        format!("[{}#{}]", self.source.as_str(), self.record)
+    }
+}
+
 #[derive(Debug, Default, Serialize, serde::Deserialize)]
 pub struct TransferTotals {
     pub incoming: TransferDirection,
     pub outgoing: TransferDirection,
     pub citations: Vec<String>,
     pub reported_citations: Vec<String>,
+    first: Option<TransferWitness>,
+    last: Option<TransferWitness>,
 }
 
 impl TransferTotals {
@@ -168,12 +184,25 @@ impl TransferTotals {
         raw: &Value,
         visible: &Value,
         origin: &irmind_domain::EventOrigin,
+        instant: irmind_domain::IndexedInstant,
     ) -> Result<(), AppError> {
         self.incoming
             .observe(raw.pointer(BYTES_IN), visible.pointer(BYTES_IN))?;
         self.outgoing
             .observe(raw.pointer(BYTES_OUT), visible.pointer(BYTES_OUT))?;
-        let cite = format!("[{}#{}]", origin.source().as_str(), origin.record());
+        let witness = TransferWitness {
+            micros: instant.unix_micros(),
+            submicro_nanos: instant.submicro_nanos(),
+            source: origin.source().as_str().to_owned(),
+            record: origin.record(),
+        };
+        let cite = witness.citation();
+        if self.first.as_ref().is_none_or(|first| witness < *first) {
+            self.first = Some(witness.clone());
+        }
+        if self.last.as_ref().is_none_or(|last| witness > *last) {
+            self.last = Some(witness);
+        }
         let reports_bytes = [BYTES_IN, BYTES_OUT].into_iter().any(|path| {
             raw.pointer(path).is_some_and(Value::is_u64)
                 && raw.pointer(path) == visible.pointer(path)
@@ -184,6 +213,17 @@ impl TransferTotals {
             self.citations.push(cite);
         }
         Ok(())
+    }
+
+    pub fn first_citation(&self) -> Option<String> {
+        self.first.as_ref().map(TransferWitness::citation)
+    }
+
+    pub fn last_citation(&self) -> Option<String> {
+        self.last
+            .as_ref()
+            .filter(|last| Some(*last) != self.first.as_ref())
+            .map(TransferWitness::citation)
     }
 
     pub fn has_unavailable(&self) -> bool {
@@ -280,7 +320,8 @@ impl TransferAccumulator {
                 _ => return Ok(false),
             }
         }
-        self.totals.observe(raw, visible, event.origin())?;
+        self.totals
+            .observe(raw, visible, event.origin(), time.instant())?;
         let Ok(key) = GroupKey::from_plan(plan, time, raw, visible) else {
             self.grouping_partial = true;
             return Ok(false);
@@ -291,10 +332,10 @@ impl TransferAccumulator {
                 .map(|value| value.as_ref().map_or(0, String::len))
                 .sum::<usize>();
         if let Some(totals) = self.groups.get_mut(&key) {
-            totals.observe(raw, visible, event.origin())?;
+            totals.observe(raw, visible, event.origin(), time.instant())?;
         } else if self.group_bytes + entry_bytes <= MAX_GROUP_BYTES {
             let mut totals = TransferTotals::default();
-            totals.observe(raw, visible, event.origin())?;
+            totals.observe(raw, visible, event.origin(), time.instant())?;
             self.groups.insert(key, totals);
             self.group_bytes += entry_bytes;
         } else {

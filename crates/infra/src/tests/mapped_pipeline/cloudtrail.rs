@@ -140,7 +140,7 @@ fn investigation_captures_absence_in_acquired_cloudtrail_without_account_coverag
                 assert!(
                     request.messages[0]
                         .content
-                        .contains("in place of the indexed row citation")
+                        .contains("Cite both when a sentence makes both claims.")
                 );
                 assert!(request.tools.iter().any(|tool| tool.name == name));
                 let activity = |pivot, value| {
@@ -718,6 +718,8 @@ fn assert_cloudtrail_transfer_reply(request: &irmind_app::CompletionRequest) {
     );
     assert!(output.content.contains(r#""events_with_value":3"#));
     assert!(output.content.contains(r#""events_without_value":3"#));
+    assert!(output.content.contains(r#""first_citation":"["#));
+    assert!(output.content.contains(r#""last_citation":"["#));
     assert!(output.content.contains(r#""content_sha256":null"#));
     assert!(!output.content.contains("[cloudtrail-aggregate:"));
 }

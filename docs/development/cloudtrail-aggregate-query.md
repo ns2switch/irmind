@@ -98,6 +98,20 @@ and signatures. Independent aggregate recalculation in V12 is tracked in
 [#539](https://github.com/ns2switch/irmind/issues/539). Scope-aware aggregation is
 tracked in [#541](https://github.com/ns2switch/irmind/issues/541).
 
+Each displayed row carries its first resolved source citation and, when
+different and within the response budget, its last. If the first coordinate
+is unavailable, the response gives a narrowly timed `event_query` to
+inspect matching records. The response counts omitted rows and describes how
+to narrow the query for more results. Cite the signed summary for totals,
+rankings and absences. Cite individual records when stating which identity
+performed a specific action or when a particular observation occurred.
+
+If the account portion of an IAM ARN is masked, a count or rank can filter
+`aws.cloudtrail.user_identity.arn` by `name:user/Name` or `name:role/Name`.
+This compares the exact IAM resource name, including case, and can match more
+than one account. Group by ARN to keep those identities separate. STS session
+labels are not IAM resource names. [AWS IAM identifiers](https://docs.aws.amazon.com/IAM/latest/UserGuide/reference_identifiers.html)
+
 ## Reported transfer volume
 
 Use `operation=transfer` for `additionalEventData.bytesTransferredIn` and

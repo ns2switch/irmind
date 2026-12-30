@@ -46,6 +46,14 @@ pub(super) fn parse(args: &BTreeMap<String, String>) -> Result<Arguments, &'stat
     else {
         return Err(HELP);
     };
+    if filters
+        .get(&Dimension::PrincipalArn)
+        .is_some_and(|arn| arn.starts_with("name:"))
+    {
+        return Err(
+            "Transfer requires an exact ARN. Use count or rank to select an IAM resource by name.",
+        );
+    }
     let predicates = filters
         .into_iter()
         .map(|(field, value)| {
@@ -197,7 +205,8 @@ fn presentation(
         .map(|row| {
             json!({
                 "group":row.group, "object_bucket":row.object_bucket, "bucket_utc":row.bucket,
-                "transfer":figures(&row.totals, partial), "citations":sample_citations(&row.totals)
+                "transfer":figures(&row.totals, partial), "citations":sample_citations(&row.totals),
+                "first_citation":row.totals.first_citation(), "last_citation":row.totals.last_citation()
             })
         })
         .collect::<Vec<_>>();
@@ -206,6 +215,8 @@ fn presentation(
         // Read-time reduction has no registered aggregate artifact or aggregate citation.
         "content_sha256":null,
         "citations":sample_citations(&transfer.totals),
+        "first_citation":transfer.totals.first_citation(),
+        "last_citation":transfer.totals.last_citation(),
         "filters":selectors,
         "requested":{"from_inclusive":from,"to_exclusive":to},
         "observed":{"first":first,"last":last},
@@ -257,23 +268,59 @@ fn sample_citations(totals: &TransferTotals) -> Vec<&str> {
 }
 
 fn encode(output: &mut Value, budget: usize) -> Result<Vec<u8>, AppError> {
+    let last = remove_last_citation(output);
+    let mut row_last = output["rows"]
+        .as_array_mut()
+        .ok_or_else(invalid)?
+        .iter_mut()
+        .map(remove_last_citation)
+        .collect::<Vec<_>>();
+    let heading = b"CloudTrail transfer bytes reported in acquired evidence. Check each direction's status.\n";
     loop {
-        let rows = u64::try_from(output["rows"].as_array().ok_or_else(invalid)?.len())
-            .map_err(|_| invalid())?;
+        let rows = u64::try_from(row_last.len()).map_err(|_| invalid())?;
         let groups = output["groups"].as_u64().ok_or_else(invalid)?;
-        output["groups_omitted_from_display"] =
-            json!(groups.checked_sub(rows).ok_or_else(invalid)?);
-        let heading = b"CloudTrail transfer bytes reported in acquired evidence. Check each direction's status.\n";
-        let bytes = serde_json::to_vec(output).map_err(|_| invalid())?;
-        if heading.len().saturating_add(bytes.len()) <= budget {
+        let omitted = groups.checked_sub(rows).ok_or_else(invalid)?;
+        output["groups_omitted_from_display"] = json!(omitted);
+        if omitted != 0 {
+            output["more_rows"] = json!(super::MORE_ROWS);
+        }
+        let base_len = serde_json::to_vec(output).map_err(|_| invalid())?.len();
+        if let Some(mut remaining) = budget.checked_sub(heading.len().saturating_add(base_len)) {
+            add_last_citation(output, last, &mut remaining);
+            for (row, citation) in output["rows"]
+                .as_array_mut()
+                .ok_or_else(invalid)?
+                .iter_mut()
+                .zip(row_last)
+            {
+                add_last_citation(row, citation, &mut remaining);
+            }
             let mut answer = heading.to_vec();
-            answer.extend(bytes);
+            serde_json::to_writer(&mut answer, output).map_err(|_| invalid())?;
             return Ok(answer);
         }
-        if output["rows"].as_array_mut().and_then(Vec::pop).is_none() {
+        if row_last.pop().is_none() {
             return Err(AppError::Policy(
                 "CloudTrail transfer coverage and citations exceed the tool result budget".into(),
             ));
+        }
+        output["rows"].as_array_mut().ok_or_else(invalid)?.pop();
+    }
+}
+
+fn remove_last_citation(value: &mut Value) -> Option<Value> {
+    value
+        .as_object_mut()?
+        .remove("last_citation")
+        .filter(|cite| !cite.is_null())
+}
+
+fn add_last_citation(value: &mut Value, citation: Option<Value>, remaining: &mut usize) {
+    if let Some(citation) = citation {
+        let extra = json!({"last_citation": citation}).to_string().len() - 1;
+        if let Some(left) = remaining.checked_sub(extra) {
+            *remaining = left;
+            value["last_citation"] = citation;
         }
     }
 }
@@ -305,14 +352,12 @@ mod tests {
             figures(&totals, true)["incoming"]["reported_bytes"],
             Value::Null
         );
-        let measured = TransferTotals {
-            outgoing: TransferDirection {
-                recorded: 1,
-                missing: 1,
-                unavailable: 0,
-                bytes: 0,
-            },
-            ..TransferTotals::default()
+        let mut measured = TransferTotals::default();
+        measured.outgoing = TransferDirection {
+            recorded: 1,
+            missing: 1,
+            unavailable: 0,
+            bytes: 0,
         };
         assert_eq!(figures(&measured, false)["outgoing"]["reported_bytes"], "0");
         assert_eq!(

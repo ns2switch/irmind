@@ -40,19 +40,13 @@ impl Engine<'_> {
         let on_text = |text: &str| on_progress(crate::ModelProgress::TextDelta(text.to_owned()));
         model.output_profile().parameter_value()?;
         let (mut first, usage) = self
-            .model_request_once(id, model, request.clone(), label, cancel, &on_text)
+            .request_with_retry(id, model, &request, label, cancel, on_progress)
             .await?;
         if !first.truncated || first.text.len() > 1_000_000 || first.text.ends_with(SECURITY_NOTICE)
         {
             return Ok((first, usage));
         }
-        let nonce = request
-            .messages
-            .get(1)
-            .and_then(|m| m.content.strip_prefix("<UNTRUSTED_"))
-            .and_then(|s| s.split_once('>'))
-            .and_then(|(nonce, _)| uuid::Uuid::parse_str(nonce).ok())
-            .map(|nonce| nonce.to_string());
+        let nonce = request_nonce(&request);
         let bounded = model.case_request_bounds(&request)?.is_some();
         let (used, limit) = match self.continuation_budget(id, usage, bounded, nonce).await? {
             ContinuationAdmission::Start { used, limit } => (used, limit),
@@ -107,6 +101,61 @@ impl Engine<'_> {
         first.truncated = second.truncated;
         // The first usage/reply is already committed; callers commit the second.
         Ok((first, second_usage))
+    }
+
+    async fn request_with_retry(
+        &self,
+        id: &CaseId,
+        model: &dyn LlmPort,
+        request: &CompletionRequest,
+        label: &str,
+        cancel: &CancellationToken,
+        on_progress: &(dyn Fn(crate::ModelProgress) + Send + Sync),
+    ) -> Result<(ModelResponse, Option<ModelUsage>), AppError> {
+        let on_text = |text: &str| on_progress(crate::ModelProgress::TextDelta(text.to_owned()));
+        let failed = match self
+            .model_request_once(id, model, request.clone(), label, cancel, &on_text)
+            .await
+        {
+            Err(error @ AppError::ProviderRetryable { .. }) => error,
+            other => return other,
+        };
+        let AppError::ProviderRetryable { retry_after, .. } = failed else {
+            return Err(failed);
+        };
+        // Tool calls are handed to the engine only once a response completes.
+        // The failed request has already been audited and charged conservatively.
+        let Some(bounds) = model.case_request_bounds(request)? else {
+            return Err(failed);
+        };
+        let ContinuationAdmission::Start { used, limit } = self
+            .continuation_budget(id, None, true, request_nonce(request))
+            .await?
+        else {
+            return Err(failed);
+        };
+        bounds.require_available(used, limit)?;
+        let delay = retry_after.unwrap_or(std::time::Duration::from_secs(1));
+        if delay > std::time::Duration::from_secs(10) {
+            return Err(failed);
+        }
+        tokio::select! {
+            biased;
+            () = cancel.cancelled() => return Err(AppError::Cancelled),
+            () = tokio::time::sleep(delay) => {}
+        }
+        on_progress(crate::ModelProgress::Notice(format!(
+            "{PROVIDER_NOTICE} Retrying the interrupted request once…"
+        )));
+        self.model_request_once(
+            id,
+            model,
+            request.clone(),
+            &format!("{label};retry=1"),
+            cancel,
+            &on_text,
+        )
+        .await
     }
 
     async fn continuation_budget(
@@ -367,6 +416,16 @@ impl Engine<'_> {
             }
         }
     }
+}
+
+fn request_nonce(request: &CompletionRequest) -> Option<String> {
+    request
+        .messages
+        .get(1)
+        .and_then(|message| message.content.strip_prefix("<UNTRUSTED_"))
+        .and_then(|content| content.split_once('>'))
+        .and_then(|(nonce, _)| uuid::Uuid::parse_str(nonce).ok())
+        .map(|nonce| nonce.to_string())
 }
 
 enum ContinuationAdmission {

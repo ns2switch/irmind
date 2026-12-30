@@ -31,7 +31,7 @@ const ALIASES: [(&str, Dimension); 10] = [
 
 pub(crate) const DESCRIPTION: &str = concat!(
     "Query signed local CloudTrail coverage. Count includes zero when coverage is complete; rank defaults to event.action and orders groups by events or distinct values; denials returns a trend; activity gives first and last observations. ",
-    "Use exact filters with count, rank, or transfer. Each exact filter pairs filter_field with filter_value (same suffix). For count or rank, use missing_field alone for an absent field. ",
+    "Use exact filters with count, rank, or transfer. Each exact filter pairs filter_field with filter_value (same suffix). For count or rank, use missing_field alone for an absent field. For a masked IAM ARN, count and rank can select an exact resource name with filter_field=aws.cloudtrail.user_identity.arn and filter_value=name:user/Name or name:role/Name. A name can match multiple accounts. Group by ARN to distinguish them. ",
     "For activity use pivot and value alone to select an IP, ARN or access-key pseudonym. For rank, distinct_by must differ from each group_by. Omit distinct_by to rank by event count. With distinct_by set, tuple count is distinct values and confirmed_events counts events. The group count describes how many groups matched. Use case access-key pseudonyms. Dates and hours are UTC. Copy the returned citations. Transfer sums reported incoming and outgoing bytes, with separate missing and unavailable counts. Set operation=transfer, optional transfer_group (all, identity, access_key, address, bucket, object), object_prefix, grain, and exact filter pairs. A partial sum or high volume does not establish a leak. Examples:\n",
     r#"{"operation":"count","filter_field":"event.action","filter_value":"DescribeRegions","missing_field":"error.code"}"#,
     "\n",
@@ -194,7 +194,11 @@ fn activity_query<'a>(
         .ok_or(ACTIVITY_EXAMPLE)?;
     let value =
         value(pivot, get("value").ok_or(ACTIVITY_EXAMPLE)?).map_err(|_| ACTIVITY_EXAMPLE)?;
-    Ok(InvestigationQuery::Activity { pivot, value })
+    let query = InvestigationQuery::Activity { pivot, value };
+    query
+        .valid_public_selector()
+        .then_some(query)
+        .ok_or(ACTIVITY_EXAMPLE)
 }
 
 fn denial_query<'a>(
