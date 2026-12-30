@@ -6,8 +6,9 @@ use flate2::{Compression, read::GzDecoder, write::GzEncoder};
 use irmind_app::{ContentGuard, GuardRecordSchema, IndexedInstant, IndexedTime};
 use parquet::file::metadata::KeyValue;
 use serde::{Deserialize, Serialize};
-use std::collections::BTreeMap;
-use std::io::Read as _;
+use std::borrow::Cow;
+use std::collections::{BTreeMap, btree_map::Entry};
+use std::io::{self, Read as _, Write};
 use std::net::IpAddr;
 
 mod presentation;
@@ -25,6 +26,7 @@ const EXPANDED_BYTES: usize = 96 * 1024 * 1024;
 pub(in crate::parquet_store) struct GroupBudget {
     groups: usize,
     names: BTreeMap<String, bool>,
+    name_groups: usize,
 }
 
 #[derive(Deserialize)]
@@ -43,13 +45,15 @@ struct Packet<'a> {
     source_port: Option<u16>,
     destination_port: Option<u16>,
     transport: Option<&'a str>,
+    #[serde(borrow)]
     dns: Option<Dns<'a>>,
     arp: Option<serde::de::IgnoredAny>,
 }
 
 #[derive(Deserialize)]
 struct Dns<'a> {
-    name: &'a str,
+    #[serde(borrow)]
+    name: Cow<'a, str>,
     response: bool,
 }
 
@@ -284,10 +288,8 @@ impl PacketTotals {
             },
         );
         let repeated = match self.groups.entry(bucket) {
-            std::collections::btree_map::Entry::Occupied(mut entry) => {
-                entry.get_mut().observe(&packet, point, protocol)?
-            }
-            std::collections::btree_map::Entry::Vacant(entry) if budget.groups < GROUPS => {
+            Entry::Occupied(mut entry) => entry.get_mut().observe(&packet, point, protocol)?,
+            Entry::Vacant(entry) if budget.groups < GROUPS => {
                 budget.groups += 1;
                 entry
                     .insert(Group::default())
@@ -320,7 +322,7 @@ impl PacketTotals {
         guard: Option<&dyn ContentGuard>,
         budget: &mut GroupBudget,
     ) -> Result<(), AppError> {
-        let name = dns.name;
+        let name = dns.name.as_ref();
         if name.is_empty() || name.len() > 253 {
             return add(&mut self.hidden_names, 1);
         }
@@ -328,25 +330,30 @@ impl PacketTotals {
             known
         } else if budget.names.len() < DNS_NAMES {
             let visible = guard.is_some_and(|g| {
-                g.native_index_key_visible(GuardRecordSchema::Generic, "/dns/name", name, false)
+                g.native_index_key_visible(GuardRecordSchema::Generic, "dns.name", name, false)
             });
             budget.names.insert(name.to_owned(), visible);
             visible
         } else {
             false
         };
-        if !visible
-            || (self.names.len() == DNS_NAMES && !self.names.contains_key(&(hour, name.to_owned())))
-        {
+        if !visible {
             return add(&mut self.hidden_names, 1);
         }
-        let count = self.names.entry((hour, name.to_owned())).or_default();
+        let count = match self.names.entry((hour, name.to_owned())) {
+            Entry::Occupied(entry) => entry.into_mut(),
+            Entry::Vacant(entry) if budget.name_groups < DNS_NAMES => {
+                budget.name_groups += 1;
+                entry.insert(NameCount::default())
+            }
+            Entry::Vacant(_) => return add(&mut self.hidden_names, 1),
+        };
         count.volume.packet(packet, point, false)?;
         add(&mut count.name_bytes, name.len() as u64)
     }
 
     pub(in crate::parquet_store) fn metadata(self) -> Result<KeyValue, AppError> {
-        let record = Stored {
+        let mut record = Stored {
             groups: self
                 .groups
                 .into_iter()
@@ -359,14 +366,81 @@ impl PacketTotals {
             other_icmp: self.other_icmp,
             hidden_names: self.hidden_names,
         };
-        let mut encoder = GzEncoder::new(Vec::new(), Compression::fast());
-        serde_json::to_writer(&mut encoder, &record).map_err(storage)?;
-        let compressed = encoder.finish().map_err(storage)?;
-        if compressed.len() > METADATA_BYTES / 2 {
+        loop {
+            if let Some(value) = encode(&record)? {
+                return Ok(KeyValue::new(KEY.into(), value));
+            }
+            // A capture with unusual groups may exceed the footer bound before
+            // it reaches the in-memory group bound. Keep its exact totals.
+            record.collapse_tail()?;
+        }
+    }
+}
+
+impl Stored {
+    fn collapse_tail(&mut self) -> Result<(), AppError> {
+        if self.names.is_empty() && self.groups.is_empty() {
             return Err(invalid_source());
         }
-        Ok(KeyValue::new(KEY.into(), hex::encode(compressed)))
+        let keep_groups = self.groups.len() / 2;
+        for ((_, key), volume) in self.groups.drain(keep_groups..) {
+            self.other.merge(volume)?;
+            if key.dns {
+                self.other_dns.merge(volume)?;
+            }
+            if key.protocol == Protocol::Icmp {
+                self.other_icmp.merge(volume)?;
+            }
+        }
+        let keep_names = self.names.len() / 2;
+        for (_, count) in self.names.drain(keep_names..) {
+            add(&mut self.hidden_names, count.volume.packets)?;
+        }
+        Ok(())
     }
+}
+
+struct BoundedWriter<T> {
+    inner: T,
+    remaining: usize,
+}
+
+impl<T: Write> Write for BoundedWriter<T> {
+    fn write(&mut self, data: &[u8]) -> io::Result<usize> {
+        if data.len() > self.remaining {
+            return Err(io::Error::other("network totals footer limit"));
+        }
+        let written = self.inner.write(data)?;
+        self.remaining -= written;
+        Ok(written)
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        self.inner.flush()
+    }
+}
+
+fn encode(record: &Stored) -> Result<Option<String>, AppError> {
+    let output = BoundedWriter {
+        inner: Vec::new(),
+        remaining: METADATA_BYTES / 2,
+    };
+    let mut expanded = BoundedWriter {
+        inner: GzEncoder::new(output, Compression::fast()),
+        remaining: EXPANDED_BYTES,
+    };
+    if let Err(error) = serde_json::to_writer(&mut expanded, record) {
+        return if error.is_io() {
+            Ok(None)
+        } else {
+            Err(storage(error))
+        };
+    }
+    Ok(expanded
+        .inner
+        .finish()
+        .ok()
+        .map(|output| hex::encode(output.inner)))
 }
 
 fn read(value: &str, rows: u64) -> Result<Stored, AppError> {
@@ -439,7 +513,7 @@ mod tests {
             name: &str,
             _: bool,
         ) -> bool {
-            path == "/dns/name" && name == "visible.example"
+            path == "dns.name" && name == "visible.example"
         }
     }
 
@@ -476,6 +550,29 @@ mod tests {
         assert_eq!(result.overall.wire, 80_000_000);
         assert_eq!(result.overall.data, 40_000_000);
         assert_eq!(result.overall.repeated_packets, 999_999);
+        Ok(())
+    }
+
+    #[test]
+    fn more_distinct_conversations_than_budget_preserve_every_byte() -> Result<(), AppError> {
+        let hash = "b".repeat(64);
+        let mut budget = GroupBudget::default();
+        let mut totals = PacketTotals::default();
+        for ordinal in 0..=GROUPS as u64 {
+            let mut row: serde_json::Value =
+                serde_json::from_str(&packet(ordinal, ordinal as u16, None, Some(40)))
+                    .map_err(storage)?;
+            row["source_ip"] = json!(format!("192.168.10.{}", 1 + ordinal / 65_536));
+            totals.observe(&row.to_string(), &hash, ordinal, None, None, &mut budget)?;
+        }
+        assert_eq!(totals.groups.len(), GROUPS);
+        assert_eq!(totals.other.packets, 1);
+        let metadata = totals.metadata()?.value.ok_or_else(invalid_source)?;
+        let result = read(&metadata, GROUPS as u64 + 1)?;
+        assert_eq!(result.overall.wire, (GROUPS as u64 + 1) * 80);
+        assert_eq!(result.overall.data, (GROUPS as u64 + 1) * 40);
+        assert_eq!(result.overall.unknown, 0);
+        assert!(result.other.packets > 0);
         Ok(())
     }
 
