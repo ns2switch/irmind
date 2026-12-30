@@ -244,13 +244,12 @@ fn investigation_captures_absence_in_acquired_cloudtrail_without_account_coverag
                     );
                     assert!(result.content.contains(r#""records":3"#));
                     assert!(!result.content.contains(KEY));
-                    let (_, payload) = result.content.split_once(r#"{"specification":"#).unwrap();
-                    let json = format!(r#"{{"specification":{payload}"#);
-                    let value = serde_json::Deserializer::from_str(&json)
-                        .into_iter::<serde_json::Value>()
-                        .next()
-                        .unwrap()
+                    let payload = result
+                        .content
+                        .lines()
+                        .find(|line| line.starts_with('{'))
                         .unwrap();
+                    let value: serde_json::Value = serde_json::from_str(payload).unwrap();
                     for timestamp in [
                         "/observed/first",
                         "/observed/last",
