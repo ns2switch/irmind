@@ -2,12 +2,14 @@
 use super::{
     AppError, CapturePoint, InternalNetworks, NetworkView, Side, add, invalid_source, json, storage,
 };
+#[cfg(feature = "capture-totals")]
 use flate2::{Compression, read::GzDecoder, write::GzEncoder};
 use irmind_app::{ContentGuard, GuardRecordSchema, IndexedInstant, IndexedTime};
 use parquet::file::metadata::KeyValue;
 use serde::{Deserialize, Serialize};
 use std::borrow::Cow;
 use std::collections::{BTreeMap, btree_map::Entry};
+#[cfg(feature = "capture-totals")]
 use std::io::{self, Read as _, Write};
 use std::net::IpAddr;
 
@@ -19,7 +21,9 @@ const HOUR: i64 = 3_600_000_000;
 const GROUPS: usize = 131_072;
 const DNS_NAMES: usize = 8192;
 const RECENT: usize = 8;
+#[cfg(feature = "capture-totals")]
 const METADATA_BYTES: usize = 8 * 1024 * 1024;
+#[cfg(feature = "capture-totals")]
 const EXPANDED_BYTES: usize = 96 * 1024 * 1024;
 
 #[derive(Default)]
@@ -427,11 +431,13 @@ impl Stored {
     }
 }
 
+#[cfg(feature = "capture-totals")]
 struct BoundedWriter<T> {
     inner: T,
     remaining: usize,
 }
 
+#[cfg(feature = "capture-totals")]
 impl<T: Write> Write for BoundedWriter<T> {
     fn write(&mut self, data: &[u8]) -> io::Result<usize> {
         if data.len() > self.remaining {
@@ -447,6 +453,7 @@ impl<T: Write> Write for BoundedWriter<T> {
     }
 }
 
+#[cfg(feature = "capture-totals")]
 fn encode(record: &Stored) -> Result<Option<String>, AppError> {
     let mut expanded = BoundedWriter {
         inner: Vec::new(),
@@ -475,6 +482,7 @@ fn encode(record: &Stored) -> Result<Option<String>, AppError> {
         .map(|output| hex::encode(output.inner)))
 }
 
+#[cfg(feature = "capture-totals")]
 fn read(value: &str, rows: u64) -> Result<Stored, AppError> {
     if value.len() > METADATA_BYTES {
         return Err(invalid_source());
@@ -502,6 +510,21 @@ fn read(value: &str, rows: u64) -> Result<Stored, AppError> {
     Ok(data)
 }
 
+// The EVTX acquisition helper shares this store but does not support capture totals.
+#[cfg(not(feature = "capture-totals"))]
+fn encode(_record: &Stored) -> Result<Option<String>, AppError> {
+    Err(AppError::Policy(
+        "This build cannot write stored capture totals".into(),
+    ))
+}
+
+#[cfg(not(feature = "capture-totals"))]
+fn read(_value: &str, _rows: u64) -> Result<Stored, AppError> {
+    Err(AppError::Policy(
+        "This build cannot read stored capture totals".into(),
+    ))
+}
+
 fn direction(key: Key, internal: &InternalNetworks) -> &'static str {
     if key.protocol == Protocol::Arp {
         return "local";
@@ -519,7 +542,7 @@ fn direction(key: Key, internal: &InternalNetworks) -> &'static str {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "capture-totals"))]
 mod tests {
     use super::*;
     use irmind_app::Screened;
