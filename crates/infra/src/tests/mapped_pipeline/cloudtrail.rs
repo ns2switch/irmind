@@ -723,3 +723,101 @@ fn assert_cloudtrail_transfer_reply(request: &irmind_app::CompletionRequest) {
     assert!(output.content.contains(r#""content_sha256":null"#));
     assert!(!output.content.contains("[cloudtrail-aggregate:"));
 }
+
+#[cfg(feature = "sigma")]
+#[test]
+fn cloudtrail_rebuild_keeps_ingest_flush_boundaries_when_capturing_aggregates() {
+    let root = tempfile::tempdir().unwrap();
+    let catalog = Arc::new(
+        MappingCatalog::freeze(
+            vec![Arc::new(JsonSourceDecoder)],
+            vec![Arc::new(
+                irmind_mod_mapping_cloudtrail::CloudTrailMapping::new().unwrap(),
+            )],
+        )
+        .unwrap(),
+    );
+    let (store, engine, catalog) = fixture_catalog(root.path(), catalog);
+    let parser = catalog
+        .decoder_selection("parser-json", "json-source-v1")
+        .unwrap();
+    let large = LargeCaseUseCases {
+        engine: &engine,
+        store: store.as_ref(),
+        parser: &parser,
+    };
+    let cancel = CancellationToken::new();
+    for (count, compressed, capture) in [
+        (3, false, true),
+        (1000, false, true),
+        (1000, true, true),
+        (1000, false, false),
+    ] {
+        let paths = (0..2)
+            .map(|part| write_cloudtrail_rebuild_source(root.path(), part, count, compressed))
+            .collect::<Vec<_>>();
+        let case = engine
+            .create_case("Synthetic replay", "local only")
+            .unwrap();
+        let operation = capture.then(|| engine.cloudtrail_ingest_cleanup(&case.id));
+        large
+            .ingest_local_batch(&case.id, root.path(), &paths, false, &cancel)
+            .unwrap();
+        if capture {
+            assert_eq!(
+                engine
+                    .finish_cloudtrail_ingest(&case.id, 0, &cancel)
+                    .unwrap(),
+                None
+            );
+        }
+        drop(operation);
+        assert_eq!(
+            large
+                .verify_parquet_rebuild(&case.id, root.path(), &cancel)
+                .unwrap(),
+            2,
+            "source rows={count}, compressed={compressed}, capture={capture}"
+        );
+    }
+}
+
+#[cfg(feature = "sigma")]
+fn write_cloudtrail_rebuild_source(dir: &Path, part: u8, count: usize, compressed: bool) -> String {
+    use std::io::Write as _;
+    let base: serde_json::Value = serde_json::from_slice(include_bytes!(
+        "../../../../testkit/fixtures/common/cloudtrail-console-login.jsonl"
+    ))
+    .unwrap();
+    let records = (0..count)
+        .map(|index| {
+            let mut record = base.clone();
+            record["eventName"] = serde_json::json!("DescribeExample");
+            record["eventTime"] = serde_json::json!(format!(
+                "2026-01-03T02:{:02}:{:02}Z",
+                index / 60,
+                index % 60
+            ));
+            record["eventID"] = serde_json::json!(format!("synthetic-{part}-{index}"));
+            record["userIdentity"]["arn"] =
+                serde_json::json!("arn:aws:iam::111122223333:user/example");
+            record["userIdentity"]["principalId"] = serde_json::json!("synthetic");
+            record["requestParameters"] = serde_json::json!({"comment": "x".repeat(1400)});
+            record
+        })
+        .collect::<Vec<_>>();
+    let bytes = serde_json::to_vec(&serde_json::json!({"Records": records})).unwrap();
+    let name = format!(
+        "source-{part}-{count}.json{}",
+        if compressed { ".gz" } else { "" }
+    );
+    let file = fs::File::create(dir.join(&name)).unwrap();
+    if compressed {
+        let mut writer = flate2::write::GzEncoder::new(file, flate2::Compression::fast());
+        writer.write_all(&bytes).unwrap();
+        writer.finish().unwrap();
+    } else {
+        (&file).write_all(&bytes).unwrap();
+    }
+    name
+}

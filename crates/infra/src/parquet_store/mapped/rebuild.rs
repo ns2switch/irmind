@@ -14,6 +14,7 @@ use std::collections::BTreeMap;
 #[derive(Default)]
 struct Inputs<'a> {
     native_guard: Option<&'a dyn irmind_app::ContentGuard>,
+    cloudtrail_guard: Option<&'a dyn irmind_app::ContentGuard>,
     sources: BTreeMap<EvidenceHash, SourceManifestV2>,
     ordered_sources: Vec<(u64, SourceManifestV2)>,
     artifact_sequences: BTreeMap<String, u64>,
@@ -96,6 +97,8 @@ impl ParquetStore {
         let inventory = irmind_app::artifact_catalog(entries)?;
         let mut inputs = Inputs::from_entries(entries)?;
         inputs.native_guard = store.native_index.then_some(guard);
+        inputs.cloudtrail_guard =
+            irmind_app::case_format::permits_cloudtrail_aggregate(version).then_some(guard);
         let workspace = TempWorkspace::new(&self.spool_dir(case)?)?;
         let mut rebuilt = BTreeMap::new();
         let mut seed = Vec::new();
