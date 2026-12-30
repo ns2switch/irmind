@@ -1,3 +1,4 @@
+mod gzip;
 mod record;
 #[cfg(test)]
 mod tests;
@@ -13,7 +14,6 @@ use irmind_app::{
     },
 };
 use irmind_domain::Tainted;
-use irmind_mod_parser_json::gzip;
 use std::io::Read;
 use std::sync::Arc;
 
