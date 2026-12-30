@@ -67,20 +67,54 @@ pub(super) fn compact(
         .collect()
 }
 
-fn repeated_aggregate<'a>(text: &'a str, seen: &mut HashSet<&'a str>) -> Option<String> {
-    let text = text
+fn repeated_aggregate<'a>(message: &'a str, seen: &mut HashSet<&'a str>) -> Option<String> {
+    let (cache_notice, text) = message
         .strip_prefix("Repeated call; cached result: ")
-        .unwrap_or(text);
-    let (_, body) = text.split_once('\n')?;
-    let result: serde_json::Value = serde_json::from_str(body).ok()?;
+        .map_or(("", message), |text| {
+            ("Repeated call; cached result: ", text)
+        });
+    let (summary, body) = text.split_once('\n')?;
+    let mut result: serde_json::Value = serde_json::from_str(body).ok()?;
     let citation = result["citations"].get(0)?.as_str()?;
     let hash = crate::citation_support::aggregate_citation_hash(citation)?;
     if result["content_sha256"].as_str() != Some(hash) {
         return None;
     }
-    (!seen.insert(text)).then(|| format!(
-        "Identical CloudTrail result already shown in this turn. See that result and its row citations for {citation}."
-    ))
+    if !seen.insert(text) {
+        return Some(format!(
+            "Identical CloudTrail result already shown in this turn. See that result and its row citations for {citation}."
+        ));
+    }
+    if remove_copied_citations(&mut result) {
+        Some(format!("{cache_notice}{summary}\n{result}"))
+    } else {
+        None
+    }
+}
+
+fn remove_copied_citations(result: &mut serde_json::Value) -> bool {
+    let copies: HashSet<_> = ["rows", "tuple_rows"]
+        .into_iter()
+        .flat_map(|key| result[key].as_array().into_iter().flatten())
+        .chain(result.get("matching_records"))
+        .flat_map(|row| {
+            ["first_citation", "last_citation"]
+                .into_iter()
+                .filter_map(|field| row[field].as_str().map(str::to_owned))
+        })
+        .collect();
+    let Some(citations) = result["citations"].as_array_mut() else {
+        return false;
+    };
+    let before = citations.len();
+    let mut first = true;
+    citations.retain(|citation| {
+        std::mem::take(&mut first)
+            || citation
+                .as_str()
+                .is_none_or(|value| !copies.contains(value))
+    });
+    citations.len() < before
 }
 
 fn repeated_query_rows<'a>(
@@ -231,5 +265,19 @@ mod tests {
             repeated_aggregate(&one, &mut seen).is_some_and(|result| result.contains(&citation))
         );
         assert!(repeated_aggregate(&one, &mut HashSet::new()).is_none());
+    }
+    #[test]
+    fn keeps_aggregate_and_record_citations_that_only_have_one_copy() {
+        let hash = "ab".repeat(32);
+        let citation = crate::citation_support::aggregate_citation(&hash);
+        let repeated = format!("[{hash}#3]");
+        let unique = format!("[{hash}#4]");
+        let mut result = serde_json::json!({
+            "citations": [citation, repeated, unique],
+            "rows": [{"first_citation": repeated}],
+        });
+        assert!(remove_copied_citations(&mut result));
+        assert_eq!(result["citations"], serde_json::json!([citation, unique]));
+        assert_eq!(result["rows"][0]["first_citation"], repeated);
     }
 }
