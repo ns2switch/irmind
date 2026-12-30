@@ -399,12 +399,11 @@ fn cloudtrail_iam_selector_uses_only_the_visible_resource_name() -> Result<(), A
     let raw =
         json!({"source":{"userIdentity":{"arn":"arn:aws:iam::123456789012:user/team/Reader"}}});
     let visible =
-        json!({"source":{"userIdentity":{"arn":"arn:aws:iam::[PHONE_test]:user/team/Reader"}}});
-    let hidden =
-        json!({"source":{"userIdentity":{"arn":"arn:aws:iam::[PHONE_test]:user/[REDACTED_r1]"}}});
+        json!({"source":{"userIdentity":{"arn":"arn:aws:iam::<PHONE_aabbccdd>:user/team/Reader"}}});
+    let hidden = json!({"source":{"userIdentity":{"arn":"arn:aws:iam::<PHONE_aabbccdd>:user/[REDACTED_r1]"}}});
     assert_eq!(
         EventQuery::parse_with_argument_feedback(&args(
-            "arn:aws:iam::[PHONE_test]:user/team/Reader"
+            "arn:aws:iam::<PHONE_aabbccdd>:user/team/Reader"
         ))
         .err(),
         Some(crate::cloudtrail_aggregate::selector::MASKED_HELP),

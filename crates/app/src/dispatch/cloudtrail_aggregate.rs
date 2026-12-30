@@ -486,7 +486,9 @@ fn add_identity_citations(
 ) {
     let identity_count = matches!(
         query,
-        InvestigationQuery::Count { .. } | InvestigationQuery::CountWhere { .. }
+        InvestigationQuery::Count { .. }
+            | InvestigationQuery::CountWhere { .. }
+            | InvestigationQuery::AbsenceWhere { .. }
     ) && query_filters(query).any(|(field, _)| {
         matches!(
             field,
@@ -524,9 +526,9 @@ fn render(
     let summary = summarize_answer(&answer, query, tuple_distinct_by);
     let observed = answer.descriptor.observed;
     let outside = observed.outside(answer.coverage.requested);
-    let grain = match query {
-        InvestigationQuery::DenialTrend { grain, .. } => *grain,
-        _ => DenialGrain::Hour,
+    let (grain, selected_denial_codes) = match query {
+        InvestigationQuery::DenialTrend { grain, codes } => (*grain, Some(codes)),
+        _ => (DenialGrain::Hour, None),
     };
     let mut summary = format!("{} {summary}", describe_query(query, requested));
     let omitted_for_selection = omitted_rows(&answer, query);
@@ -542,10 +544,7 @@ fn render(
         specification: &answer.descriptor.specification,
         content_sha256: &answer.descriptor.content_sha256,
         acquired_coverage: coverage,
-        selected_denial_codes: match query {
-            InvestigationQuery::DenialTrend { codes, .. } => Some(codes),
-            _ => None,
-        },
+        selected_denial_codes,
         account_coverage: "unattested",
         interval: requested.map_or_else(
             || serde_json::json!("all acquired events"),
@@ -918,5 +917,35 @@ mod tests {
             args: arguments_for("[AWSKEY_V1_00000000000000000000000000000000]"),
         };
         assert_eq!(super::super::invalid_structured_proposal(&proposal), None);
+    }
+    #[test]
+    fn typed_identity_count_presents_both_citations_without_using_masked_filters() {
+        let arguments = |value: &str| {
+            BTreeMap::from([
+                ("operation".into(), "count".into()),
+                (
+                    "filter_field".into(),
+                    "aws.cloudtrail.user_identity.arn".into(),
+                ),
+                ("filter_value".into(), value.into()),
+            ])
+        };
+        assert_eq!(
+            argument_error(&arguments("arn:aws:iam::<PHONE_aabbccdd>:role/Reader")),
+            Some(selector::MASKED_HELP),
+        );
+        let (_, query, _) = arguments::parse(&arguments("name:role/Reader")).unwrap();
+        let hash = "ab".repeat(32);
+        let citation = format!("[{hash}#17]");
+        let witness = RowEvidence {
+            first_citation: Some(citation.clone()),
+            last_citation: None,
+            first_record_query: None,
+        };
+        let mut summary = "3 events (complete acquired coverage).".to_owned();
+        add_identity_citations(&mut summary, &query, &hash, Some(&witness));
+        assert!(summary.contains("3 events (complete acquired coverage)."));
+        assert!(summary.contains(&crate::citation_support::aggregate_citation(&hash)));
+        assert!(summary.contains(&citation));
     }
 }

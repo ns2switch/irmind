@@ -6,9 +6,9 @@ pub(crate) const MASKED_HELP: &str = "A masked value is not a filter and cannot 
 
 pub(crate) fn display_marker(value: &str) -> bool {
     value
-        .split('[')
+        .split(['[', '<'])
         .skip(1)
-        .filter_map(|s| s.split_once(']').map(|(tag, _)| tag))
+        .filter_map(|s| s.split_once([']', '>']).map(|(tag, _)| tag))
         .any(|tag| {
             tag.starts_with("REDACTED_r")
                 || tag.starts_with("PHONE_")
@@ -142,7 +142,7 @@ mod tests {
     use super::*;
     #[test]
     fn placeholders_are_not_identities_and_followups_use_visible_names() {
-        let masked = "arn:aws:iam::[PHONE_synthetic]:role/path/Observer";
+        let masked = "arn:aws:iam::<PHONE_aabbccdd>:role/path/Observer";
         assert!(display_marker(masked));
         assert!(!allowed(Dimension::PrincipalArn, masked));
         let selection = follow_up(Dimension::PrincipalArn, masked);
