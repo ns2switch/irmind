@@ -661,9 +661,13 @@ impl<'a> Presentation<'a> {
                 maximum_possible: row.maximum_possible,
                 first: timestamp(row.first_seconds_utc, row.first_subsecond_nanos),
                 last: timestamp(row.last_seconds_utc, row.last_subsecond_nanos),
-                follow_up: selector::follow_up(row.dimension, &row.value)
-                    .into_iter()
-                    .collect(),
+                follow_up: selector::follow_up_or_witness(
+                    row.dimension,
+                    &row.value,
+                    record_citation(&row.first).as_deref(),
+                )
+                .into_iter()
+                .collect(),
                 evidence: RowEvidence::new(
                     &row.first,
                     &row.last,
@@ -688,7 +692,13 @@ impl<'a> Presentation<'a> {
                 follow_up: row
                     .values
                     .iter()
-                    .filter_map(|(field, value)| selector::follow_up(*field, value.as_deref()?))
+                    .filter_map(|(field, value)| {
+                        selector::follow_up_or_witness(
+                            *field,
+                            value.as_deref()?,
+                            record_citation(&row.first).as_deref(),
+                        )
+                    })
                     .collect(),
                 evidence: RowEvidence::new(
                     &row.first,

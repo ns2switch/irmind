@@ -162,6 +162,32 @@ pub(crate) fn follow_up(field: Dimension, value: &str) -> Option<serde_json::Val
     Some(selector)
 }
 
+pub(crate) fn follow_up_or_witness(
+    field: Dimension,
+    value: &str,
+    citation: Option<&str>,
+) -> Option<serde_json::Value> {
+    if !matches!(
+        field,
+        Dimension::PrincipalArn | Dimension::PrincipalId | Dimension::AccessKey
+    ) {
+        return None;
+    }
+    follow_up(field, value).or_else(|| {
+        let (hash, index) = citation?
+            .strip_prefix('[')?
+            .strip_suffix(']')?
+            .split_once('#')?;
+        irmind_domain::EvidenceHash::parse(hash).ok()?;
+        index.parse::<u64>().ok()?;
+        Some(serde_json::json!({
+            "tool":"raw_records",
+            "arguments":{"hash": hash, "index": index},
+            "scope":"No usable identity filter. This lookup reads the exact witness record.",
+        }))
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
