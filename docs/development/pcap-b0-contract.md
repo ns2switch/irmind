@@ -202,11 +202,13 @@ or reassemble packets. A client SYN without ACK can establish the initiator
 when the capture has consistent opening evidence. Otherwise the initiator is
 unknown. Report first and last times, duration and packet citations.
 
-Cases with captures can record import-time totals in the authenticated
+Capture cases record import-time totals in the authenticated
 CommonEvents Parquet footer. The recipe is recorded in its signed artifact
-entry, and verification from originals rebuilds the footer. The case and
-export containers are unchanged. Only the packet pipeline writes this
-recipe. Existing captures without it use the packet-scan fallback.
+entry, and verification from originals rebuilds the footer. Standard cases
+remain in format 12. Create a capture case with `case new --capture` or
+enable capture totals in the new-case form to use format 13. The export
+container is still V12. IRMind v0.8.15 cannot verify these cases or their
+exports. Older capture cases use the packet-scan fallback.
 
 The totals keep both endpoints, the protocol, VLAN stack, source, section,
 interface, and UTC hour. They include complete captured packet and wire-byte

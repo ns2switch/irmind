@@ -229,11 +229,14 @@ como desconocida. Las posibles retransmisiones se cuentan por separado
 y pueden inflar el volumen observado. Solo se identifica al iniciador
 si la apertura de la conexión queda acreditada en la captura.
 
-La importación puede guardar totales en el pie del Parquet autenticado
+Los casos de captura guardan los totales al importar en el pie del Parquet autenticado
 de eventos comunes. La entrada firmada del artefacto identifica la receta
-y la verificación con originales reconstruye el pie. Se mantienen los
-contenedores del caso y de exportación. Las capturas anteriores sin estos
-totales usan la lectura acotada de paquetes.
+y la verificación con originales reconstruye el pie. Los casos estándar
+conservan el formato 12. Crea un caso con `case new --capture` o activa
+los totales en el formulario de caso nuevo para usar el formato 13. El
+contenedor de exportación sigue siendo V12. IRMind v0.8.15 no puede verificar
+estos casos ni sus exports. Las capturas antiguas mantienen la lectura
+acotada de paquetes.
 
 Los totales conservan ambos extremos, el protocolo, las VLAN, la fuente,
 la sección, la interfaz y la hora UTC. Incluyen paquetes capturados, bytes

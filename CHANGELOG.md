@@ -23,7 +23,8 @@ This file records user-visible changes. IRMind remains a pre-release for evaluat
 - Import PCAP and PCAPNG captures offline. Review filtered network metadata,
   directional wire and data volumes, and possible retransmissions with
   citations to captured packets. Compute authenticated capture totals during
-  import, with explicit coverage and grouping limits.
+  import, with explicit coverage and grouping limits. Capture cases use
+  case format 13 and the unchanged V12 export container.
 
 ### Español
 
@@ -43,6 +44,7 @@ This file records user-visible changes. IRMind remains a pre-release for evaluat
   filtrados, los bytes en red y de datos por sentido y las posibles
   retransmisiones, con citas a los paquetes capturados. Los totales autenticados
   se calculan al importar y muestran su cobertura y los límites del desglose.
+  Los casos de captura usan el formato 13 y conservan el contenedor V12.
 
 ## 0.8.15
 
