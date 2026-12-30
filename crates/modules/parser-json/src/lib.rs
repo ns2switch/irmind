@@ -1,6 +1,7 @@
 #![forbid(unsafe_code)]
 mod digest;
-mod gzip;
+/// Bounded gzip input and format probes shared by offline source decoders.
+pub mod gzip;
 mod source_decode;
 pub use source_decode::JsonSourceDecoder;
 

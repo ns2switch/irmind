@@ -134,6 +134,7 @@ pub enum Tool {
     EvtxQuery,
     EventQuery,
     CloudTrailAggregate,
+    NetworkSummary,
     CaseAddFinding,
     SiemSearch,
     SiemGetAlert,
@@ -153,6 +154,7 @@ pub enum Tool {
 }
 
 mod evtx_query;
+pub mod network_summary;
 mod scope;
 mod siem_query;
 mod validation;
@@ -178,6 +180,7 @@ impl Tool {
             "evtx_query" => Ok(Self::EvtxQuery),
             "event_query" => Ok(Self::EventQuery),
             "cloudtrail_aggregate" => Ok(Self::CloudTrailAggregate),
+            "network_summary" => Ok(Self::NetworkSummary),
             "case_add_finding" => Ok(Self::CaseAddFinding),
             "siem_search" => Ok(Self::SiemSearch),
             "siem_get_alert" => Ok(Self::SiemGetAlert),
@@ -212,6 +215,7 @@ impl Tool {
             Self::EvtxQuery => "evtx_query",
             Self::EventQuery => "event_query",
             Self::CloudTrailAggregate => "cloudtrail_aggregate",
+            Self::NetworkSummary => "network_summary",
             Self::CaseAddFinding => "case_add_finding",
             Self::SiemSearch => "siem_search",
             Self::SiemGetAlert => "siem_get_alert",

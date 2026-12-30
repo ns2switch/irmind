@@ -281,7 +281,8 @@ impl ParquetStore {
                 slots,
                 slots.get() * (64 * 1024 * 1024),
             )
-            .with_decoded_byte_ceiling(input.decode_budget.decoded_byte_ceiling());
+            .with_decoded_byte_ceiling(input.decode_budget.decoded_byte_ceiling())
+            .with_packet_ceiling(input.decode_budget.packet_ceiling());
         }
         Ok(inputs)
     }

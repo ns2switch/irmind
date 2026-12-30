@@ -32,6 +32,14 @@ fn invalid_structured_proposal(proposal: &ProposedCall) -> Option<&'static str> 
         {
             Some("source query arguments must match the bounded structured schema")
         }
+        Tool::NetworkSummary
+            if irmind_domain::network_summary::NetworkSummaryQuery::parse(&proposal.args)
+                .is_err() =>
+        {
+            Some(
+                "Use a network summary view from the schema. Supply both UTC time bounds or neither, and use comma-separated CIDRs for the internal ranges.",
+            )
+        }
         Tool::CloudTrailAggregate => cloudtrail_aggregate::argument_error(&proposal.args),
         Tool::EventQuery
             if proposal

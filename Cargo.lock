@@ -2299,6 +2299,7 @@ dependencies = [
  "irmind-mod-mapping-macos",
  "irmind-mod-mapping-network",
  "irmind-mod-mapping-ocsf",
+ "irmind-mod-mapping-pcap",
  "irmind-mod-mapping-route53",
  "irmind-mod-mapping-s3-access",
  "irmind-mod-mapping-syslog",
@@ -2330,6 +2331,7 @@ dependencies = [
  "irmind-mod-parser-macos",
  "irmind-mod-parser-ocsf",
  "irmind-mod-parser-okta",
+ "irmind-mod-parser-pcap",
  "irmind-mod-parser-plaso",
  "irmind-mod-parser-route53",
  "irmind-mod-parser-s3-access",
@@ -2997,6 +2999,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "irmind-mod-mapping-pcap"
+version = "0.1.0"
+dependencies = [
+ "irmind-mapping-contracts",
+ "irmind-mapping-tables",
+]
+
+[[package]]
 name = "irmind-mod-mapping-route53"
 version = "0.1.0"
 dependencies = [
@@ -3319,6 +3329,15 @@ dependencies = [
  "irmind-app",
  "irmind-domain",
  "irmind-testkit",
+]
+
+[[package]]
+name = "irmind-mod-parser-pcap"
+version = "0.1.0"
+dependencies = [
+ "flate2",
+ "irmind-app",
+ "irmind-domain",
 ]
 
 [[package]]

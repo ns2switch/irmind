@@ -31,6 +31,7 @@ struct AdmittedSource {
 pub(super) struct SourceReservation {
     pub(super) normalized_bytes: u64,
     pub(super) decoded_byte_ceiling: Option<u64>,
+    packet_ceiling: Option<u64>,
     admitted: Option<Arc<AdmittedSource>>,
 }
 
@@ -159,6 +160,7 @@ impl ParquetStore {
                 None => SourceReservation {
                     normalized_bytes: standard_allowance(physical)?,
                     decoded_byte_ceiling: None,
+                    packet_ceiling: None,
                     admitted: None,
                 },
             };
@@ -183,7 +185,8 @@ impl ParquetStore {
                 path: path.clone(),
                 budget: reservation.normalized_bytes,
                 decode_budget: DecodeBudget::sequential()
-                    .with_decoded_byte_ceiling(reservation.decoded_byte_ceiling),
+                    .with_decoded_byte_ceiling(reservation.decoded_byte_ceiling)
+                    .with_packet_ceiling(reservation.packet_ceiling),
                 admitted: reservation.admitted,
             });
         }
@@ -244,6 +247,7 @@ impl ParquetStore {
                         NormalizedSourceBudget::MAX_DECODED_BYTES,
                     )?,
                     decoded_byte_ceiling: Some(NormalizedSourceBudget::MAX_DECODED_BYTES),
+                    packet_ceiling: None,
                 },
             ));
         }
@@ -276,6 +280,7 @@ impl ParquetStore {
                     ("parser-json", "json-source-v1")
                 )
                 .then_some(physical),
+                packet_ceiling: None,
                 admitted: None,
             },
         };
@@ -691,11 +696,20 @@ fn reserve_profile(
         {
             Some(budget.decoded_bytes())
         }
+        NormalizedExpansionProfile::PcapPackets { .. }
+            if (id.name, id.version) == ("parser-pcap", "pcap-source-v1") =>
+        {
+            Some(budget.decoded_bytes())
+        }
         _ => return Err(invalid_source()),
     };
     Ok(SourceReservation {
         normalized_bytes: budget.allowance()?,
         decoded_byte_ceiling,
+        packet_ceiling: match budget.profile() {
+            NormalizedExpansionProfile::PcapPackets { packets, .. } => Some(packets),
+            _ => None,
+        },
         admitted: None,
     })
 }
