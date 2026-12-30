@@ -294,71 +294,55 @@ fn investigation_captures_absence_in_acquired_cloudtrail_without_account_coverag
                         }
                     }
 
-                    let citation = result
-                        .content
-                        .split_once(r#""citations":["#)
-                        .unwrap()
-                        .1
-                        .split('"')
-                        .nth(1)
-                        .unwrap();
+                    let citation = value["citations"][0].as_str().unwrap();
                     assert!(citation.starts_with("[cloudtrail-aggregate:"));
-                    if id == "absence" {
-                        answer = format!(
-                            "Zero matches in the acquired records {citation}. An unrelated claim [cloudtrail-aggregate:{}].",
-                            "a".repeat(64)
-                        );
-                    }
-                    if id == "denied" {
-                        assert!(
-                            result
-                                .content
-                                .contains(r#""value":"selected denial codes","count":3"#)
-                        );
-                        assert!(
-                            result
-                                .content
-                                .contains(r#""matches_in_acquired_sources":3"#)
-                        );
-                        assert!(result.content.contains("AccessDenied"));
-                        assert!(
-                            result.content.contains(
+                    let has_count = |field, name, count| {
+                        value[field]
+                            .as_array()
+                            .unwrap()
+                            .iter()
+                            .any(|row| row["value"] == name && row["count"] == count)
+                    };
+                    match id {
+                        "denied" => {
+                            assert!(has_count("rows", "selected denial codes", 3));
+                            assert_eq!(value["matches_in_acquired_sources"], 3);
+                            assert!(result.content.contains("AccessDenied"));
+                            assert!(result.content.contains(
                                 "2026-11-01T00:00:00Z: 3 denials. Total: 3 matching events"
-                            )
-                        );
-                    } else if id == "tuple" {
-                        assert!(
-                            result
-                                .content
-                                .contains(r#""group_count_in_acquired_sources":1"#)
-                        );
-                        assert!(result.content.contains(r#""count":1,"maximum_possible":1"#));
-                    } else if id == "combined" {
-                        assert!(
-                            result
-                                .content
-                                .contains(r#""matches_in_acquired_sources":3"#)
-                        );
-                        assert!(!result.content.contains("parquet_sha256"));
-                    } else if id != "absence" && id != "combined-absence" {
-                        assert!(
-                            result
-                                .content
-                                .contains(r#""value":"ConsoleLogin","count":3"#)
-                        );
-                        assert!(!result.content.contains("parquet_sha256"));
-                    } else {
-                        assert!(result.content.contains(r#""rows":[]"#));
-                        assert!(
-                            result
-                                .content
-                                .contains(r#""matches_in_acquired_sources":0"#)
-                        );
-                        assert!(
-                            result
-                                .content
-                                .contains("does not establish absence in the account")
-                        );
+                            ));
+                        }
+                        "tuple" => {
+                            assert_eq!(value["group_count_in_acquired_sources"], 1);
+                            assert!(
+                                value["tuple_rows"].as_array().unwrap().iter().any(|row| {
+                                    row["count"] == 1 && row["maximum_possible"] == 1
+                                })
+                            );
+                        }
+                        "combined" => {
+                            assert_eq!(value["matches_in_acquired_sources"], 3);
+                            assert!(!result.content.contains("parquet_sha256"));
+                        }
+                        "absence" | "combined-absence" => {
+                            assert!(value["rows"].as_array().unwrap().is_empty());
+                            assert_eq!(value["matches_in_acquired_sources"], 0);
+                            assert!(
+                                result
+                                    .content
+                                    .contains("does not establish absence in the account")
+                            );
+                            if id == "absence" {
+                                answer = format!(
+                                    "Zero matches in the acquired records {citation}. An unrelated claim [cloudtrail-aggregate:{}].",
+                                    "a".repeat(64)
+                                );
+                            }
+                        }
+                        _ => {
+                            assert!(has_count("rows", "ConsoleLogin", 3));
+                            assert!(!result.content.contains("parquet_sha256"));
+                        }
                     }
                 }
             }
