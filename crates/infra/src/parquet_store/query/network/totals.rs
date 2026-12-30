@@ -647,4 +647,36 @@ mod tests {
         assert!(read(&compressed, 4).is_err());
         Ok(())
     }
+
+    #[test]
+    fn corrupted_capture_footers_cannot_change_reported_totals() -> Result<(), AppError> {
+        let hash = "a".repeat(64);
+        let mut totals = PacketTotals::default();
+        totals.observe(
+            &packet(0, 53, Some("visible.example"), Some(17)),
+            &hash,
+            0,
+            None,
+            Some(&NameGuard),
+            &mut GroupBudget::default(),
+        )?;
+        let encoded = totals.metadata()?.value.ok_or_else(invalid_source)?;
+        let original = read(&encoded, 1)?;
+        let mut compressed = hex::decode(&encoded).map_err(storage)?;
+        for end in 0..compressed.len() {
+            assert!(read(&hex::encode(&compressed[..end]), 1).is_err());
+        }
+        for index in 0..compressed.len() {
+            for bit in 0..8 {
+                compressed[index] ^= 1 << bit;
+                if let Ok(accepted) = read(&hex::encode(&compressed), 1) {
+                    assert!(accepted.overall == original.overall);
+                    assert!(accepted.groups == original.groups);
+                    assert_eq!(accepted.names.len(), original.names.len());
+                }
+                compressed[index] ^= 1 << bit;
+            }
+        }
+        Ok(())
+    }
 }
