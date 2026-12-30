@@ -418,6 +418,10 @@ mod tests {
         registry
             .add_source_decoder(Arc::new(irmind_mod_parser_entra::EntraSourceDecoder))
             .unwrap();
+        #[cfg(feature = "parser-pcap")]
+        registry
+            .add_source_decoder(Arc::new(irmind_mod_parser_pcap::PcapSourceDecoder))
+            .unwrap();
         register_identity_decoders(&mut registry);
         register(&mut registry).unwrap();
         check_catalog(&registry);
@@ -507,12 +511,17 @@ mod tests {
         assert!(catalog.supports_decoder("parser-json", "json-source-v1"));
         assert!(catalog.supports_decoder("parser-linux", "linux-source-v1"));
         assert_eq!(
+            catalog.supports_decoder("parser-pcap", "pcap-source-v1"),
+            cfg!(feature = "parser-pcap")
+        );
+        assert_eq!(
             catalog.supports_decoder("parser-macos", "macos-source-v1"),
             cfg!(feature = "parser-macos")
         );
         assert_eq!(
             catalog.snapshots().unwrap().len(),
-            2 + usize::from(cfg!(feature = "mapping-s3-access"))
+            2 + usize::from(cfg!(feature = "parser-pcap"))
+                + usize::from(cfg!(feature = "mapping-s3-access"))
                 + usize::from(cfg!(feature = "mapping-elb"))
                 + usize::from(cfg!(feature = "mapping-iis-w3c"))
                 + usize::from(cfg!(feature = "mapping-windows-dns"))

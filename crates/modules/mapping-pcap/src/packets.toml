@@ -11,6 +11,7 @@ action = ["record_kind"]
 
 [[fields]]
 omit_invalid = true
+omit_text = [""]
 source = ["source_ip"]
 target = "source.ip"
 conversion = "ip"
@@ -18,6 +19,7 @@ observation = { kind = "ip", role = "source", scope = { kind = "global" } }
 
 [[fields]]
 omit_invalid = true
+omit_text = [""]
 source = ["destination_ip"]
 target = "destination.ip"
 conversion = "ip"
@@ -25,41 +27,49 @@ observation = { kind = "ip", role = "destination", scope = { kind = "global" } }
 
 [[fields]]
 omit_invalid = true
+omit_text = [""]
 source = ["source_port"]
 target = "source.port"
 
 [[fields]]
 omit_invalid = true
+omit_text = [""]
 source = ["destination_port"]
 target = "destination.port"
 
 [[fields]]
 omit_invalid = true
+omit_text = [""]
 source = ["transport"]
 target = "network.transport"
 
 [[fields]]
 omit_invalid = true
+omit_text = [""]
 source = ["original_length"]
 target = "network.bytes"
 
 [[fields]]
 omit_invalid = true
+omit_text = [""]
 source = ["network_protocol"]
 target = "network.protocol"
 
 [[fields]]
 omit_invalid = true
+omit_text = [""]
 source = ["dns", "name"]
 target = "dns.question.name"
 
 [[fields]]
 omit_invalid = true
+omit_text = [""]
 source = ["http", "method"]
 target = "http.request.method"
 
 [[fields]]
 omit_invalid = true
+omit_text = [""]
 source = ["http", "uri"]
 target = "url.original"
 

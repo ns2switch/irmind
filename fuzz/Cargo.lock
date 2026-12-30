@@ -1614,9 +1614,9 @@ dependencies = [
 name = "irmind-mod-parser-pcap"
 version = "0.1.0"
 dependencies = [
+ "flate2",
  "irmind-app",
  "irmind-domain",
- "irmind-mod-parser-json",
 ]
 
 [[package]]
