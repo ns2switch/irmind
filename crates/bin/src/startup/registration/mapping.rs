@@ -418,15 +418,15 @@ mod tests {
         registry
             .add_source_decoder(Arc::new(irmind_mod_parser_entra::EntraSourceDecoder))
             .unwrap();
+        register_additional_decoders(&mut registry);
+        register(&mut registry).unwrap();
+        check_catalog(&registry);
+    }
+    fn register_additional_decoders(registry: &mut ModuleRegistry) {
         #[cfg(feature = "parser-pcap")]
         registry
             .add_source_decoder(Arc::new(irmind_mod_parser_pcap::PcapSourceDecoder))
             .unwrap();
-        register_identity_decoders(&mut registry);
-        register(&mut registry).unwrap();
-        check_catalog(&registry);
-    }
-    fn register_identity_decoders(registry: &mut ModuleRegistry) {
         #[cfg(feature = "parser-s3-access")]
         registry
             .add_source_decoder(Arc::new(irmind_mod_parser_s3_access::S3AccessSourceDecoder))
