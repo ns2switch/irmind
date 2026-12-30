@@ -1,22 +1,26 @@
-use super::{HomeState, KeyCode, Mode, RemoteScopeStep, state::HomeAction};
+use super::{CaseCreationMode, HomeState, KeyCode, Mode, state::HomeAction};
 use irmind_app::{Engine, FixedAppError};
 
 const SEVERITIES: [&str; 4] = ["low", "medium", "high", "critical"];
 
 pub(super) fn update(state: &mut HomeState, key: KeyCode) -> HomeAction {
     match key {
-        KeyCode::Esc if state.remote_scope_step.is_remote() => {
-            state.remote_scope_step = RemoteScopeStep::Local;
+        KeyCode::Esc if state.case_creation_mode.is_remote() => {
+            state.case_creation_mode = CaseCreationMode::Local;
             state.form_field = 2;
         }
         KeyCode::Esc => state.mode = Mode::List,
-        KeyCode::F(4) if !state.remote_scope_step.is_remote() => {
-            state.capture_case = !state.capture_case;
+        KeyCode::F(4) if !state.case_creation_mode.is_remote() => {
+            state.case_creation_mode = if state.case_creation_mode == CaseCreationMode::Local {
+                CaseCreationMode::LocalCapture
+            } else {
+                CaseCreationMode::Local
+            };
         }
         KeyCode::Tab => move_focus(state, true),
         KeyCode::BackTab => move_focus(state, false),
         KeyCode::Up | KeyCode::Down
-            if !state.remote_scope_step.is_remote() && state.form_field == 1 =>
+            if !state.case_creation_mode.is_remote() && state.form_field == 1 =>
         {
             let current = SEVERITIES
                 .iter()
@@ -35,9 +39,8 @@ pub(super) fn update(state: &mut HomeState, key: KeyCode) -> HomeAction {
         KeyCode::Char(ch) if editable(state) && state.form[state.form_field].len() < 200 => {
             state.form[state.form_field].push(ch);
         }
-        KeyCode::Enter if !state.remote_scope_step.is_remote() && state.form_field == 2 => {
-            state.capture_case = false;
-            state.remote_scope_step = RemoteScopeStep::Remote;
+        KeyCode::Enter if !state.case_creation_mode.is_remote() && state.form_field == 2 => {
+            state.case_creation_mode = CaseCreationMode::Remote;
         }
         KeyCode::Enter => return HomeAction::CreateCase,
         _ => {}
@@ -46,11 +49,11 @@ pub(super) fn update(state: &mut HomeState, key: KeyCode) -> HomeAction {
 }
 
 fn editable(state: &HomeState) -> bool {
-    state.form_field == 0 || state.remote_scope_step.is_remote() && state.form_field >= 2
+    state.form_field == 0 || state.case_creation_mode.is_remote() && state.form_field >= 2
 }
 
 fn move_focus(state: &mut HomeState, forward: bool) {
-    let (first, last) = if state.remote_scope_step.is_remote() {
+    let (first, last) = if state.case_creation_mode.is_remote() {
         (2, 8)
     } else {
         (0, 2)
@@ -89,7 +92,7 @@ pub(super) fn check(state: &HomeState, engine: &Engine<'_>) -> FormCheck {
     if state.form[0].trim().is_empty() {
         result.issues[0] = Some("A title is required.");
     }
-    let remote = state.remote_scope_step.is_remote()
+    let remote = state.case_creation_mode.is_remote()
         || state.form[2..].iter().any(|value| !value.is_empty());
     if !remote {
         return result;
@@ -143,17 +146,17 @@ mod tests {
             crate::home::HomeAction::CreateCase
         ));
         update(&mut state, KeyCode::F(4));
-        assert!(state.capture_case);
+        assert!(state.case_creation_mode == CaseCreationMode::LocalCapture);
         move_focus(&mut state, true);
         update(&mut state, KeyCode::Down);
         assert_eq!(state.form[1], SEVERITIES[2]);
         move_focus(&mut state, true);
         update(&mut state, KeyCode::Enter);
-        assert!(state.remote_scope_step.is_remote());
-        assert!(!state.capture_case);
+        assert!(state.case_creation_mode.is_remote());
+        assert!(state.case_creation_mode != CaseCreationMode::LocalCapture);
         assert_eq!(state.form_field, 2);
         update(&mut state, KeyCode::Esc);
-        assert!(!state.remote_scope_step.is_remote());
+        assert!(!state.case_creation_mode.is_remote());
     }
 
     #[test]

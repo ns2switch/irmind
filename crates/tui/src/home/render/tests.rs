@@ -82,7 +82,7 @@ fn snapshot_screen_with_check(
 fn remote_scope_shows_fields_and_inline_validation() {
     let mut state = HomeState::new(Vec::new(), false);
     state.mode = Mode::New;
-    state.remote_scope_step = super::super::RemoteScopeStep::Remote;
+    state.case_creation_mode = super::super::CaseCreationMode::Remote;
     state.form_field = 7;
     state.form[0] = "Synthetic remote case".into();
     state.form[7] = "2026-02-30T00:00:00Z".into();

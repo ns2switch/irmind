@@ -22,7 +22,7 @@ pub(super) fn draw(
     visual: &HomeVisual<'_>,
     theme: Theme,
 ) {
-    if state.remote_scope_step.is_remote() {
+    if state.case_creation_mode.is_remote() {
         draw_remote(frame, area, state, visual, theme);
     } else {
         draw_local(frame, area, state, visual, theme);
@@ -85,7 +85,7 @@ fn draw_local(
         frame,
         area,
         16,
-        if state.capture_case {
+        if state.case_creation_mode == super::super::CaseCreationMode::LocalCapture {
             "Enter creates a packet capture case · F4 returns to standard."
         } else {
             "Enter creates a local case · F4 enables capture totals."

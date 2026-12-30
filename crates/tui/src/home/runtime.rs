@@ -558,7 +558,7 @@ impl HomeRuntime<'_, '_, '_> {
         {
             self.state.notice = message.into();
             if field >= 2 {
-                self.state.remote_scope_step = super::RemoteScopeStep::Remote;
+                self.state.case_creation_mode = super::CaseCreationMode::Remote;
             }
             self.state.form_field = field;
             return Ok(());
@@ -574,7 +574,7 @@ impl HomeRuntime<'_, '_, '_> {
             .map_err(|_| "severity must be low, medium, high or critical".to_owned())
             .and_then(|severity| {
                 let title = &self.state.form[0];
-                if self.state.capture_case {
+                if self.state.case_creation_mode == super::CaseCreationMode::LocalCapture {
                     self.engine
                         .create_capture_case(title, severity, &scope_text)
                         .map(|case| case.id)

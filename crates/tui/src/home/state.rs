@@ -310,8 +310,7 @@ pub(super) fn execute_command(state: &mut HomeState) -> HomeAction {
         "/new" => {
             state.form = HomeState::new(Vec::new(), false).form;
             state.form_field = 0;
-            state.capture_case = false;
-            state.remote_scope_step = super::RemoteScopeStep::Local;
+            state.case_creation_mode = super::CaseCreationMode::Local;
             state.mode = Mode::New;
         }
         "/demo" => return HomeAction::Demo,
