@@ -13,6 +13,7 @@ pub(super) fn compact(
     let mut proposals = HashMap::new();
     let mut raw = HashSet::new();
     let mut rows = HashSet::new();
+    let mut aggregates = HashSet::new();
     messages
         .iter()
         .map(|message| {
@@ -55,6 +56,7 @@ pub(super) fn compact(
                     })
                 }
                 Tool::EventQuery => repeated_query_rows(text, &mut rows),
+                Tool::CloudTrailAggregate => repeated_aggregate(text, &mut aggregates),
                 _ => None,
             };
             if let Some(shorter) = shorter.filter(|shorter| shorter.len() < text.len()) {
@@ -63,6 +65,22 @@ pub(super) fn compact(
             outbound
         })
         .collect()
+}
+
+fn repeated_aggregate<'a>(text: &'a str, seen: &mut HashSet<&'a str>) -> Option<String> {
+    let text = text
+        .strip_prefix("Repeated call; cached result: ")
+        .unwrap_or(text);
+    let (_, body) = text.split_once('\n')?;
+    let result: serde_json::Value = serde_json::from_str(body).ok()?;
+    let citation = result["citations"].get(0)?.as_str()?;
+    let hash = crate::citation_support::aggregate_citation_hash(citation)?;
+    if result["content_sha256"].as_str() != Some(hash) {
+        return None;
+    }
+    (!seen.insert(text)).then(|| format!(
+        "Identical CloudTrail result already shown in this turn. See that result and its row citations for {citation}."
+    ))
 }
 
 fn repeated_query_rows<'a>(
@@ -193,5 +211,25 @@ mod tests {
             Some(repeated.as_str())
         );
         Ok(())
+    }
+    #[test]
+    fn requires_a_retained_exact_aggregate_result_with_citation() {
+        let hash = "ab".repeat(32);
+        let citation = crate::citation_support::aggregate_citation(&hash);
+        let answer = |count| {
+            format!(
+                "Count\n{}",
+                serde_json::json!({"content_sha256": hash, "citations": [citation], "count":count})
+            )
+        };
+        let one = answer(1);
+        let two = answer(2);
+        let mut seen = HashSet::new();
+        assert!(repeated_aggregate(&one, &mut seen).is_none());
+        assert!(repeated_aggregate(&two, &mut seen).is_none());
+        assert!(
+            repeated_aggregate(&one, &mut seen).is_some_and(|result| result.contains(&citation))
+        );
+        assert!(repeated_aggregate(&one, &mut HashSet::new()).is_none());
     }
 }

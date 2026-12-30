@@ -42,6 +42,11 @@ impl Engine<'_> {
         let (mut first, usage) = self
             .request_with_retry(id, model, &request, label, cancel, on_progress)
             .await?;
+        if first.truncated && !first.calls.is_empty() {
+            first.calls.clear();
+            first.text.push_str("\n\n[The model's tool request was cut off and was not executed. The investigation is incomplete.]");
+            return Ok((first, usage));
+        }
         if !first.truncated || first.text.len() > 1_000_000 || first.text.ends_with(SECURITY_NOTICE)
         {
             return Ok((first, usage));
@@ -92,10 +97,13 @@ impl Engine<'_> {
                 "provider returned tools during a tool-free continuation".into(),
             ));
         }
-        first.text.push_str(&second.text);
+        join_continuation(&mut first.text, &second.text);
         first.text.push_str("\n\n[");
         first.text.push_str(PROVIDER_NOTICE);
         first.text.push_str(" Continued automatically once.]");
+        if second.truncated {
+            first.text.push_str("\n\n[The continuation was also cut off. Sections and citations absent from the received text remain unanswered.]");
+        }
         first.raw = second.raw;
         first.calls.clear();
         first.truncated = second.truncated;
@@ -475,4 +483,43 @@ fn continuing_request(
     ));
     request.tools.clear();
     Ok(request)
+}
+
+/// Prefer an exact overlap over removing whole repeated-looking paragraphs.
+/// A complete citation in either part remains present in the joined answer.
+fn join_continuation(first: &mut String, next: &str) {
+    const MAX_OVERLAP: usize = 2_048;
+    let overlap = (16..=first.len().min(next.len()).min(MAX_OVERLAP))
+        .rev()
+        .find(|&length| {
+            let start = first.len() - length;
+            first.is_char_boundary(start)
+                && next.is_char_boundary(length)
+                && first.as_bytes()[start..] == next.as_bytes()[..length]
+        })
+        .unwrap_or(0);
+    first.push_str(&next[overlap..]);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::join_continuation;
+
+    #[test]
+    fn joins_exact_overlap_with_citations_and_utf8() {
+        let citation = format!("[{}#123]", "ab".repeat(32));
+        let shared = format!("Observación confirmada {citation}");
+        let mut answer = format!("First. {shared}");
+        join_continuation(
+            &mut answer,
+            &format!("{shared}. A different result followed."),
+        );
+        assert_eq!(
+            answer,
+            format!("First. {shared}. A different result followed.")
+        );
+        let mut cut = format!("Result {}", &citation[..45]);
+        join_continuation(&mut cut, &format!("{citation}."));
+        assert_eq!(cut, format!("Result {citation}."));
+    }
 }
