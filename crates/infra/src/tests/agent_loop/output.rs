@@ -646,6 +646,34 @@ fn native_length_stop_continues_once_as_one_signed_final_answer() {
 }
 
 #[test]
+fn a_second_length_stop_reports_unanswered_work_and_does_not_request_more() {
+    let (_root, store, engine, id) = engine_fixture();
+    let mut model = output_model("A retained beginning".into(), true, 10);
+    model.truncate_followups = true;
+    let reply = engine
+        .investigate(&id, "Explain the synthetic evidence.", &model)
+        .unwrap();
+    assert!(reply.starts_with("A retained beginning and the final part."));
+    assert!(reply.contains("remain unanswered"));
+    assert_eq!(*model.replies.lock().unwrap(), 2);
+    let entries = store.entries(&id).unwrap();
+    assert_eq!(
+        entries
+            .iter()
+            .filter(|entry| entry.kind == AuditEventKind::FinalAnswer)
+            .count(),
+        1
+    );
+    assert!(
+        !entries
+            .iter()
+            .any(|entry| entry.kind == AuditEventKind::ToolDispatch)
+    );
+    assert_eq!(engine.case_budget(&id).unwrap().usage.model_tokens, 60);
+    engine.verify(&id).unwrap();
+}
+
+#[test]
 fn escaped_text_that_exceeds_a_frame_is_explicitly_marked_and_still_exports() {
     let (root, store, engine, id) = engine_fixture();
     let model = output_model("\"".repeat(700_000), false, 128_000);
