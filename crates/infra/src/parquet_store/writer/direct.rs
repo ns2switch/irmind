@@ -4,6 +4,7 @@ use super::{
     Path, RecordBatch, RecordRow, StagedArtifact, invalid_source, precise, table_batches,
 };
 use crate::parquet_store::partitioning::Allocator;
+use crate::parquet_store::query::network::totals::{GroupBudget, PacketTotals};
 use crate::parquet_store::scan::event_query::cloudtrail_hourly::{
     capture::{Capture, Scratch},
     filter::Filter,
@@ -97,7 +98,7 @@ pub(in crate::parquet_store) struct DirectWriting<'guard> {
     capture_slots: u32,
     captured_files: BTreeMap<u32, (String, u64)>,
     packet_guard: Option<&'guard dyn irmind_app::ContentGuard>,
-    packet_budget: Option<super::super::query::network::totals::GroupBudget>,
+    packet_budget: Option<GroupBudget>,
     buffered: usize,
     inflight: usize,
     profile: Option<Arc<crate::parquet_store::ParquetProfile>>,
@@ -175,7 +176,7 @@ impl<'guard> DirectWriting<'guard> {
         guard: Option<&'guard dyn irmind_app::ContentGuard>,
     ) -> Self {
         self.packet_guard = guard.filter(|_| self.parser.0 == "parser-pcap");
-        self.packet_budget = self.packet_guard.map(|_| Default::default());
+        self.packet_budget = self.packet_guard.map(|_| GroupBudget::default());
         self
     }
 
@@ -473,7 +474,7 @@ impl<'guard> DirectWriting<'guard> {
         )?;
         sink.packet_recipe = self.packet_budget.is_some();
         if sink.packet_recipe && key.1 == ArtifactKind::Events {
-            sink.packet_totals = Some(Default::default());
+            sink.packet_totals = Some(PacketTotals::default());
         }
         let cloudtrail = key.1 == ArtifactKind::Events
             && self.aggregate_guard.is_some()

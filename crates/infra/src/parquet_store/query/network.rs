@@ -747,8 +747,6 @@ impl QueryStore<'_> {
             InternalNetworks::parse(query.internal_ranges.as_deref()).ok_or_else(|| {
                 AppError::Policy("Internal ranges must be comma-separated canonical CIDRs".into())
             })?;
-        let limit = query.limit;
-        let filter = &query.time;
         let budget = Duration::from_secs(u64::from(
             self.store.query_limits.record.load(Ordering::Relaxed),
         ));
@@ -763,6 +761,27 @@ impl QueryStore<'_> {
         )? {
             return Ok(result);
         }
+        self.scan_network_packets(
+            id,
+            artifacts,
+            query,
+            guard,
+            cancel,
+            (view, &internal, started, budget),
+        )
+    }
+
+    fn scan_network_packets(
+        &self,
+        id: &CaseId,
+        artifacts: &[ParquetArtifact],
+        query: &NetworkSummaryQuery,
+        guard: &dyn ContentGuard,
+        cancel: &CancellationToken,
+        (view, internal, started, budget): (NetworkView, &InternalNetworks, Instant, Duration),
+    ) -> Result<String, AppError> {
+        let limit = query.limit;
+        let filter = &query.time;
         let scan_budget = view.scan_budget(budget);
         let mut scan = PacketScan::new(view);
         let status = self.scan_artifacts(
@@ -776,7 +795,7 @@ impl QueryStore<'_> {
                 deadline: started + scan_budget,
                 cancel,
             },
-            |batch| scan.visit(batch, view, &internal, started + scan_budget, cancel, guard),
+            |batch| scan.visit(batch, view, internal, started + scan_budget, cancel, guard),
         )?;
         let PacketScan {
             groups,
@@ -794,7 +813,7 @@ impl QueryStore<'_> {
                 view,
                 limit,
                 started + budget,
-                &internal,
+                internal,
                 &names,
                 cancel,
             )?

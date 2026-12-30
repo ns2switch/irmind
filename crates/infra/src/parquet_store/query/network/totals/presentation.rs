@@ -37,7 +37,7 @@ impl Window {
         ))
     }
 
-    fn includes(&self, volume: Volume) -> Inclusion {
+    fn includes(&self, volume: &Volume) -> Inclusion {
         let Some((from, to)) = self.0 else {
             return Inclusion::All;
         };
@@ -96,46 +96,46 @@ impl ResultSet {
         internal: &InternalNetworks,
     ) -> Result<(), AppError> {
         if window.0.is_none() {
-            self.total.merge(data.overall)?;
+            self.total.merge(&data.overall)?;
         }
         if window.0.is_none() {
             add(&mut self.hidden_names, data.hidden_names)?;
         }
         for ((hour, key), volume) in data.groups {
-            if !self.included(window, volume) {
+            if !self.included(window, &volume) {
                 continue;
             }
             if window.0.is_some() {
-                self.total.merge(volume)?;
+                self.total.merge(&volume)?;
             }
             let boundary = direction(key, internal);
-            self.direction.entry(boundary).or_default().merge(volume)?;
+            self.direction.entry(boundary).or_default().merge(&volume)?;
             if key.dns {
-                self.dns.merge(volume)?;
+                self.dns.merge(&volume)?;
             }
             if key.protocol == Protocol::Icmp {
-                self.icmp.merge(volume)?;
+                self.icmp.merge(&volume)?;
             }
             if let Some((row, reverse)) = row_key(view, key, hour, boundary) {
-                self.merge_row(row, reverse, boundary, volume, 0)?;
+                self.merge_row(row, reverse, boundary, &volume, 0)?;
             }
         }
-        if data.other.packets != 0 && self.included(window, data.other) {
+        if data.other.packets != 0 && self.included(window, &data.other) {
             if window.0.is_some() {
-                self.total.merge(data.other)?;
+                self.total.merge(&data.other)?;
             }
-            self.other.merge(data.other)?;
+            self.other.merge(&data.other)?;
         }
-        if self.included(window, data.other_dns) {
-            self.dns.merge(data.other_dns)?;
+        if self.included(window, &data.other_dns) {
+            self.dns.merge(&data.other_dns)?;
         }
-        if self.included(window, data.other_icmp) {
-            self.icmp.merge(data.other_icmp)?;
+        if self.included(window, &data.other_icmp) {
+            self.icmp.merge(&data.other_icmp)?;
         }
         if view == NetworkView::DnsNames {
             for ((_, name), count) in data.names {
-                if self.included(window, count.volume) {
-                    self.merge_row(Row::Name(name), false, "", count.volume, count.name_bytes)?;
+                if self.included(window, &count.volume) {
+                    self.merge_row(Row::Name(name), false, "", &count.volume, count.name_bytes)?;
                 }
             }
             if window.0.is_some() {
@@ -147,7 +147,7 @@ impl ResultSet {
         Ok(())
     }
 
-    fn included(&mut self, window: &Window, volume: Volume) -> bool {
+    fn included(&mut self, window: &Window, volume: &Volume) -> bool {
         if volume.packets == 0 {
             return false;
         }
@@ -166,7 +166,7 @@ impl ResultSet {
         row: Row,
         reverse: bool,
         boundary: &str,
-        volume: Volume,
+        volume: &Volume,
         names: u64,
     ) -> Result<(), AppError> {
         if self.rows.len() >= GROUPS && !self.rows.contains_key(&row) {
@@ -391,19 +391,7 @@ pub(in crate::parquet_store::query::network) fn try_read(
         };
         let parquet = ParquetRecordBatchReaderBuilder::try_new(file).map_err(storage)?;
         let metadata = parquet.metadata().file_metadata();
-        let mut values = metadata
-            .key_value_metadata()
-            .into_iter()
-            .flatten()
-            .filter(|item| item.key == KEY);
-        let value = values
-            .next()
-            .and_then(|item| item.value.as_deref())
-            .ok_or_else(invalid_source)?;
-        if values.next().is_some() {
-            return Err(invalid_source());
-        }
-        let stored = read(value, u64::try_from(metadata.num_rows()).map_err(storage)?)?;
+        let stored = read_file_totals(metadata)?;
         result.merge(stored, view, &window, internal)?;
         if cancel.is_cancelled() {
             return Err(AppError::Cancelled);
@@ -414,4 +402,20 @@ pub(in crate::parquet_store::query::network) fn try_read(
         }
     }
     result.render(query, view, internal).map(Some)
+}
+
+fn read_file_totals(metadata: &parquet::file::metadata::FileMetaData) -> Result<Stored, AppError> {
+    let mut values = metadata
+        .key_value_metadata()
+        .into_iter()
+        .flatten()
+        .filter(|item| item.key == KEY);
+    let value = values
+        .next()
+        .and_then(|item| item.value.as_deref())
+        .ok_or_else(invalid_source)?;
+    if values.next().is_some() {
+        return Err(invalid_source());
+    }
+    read(value, u64::try_from(metadata.num_rows()).map_err(storage)?)
 }

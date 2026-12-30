@@ -47,7 +47,8 @@ impl GroupBudget {
 #[derive(Deserialize)]
 struct Packet<'a> {
     record_kind: &'a str,
-    packet_index: u64,
+    #[serde(rename = "packet_index")]
+    ordinal: u64,
     decoded_offset: &'a str,
     section: u32,
     interface: u32,
@@ -174,7 +175,7 @@ impl Volume {
         Ok(())
     }
 
-    fn merge(&mut self, value: Self) -> Result<(), AppError> {
+    fn merge(&mut self, value: &Self) -> Result<(), AppError> {
         add(&mut self.packets, value.packets)?;
         add(&mut self.wire, value.wire)?;
         add(&mut self.data, value.data)?;
@@ -266,7 +267,7 @@ impl PacketTotals {
         budget: &mut GroupBudget,
     ) -> Result<(), AppError> {
         let packet: Packet<'_> = serde_json::from_str(text).map_err(|_| invalid_source())?;
-        if packet.record_kind != "packet" || packet.packet_index != ordinal {
+        if packet.record_kind != "packet" || packet.ordinal != ordinal {
             return Err(invalid_source());
         }
         let source = budget.source(hash)?;
@@ -317,9 +318,9 @@ impl PacketTotals {
                 budget.groups += 1;
                 entry
                     .insert(Group::default())
-                    .observe(&packet, point, protocol)?
+                    .observe(&packet, point, protocol)?;
             }
-            _ => {
+            Entry::Vacant(_) => {
                 self.other.packet(&packet, point, false)?;
                 if packet.dns.is_some() {
                     self.other_dns.packet(&packet, point, false)?;
@@ -377,7 +378,7 @@ impl PacketTotals {
     pub(in crate::parquet_store) fn metadata(self) -> Result<KeyValue, AppError> {
         let mut overall = self.other;
         for group in self.groups.values() {
-            overall.merge(group.volume)?;
+            overall.merge(&group.volume)?;
         }
         let mut record = Stored {
             groups: self
@@ -410,12 +411,12 @@ impl Stored {
         }
         let keep_groups = self.groups.len() / 2;
         for ((_, key), volume) in self.groups.drain(keep_groups..) {
-            self.other.merge(volume)?;
+            self.other.merge(&volume)?;
             if key.dns {
-                self.other_dns.merge(volume)?;
+                self.other_dns.merge(&volume)?;
             }
             if key.protocol == Protocol::Icmp {
-                self.other_icmp.merge(volume)?;
+                self.other_icmp.merge(&volume)?;
             }
         }
         let keep_names = self.names.len() / 2;
@@ -493,7 +494,7 @@ fn read(value: &str, rows: u64) -> Result<Stored, AppError> {
     }
     let mut check = data.other;
     for (_, volume) in &data.groups {
-        check.merge(*volume)?;
+        check.merge(volume)?;
     }
     if check != data.overall {
         return Err(invalid_source());
