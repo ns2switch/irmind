@@ -477,6 +477,11 @@ mod tests {
         registry
             .add_source_decoder(Arc::new(irmind_mod_parser_email::EmailSourceDecoder))
             .unwrap();
+        register_cloud_decoders(registry);
+    }
+
+    fn register_cloud_decoders(registry: &mut ModuleRegistry) {
+        let _ = &registry;
         #[cfg(all(feature = "mapping-cloud-flow", feature = "parser-vpc-flow"))]
         registry
             .add_source_decoder(Arc::new(irmind_mod_parser_vpc_flow::VpcFlowSourceDecoder))
