@@ -27,6 +27,21 @@ pub(in crate::parquet_store) struct GroupBudget {
     groups: usize,
     names: BTreeMap<String, bool>,
     name_groups: usize,
+    last_source: Option<(String, [u8; 32])>,
+}
+
+impl GroupBudget {
+    fn source(&mut self, hash: &str) -> Result<[u8; 32], AppError> {
+        if let Some((cached, bytes)) = &self.last_source
+            && cached == hash
+        {
+            return Ok(*bytes);
+        }
+        let mut bytes = [0; 32];
+        hex::decode_to_slice(hash, &mut bytes).map_err(|_| invalid_source())?;
+        self.last_source = Some((hash.to_owned(), bytes));
+        Ok(bytes)
+    }
 }
 
 #[derive(Deserialize)]
@@ -134,24 +149,29 @@ impl Volume {
         point: Point,
         repeated: bool,
     ) -> Result<(), AppError> {
-        self.merge(Self {
-            packets: 1,
-            wire: u64::from(packet.original_length),
-            data: u64::from(packet.transport_data_bytes.unwrap_or_default()),
-            unknown: u64::from(packet.transport_data_bytes.is_none()),
-            repeated_packets: u64::from(repeated),
-            repeated_data: if repeated {
-                u64::from(packet.transport_data_bytes.unwrap_or_default())
-            } else {
-                0
-            },
-            first_syn: packet
-                .tcp_flags
-                .filter(|flags| flags & 0x12 == 0x02)
-                .map(|_| point),
-            first: Some(point),
-            last: Some(point),
-        })
+        let data = u64::from(packet.transport_data_bytes.unwrap_or_default());
+        add(&mut self.packets, 1)?;
+        add(&mut self.wire, u64::from(packet.original_length))?;
+        add(&mut self.data, data)?;
+        if packet.transport_data_bytes.is_none() {
+            add(&mut self.unknown, 1)?;
+        }
+        if repeated {
+            add(&mut self.repeated_packets, 1)?;
+            add(&mut self.repeated_data, data)?;
+        }
+        if packet.tcp_flags.is_some_and(|flags| flags & 0x12 == 0x02)
+            && self.first_syn.is_none_or(|old| point < old)
+        {
+            self.first_syn = Some(point);
+        }
+        if self.first.is_none_or(|first| point < first) {
+            self.first = Some(point);
+        }
+        if self.last.is_none_or(|last| point > last) {
+            self.last = Some(point);
+        }
+        Ok(())
     }
 
     fn merge(&mut self, value: Self) -> Result<(), AppError> {
@@ -251,8 +271,7 @@ impl PacketTotals {
         if packet.record_kind != "packet" || packet.packet_index != ordinal {
             return Err(invalid_source());
         }
-        let mut source = [0; 32];
-        hex::decode_to_slice(hash, &mut source).map_err(|_| invalid_source())?;
+        let source = budget.source(hash)?;
         let offset = packet
             .decoded_offset
             .strip_prefix("0x")

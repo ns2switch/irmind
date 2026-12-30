@@ -515,3 +515,5 @@ fn resign_native_artifact(
         })
         .collect()
 }
+
+mod packet_totals;
