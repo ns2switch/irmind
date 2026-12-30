@@ -447,12 +447,8 @@ impl<T: Write> Write for BoundedWriter<T> {
 }
 
 fn encode(record: &Stored) -> Result<Option<String>, AppError> {
-    let output = BoundedWriter {
-        inner: Vec::new(),
-        remaining: METADATA_BYTES / 2,
-    };
     let mut expanded = BoundedWriter {
-        inner: GzEncoder::new(output, Compression::fast()),
+        inner: Vec::new(),
         remaining: EXPANDED_BYTES,
     };
     if let Err(error) = serde_json::to_writer(&mut expanded, record) {
@@ -462,8 +458,17 @@ fn encode(record: &Stored) -> Result<Option<String>, AppError> {
             Err(storage(error))
         };
     }
-    Ok(expanded
-        .inner
+    // Compress each completed footer in one write. Serializing directly into
+    // the compressor sends each JSON token as a separate compression call.
+    let output = BoundedWriter {
+        inner: Vec::new(),
+        remaining: METADATA_BYTES / 2,
+    };
+    let mut encoder = GzEncoder::new(output, Compression::fast());
+    if encoder.write_all(&expanded.inner).is_err() {
+        return Ok(None);
+    }
+    Ok(encoder
         .finish()
         .ok()
         .map(|output| hex::encode(output.inner)))
