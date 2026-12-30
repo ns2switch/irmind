@@ -62,7 +62,11 @@ fn arn_parts(arn: &str) -> Option<(&str, &str, &str)> {
         return None;
     }
     let account = parts.next()?;
-    let (kind, path) = parts.next()?.split_once('/')?;
+    let resource = parts.next()?;
+    if service == "iam" && resource == "root" {
+        return Some((account, resource, ""));
+    }
+    let (kind, path) = resource.split_once('/')?;
     let name = match (service, kind) {
         ("iam", "user" | "role") => path.rsplit('/').next()?,
         ("sts", "assumed-role" | "federated-user") => path,

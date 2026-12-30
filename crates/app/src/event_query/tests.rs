@@ -425,3 +425,25 @@ fn cloudtrail_iam_selector_uses_only_the_visible_resource_name() -> Result<(), A
     );
     Ok(())
 }
+
+#[test]
+fn visible_root_resource_does_not_make_named_identity_queries_partial() {
+    let predicate = Predicate::Eq {
+        field: selector::ARN.to_owned(),
+        value: serde_json::json!("name:assumed-role/Observer/Read"),
+    };
+    let root = serde_json::json!("arn:aws:iam::123456789012:root");
+    let protected_account = serde_json::json!("arn:aws:iam::<PHONE_aabbccdd>:root");
+    assert_eq!(
+        predicate.matches_iam_name(
+            Some(&root),
+            Some(&protected_account),
+            crate::GuardRecordSchema::CloudTrail,
+        ),
+        Some(EventMatch::Different)
+    );
+    assert_eq!(
+        predicate.matches_iam_name(Some(&root), None, crate::GuardRecordSchema::CloudTrail),
+        Some(EventMatch::Unavailable)
+    );
+}
