@@ -9,11 +9,12 @@ de datos permanecen en sus ubicaciones registradas. Sellar hace inmutable el cas
 ## Presupuesto del modelo al crear el caso
 
 En el formulario de caso nuevo, pulsa **F5** para revisar o cambiar la
-asignación de tokens. El valor predeterminado es de dos millones y está
-sujeto a la política de la organización. La estimación indica cuántas
-preguntas puede cubrir ese presupuesto si las peticiones consumen el
-máximo admitido. El consumo real depende de la evidencia y de las
-consultas posteriores. IRMind avisa antes de que se agote la asignación.
+asignación de tokens. El valor predeterminado es de dos millones. Sin
+una política de organización, el analista puede elegir hasta diez millones.
+Si hay una política, se aplica su techo. Una asignación más alta puede
+aumentar el gasto en el proveedor. La estimación abarca preguntas típicas
+y largas según el contexto elegido, y usa el consumo registrado en cuanto
+está disponible. IRMind avisa antes de agotar la asignación.
 
 En la línea de órdenes, usa `irmind case new "Investigación" --scope local --show-budget`
 para ver la asignación. Puedes añadir `--model-tokens` para comparar otro

@@ -1,3 +1,4 @@
+use crate::ports::model::InputTokenEstimate;
 mod citations;
 #[cfg(test)]
 mod tests;
@@ -103,7 +104,11 @@ struct HistoryBudget {
 }
 
 impl HistoryBudget {
-    fn for_turn(model: &dyn LlmPort, turn: &TurnContext) -> Result<Self, AppError> {
+    fn for_catalog(
+        model: &dyn LlmPort,
+        catalog: &[crate::tool_catalog::ToolSpec],
+        ratio: InputTokenEstimate,
+    ) -> Result<Self, AppError> {
         let context = model.context_profile();
         if context.history_bytes == CONTEXT_BYTES {
             return Ok(Self {
@@ -114,13 +119,13 @@ impl HistoryBudget {
         }
         let empty = CompletionRequest {
             messages: Vec::new(),
-            tools: turn.catalog.clone(),
+            tools: catalog.to_vec(),
         };
         let overhead = model
             .case_request_bounds(&empty)?
             .map_or(0, |bounds| bounds.input_tokens);
-        let wire_trigger = context.input_token_limit() * 75 / 100;
-        let wire_target = context.input_token_limit() * 45 / 100;
+        let wire_trigger = context.request_limit(ratio, 75);
+        let wire_target = context.request_limit(ratio, 45);
         let usable = |allowance: u64| {
             usize::try_from(allowance.saturating_sub(overhead)).unwrap_or(usize::MAX)
         };
@@ -160,7 +165,10 @@ impl Engine<'_> {
         reserve: usize,
         cancel: &CancellationToken,
     ) -> Result<Option<String>, AppError> {
-        let budget = HistoryBudget::for_turn(model, turn)?;
+        let ratio = self
+            .case_input_token_estimate(id, model.context_profile())
+            .await?;
+        let budget = HistoryBudget::for_catalog(model, &turn.catalog, ratio)?;
         if !budget.should_compact(model, turn, reserve)? {
             return Ok(None);
         }

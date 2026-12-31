@@ -26,6 +26,7 @@ pub(crate) struct BudgetEditor {
     ceiling: CaseBudgetLimits,
     usage: Option<CaseBudgetUsage>,
     initializing: bool,
+    observed_question_usage: Option<(u64, u64)>,
     pub(crate) error: String,
 }
 impl BudgetEditor {
@@ -48,6 +49,7 @@ impl BudgetEditor {
             ceiling,
             usage,
             initializing: false,
+            observed_question_usage: None,
             error: String::new(),
         }
     }
@@ -59,6 +61,10 @@ impl BudgetEditor {
         editor.initializing = status.allocated.is_none();
         editor
     }
+    pub(crate) fn set_observed_question_usage(&mut self, usage: Option<(u64, u64)>) {
+        self.observed_question_usage = usage;
+    }
+
     pub(crate) fn clear(&mut self) {
         if !self.review {
             self.fields[self.selected].clear();
@@ -184,6 +190,19 @@ impl BudgetEditor {
                 if i == self.selected { ">" } else { " " }
             ));
             lines.push(format!("┌──────────────────────────────────┐\n│ {:<32} │\n└──────────────────────────────────┘", self.fields[i]));
+        }
+        if let Ok(selected) = self.fields[0].parse::<u64>() {
+            if selected > CaseBudgetLimits::default().model_tokens {
+                lines.push("A larger allocation can increase provider charges.".into());
+            }
+            if let Some((typical, long)) = self.observed_question_usage {
+                let left =
+                    selected.saturating_sub(self.usage.map_or(0, |usage| usage.model_tokens));
+                lines.push(format!(
+                    "Approx. {} long to {} typical questions remaining, based on this case's recorded usage.",
+                    left / long, left / typical,
+                ));
+            }
         }
         if self.review {
             lines.push("Confirm the allocation with your Analyst signature?".into());

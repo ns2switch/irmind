@@ -13,6 +13,23 @@ use std::{
     thread,
     time::{Duration, Instant},
 };
+fn verify_ack_with_retry(
+    retried: &mut bool,
+    cancelled: &dyn Fn() -> bool,
+    mut verify: impl FnMut() -> io::Result<()>,
+) -> io::Result<()> {
+    match verify() {
+        Err(error) if !*retried && crate::evtx_witness_ack_timed_out(&error) => {
+            if cancelled() {
+                return Err(io::ErrorKind::Interrupted.into());
+            }
+            *retried = true;
+            verify()
+        }
+        result => result,
+    }
+}
+
 pub(crate) struct Session {
     services: Services,
     verified: Mutex<Option<Stamp>>,
@@ -74,6 +91,7 @@ impl Session {
     ) -> io::Result<Stamp> {
         // A service notification invalidates this attempt, never the invariant.
         // Repeat the complete witness with the new stamp before allowing input.
+        let mut retried_ack = false;
         for _ in 0..3 {
             if cancelled() {
                 return Err(io::ErrorKind::Interrupted.into());
@@ -83,14 +101,16 @@ impl Session {
                 return Ok(stamp);
             }
             self.invalidate();
-            self.attempts.fetch_add(1, Ordering::Relaxed);
-            let start = Instant::now();
-            let result = exchange::verify(program, cancelled);
-            self.nanos.fetch_add(
-                u64::try_from(start.elapsed().as_nanos()).unwrap_or(u64::MAX),
-                Ordering::Relaxed,
-            );
-            result?;
+            verify_ack_with_retry(&mut retried_ack, cancelled, || {
+                self.attempts.fetch_add(1, Ordering::Relaxed);
+                let start = Instant::now();
+                let result = exchange::verify(program, cancelled);
+                self.nanos.fetch_add(
+                    u64::try_from(start.elapsed().as_nanos()).unwrap_or(u64::MAX),
+                    Ordering::Relaxed,
+                );
+                result
+            })?;
             if self.services.snapshot()? != stamp {
                 continue;
             }
@@ -130,3 +150,37 @@ impl Session {
     }
 }
 pub(crate) type ServiceStamp = Stamp;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn confirmed_ack_timeout_allows_one_new_witness_for_the_entire_launch() {
+        let timeout = || io::Error::new(io::ErrorKind::TimedOut, crate::EvtxWitnessAckTimeout);
+        let mut retried = false;
+        let mut attempts = 0;
+        assert!(
+            verify_ack_with_retry(&mut retried, &|| false, || {
+                attempts += 1;
+                Err(timeout())
+            })
+            .is_err()
+        );
+        assert_eq!(attempts, 2);
+        assert!(
+            verify_ack_with_retry(&mut retried, &|| false, || {
+                attempts += 1;
+                Err(timeout())
+            })
+            .is_err()
+        );
+        assert_eq!(attempts, 3);
+
+        let mut retried = false;
+        assert!(verify_ack_with_retry(&mut retried, &|| false, || Err(denied())).is_err());
+        assert!(!retried);
+        assert!(verify_ack_with_retry(&mut retried, &|| true, || Err(timeout())).is_err());
+        assert!(!retried);
+    }
+}

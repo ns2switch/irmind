@@ -7,10 +7,12 @@ at their recorded locations. Sealing makes a case immutable.
 ## Model-token allocation at creation
 
 In the new-case form, use **F5** to review or change the token allocation.
-The default is two million tokens, subject to organization policy.
-The estimate shows what the selected allocation could cover if requests
-used their full admitted allowances. Actual usage depends on evidence and
-follow-up requests. IRMind warns in the case before the allocation is used up.
+The default is two million tokens. Without an organization policy, the
+analyst can select up to ten million tokens. An organization policy can
+set a lower ceiling. Choosing a larger allocation can increase provider
+charges. The approximate range uses typical and long questions under the
+selected context allowance, then uses recorded question usage when it is
+available in the case. IRMind warns before the allocation is used up.
 
 On the command line, run `irmind case new "Investigation" --scope local --show-budget`
 to preview the allocation, optionally with `--model-tokens` to compare a

@@ -154,3 +154,77 @@ fn citations_stay_whole_and_omissions_are_counted() {
     assert!(output.len() <= SUMMARY_BYTES);
     assert!(output.contains(&format!("{omitted} complete reference(s) omitted")));
 }
+
+struct CatalogModel(crate::ModelContextProfile);
+
+#[crate::async_trait]
+impl LlmPort for CatalogModel {
+    fn context_profile(&self) -> crate::ModelContextProfile {
+        self.0
+    }
+
+    fn case_request_bounds(
+        &self,
+        request: &CompletionRequest,
+    ) -> Result<Option<crate::ModelRequestBounds>, AppError> {
+        let tools: Vec<_> = request.tools.iter().map(|tool| serde_json::json!({
+            "type": "function",
+            "function": {"name":tool.name,"description":tool.description,"parameters":tool.parameters}
+        })).collect();
+        let mut body = serde_json::json!({
+            "model":"deepseek-flash","messages":[],"stream":true,
+            "stream_options":{"include_usage":true},"max_tokens":1280
+        });
+        if !tools.is_empty() {
+            body["tools"] = serde_json::json!(tools);
+            body["tool_choice"] = serde_json::json!("auto");
+            body["thinking"] = serde_json::json!({"type": "disabled"});
+        }
+        crate::ModelRequestBounds::for_json(
+            &body,
+            request,
+            std::num::NonZeroU32::new(1280).unwrap(),
+        )
+        .map(Some)
+    }
+
+    async fn complete(
+        &self,
+        _: CompletionRequest,
+        _: &CancellationToken,
+    ) -> Result<crate::ModelStream, AppError> {
+        unreachable!("threshold test has no transport")
+    }
+}
+
+#[test]
+fn the_real_catalog_keeps_the_three_context_profiles_distinct() {
+    let catalog = crate::tool_catalog::catalog();
+    let mut previous = 0;
+    for (size, trigger, target) in [
+        (48_000, 48_000, 48_000),
+        (96_000, 72_000, 43_200),
+        (192_000, 144_000, 84_656),
+    ] {
+        let model = CatalogModel(crate::ModelContextProfile {
+            provider: Some(crate::ProviderContextWindow {
+                tokens: 1_000_000,
+                maximum_output_tokens: 393_216,
+                documentation: "synthetic adapter",
+                reviewed_on: "2026-12-31",
+            }),
+            history_bytes: size,
+        });
+        let ratio = if size == 48_000 {
+            InputTokenEstimate::BYTE_FOR_BYTE
+        } else {
+            InputTokenEstimate::TWO_BYTES
+        };
+        let budget = HistoryBudget::for_catalog(&model, &catalog, ratio).unwrap();
+        assert_eq!((budget.trigger, budget.target), (trigger, target));
+        if size == 192_000 {
+            assert!(budget.trigger * 10 >= previous * 18);
+        }
+        previous = budget.trigger;
+    }
+}

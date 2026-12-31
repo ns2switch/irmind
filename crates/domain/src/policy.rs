@@ -18,6 +18,8 @@ pub enum RiskLevel {
     Contain,
 }
 
+pub const MAX_CASE_MODEL_TOKENS: u64 = 10_000_000;
+
 /// Limits enforced in addition to the fixed risk rules. Unknown tools never become allowed.
 #[derive(Clone, Debug)]
 pub struct PolicyRules {
@@ -73,7 +75,7 @@ impl PolicyRules {
             || self.max_model_result_bytes == 0
             || self.max_model_result_bytes > 100_000
             || self.max_model_tokens_per_case == 0
-            || self.max_model_tokens_per_case > 10_000_000
+            || self.max_model_tokens_per_case > MAX_CASE_MODEL_TOKENS
             || self.max_object_read_bytes == 0
             || self.max_object_read_bytes > 1_073_741_824
             || self.max_object_bytes_per_case < self.max_object_read_bytes

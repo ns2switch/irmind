@@ -135,6 +135,9 @@ impl Running {
             .stderr
             .recv_timeout(Duration::from_millis(50))
             .unwrap_or_else(|_| "unavailable".into());
+        if ack_timeout_reported(name, exit, &stderr) {
+            return io::Error::new(io::ErrorKind::TimedOut, crate::EvtxWitnessAckTimeout);
+        }
         let exit = format!("helper exited ({exit}; stderr: {stderr})");
         stage_error(name, error, Some(&exit))
     }
@@ -166,6 +169,14 @@ impl Running {
         }
     }
 }
+fn ack_timeout_reported(stage: &str, exit: &str, stderr: &str) -> bool {
+    matches!(
+        stage,
+        "exit-after-ready" | "exit-before-ack" | "complete-frame"
+    ) && exit == "code=0x2"
+        && stderr == diagnostics::CHILD_ACK_TIMEOUT
+}
+
 fn stage<T>(name: &'static str, result: io::Result<T>) -> io::Result<T> {
     result.map_err(|error| stage_error(name, &error, None))
 }
@@ -245,6 +256,20 @@ pub(super) fn verify(program: &Arc<Prepared>, cancelled: &dyn Fn() -> bool) -> i
 mod tests {
     #![allow(clippy::unwrap_used)]
     use super::*;
+
+    #[test]
+    fn only_a_confirmed_ack_timeout_before_decoding_is_retryable() {
+        let timeout = diagnostics::CHILD_ACK_TIMEOUT;
+        assert!(ack_timeout_reported("complete-frame", "code=0x2", timeout));
+        assert!(ack_timeout_reported("exit-before-ack", "code=0x2", timeout));
+        assert!(!ack_timeout_reported("ready-frame", "code=0x2", timeout));
+        assert!(!ack_timeout_reported(
+            "complete-frame",
+            "code=0x2",
+            "unavailable"
+        ));
+        assert!(!ack_timeout_reported("complete-frame", "code=0x1", timeout));
+    }
 
     #[test]
     fn exit_and_invalid_receipt_have_distinct_failure_details() {

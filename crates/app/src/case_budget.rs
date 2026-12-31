@@ -143,6 +143,37 @@ pub(crate) fn reported_cost_subtotal(entries: &[SignedEntry]) -> Result<u64, App
         })
 }
 
+/// Median and high recorded token use for completed questions in this case.
+pub fn recorded_question_token_range(entries: &[SignedEntry]) -> Option<(u64, u64)> {
+    let mut usage = Vec::new();
+    let mut current = 0_u64;
+    let mut finished = false;
+    for entry in entries {
+        match entry.kind {
+            crate::AuditEventKind::Prompt => {
+                if finished && current > 0 {
+                    usage.push(current);
+                }
+                current = 0;
+                finished = false;
+            }
+            crate::AuditEventKind::ModelUsage => {
+                let event: UsageEvent = serde_json::from_str(&entry.payload).ok()?;
+                current = current
+                    .saturating_add(event.input_tokens)
+                    .saturating_add(event.output_tokens);
+            }
+            crate::AuditEventKind::FinalAnswer => finished = true,
+            _ => {}
+        }
+    }
+    if finished && current > 0 {
+        usage.push(current);
+    }
+    usage.sort_unstable();
+    Some((*usage.get(usage.len() / 2)?, *usage.last()?))
+}
+
 pub(crate) const BOUNDED_REQUEST_LABEL: &str = "bounded case request: ";
 const RESERVATION_LABEL: &str = "v1 ";
 

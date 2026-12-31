@@ -3,6 +3,7 @@ use crate::{
     AppError, CancellationToken, ContentGuard, Deserialize, ProposedCall, Screened, Serialize,
     SignedEntry, Stream, StreamExt, async_trait, tool_catalog,
 };
+pub(crate) use context::InputTokenEstimate;
 pub use context::{
     LEGACY_CONTEXT_BYTES, MAX_REQUEST_BYTES, MAX_REQUEST_INPUT_TOKENS, ModelContextProfile,
     ProviderContextWindow,

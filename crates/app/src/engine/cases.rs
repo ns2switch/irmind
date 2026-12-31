@@ -232,9 +232,12 @@ impl<'a> Engine<'a> {
             guard: ports.guard,
             clock,
             mode,
-            policy: PolicyRules::default(),
+            policy: PolicyRules {
+                max_model_tokens_per_case: irmind_domain::MAX_CASE_MODEL_TOKENS,
+                ..PolicyRules::default()
+            },
             case_budget_defaults: None,
-            policy_fingerprint: "builtin-v2".into(),
+            policy_fingerprint: "builtin-v3".into(),
             module_fingerprint: "none".into(),
             source_scopes: crate::BTreeMap::new(),
             skills: None,

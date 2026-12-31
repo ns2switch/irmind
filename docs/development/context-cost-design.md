@@ -218,6 +218,22 @@ usage on real models only through an explicit analyst-run evaluation.
 
 The first increment implements provider cache accounting and stable trusted-prefix
 cache markers as specified in [the accounting contract](context-cache-accounting-contract.md).
-Immutable capsules and nonce changes, result summaries and pagination, and an auxiliary model are separate from the per-model context profile. The
-context profile uses the existing model request label to record the expanded
-allowance and the effective token ceiling. Per-turn nonces and untrusted-content isolation remain unchanged.
+Immutable capsules and nonce changes, result summaries and pagination, and an
+auxiliary model are separate from the per-model context profile.
+
+The request still has a byte-for-byte provider safety bound, including framing,
+against the documented context window minus the provider's maximum output. The
+serialized body is capped at 512,000 bytes. Signed reservations and usage
+settlement continue to use their existing bounds.
+
+For a known model with expanded history, the application's separate 128,000
+input-token ceiling starts with two serialized bytes per token. A higher
+confirmed input-token ratio observed in the case tightens that estimate. The
+history allowance triggers compaction at 75% and targets 45%, with room for
+the serialized tools and other framing. Unknown or local models retain the
+48,000-byte profile. The 48,000-byte profile keeps its existing compaction
+behavior for known models too.
+
+The existing signed request label records the context allowance and the effective
+input ceiling, along with the serialized size when available. Per-turn nonces
+and untrusted-content isolation remain unchanged.

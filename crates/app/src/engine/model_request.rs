@@ -1,3 +1,4 @@
+use crate::ports::model::InputTokenEstimate;
 use crate::ports::model::output::{CONTINUE_INSTRUCTION, PROVIDER_NOTICE, SECURITY_NOTICE};
 use crate::{
     AppError, CancellationToken, CaseId, CompletionRequest, Engine, FixedAppError, LlmPort,
@@ -61,8 +62,12 @@ impl Engine<'_> {
             return Ok((first, usage));
         }
         let nonce = request_nonce(&request);
-        let bounded = model.case_request_bounds(&request)?.is_some();
-        let (used, limit) = match self.continuation_budget(id, usage, bounded, nonce).await? {
+        let first_bounds = model.case_request_bounds(&request)?;
+        let first_bytes = first_bounds.and_then(|bounds| bounds.serialized_bytes(&request));
+        let (used, limit) = match self
+            .continuation_budget(id, usage, first_bounds.is_some(), nonce)
+            .await?
+        {
             ContinuationAdmission::Start { used, limit } => (used, limit),
             ContinuationAdmission::Stop(hint) => {
                 first.text.push_str("\n\n");
@@ -71,7 +76,10 @@ impl Engine<'_> {
             }
         };
         let next = continuing_request(request, self.guard.as_ref(), &first.text)?;
-        if !continuation_fits(model, &next, usage, used, limit)? {
+        let ratio = self
+            .continuation_token_estimate(id, model, usage.zip(first_bytes))
+            .await?;
+        if !continuation_fits(model, &next, usage, used, limit, ratio)? {
             first.text.push_str("\n\nAutomatic continuation does not fit the remaining case token budget. Review /budget.");
             return Ok((first, usage));
         }
@@ -97,6 +105,23 @@ impl Engine<'_> {
                 return Err(error);
             }
         };
+        self.check_continuation_reply(id, &second, second_usage, limit)
+            .await?;
+        append_continuation(&mut first.text, &second);
+        first.raw = second.raw;
+        first.calls.clear();
+        first.truncated = second.truncated;
+        // The first usage/reply is already committed; callers commit the second.
+        Ok((first, second_usage))
+    }
+
+    async fn check_continuation_reply(
+        &self,
+        id: &CaseId,
+        second: &ModelResponse,
+        second_usage: Option<ModelUsage>,
+        limit: u64,
+    ) -> Result<(), AppError> {
         if !second.calls.is_empty() {
             self.record_model_reply(id, &second.raw).await?;
             let used = self.used_model_tokens(id).await?;
@@ -106,18 +131,24 @@ impl Engine<'_> {
                 "provider returned tools during a tool-free continuation".into(),
             ));
         }
-        join_continuation(&mut first.text, &second.text);
-        first.text.push_str("\n\n[");
-        first.text.push_str(PROVIDER_NOTICE);
-        first.text.push_str(" Continued automatically once.]");
-        if second.truncated {
-            first.text.push_str("\n\n[The continuation was also cut off. Sections and citations absent from the received text remain unanswered.]");
+        Ok(())
+    }
+
+    async fn continuation_token_estimate(
+        &self,
+        id: &CaseId,
+        model: &dyn LlmPort,
+        observed: Option<(ModelUsage, u64)>,
+    ) -> Result<InputTokenEstimate, AppError> {
+        let profile = model.context_profile();
+        let mut ratio = self.case_input_token_estimate(id, profile).await?;
+        if profile.provider.is_some()
+            && profile.history_bytes != crate::LEGACY_CONTEXT_BYTES
+            && let Some((usage, bytes)) = observed
+        {
+            ratio.observe(usage.input_tokens, bytes);
         }
-        first.raw = second.raw;
-        first.calls.clear();
-        first.truncated = second.truncated;
-        // The first usage/reply is already committed; callers commit the second.
-        Ok((first, second_usage))
+        Ok(ratio)
     }
 
     pub(super) async fn request_with_retry(
@@ -386,6 +417,61 @@ impl Engine<'_> {
         Ok(())
     }
 
+    pub(super) async fn case_input_token_estimate(
+        &self,
+        id: &CaseId,
+        context: crate::ModelContextProfile,
+    ) -> Result<InputTokenEstimate, AppError> {
+        if context.provider.is_none() || context.history_bytes == crate::LEGACY_CONTEXT_BYTES {
+            return Ok(InputTokenEstimate::BYTE_FOR_BYTE);
+        }
+        let id = id.clone();
+        self.blocking_local(move |local| {
+            let entries = local.audit_log.entries(&id)?;
+            let mut estimate = InputTokenEstimate::TWO_BYTES;
+            let mut pending = std::collections::BTreeMap::new();
+            for entry in entries {
+                match entry.kind {
+                    crate::AuditEventKind::ModelRequest => {
+                        let actor = entry.actor.as_storage();
+                        if let Some(bytes) = recorded_request_bytes(&entry.payload)? {
+                            pending.insert(actor, bytes);
+                        } else {
+                            pending.remove(&actor);
+                        }
+                    }
+                    crate::AuditEventKind::ModelUsage => {
+                        if let Some(bytes) = pending.remove(&entry.actor.as_storage()) {
+                            let usage: crate::UsageEvent = serde_json::from_str(&entry.payload)
+                                .map_err(|_| AppError::InvalidChain(entry.seq))?;
+                            if usage.unconfirmed_request.is_none() {
+                                estimate.observe(usage.input_tokens, bytes);
+                            }
+                        }
+                    }
+                    _ => {}
+                }
+            }
+            Ok(estimate)
+        })
+        .await
+    }
+
+    async fn record_missing_usage(
+        &self,
+        id: &CaseId,
+        accounting: Option<Admission>,
+        reported: Option<ModelUsage>,
+    ) -> Result<(), AppError> {
+        if let Some(admission) = accounting
+            && reported.is_none()
+        {
+            self.record_unconfirmed_usage(id, admission.seq, admission.reservation)
+                .await?;
+        }
+        Ok(())
+    }
+
     async fn model_request_once(
         &self,
         id: &CaseId,
@@ -399,7 +485,9 @@ impl Engine<'_> {
             return Err(AppError::Cancelled);
         }
         let bounds = model.case_request_bounds(&request)?;
-        let label = admitted_context_label(label, model.context_profile(), bounds)?;
+        let context = model.context_profile();
+        let ratio = self.case_input_token_estimate(id, context).await?;
+        let label = admitted_context_label(label, context, bounds, ratio, &request)?;
         let accounting = self.admit_model_request(id, bounds, &label).await?;
         crate::diagnostics::model_input_size(&request);
         let started = std::time::Instant::now();
@@ -436,12 +524,7 @@ impl Engine<'_> {
             }
             return Err(FixedAppError::PolicyModelRequestBoundViolated.into());
         }
-        if let Some(admission) = accounting
-            && reported.is_none()
-        {
-            self.record_unconfirmed_usage(id, admission.seq, admission.reservation)
-                .await?;
-        }
+        self.record_missing_usage(id, accounting, reported).await?;
         match result {
             Ok(answer) => Ok(answer),
             Err(AppError::Cancelled) => {
@@ -476,21 +559,48 @@ impl Engine<'_> {
     }
 }
 
+fn append_continuation(text: &mut String, second: &ModelResponse) {
+    join_continuation(text, &second.text);
+    text.push_str("\n\n[");
+    text.push_str(PROVIDER_NOTICE);
+    text.push_str(" Continued automatically once.]");
+    if second.truncated {
+        text.push_str("\n\n[The continuation was also cut off. Sections and citations absent from the received text remain unanswered.]");
+    }
+}
+
 fn admitted_context_label(
     label: &str,
     context: crate::ModelContextProfile,
     bounds: Option<crate::ModelRequestBounds>,
+    ratio: InputTokenEstimate,
+    request: &CompletionRequest,
 ) -> Result<String, AppError> {
-    let input_ceiling = context.input_token_limit();
+    let input_ceiling = context.request_limit(ratio, 100);
     if bounds.is_some_and(|bounds| bounds.input_tokens > input_ceiling) {
         return Err(AppError::Model(
             "The request exceeds the model's admitted input window.".into(),
         ));
     }
-    Ok(format!(
+    let wire = bounds.and_then(|value| value.serialized_bytes(request));
+    let hint = format!(
         "{label};context_bytes={};input_ceiling={input_ceiling}",
-        context.history_bytes,
+        context.history_bytes
+    );
+    Ok(wire.map_or_else(
+        || hint.clone(),
+        |bytes| format!("{hint};wire_bytes={bytes}"),
     ))
+}
+
+fn recorded_request_bytes(payload: &str) -> Result<Option<u64>, AppError> {
+    let Some(reservation) = ModelReservation::decode(payload)? else {
+        return Ok(None);
+    };
+    Ok(payload
+        .rsplit_once(";wire_bytes=")
+        .and_then(|(_, value)| value.parse::<u64>().ok())
+        .filter(|value| *value > 0 && *value <= reservation.input_tokens))
 }
 
 fn request_nonce(request: &CompletionRequest) -> Option<String> {
@@ -513,11 +623,12 @@ fn continuation_fits(
     usage: Option<ModelUsage>,
     used: u64,
     limit: u64,
+    ratio: InputTokenEstimate,
 ) -> Result<bool, AppError> {
     let Some(bounds) = model.case_request_bounds(request)? else {
         return Ok(true);
     };
-    if bounds.input_tokens > model.context_profile().input_token_limit() {
+    if bounds.input_tokens > model.context_profile().request_limit(ratio, 100) {
         return Ok(false);
     }
     let accounted = accounted_tokens(used, usage)?;

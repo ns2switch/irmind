@@ -112,6 +112,60 @@ fn a_128000_token_reported_answer_is_retained_signed_and_exported_in_full() {
 }
 
 #[test]
+fn the_builtin_ceiling_allows_a_larger_choice_without_changing_existing_allocations() {
+    let (_root, store, engine, existing) = engine_fixture();
+    let large = engine
+        .create_case_with_model_budget(
+            "Synthetic allocation",
+            irmind_domain::Severity::Medium,
+            "local",
+            false,
+            10_000_000,
+        )
+        .unwrap();
+    let existing_status = engine.case_budget(&existing).unwrap();
+    let large_status = engine.case_budget(&large.id).unwrap();
+    assert_eq!(
+        existing_status.require_effective().unwrap().model_tokens,
+        2_000_000
+    );
+    assert_eq!(
+        large_status.require_effective().unwrap().model_tokens,
+        10_000_000
+    );
+    assert_eq!(store.entries(&large.id).unwrap().len(), 1);
+    let managed = engine
+        .with_policy(
+            irmind_domain::PolicyRules {
+                max_model_tokens_per_case: 3_000_000,
+                ..irmind_domain::PolicyRules::default()
+            },
+            "c".repeat(64),
+        )
+        .unwrap();
+    assert_eq!(
+        managed
+            .case_budget(&large.id)
+            .unwrap()
+            .require_effective()
+            .unwrap()
+            .model_tokens,
+        3_000_000
+    );
+    assert!(
+        managed
+            .create_case_with_model_budget(
+                "Synthetic allocation",
+                irmind_domain::Severity::Medium,
+                "local",
+                false,
+                3_000_001,
+            )
+            .is_err()
+    );
+}
+
+#[test]
 fn an_admitted_response_can_overdraw_but_the_next_request_does_not_start() {
     let (_root, store, engine, id) = engine_fixture();
     engine

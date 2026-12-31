@@ -24,6 +24,35 @@ pub use linux::mcp::{
 mod launch;
 #[cfg(feature = "launcher")]
 pub use launch::{Child, Mode, Program, WitnessStats};
+#[cfg(all(windows, feature = "launcher"))]
+#[derive(Debug)]
+pub(crate) struct EvtxWitnessAckTimeout;
+
+#[cfg(all(windows, feature = "launcher"))]
+impl std::fmt::Display for EvtxWitnessAckTimeout {
+    fn fmt(&self, out: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        out.write_str("The Windows EVTX isolation witness did not acknowledge in time. The source was not imported. Retry the import in the same case.")
+    }
+}
+
+#[cfg(all(windows, feature = "launcher"))]
+impl std::error::Error for EvtxWitnessAckTimeout {}
+
+#[cfg(feature = "launcher")]
+pub fn evtx_witness_ack_timed_out(error: &std::io::Error) -> bool {
+    #[cfg(windows)]
+    {
+        error
+            .get_ref()
+            .is_some_and(|source| source.is::<EvtxWitnessAckTimeout>())
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = error;
+        false
+    }
+}
+
 mod verification;
 #[cfg(any(windows, test, feature = "fuzzing"))]
 mod witness_protocol;

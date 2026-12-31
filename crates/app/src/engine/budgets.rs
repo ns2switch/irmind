@@ -42,8 +42,7 @@ impl Engine<'_> {
         Ok(budget)
     }
 
-    /// Show a conservative planning figure using the admitted maximum per
-    /// request and the existing per-turn round cap. It is not a usage forecast.
+    /// Approximate question capacity using explicit short and long scenarios.
     pub fn case_budget_guidance(
         &self,
         model: Option<&dyn crate::LlmPort>,
@@ -52,33 +51,25 @@ impl Engine<'_> {
         let default = self.new_case_budget_limits().model_tokens;
         let selected = self.case_creation_budget(tokens)?.model_tokens;
         let base = format!(
-            "Default {default} tokens. Selected {selected} tokens. Organization ceiling {} tokens.",
+            "Default {default} tokens. Selected {selected} tokens. Ceiling {} tokens.",
             self.policy.max_model_tokens_per_case
         );
+        let warning = if selected > CaseBudgetLimits::default().model_tokens {
+            " A larger allocation can increase provider charges."
+        } else {
+            ""
+        };
         let Some(model) = model else {
             return Ok(format!(
-                "{base} Select a model to estimate question capacity."
+                "{base}{warning} Select a model to estimate question capacity."
             ));
         };
-        let maximum_output = crate::ModelRequestBounds::output_limit(
-            model.output_profile(),
-            &crate::CompletionRequest {
-                messages: Vec::new(),
-                tools: Vec::new(),
-            },
-            true,
-        )?;
-        let maximum_request =
-            model.context_profile().input_token_limit() + u64::from(maximum_output.get());
-        let per_turn = maximum_request.saturating_mul(self.policy.max_model_rounds_per_turn as u64);
-        let questions = selected.checked_div(per_turn).unwrap_or_default();
-        let capacity = if questions == 0 {
-            "The allocation may not cover one question at maximum request sizes.".to_owned()
-        } else {
-            format!("At maximum request sizes, this covers {questions} complete questions.")
-        };
+        let (typical, long) =
+            estimate_question_tokens(model, self.policy.max_model_rounds_per_turn)?;
         Ok(format!(
-            "{base} {capacity} Actual usage depends on evidence and follow-up requests."
+            "{base}{warning} Approx. {} long to {} typical questions ({long} or {typical} tokens each). Actual use varies with evidence and follow-up.",
+            selected / long,
+            selected / typical,
         ))
     }
 
@@ -164,6 +155,53 @@ impl Engine<'_> {
             .map_err(|_| AppError::Policy("invalid effective case policy".into()))?;
         Ok(policy)
     }
+}
+
+fn estimate_question_tokens(
+    model: &dyn crate::LlmPort,
+    rounds: usize,
+) -> Result<(u64, u64), AppError> {
+    let context = model.context_profile();
+    let ratio =
+        if context.provider.is_some() && context.history_bytes != crate::LEGACY_CONTEXT_BYTES {
+            crate::ports::model::InputTokenEstimate::TWO_BYTES
+        } else {
+            crate::ports::model::InputTokenEstimate::BYTE_FOR_BYTE
+        };
+    let envelope = crate::CompletionRequest {
+        messages: Vec::new(),
+        tools: crate::tool_catalog::catalog(),
+    };
+    let overhead = model
+        .case_request_bounds(&envelope)?
+        .map_or(0, |bounds| bounds.input_tokens);
+    let extent = (context.history_bytes as u64)
+        .saturating_add(overhead)
+        .min(context.request_limit(ratio, 100));
+    // Reserve room for the tool and message envelope in both scenarios.
+    // Approximate a focused question with one quarter of the context and
+    // three requests, and a long question with three quarters and eight.
+    let typical_input = ratio.estimated_tokens(extent / 4).max(1);
+    let long_input = ratio.estimated_tokens(extent * 3 / 4).max(1);
+    let tool_output = u64::from(
+        crate::ModelRequestBounds::output_limit(model.output_profile(), &envelope, false)?.get(),
+    );
+    let closing_output = u64::from(
+        crate::ModelRequestBounds::output_limit(
+            model.output_profile(),
+            &crate::CompletionRequest {
+                messages: Vec::new(),
+                tools: Vec::new(),
+            },
+            false,
+        )?
+        .get(),
+    );
+    let estimate = |input: u64, requests: u64| {
+        let requests = requests.min(rounds as u64).max(1);
+        input * requests + tool_output * (requests - 1) + closing_output
+    };
+    Ok((estimate(typical_input, 3), estimate(long_input, 8)))
 }
 
 /// Summarizes an authenticated current-format chain; signature verification is the caller's responsibility.

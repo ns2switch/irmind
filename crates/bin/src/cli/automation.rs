@@ -26,6 +26,9 @@ fn create_case(
     let severity = Severity::parse(&severity)
         .map_err(|_| anyhow!("severity must be low, medium, high or critical"))?;
     let case = if let Some(tokens) = model_tokens {
+        if tokens > irmind_app::CaseBudgetLimits::default().model_tokens {
+            eprintln!("A larger model-token allocation can increase provider charges.");
+        }
         engine.create_case_with_model_budget(&title, severity, &scope, capture, tokens)?
     } else if capture {
         engine.create_capture_case(&title, severity, &scope)?

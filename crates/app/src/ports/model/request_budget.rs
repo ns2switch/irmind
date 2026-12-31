@@ -48,6 +48,11 @@ impl ModelRequestBounds {
         // fallback. The adapter budget also includes provider message framing.
         let payload = serde_json::to_vec(body)
             .map_err(|_| AppError::Fixed(FixedAppError::PolicyModelTokenCountOverflow))?;
+        if payload.len() > crate::MAX_REQUEST_BYTES {
+            return Err(AppError::Model(
+                "The serialized model request exceeds the byte limit.".into(),
+            ));
+        }
         let items = request.messages.len() as u64 + request.tools.len() as u64;
         let input_tokens = items
             .checked_mul(ITEM_FRAMING)
@@ -58,6 +63,16 @@ impl ModelRequestBounds {
             input_tokens,
             output_tokens,
         })
+    }
+
+    pub(crate) fn serialized_bytes(self, request: &CompletionRequest) -> Option<u64> {
+        let items = request.messages.len() as u64 + request.tools.len() as u64;
+        let framing = items
+            .checked_mul(ITEM_FRAMING)?
+            .checked_add(REQUEST_FRAMING)?;
+        self.input_tokens
+            .checked_sub(framing)
+            .filter(|bytes| *bytes != 0)
     }
 
     pub fn total(self) -> Result<u64, AppError> {

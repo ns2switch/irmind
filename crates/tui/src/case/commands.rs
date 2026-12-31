@@ -154,8 +154,11 @@ impl<'env, 'ports> CaseRuntime<'_, 'env, 'ports> {
                         );
                         self.state.messages.push(format!("Sealed case · limits are read-only.\n{allocation}\nRecorded token subtotal {} · calls {} · reserved cloud bytes {}", status.usage.model_tokens, status.usage.tool_calls, status.usage.cloud_bytes));
                     } else {
-                        self.state.budget.editor =
-                            Some(crate::budgets::BudgetEditor::for_case(status));
+                        let mut editor = crate::budgets::BudgetEditor::for_case(status);
+                        editor.set_observed_question_usage(
+                            irmind_app::recorded_question_token_range(&self.state.entries),
+                        );
+                        self.state.budget.editor = Some(editor);
                     }
                 }
                 Err(error) => self.state.messages.push(error.to_string()),

@@ -38,7 +38,10 @@ pub mod catalog;
 mod citation_support;
 pub use citation_support::{AccountCreationClaim, CitationEvidence, CitationSupport};
 mod configuration;
-pub use case_budget::{CaseBudgetLimits, CaseBudgetStatus, CaseBudgetUsage, case_budget_usage};
+pub use case_budget::{
+    CaseBudgetLimits, CaseBudgetStatus, CaseBudgetUsage, case_budget_usage,
+    recorded_question_token_range,
+};
 pub use engine::budget_status;
 mod definitions;
 pub use definitions::{

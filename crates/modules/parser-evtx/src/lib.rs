@@ -126,7 +126,16 @@ impl EvtxParser {
         };
         let child = program
             .spawn_cancelable(file, mode, &|| cancel.is_cancelled())
-            .map_err(|_| if cancel.is_cancelled() { AppError::Cancelled } else { bad("cannot start the contained EVTX decoder; check BFE/MpsSvc and the verified sandbox") })?;
+            .map_err(|error| {
+                if cancel.is_cancelled() {
+                    AppError::Cancelled
+                } else if irmind_process_containment::evtx_witness_ack_timed_out(&error) {
+                    AppError::Policy(error.to_string())
+                } else {
+                    bad("cannot start the contained EVTX decoder; check BFE/MpsSvc and the verified sandbox")
+                }
+            })?;
+
         let result = input::run(
             child,
             (size.saturating_mul(32) + (1 << 20)).min(8 << 30),
