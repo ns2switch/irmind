@@ -94,6 +94,46 @@ fn ingest(
 }
 
 #[test]
+fn the_last_round_is_tool_free_and_audited() {
+    let (_root, store, engine, case) = engine_fixture();
+    let engine = engine
+        .with_policy(
+            irmind_domain::PolicyRules {
+                max_model_rounds_per_turn: 2,
+                ..Default::default()
+            },
+            "b".repeat(64),
+        )
+        .unwrap();
+    let model = BatchModel {
+        calls: vec![call(Tool::GraphSummary, &[])],
+        ..Default::default()
+    };
+    let answer = engine
+        .investigate(&case, "Inspect synthetic evidence", &model)
+        .unwrap();
+    assert!(answer.contains("The turn reached its final answer."));
+    let requests = model.requests.lock().unwrap();
+    assert_eq!(requests.len(), 2);
+    assert!(!requests[0].tools.is_empty());
+    assert!(requests[0].messages.iter().any(|message| {
+        message
+            .content
+            .contains("Model requests remaining after this one: 1.")
+    }));
+    assert!(requests[1].tools.is_empty());
+    assert_eq!(
+        store
+            .entries(&case)
+            .unwrap()
+            .iter()
+            .filter(|entry| { entry.kind == AuditEventKind::ModelRequest })
+            .count(),
+        2
+    );
+}
+
+#[test]
 fn uncopied_evidence_read_is_signed_as_error_and_the_batch_continues() {
     let (root, store, engine, case) = engine_fixture();
     let hash = ingest(&engine, &store, &case, root.path(), false);

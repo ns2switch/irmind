@@ -43,7 +43,6 @@ struct PreparedInvestigation {
 struct TurnContext {
     allow_delegation: bool,
     cloud_limit_reached: bool,
-    delegated_rounds: usize,
     case_lock: std::sync::Mutex<Option<Box<dyn crate::CaseLock>>>,
     budget: crate::CaseBudgetLimits,
     messages: Vec<CompletionMessage>,
@@ -119,6 +118,19 @@ fn system_prompt(
     format!(
         "{base}{method_guidance}\n{detection_context}{structured_guidance}{windows_guidance}{aggregate_guidance}"
     )
+}
+
+fn remaining_round_notice(next_round: usize, limit: usize) -> Option<CompletionMessage> {
+    let rounds = limit.saturating_sub(next_round);
+    if !(1..=3).contains(&rounds) {
+        return None;
+    }
+    Some(CompletionMessage::text(
+        MessageRole::System,
+        format!(
+            "Model requests remaining after this one: {rounds}. The last request is reserved for writing the answer or continuing an answer cut off by the output limit. Prioritize decisive evidence and keep its citations."
+        ),
+    ))
 }
 
 fn is_greeting_only(input: &str) -> bool {
@@ -334,13 +346,9 @@ impl Engine<'_> {
             return Ok(answer);
         }
         let limit = self.policy.max_model_rounds_per_turn;
-        for number in 1..=limit {
-            let number = number.saturating_add(turn.delegated_rounds);
-            if number > limit {
-                break;
-            }
+        for _ in 0..limit {
             if let Some(reply) = self
-                .investigation_round(&case, model, &mut turn, (number, limit), cancel, on_text)
+                .investigation_round(&case, model, &mut turn, cancel, on_text)
                 .await?
             {
                 return Ok(reply);
@@ -422,7 +430,6 @@ impl Engine<'_> {
         let turn = TurnContext {
             allow_delegation,
             cloud_limit_reached: false,
-            delegated_rounds: 0,
             case_lock: std::sync::Mutex::new(None),
             budget,
             question_index: messages.len() - 1,
@@ -482,23 +489,35 @@ impl Engine<'_> {
         case: &Case,
         model: &dyn LlmPort,
         turn: &mut TurnContext,
-        round: (usize, usize),
         cancel: &CancellationToken,
         on_text: &(dyn Fn(ModelProgress) + Send + Sync),
     ) -> Result<Option<String>, AppError> {
         let id = &case.id;
-        if let Some(answer) = self.compact_or_finish(id, model, turn, 0, cancel).await? {
+        let limit = self.policy.max_model_rounds_per_turn;
+        let round = self.next_investigation_round(id, turn).await?;
+        let mut notice = remaining_round_notice(round, limit);
+        let reserve = notice.as_ref().map_or(0, |message| {
+            compaction::context_bytes(std::slice::from_ref(message))
+        });
+        if let Some(answer) = self
+            .compact_or_finish(id, model, turn, reserve, cancel)
+            .await?
+        {
             return Ok(Some(answer));
         }
-        let round = self.shared_round_number(id, turn, round).await?;
-        if round.0 > round.1 {
+        let current_round = self.next_investigation_round(id, turn).await?;
+        if current_round != round && notice.is_some() {
+            notice = remaining_round_notice(current_round, limit);
+        }
+        if current_round >= limit {
             return self
                 .finish_limited_turn(id, model, turn, TurnLimit::ModelRounds, cancel, on_text)
                 .await
                 .map(Some);
         }
         let used_tokens = self.used_model_tokens(id).await?;
-        let request = turn.request();
+        let mut request = turn.request();
+        request.messages.extend(notice);
         if used_tokens >= turn.budget.model_tokens {
             return self
                 .finish_round_token_limit(id, model, turn, cancel, on_text)
@@ -506,10 +525,10 @@ impl Engine<'_> {
         }
         model.output_profile().parameter_value()?;
         on_text(ModelProgress::RoundStarted {
-            round: round.0,
-            limit: round.1,
+            round: current_round,
+            limit,
         });
-        let label = format!("round={};messages={}", round.0, turn.messages.len());
+        let label = format!("round={current_round};messages={}", request.messages.len());
         let sent_aggregates = turn.aggregates_in_request(&request);
         let (answer, usage) = match self
             .complete_model_request(id, model, request, &label, cancel, on_text)
@@ -561,6 +580,17 @@ impl Engine<'_> {
             on_text,
         )
         .await
+    }
+
+    async fn next_investigation_round(
+        &self,
+        id: &CaseId,
+        turn: &TurnContext,
+    ) -> Result<usize, AppError> {
+        Ok(self
+            .recorded_investigation_rounds(id, Some(turn.nonce.to_string()))
+            .await?
+            .saturating_add(1))
     }
 
     async fn finish_round_token_limit(

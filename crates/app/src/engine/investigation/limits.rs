@@ -96,10 +96,11 @@ impl Engine<'_> {
         let notice = self
             .blocking_local(move |local| Ok(local.case_budget_unlocked(&owned)?.notice(reason)))
             .await?;
-        let rounds = self
-            .shared_round_number(id, turn, (1, self.policy.max_model_rounds_per_turn))
-            .await?;
-        if remaining == 0 || rounds.0 > rounds.1 || matches!(limit, TurnLimit::ModelTokens) {
+        let round = self.next_investigation_round(id, turn).await?;
+        if remaining == 0
+            || round > self.policy.max_model_rounds_per_turn
+            || matches!(limit, TurnLimit::ModelTokens)
+        {
             let summary = self.completed_work_summary(id).await?;
             return self
                 .finish_answer(id, &format!("{summary}\n\n{notice} {hint}"), cancel)
@@ -126,7 +127,7 @@ impl Engine<'_> {
         };
         let sent_aggregates = turn.aggregates_in_request(&request);
         on_text(ModelProgress::RoundStarted {
-            round: self.policy.max_model_rounds_per_turn,
+            round,
             limit: self.policy.max_model_rounds_per_turn,
         });
         let (answer, usage) = match self
@@ -185,7 +186,7 @@ impl Engine<'_> {
             answer.text
         };
         if answer.truncated {
-            summary.push_str("\n[Model summary cut off by output limit]");
+            summary.push_str("\n[The model summary was cut off. Sections and citations missing from the received text remain unanswered.]");
         }
         self.finish_turn_answer(id, &format!("{summary}\n\n{notice}"), turn, cancel)
             .await

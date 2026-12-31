@@ -90,7 +90,9 @@ impl LlmPort for DelegatingModel {
             .contains("You are an IRMind subagent");
         let (text, calls) = if child {
             self.child_reply(&request)?
-        } else if self.root_rounds.fetch_add(1, Ordering::SeqCst) <= usize::from(self.repeat_plan) {
+        } else if self.root_rounds.fetch_add(1, Ordering::SeqCst) <= usize::from(self.repeat_plan)
+            && !request.tools.is_empty()
+        {
             assert!(
                 request
                     .tools
@@ -250,24 +252,21 @@ fn repeated_parent_delegation_reuses_its_result_and_children_share_the_parent_ro
                 &model,
             )
             .unwrap();
-        assert_eq!(review.seen.load(Ordering::SeqCst), 1);
-        assert_eq!(model.children.load(Ordering::SeqCst), 2);
+        let plan_fits = limit != 3;
+        assert_eq!(review.seen.load(Ordering::SeqCst), usize::from(plan_fits));
         assert_eq!(
-            model.root_rounds.load(Ordering::SeqCst),
-            if limit == 3 { 1 } else { 3 }
+            model.children.load(Ordering::SeqCst),
+            if plan_fits { 2 } else { 0 }
         );
-        if limit == 3 {
-            assert!(answer.contains("Recorded work:"));
-        } else {
-            assert_eq!(answer, "Synthetic parent summary.");
-        }
+        assert_eq!(model.root_rounds.load(Ordering::SeqCst), 3);
+        assert!(answer.starts_with("Synthetic parent summary."));
         let entries = store.entries(&history.case).unwrap();
         assert_eq!(
             entries
                 .iter()
                 .filter(|entry| entry.kind == AuditEventKind::SubagentPlanV2)
                 .count(),
-            1
+            usize::from(plan_fits)
         );
         tools::verify_and_export(store.as_ref(), &engine, &history, root.path());
     }

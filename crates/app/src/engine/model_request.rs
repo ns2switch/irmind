@@ -144,6 +144,15 @@ impl Engine<'_> {
         else {
             return Err(failed);
         };
+        if (!request.tools.is_empty() || label.starts_with("conversation compaction"))
+            && self
+                .recorded_investigation_rounds(id, request_nonce(request))
+                .await?
+                .saturating_add(1)
+                >= self.policy.max_model_rounds_per_turn
+        {
+            return Err(failed);
+        }
         bounds.require_available(used, limit)?;
         let delay = retry_after.unwrap_or(std::time::Duration::from_secs(1));
         if delay > std::time::Duration::from_secs(10) {
@@ -173,6 +182,16 @@ impl Engine<'_> {
         id: &CaseId,
         nonce: &uuid::Uuid,
     ) -> Result<Option<&'static str>, AppError> {
+        if self
+            .recorded_investigation_rounds(id, Some(nonce.to_string()))
+            .await?
+            .saturating_add(1)
+            >= self.policy.max_model_rounds_per_turn
+        {
+            return Ok(Some(
+                "The remaining model round is reserved for closing the turn.",
+            ));
+        }
         match self
             .continuation_budget(id, None, true, Some(nonce.to_string()))
             .await?
@@ -185,6 +204,30 @@ impl Engine<'_> {
         }
     }
 
+    pub(super) async fn recorded_investigation_rounds(
+        &self,
+        id: &CaseId,
+        nonce: Option<String>,
+    ) -> Result<usize, AppError> {
+        let id = id.clone();
+        self.blocking_local(move |local| {
+            if local.subagents.is_some()
+                && let Some(nonce) = nonce
+            {
+                let used = local.turn_model_rounds_unlocked(&id, &nonce)?;
+                return Ok(usize::try_from(used).unwrap_or(usize::MAX));
+            }
+            let entries = local.audit_log.entries(&id)?;
+            Ok(entries
+                .iter()
+                .rev()
+                .take_while(|entry| entry.kind != crate::AuditEventKind::Prompt)
+                .filter(|entry| entry.kind == crate::AuditEventKind::ModelRequest)
+                .count())
+        })
+        .await
+    }
+
     async fn continuation_budget(
         &self,
         id: &CaseId,
@@ -194,33 +237,15 @@ impl Engine<'_> {
     ) -> Result<ContinuationAdmission, AppError> {
         let used = self.used_model_tokens(id).await?;
         let owned = id.clone();
-        let (limit, rounds) = self
+        let limit = self
             .blocking_local(move |local| {
-                let limit = local
+                Ok(local
                     .case_budget_unlocked(&owned)?
                     .require_effective()?
-                    .model_tokens;
-                let entries = local.audit_log.entries(&owned)?;
-                let root_rounds = entries
-                    .iter()
-                    .rev()
-                    .take_while(|e| e.kind != crate::AuditEventKind::Prompt)
-                    .filter(|e| e.kind == crate::AuditEventKind::ModelRequest)
-                    .count();
-                let rounds = if local.subagents.is_some() {
-                    nonce
-                        .as_deref()
-                        .map(|nonce| local.turn_model_rounds_unlocked(&owned, nonce))
-                        .transpose()?
-                        .map_or(root_rounds, |used| {
-                            usize::try_from(used).unwrap_or(usize::MAX)
-                        })
-                } else {
-                    root_rounds
-                };
-                Ok((limit, rounds))
+                    .model_tokens)
             })
             .await?;
+        let rounds = self.recorded_investigation_rounds(id, nonce).await?;
         if usage.is_none() && !bounded {
             return Ok(ContinuationAdmission::Stop(
                 "Automatic continuation was not started because provider usage is unavailable.",

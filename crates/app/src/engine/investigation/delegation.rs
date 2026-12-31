@@ -23,28 +23,6 @@ struct ProposedTask {
 }
 
 impl Engine<'_> {
-    pub(super) async fn shared_round_number(
-        &self,
-        id: &crate::CaseId,
-        turn: &TurnContext,
-        fallback: (usize, usize),
-    ) -> Result<(usize, usize), AppError> {
-        if self.subagents.is_none() {
-            return Ok(fallback);
-        }
-        let case = id.clone();
-        let nonce = turn.nonce.to_string();
-        let used = self
-            .blocking_local(move |local| local.turn_model_rounds_unlocked(&case, &nonce))
-            .await?;
-        Ok((
-            usize::try_from(used)
-                .map_err(|_| invalid())?
-                .saturating_add(1),
-            fallback.1,
-        ))
-    }
-
     pub(super) async fn delegate_turn_plan(
         &self,
         case: &Case,
@@ -66,6 +44,19 @@ impl Engine<'_> {
         let Ok(tasks) = proposed_tasks(calls) else {
             return Ok("The task plan was rejected: use 1–16 bounded tasks with exact source hashes, closed types and explicit budgets; approval fields are not accepted.".into());
         };
+        let requested_rounds = tasks.iter().fold(0_u64, |total, task| {
+            total.saturating_add(task.budget.rounds)
+        });
+        let next_round = self.next_investigation_round(&case.id, turn).await?;
+        let available = self
+            .policy
+            .max_model_rounds_per_turn
+            .saturating_sub(next_round);
+        if requested_rounds > available as u64 {
+            return Ok(format!(
+                "The task plan exceeds the {available} remaining research rounds. The final round is reserved for the answer. Reduce the plan or answer with the available evidence."
+            ));
+        }
         let activity = self.acquire_turn_plan_activity(case, turn).await?;
         let prepared = self
             .prepare_turn_plan(case, turn.nonce, calls, tasks, cancel, activity)
@@ -93,12 +84,6 @@ impl Engine<'_> {
                 .await?;
         }
         let results = outcome?;
-        turn.delegated_rounds = turn.delegated_rounds.saturating_add(
-            results
-                .iter()
-                .map(|result| usize::try_from(result.usage.rounds).unwrap_or(usize::MAX))
-                .sum::<usize>(),
-        );
         let text = summarized_results(&results)?;
         let screened = self.guard.screen(&text)?;
         self.audit_local(
