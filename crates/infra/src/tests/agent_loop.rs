@@ -210,7 +210,7 @@ fn round_limit_summarizes_without_tools_and_repeated_call_runs_once() {
     let engine = engine
         .with_policy(
             PolicyRules {
-                max_model_rounds_per_turn: 2,
+                max_model_rounds_per_turn: 3,
                 ..PolicyRules::default()
             },
             "a".repeat(64),
@@ -226,6 +226,11 @@ fn round_limit_summarizes_without_tools_and_repeated_call_runs_once() {
     assert!(answer.contains("Limit reached"));
     let seen = model.requests.lock().expect("requests");
     assert_eq!(seen.len(), 3);
+    assert!(seen[1].messages.iter().any(|message| {
+        message
+            .content
+            .contains("Model requests remaining after this one: 1.")
+    }));
     assert!(seen[2].tools.is_empty());
     let entries = store.entries(&id).expect("audit");
     assert_eq!(
