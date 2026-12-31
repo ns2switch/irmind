@@ -335,7 +335,7 @@ impl Engine<'_> {
                 id,
                 model,
                 &request,
-                "conversation compaction",
+                ("conversation compaction", Some(nonce.to_string())),
                 cancel,
                 &|_| {},
             )

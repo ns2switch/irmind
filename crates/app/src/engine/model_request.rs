@@ -42,7 +42,14 @@ impl Engine<'_> {
         let on_text = |text: &str| on_progress(crate::ModelProgress::TextDelta(text.to_owned()));
         model.output_profile().parameter_value()?;
         let (mut first, usage) = self
-            .request_with_retry(id, model, &request, label, cancel, on_progress)
+            .request_with_retry(
+                id,
+                model,
+                &request,
+                (label, request_nonce(&request)),
+                cancel,
+                on_progress,
+            )
             .await?;
         if first.truncated && !first.calls.is_empty() {
             first.calls.clear();
@@ -118,7 +125,7 @@ impl Engine<'_> {
         id: &CaseId,
         model: &dyn LlmPort,
         request: &CompletionRequest,
-        label: &str,
+        (label, nonce): (&str, Option<String>),
         cancel: &CancellationToken,
         on_progress: &(dyn Fn(crate::ModelProgress) + Send + Sync),
     ) -> Result<(ModelResponse, Option<ModelUsage>), AppError> {
@@ -139,14 +146,14 @@ impl Engine<'_> {
             return Err(failed);
         };
         let ContinuationAdmission::Start { used, limit } = self
-            .continuation_budget(id, None, true, request_nonce(request))
+            .continuation_budget(id, None, true, nonce.clone())
             .await?
         else {
             return Err(failed);
         };
         if (!request.tools.is_empty() || label.starts_with("conversation compaction"))
             && self
-                .recorded_investigation_rounds(id, request_nonce(request))
+                .recorded_investigation_rounds(id, nonce)
                 .await?
                 .saturating_add(1)
                 >= self.policy.max_model_rounds_per_turn
