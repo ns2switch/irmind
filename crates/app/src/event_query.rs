@@ -18,6 +18,12 @@ use serde::Deserialize;
 use serde_json::{Map, Value};
 use std::collections::{BTreeMap, BTreeSet};
 
+fn has_unknown_argument(args: &BTreeMap<String, String>) -> bool {
+    args.keys().any(|name| !ARGS.contains(&name.as_str()))
+}
+
+const PARSER_ARGUMENT_HELP: &str =
+    "parser must name an admitted parser, such as parser-json for CloudTrail.";
 const MAX_PREDICATES: usize = 4;
 const MAX_FIELDS: usize = 8;
 const MAX_SCALAR: usize = 512;
@@ -148,7 +154,7 @@ impl EventQuery {
     pub(crate) fn parse_with_argument_feedback(
         args: &BTreeMap<String, String>,
     ) -> Result<Self, &'static str> {
-        if args.keys().any(|name| !ARGS.contains(&name.as_str())) {
+        if has_unknown_argument(args) {
             return Err("Use only event_query arguments listed in its schema.");
         }
         let get = |key| args.get(key).map(String::as_str);
@@ -157,9 +163,10 @@ impl EventQuery {
             .map(parse_source)
             .transpose()
             .map_err(|_| "source_sha256 must be the full 64-character hexadecimal source hash.")?;
-        let parser = get("parser").map(parse_parser).transpose().map_err(
-            |_| "parser must name an admitted parser, such as parser-json for CloudTrail.",
-        )?;
+        let parser = get("parser")
+            .map(parse_parser)
+            .transpose()
+            .map_err(|_| PARSER_ARGUMENT_HELP)?;
         let category = get("category")
             .map(EventCategory::parse)
             .transpose()
@@ -231,7 +238,7 @@ impl EventQuery {
         let mut errors = vec![primary];
         for (invalid, help) in [
             (
-                args.keys().any(|name| !ARGS.contains(&name.as_str())),
+                has_unknown_argument(args),
                 "Use only event_query arguments listed in its schema.",
             ),
             (
@@ -242,10 +249,7 @@ impl EventQuery {
                 get("source_sha256").is_some_and(|value| parse_source(value).is_err()),
                 "source_sha256 must be the full 64-character hexadecimal source hash.",
             ),
-            (
-                parser.is_err(),
-                "parser must name an admitted parser, such as parser-linux.",
-            ),
+            (parser.is_err(), PARSER_ARGUMENT_HELP),
             (
                 get("category").is_some_and(|value| EventCategory::parse(value).is_err()),
                 "Use a category allowed by the event_query schema.",

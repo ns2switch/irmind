@@ -93,7 +93,7 @@ impl EvtxQuery {
             event_id,
             system: predicate(args, ["system_field", "system_op", "system_value"], true)?,
             event_data: predicate(args, ["data_field", "data_op", "data_value"], false)?,
-            fields: projection(args.get("fields"))?,
+            fields: projection(args.get("fields")).map_err(|_| invalid())?,
             descending,
             limit,
         })
@@ -171,8 +171,12 @@ pub fn evtx_argument_errors(args: &BTreeMap<String, String>) -> Vec<&'static str
             errors.push(message);
         }
     }
-    if projection(args.get("fields")).is_err() {
-        errors.push("fields must list at most eight distinct literal System.<name> or EventData.<name> paths, separated by commas in one string of at most 512 bytes. Example: System.EventID,EventData.TaskName.");
+    if let Err(problem) = projection(args.get("fields")) {
+        errors.push(match problem {
+            ProjectionError::Size => "fields must be one comma-separated string of at most eight paths and 512 bytes. Example: System.EventID,EventData.TaskName.",
+            ProjectionError::Duplicate => "fields repeats a projection path. List each path once, for example System.EventID,EventData.TaskName.",
+            ProjectionError::Path => "fields contains an unsupported projection path. Use a literal System.<name> or EventData.<name> path, for example System.EventID or EventData.TaskName.",
+        });
     }
     errors
 }
@@ -193,19 +197,22 @@ fn validate_bound(
     bound
 }
 
-fn projection(value: Option<&String>) -> Result<Vec<EvtxProjectionField>, DomainError> {
+enum ProjectionError {
+    Size,
+    Duplicate,
+    Path,
+}
+
+fn projection(value: Option<&String>) -> Result<Vec<EvtxProjectionField>, ProjectionError> {
     let Some(value) = value else {
         return Ok(Vec::new());
     };
     if value.len() > 512 || value.split(',').count() > 8 {
-        return Err(DomainError::InvalidScope);
+        return Err(ProjectionError::Size);
     }
     let mut fields = Vec::new();
     for field in value.split(',') {
-        let (section, name) = field
-            .trim()
-            .split_once('.')
-            .ok_or(DomainError::InvalidScope)?;
+        let (section, name) = field.trim().split_once('.').ok_or(ProjectionError::Path)?;
         let section = match section {
             "System"
                 if matches!(
@@ -233,14 +240,14 @@ fn projection(value: Option<&String>) -> Result<Vec<EvtxProjectionField>, Domain
             {
                 "EventData"
             }
-            _ => return Err(DomainError::InvalidScope),
+            _ => return Err(ProjectionError::Path),
         };
         let field = EvtxProjectionField {
             section,
             name: name.into(),
         };
         if fields.contains(&field) {
-            return Err(DomainError::InvalidScope);
+            return Err(ProjectionError::Duplicate);
         }
         fields.push(field);
     }

@@ -244,7 +244,8 @@ mod tests {
     use super::*;
 
     #[test]
-    fn evtx_rejection_lists_independent_errors_without_echoing_arguments() {
+    fn evtx_rejection_lists_independent_errors_without_echoing_arguments()
+    -> Result<(), Box<dyn std::error::Error>> {
         let proposal = ProposedCall {
             tool: Tool::EvtxQuery,
             args: [
@@ -254,14 +255,14 @@ mod tests {
             ]
             .into(),
         };
-        let feedback = for_proposal(&proposal, None).expect("argument help");
+        let feedback = for_proposal(&proposal, None).ok_or("missing argument help")?;
         for argument in ["from", "to", "event_id", "fields", "data_op"] {
             assert!(feedback.contains(argument));
         }
         assert!(!feedback.contains("untrusted"));
-        let example = feedback.lines().last().expect("synthetic example");
+        let example = feedback.lines().last().ok_or("missing synthetic example")?;
         let fields: serde_json::Map<String, serde_json::Value> =
-            serde_json::from_str(example.trim_start_matches("Example: ")).expect("example JSON");
+            serde_json::from_str(example.trim_start_matches("Example: "))?;
         let args = fields
             .into_iter()
             .map(|(key, value)| {
@@ -273,5 +274,6 @@ mod tests {
             })
             .collect();
         assert!(irmind_domain::EvtxQuery::parse(&args).is_ok());
+        Ok(())
     }
 }

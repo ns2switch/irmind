@@ -256,34 +256,8 @@ impl Engine<'_> {
         }
         match decision {
             Decision::Deny(reason) => {
-                self.audit_local(
-                    id,
-                    crate::AuditOrigin::Policy,
-                    AuditEventKind::Denied,
-                    reason,
-                    None,
-                )
-                .await?;
-                let (text, status) = if quota_reached {
-                    let owned = id.clone();
-                    let notice = self
-                        .blocking_local(move |local| {
-                            Ok(local
-                                .case_budget_unlocked(&owned)?
-                                .notice("case tool call limit"))
-                        })
-                        .await?;
-                    (
-                        format!("denied: {reason}. {notice}"),
-                        "tool budget exhausted",
-                    )
-                } else {
-                    (
-                        argument_feedback.unwrap_or_else(|| format!("denied: {reason}")),
-                        "denied by policy",
-                    )
-                };
-                Ok(ToolFeedback::policy_notice(text, status))
+                self.proposal_denial(id, reason, quota_reached, argument_feedback)
+                    .await
             }
             Decision::NeedsApproval(pending) => {
                 if let Some(reason) = self.pending_unavailable_reason(&pending) {
@@ -432,6 +406,43 @@ impl Engine<'_> {
             .map(|(decision, _, _)| decision)
     }
 
+    async fn proposal_denial(
+        &self,
+        id: &CaseId,
+        reason: &'static str,
+        quota_reached: bool,
+        argument_feedback: Option<String>,
+    ) -> Result<ToolFeedback, AppError> {
+        self.audit_local(
+            id,
+            crate::AuditOrigin::Policy,
+            AuditEventKind::Denied,
+            reason,
+            None,
+        )
+        .await?;
+        let (text, status) = if quota_reached {
+            let owned = id.clone();
+            let notice = self
+                .blocking_local(move |local| {
+                    Ok(local
+                        .case_budget_unlocked(&owned)?
+                        .notice("case tool call limit"))
+                })
+                .await?;
+            (
+                format!("denied: {reason}. {notice}"),
+                "tool budget exhausted",
+            )
+        } else {
+            (
+                argument_feedback.unwrap_or_else(|| format!("denied: {reason}")),
+                "denied by policy",
+            )
+        };
+        Ok(ToolFeedback::policy_notice(text, status))
+    }
+
     async fn evaluate_proposal_with_quota(
         &self,
         case: &Case,
@@ -478,36 +489,15 @@ impl Engine<'_> {
                     None,
                 ));
             }
-            let next_seq = local
-                .audit_log
-                .last_entry(id)?
-                .map_or(1, |entry| entry.seq + 1);
-            let now = local.clock.now()?;
             let for_feedback =
                 argument_feedback::supports(&proposal.tool).then(|| proposal.clone());
-            let decision = if origin == crate::AuditOrigin::Model {
-                let tainted = Tainted::from_external(
-                    proposal,
-                    Provenance::new(
-                        sha256(proposal_payload.as_bytes()),
-                        None,
-                        SourceKind::ModelProposal,
-                    ),
-                );
-                irmind_domain::evaluate_tainted_with_rules(
-                    &current,
-                    tainted,
-                    next_seq,
-                    local.mode,
-                    local.turn_has_detections(id)?,
-                    now,
-                    &policy,
-                )
-            } else {
-                irmind_domain::evaluate_with_rules(
-                    &current, proposal, next_seq, local.mode, now, &policy,
-                )
-            };
+            let decision = local.decide_admitted_proposal(
+                &current,
+                proposal,
+                origin,
+                &policy,
+                &proposal_payload,
+            )?;
             let feedback = if matches!(decision, Decision::Deny("invalid tool arguments")) {
                 for_feedback
                     .as_ref()
@@ -518,6 +508,43 @@ impl Engine<'_> {
             Ok((decision, false, feedback))
         })
         .await
+    }
+
+    fn decide_admitted_proposal(
+        &self,
+        current: &Case,
+        proposal: ProposedCall,
+        origin: crate::AuditOrigin,
+        policy: &crate::PolicyRules,
+        proposal_payload: &str,
+    ) -> Result<Decision, AppError> {
+        let id = &current.id;
+        let next_seq = self
+            .audit_log
+            .last_entry(id)?
+            .map_or(1, |entry| entry.seq + 1);
+        let now = self.clock.now()?;
+        Ok(if origin == crate::AuditOrigin::Model {
+            let tainted = Tainted::from_external(
+                proposal,
+                Provenance::new(
+                    sha256(proposal_payload.as_bytes()),
+                    None,
+                    SourceKind::ModelProposal,
+                ),
+            );
+            irmind_domain::evaluate_tainted_with_rules(
+                current,
+                tainted,
+                next_seq,
+                self.mode,
+                self.turn_has_detections(id)?,
+                now,
+                policy,
+            )
+        } else {
+            irmind_domain::evaluate_with_rules(current, proposal, next_seq, self.mode, now, policy)
+        })
     }
 
     pub(crate) fn unavailable_reason(&self, call: &AuthorizedCall) -> Option<&'static str> {

@@ -73,7 +73,9 @@ fn evtx_query() -> ToolSpec {
                 "fields":{"type":"string","maxLength":512,"description":"Comma-separated literal fields to display, at most eight, such as System.EventID,EventData.TaskName,EventData.TaskContent. Null denotes an unavailable field."},
                 "order":{"type":"string","enum":["asc","desc"]}, "limit":{"type":"integer","minimum":1,"maximum":50}
             },
-            "required":["from","to"],"additionalProperties":false
+            "required":["from","to"],
+            "description":"Requires at least one selector: event_id, channel or provider. Any optional predicate needs its field, op and value.",
+            "additionalProperties":false
         }),
     }
 }
