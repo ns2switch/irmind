@@ -165,9 +165,12 @@ impl Engine<'_> {
         reserve: usize,
         cancel: &CancellationToken,
     ) -> Result<Option<String>, AppError> {
-        let ratio = self
-            .case_input_token_estimate(id, model.context_profile())
-            .await?;
+        let profile = model.context_profile();
+        let ratio = if profile.history_bytes == CONTEXT_BYTES {
+            InputTokenEstimate::BYTE_FOR_BYTE
+        } else {
+            self.case_input_token_estimate(id, profile).await?
+        };
         let budget = HistoryBudget::for_catalog(model, &turn.catalog, ratio)?;
         if !budget.should_compact(model, turn, reserve)? {
             return Ok(None);

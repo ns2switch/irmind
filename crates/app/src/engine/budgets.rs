@@ -162,12 +162,11 @@ fn estimate_question_tokens(
     rounds: usize,
 ) -> Result<(u64, u64), AppError> {
     let context = model.context_profile();
-    let ratio =
-        if context.provider.is_some() && context.history_bytes != crate::LEGACY_CONTEXT_BYTES {
-            crate::ports::model::InputTokenEstimate::TWO_BYTES
-        } else {
-            crate::ports::model::InputTokenEstimate::BYTE_FOR_BYTE
-        };
+    let ratio = if context.provider.is_some() {
+        crate::ports::model::InputTokenEstimate::TWO_BYTES
+    } else {
+        crate::ports::model::InputTokenEstimate::BYTE_FOR_BYTE
+    };
     let envelope = crate::CompletionRequest {
         messages: Vec::new(),
         tools: crate::tool_catalog::catalog(),

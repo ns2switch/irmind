@@ -143,7 +143,6 @@ impl Engine<'_> {
         let profile = model.context_profile();
         let mut ratio = self.case_input_token_estimate(id, profile).await?;
         if profile.provider.is_some()
-            && profile.history_bytes != crate::LEGACY_CONTEXT_BYTES
             && let Some((usage, bytes)) = observed
         {
             ratio.observe(usage.input_tokens, bytes);
@@ -422,7 +421,7 @@ impl Engine<'_> {
         id: &CaseId,
         context: crate::ModelContextProfile,
     ) -> Result<InputTokenEstimate, AppError> {
-        if context.provider.is_none() || context.history_bytes == crate::LEGACY_CONTEXT_BYTES {
+        if context.provider.is_none() {
             return Ok(InputTokenEstimate::BYTE_FOR_BYTE);
         }
         let id = id.clone();

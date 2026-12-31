@@ -226,7 +226,7 @@ against the documented context window minus the provider's maximum output. The
 serialized body is capped at 512,000 bytes. Signed reservations and usage
 settlement continue to use their existing bounds.
 
-For a known model with expanded history, the application's separate 128,000
+For a known model, the application's separate 128,000
 input-token ceiling starts with two serialized bytes per token. A higher
 confirmed input-token ratio observed in the case tightens that estimate. The
 history allowance triggers compaction at 75% and targets 45%, with room for
