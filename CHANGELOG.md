@@ -20,6 +20,9 @@ This file records user-visible changes. IRMind remains a pre-release for evaluat
   reject intact large cases. Update and verify again from the originals.
 - Retry eligible transient model provider failures within the existing case
   budget. Keep each attempt in the audit trail.
+- Condense long conversations that exceed the context limit. Keep the
+  analyst’s question and complete citations that fit, explain how to recover
+  omitted citations, and warn when the answer is incomplete.
 - Import PCAP and PCAPNG captures offline. Review filtered network metadata,
   directional wire and data volumes, and possible retransmissions with
   citations to captured packets. Compute authenticated capture totals during
@@ -40,6 +43,9 @@ This file records user-visible changes. IRMind remains a pre-release for evaluat
   podía rechazar casos grandes e intactos. Actualiza y verifica con los originales.
 - Reintenta los fallos transitorios del proveedor que admite el presupuesto
   del caso. Cada intento queda en la auditoría.
+- Resume conversaciones largas que superan el límite de contexto. Conserva
+  la pregunta y las citas completas que caben, explica cómo recuperar las
+  que se omiten y avisa si la respuesta queda incompleta.
 - Importa capturas PCAP y PCAPNG sin conexión. Consulta los metadatos de red
   filtrados, los bytes en red y de datos por sentido y las posibles
   retransmisiones, con citas a los paquetes capturados. Los totales autenticados

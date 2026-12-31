@@ -15,6 +15,8 @@ struct Admission {
     reservation: ModelReservation,
 }
 const BOUND_VIOLATION: &str = "provider exceeded the reserved case request bounds";
+const TOKEN_BUDGET_STOP: &str =
+    "The case token budget is exhausted. Review /budget before another request.";
 
 impl Engine<'_> {
     pub(super) async fn record_model_reply(&self, id: &CaseId, text: &str) -> Result<(), AppError> {
@@ -111,7 +113,7 @@ impl Engine<'_> {
         Ok((first, second_usage))
     }
 
-    async fn request_with_retry(
+    pub(super) async fn request_with_retry(
         &self,
         id: &CaseId,
         model: &dyn LlmPort,
@@ -166,6 +168,23 @@ impl Engine<'_> {
         .await
     }
 
+    pub(super) async fn compaction_stop_reason(
+        &self,
+        id: &CaseId,
+        nonce: &uuid::Uuid,
+    ) -> Result<Option<&'static str>, AppError> {
+        match self
+            .continuation_budget(id, None, true, Some(nonce.to_string()))
+            .await?
+        {
+            ContinuationAdmission::Start { .. } => Ok(None),
+            ContinuationAdmission::Stop(TOKEN_BUDGET_STOP) => Ok(Some(
+                "The remaining model budget cannot cover history compaction. Review /budget before resuming.",
+            )),
+            ContinuationAdmission::Stop(notice) => Ok(Some(notice)),
+        }
+    }
+
     async fn continuation_budget(
         &self,
         id: &CaseId,
@@ -209,9 +228,7 @@ impl Engine<'_> {
         }
         let total = accounted_tokens(used, usage)?;
         if total >= limit {
-            return Ok(ContinuationAdmission::Stop(
-                "The case token budget is exhausted. Review /budget before another request.",
-            ));
+            return Ok(ContinuationAdmission::Stop(TOKEN_BUDGET_STOP));
         }
         if rounds >= self.policy.max_model_rounds_per_turn {
             return Ok(ContinuationAdmission::Stop(

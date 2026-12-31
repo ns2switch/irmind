@@ -20,6 +20,7 @@ impl Engine<'_> {
             .await?;
         if !catalog.is_empty() {
             turn.messages.insert(2, untrusted_user_message(&format!("Available forensic methods (name and description only):\n{catalog}\nUse skill_read when a method is relevant."), &turn.nonce));
+            turn.question_index += 1;
         }
         let Some(command) = input
             .strip_prefix('/')

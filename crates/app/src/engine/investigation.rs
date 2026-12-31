@@ -47,6 +47,8 @@ struct TurnContext {
     case_lock: std::sync::Mutex<Option<Box<dyn crate::CaseLock>>>,
     budget: crate::CaseBudgetLimits,
     messages: Vec<CompletionMessage>,
+    question_index: usize,
+    compacted_references: std::collections::BTreeSet<String>,
     catalog: Vec<crate::tool_catalog::ToolSpec>,
     cloudtrail_catalog: Option<Vec<crate::tool_catalog::ToolSpec>>,
     has_readable_sources: bool,
@@ -326,7 +328,7 @@ impl Engine<'_> {
         self.initialize_turn_skills(&case, &mut turn, alert, cancel)
             .await?;
         if let Some(answer) = self
-            .compact_or_finish_budget(&case.id, model, &mut turn, cancel)
+            .compact_or_finish(&case.id, model, &mut turn, 0, cancel)
             .await?
         {
             return Ok(answer);
@@ -423,6 +425,8 @@ impl Engine<'_> {
             delegated_rounds: 0,
             case_lock: std::sync::Mutex::new(None),
             budget,
+            question_index: messages.len() - 1,
+            compacted_references: std::collections::BTreeSet::new(),
             messages,
             cloudtrail_catalog: (key_scope == InvestigationKeyScope::CloudTrail)
                 .then(|| catalog.clone()),
@@ -483,10 +487,7 @@ impl Engine<'_> {
         on_text: &(dyn Fn(ModelProgress) + Send + Sync),
     ) -> Result<Option<String>, AppError> {
         let id = &case.id;
-        if let Some(answer) = self
-            .compact_or_finish_budget(id, model, turn, cancel)
-            .await?
-        {
+        if let Some(answer) = self.compact_or_finish(id, model, turn, 0, cancel).await? {
             return Ok(Some(answer));
         }
         let round = self.shared_round_number(id, turn, round).await?;
