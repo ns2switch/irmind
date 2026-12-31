@@ -19,6 +19,9 @@ fn limits(tokens: u64, calls: u64) -> CaseBudgetLimits {
 fn case_allocations_are_signed_and_increases_require_confirmation_under_the_ceiling() {
     let root = tempfile::tempdir().unwrap();
     let (store, engine) = setup(root.path());
+    let engine = engine
+        .with_policy(PolicyRules::default(), "ab".repeat(32))
+        .unwrap();
     let engine = engine.with_case_budget_defaults(limits(200, 2)).unwrap();
     let case = engine.create_case("Signed allocation", "local").unwrap();
     let initial = engine.case_budget(&case.id).unwrap();
@@ -235,6 +238,9 @@ fn signed_new_case_defaults_are_persistent_and_reject_the_organization_ceiling()
     use irmind_app::{ConfigChange, ConfigurationStore};
     let root = tempfile::tempdir().unwrap();
     let (_, engine) = setup(root.path());
+    let engine = engine
+        .with_policy(PolicyRules::default(), "ab".repeat(32))
+        .unwrap();
     let config = irmind_infra::TomlConfigurationStore::new(root.path());
     engine.verify_configuration(&config, &[]).unwrap();
     engine
