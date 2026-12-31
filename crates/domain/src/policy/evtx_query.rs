@@ -100,6 +100,99 @@ impl EvtxQuery {
     }
 }
 
+/// Explain invalid arguments using the same validators as the parser. Only
+/// trusted parameter names and synthetic examples leave this boundary.
+pub fn evtx_argument_errors(args: &BTreeMap<String, String>) -> Vec<&'static str> {
+    let mut errors = Vec::new();
+    if args.keys().any(|key| !ARGUMENTS.contains(&key.as_str())) {
+        errors.push("Remove unsupported arguments. Use only the properties in the tool schema.");
+    }
+    let from = validate_bound(args, "from", &mut errors);
+    let to = validate_bound(args, "to", &mut errors);
+    if from
+        .zip(to)
+        .is_some_and(|(start, end)| !(1..=MAX_INTERVAL_NANOS).contains(&(end - start)))
+    {
+        errors.push("to must be later than from and no more than seven days after it.");
+    }
+    if !["event_id", "channel", "provider"]
+        .iter()
+        .any(|key| args.contains_key(*key))
+    {
+        errors.push("Supply at least one selector: event_id, channel or provider.");
+    }
+    for (key, message) in [
+        (
+            "channel",
+            "channel must be nonempty text without control characters, up to 256 bytes.",
+        ),
+        (
+            "provider",
+            "provider must be nonempty text without control characters, up to 256 bytes.",
+        ),
+    ] {
+        if optional_text(args.get(key), 256).is_err() {
+            errors.push(message);
+        }
+    }
+    if args.get("event_id").is_some_and(|value| {
+        decimal(value)
+            .ok()
+            .and_then(|value| u16::try_from(value).ok())
+            .is_none()
+    }) {
+        errors.push("event_id must be an integer from 0 to 65535.");
+    }
+    if args
+        .get("limit")
+        .is_some_and(|value| !decimal(value).is_ok_and(|value| (1..=50).contains(&value)))
+    {
+        errors.push("limit must be an integer from 1 to 50.");
+    }
+    if args
+        .get("order")
+        .is_some_and(|value| !matches!(value.as_str(), "asc" | "desc"))
+    {
+        errors.push("order must be asc or desc.");
+    }
+    for (keys, system, message) in [
+        (
+            ["system_field", "system_op", "system_value"],
+            true,
+            "Use system_field, system_op and system_value together. Use eq for a numeric System field (for example Level with value \"4\"); eq or contains for Computer or UserID.",
+        ),
+        (
+            ["data_field", "data_op", "data_value"],
+            false,
+            "Use data_field, data_op and data_value together: for example TaskName, eq and DemoTask. Use a literal native EventData name and nonempty text without control characters.",
+        ),
+    ] {
+        if predicate(args, keys, system).is_err() {
+            errors.push(message);
+        }
+    }
+    if projection(args.get("fields")).is_err() {
+        errors.push("fields must list at most eight distinct literal System.<name> or EventData.<name> paths, separated by commas in one string of at most 512 bytes. Example: System.EventID,EventData.TaskName.");
+    }
+    errors
+}
+
+fn validate_bound(
+    args: &BTreeMap<String, String>,
+    key: &str,
+    errors: &mut Vec<&'static str>,
+) -> Option<i128> {
+    let bound = args.get(key).and_then(|value| utc_nanos(value).ok());
+    if bound.is_none() {
+        errors.push(if key == "from" {
+            "from is required and must be an RFC 3339 UTC timestamp ending in Z."
+        } else {
+            "to is required and must be an RFC 3339 UTC timestamp ending in Z."
+        });
+    }
+    bound
+}
+
 fn projection(value: Option<&String>) -> Result<Vec<EvtxProjectionField>, DomainError> {
     let Some(value) = value else {
         return Ok(Vec::new());

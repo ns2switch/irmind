@@ -221,6 +221,90 @@ impl EventQuery {
         })
     }
 
+    pub(crate) fn argument_errors(args: &BTreeMap<String, String>) -> Vec<&'static str> {
+        let Err(primary) = Self::parse_with_argument_feedback(args) else {
+            return Vec::new();
+        };
+        let get = |key| args.get(key).map(String::as_str);
+        let parser = get("parser").map(parse_parser).transpose();
+        let entity = parse_entity(get("entity_kind"), get("entity_value"), get("entity_role"));
+        let mut errors = vec![primary];
+        for (invalid, help) in [
+            (
+                args.keys().any(|name| !ARGS.contains(&name.as_str())),
+                "Use only event_query arguments listed in its schema.",
+            ),
+            (
+                parse_interval(get("from"), get("to")).is_err(),
+                "from and to require increasing RFC 3339 UTC timestamps ending in Z, at most seven days apart.",
+            ),
+            (
+                get("source_sha256").is_some_and(|value| parse_source(value).is_err()),
+                "source_sha256 must be the full 64-character hexadecimal source hash.",
+            ),
+            (
+                parser.is_err(),
+                "parser must name an admitted parser, such as parser-linux.",
+            ),
+            (
+                get("category").is_some_and(|value| EventCategory::parse(value).is_err()),
+                "Use a category allowed by the event_query schema.",
+            ),
+            (
+                get("type").is_some_and(|value| EventType::parse(value).is_err()),
+                "Use a type allowed by the event_query schema.",
+            ),
+            (
+                get("outcome").is_some_and(|value| EventOutcome::parse(value).is_err()),
+                "Use an outcome allowed by the event_query schema.",
+            ),
+            (
+                get("entity_value").is_some_and(selector::display_marker),
+                selector::MASKED_HELP,
+            ),
+            (
+                entity.is_err(),
+                "entity_kind and entity_value must be supplied together. Choose an allowed entity_kind and an optional valid entity_role.",
+            ),
+            (
+                entity.as_ref().is_ok_and(|entity| {
+                    parse_observation(
+                        get("observation"),
+                        get("order"),
+                        get("limit"),
+                        entity.as_ref(),
+                    )
+                    .is_err()
+                }),
+                "observation=first or last requires an entity selector and consistent order and limit.",
+            ),
+            (
+                parse_display_fields(get("fields")).is_err(),
+                "fields must be a JSON array of at most eight distinct common.* or source.* names.",
+            ),
+            (
+                get("order").is_some_and(|value| !matches!(value, "asc" | "desc")),
+                "order must be asc or desc.",
+            ),
+        ] {
+            if invalid && !errors.contains(&help) {
+                errors.push(help);
+            }
+        }
+        let predicates = parser
+            .ok()
+            .and_then(|parser| parse_predicates(get("predicates"), parser.as_deref()).err());
+        for help in [predicates, parse_limit(get("limit")).err()]
+            .into_iter()
+            .flatten()
+        {
+            if !errors.contains(&help) {
+                errors.push(help);
+            }
+        }
+        errors
+    }
+
     pub fn admits_source(&self, source: &EvidenceHash, parser: &str) -> bool {
         self.source.as_ref().is_none_or(|value| value == source)
             && self

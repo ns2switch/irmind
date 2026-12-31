@@ -27,6 +27,59 @@ pub(super) fn argument_error(args: &crate::BTreeMap<String, String>) -> Option<&
     }
 }
 
+pub(super) fn argument_errors(args: &crate::BTreeMap<String, String>) -> Vec<&'static str> {
+    use irmind_domain::cloudtrail_args::{FILTERS, OPERATIONS};
+    let Some(primary) = argument_error(args) else {
+        return Vec::new();
+    };
+    let get = |key| args.get(key).map(String::as_str);
+    let mut errors = vec![primary];
+    let operation = get("operation").filter(|operation| OPERATIONS.contains(operation));
+    let interval = arguments::parse_interval(get("from"), get("to")).err();
+    if let Some(help) = interval
+        && !errors.contains(&help)
+    {
+        errors.push(help);
+    }
+    for (invalid, help) in [
+        (
+            get("limit")
+                .is_some_and(|value| !value.parse::<usize>().is_ok_and(|n| (1..=20).contains(&n))),
+            "limit must be an integer from 1 to 20.",
+        ),
+        (
+            args.values().map(String::len).sum::<usize>() > 4096,
+            "Use at most 4096 bytes across all argument values.",
+        ),
+        (
+            operation.is_some_and(|op| arguments::validate_arguments(args, op).is_err()),
+            "Remove arguments that do not belong to this operation. Consult the schema and the operation description.",
+        ),
+        (
+            matches!(operation, Some("count" | "rank" | "transfer"))
+                && FILTERS
+                    .iter()
+                    .any(|(field, value)| get(field).is_some() != get(value).is_some()),
+            "Send each filter_field with its filter_value using the same numeric suffix, or omit both.",
+        ),
+        (
+            matches!(operation, Some("activity"))
+                && (get("pivot").is_none() || get("value").is_none()),
+            "activity requires both pivot and value.",
+        ),
+        (
+            matches!(operation, Some("denials" | "transfer"))
+                && get("grain").is_some_and(|value| !matches!(value, "hour" | "day")),
+            "grain must be hour or day.",
+        ),
+    ] {
+        if invalid && !errors.contains(&help) {
+            errors.push(help);
+        }
+    }
+    errors
+}
+
 impl Engine<'_> {
     pub(super) fn execute_cloudtrail_aggregate(
         &self,

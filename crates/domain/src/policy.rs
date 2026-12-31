@@ -158,7 +158,9 @@ pub mod network_summary;
 mod scope;
 mod siem_query;
 mod validation;
-pub use evtx_query::{EvtxFieldPredicate, EvtxMatch, EvtxProjectionField, EvtxQuery};
+pub use evtx_query::{
+    EvtxFieldPredicate, EvtxMatch, EvtxProjectionField, EvtxQuery, evtx_argument_errors,
+};
 pub use scope::event_query_interval;
 use scope::{in_scope, scope_gate};
 pub use siem_query::{SiemAggregation, SiemField, SiemOperator, SiemQuery};

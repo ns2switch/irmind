@@ -1,3 +1,4 @@
+mod argument_feedback;
 pub(crate) mod cloudtrail_aggregate;
 mod error;
 mod event_query;
@@ -239,7 +240,7 @@ impl Engine<'_> {
     ) -> Result<ToolFeedback, AppError> {
         let id = &case.id;
         let tool = proposal.tool.as_str();
-        let (decision, quota_reached) = self
+        let (decision, quota_reached, argument_feedback) = self
             .evaluate_proposal_with_quota(case, proposal, origin)
             .await?;
         if cancel.is_cancelled() {
@@ -277,7 +278,10 @@ impl Engine<'_> {
                         "tool budget exhausted",
                     )
                 } else {
-                    (format!("denied: {reason}"), "denied by policy")
+                    (
+                        argument_feedback.unwrap_or_else(|| format!("denied: {reason}")),
+                        "denied by policy",
+                    )
                 };
                 Ok(ToolFeedback::policy_notice(text, status))
             }
@@ -425,7 +429,7 @@ impl Engine<'_> {
     ) -> Result<Decision, AppError> {
         self.evaluate_proposal_with_quota(case, proposal, origin)
             .await
-            .map(|(decision, _)| decision)
+            .map(|(decision, _, _)| decision)
     }
 
     async fn evaluate_proposal_with_quota(
@@ -433,17 +437,21 @@ impl Engine<'_> {
         case: &Case,
         proposal: ProposedCall,
         origin: crate::AuditOrigin,
-    ) -> Result<(Decision, bool), AppError> {
+    ) -> Result<(Decision, bool, Option<String>), AppError> {
         let proposal_payload = format!("{} {:?}", proposal.tool.as_str(), proposal.args);
         let case_owned = case.clone();
         self.blocking_local(move |local| {
             let id = &case_owned.id;
             let current = local.repo.get_case(id)?;
             if current.sealed {
-                return Ok((Decision::Deny("case is sealed"), false));
+                return Ok((Decision::Deny("case is sealed"), false, None));
             }
             if let Some(reason) = invalid_structured_proposal(&proposal) {
-                return Ok((Decision::Deny(reason), false));
+                return Ok((
+                    Decision::Deny(reason),
+                    false,
+                    argument_feedback::for_proposal(&proposal, Some(reason)),
+                ));
             }
             let policy = local.policy_for_case_unlocked(id)?;
             if proposal.tool == Tool::McpCall && local.mcp_runtime.is_some() {
@@ -467,6 +475,7 @@ impl Engine<'_> {
                 return Ok((
                     Decision::Deny(denial.reason()),
                     denial == irmind_domain::ToolAdmissionDenial::CaseQuotaReached,
+                    None,
                 ));
             }
             let next_seq = local
@@ -474,6 +483,8 @@ impl Engine<'_> {
                 .last_entry(id)?
                 .map_or(1, |entry| entry.seq + 1);
             let now = local.clock.now()?;
+            let for_feedback =
+                argument_feedback::supports(&proposal.tool).then(|| proposal.clone());
             let decision = if origin == crate::AuditOrigin::Model {
                 let tainted = Tainted::from_external(
                     proposal,
@@ -497,7 +508,14 @@ impl Engine<'_> {
                     &current, proposal, next_seq, local.mode, now, &policy,
                 )
             };
-            Ok((decision, false))
+            let feedback = if matches!(decision, Decision::Deny("invalid tool arguments")) {
+                for_feedback
+                    .as_ref()
+                    .and_then(|proposal| argument_feedback::for_proposal(proposal, None))
+            } else {
+                None
+            };
+            Ok((decision, false, feedback))
         })
         .await
     }
