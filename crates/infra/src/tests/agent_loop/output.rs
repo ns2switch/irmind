@@ -948,10 +948,18 @@ struct LargeResultBatch {
     summary: SummaryReply,
     calls: Vec<irmind_app::ModelToolCall>,
     initial: Mutex<bool>,
+    history_bytes: usize,
 }
 
 #[async_trait]
 impl LlmPort for LargeResultBatch {
+    fn context_profile(&self) -> irmind_app::ModelContextProfile {
+        irmind_app::ModelContextProfile {
+            history_bytes: self.history_bytes,
+            provider: None,
+        }
+    }
+
     async fn complete(
         &self,
         request: CompletionRequest,
@@ -1013,7 +1021,20 @@ fn four_large_tool_results_are_preserved_when_compaction_cannot_finish() {
     }
 }
 
+#[test]
+fn context_profiles_use_the_same_engine_and_keep_the_question_and_citations() {
+    for size in [48_000, 96_000, 192_000] {
+        let (answer, summaries) = large_batch_review(SummaryReply::Valid, size);
+        assert!(answer.contains("The synthetic review finished."));
+        assert_eq!(summaries > 0, size == 48_000);
+    }
+}
+
 fn large_batch_answer(summary: SummaryReply) -> String {
+    large_batch_review(summary, 48_000).0
+}
+
+fn large_batch_review(summary: SummaryReply, history_bytes: usize) -> (String, usize) {
     let (root, store, engine, case) = engine_fixture();
     engine
         .investigate(
@@ -1055,6 +1076,7 @@ fn large_batch_answer(summary: SummaryReply) -> String {
         summary,
         calls: model_calls(calls),
         initial: Mutex::new(true),
+        history_bytes,
     };
     let result = engine
         .investigate(
@@ -1063,14 +1085,17 @@ fn large_batch_answer(summary: SummaryReply) -> String {
             &model,
         )
         .unwrap();
+    let entries = store.entries(&case).unwrap();
     assert_eq!(
-        store
-            .entries(&case)
-            .unwrap()
+        entries
             .iter()
             .filter(|entry| entry.kind == AuditEventKind::ToolResult)
             .count(),
         4
     );
-    result
+    let summaries = entries
+        .iter()
+        .filter(|entry| entry.kind == AuditEventKind::ConversationSummary)
+        .count();
+    (result, summaries)
 }
