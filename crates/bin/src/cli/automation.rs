@@ -3,6 +3,39 @@ use super::{
     parse_approval_args, parse_id,
 };
 
+fn create_case(
+    engine: &irmind_app::Engine<'_>,
+    selected_model: Option<&dyn irmind_app::LlmPort>,
+    options: super::NewCaseOptions,
+) -> Result<()> {
+    let super::NewCaseOptions {
+        title,
+        scope,
+        severity,
+        capture,
+        model_tokens,
+        show_budget,
+    } = options;
+    if show_budget {
+        println!(
+            "{}",
+            engine.case_budget_guidance(selected_model, model_tokens)?
+        );
+        return Ok(());
+    }
+    let severity = Severity::parse(&severity)
+        .map_err(|_| anyhow!("severity must be low, medium, high or critical"))?;
+    let case = if let Some(tokens) = model_tokens {
+        engine.create_case_with_model_budget(&title, severity, &scope, capture, tokens)?
+    } else if capture {
+        engine.create_capture_case(&title, severity, &scope)?
+    } else {
+        engine.create_case_with_severity(&title, severity, &scope)?
+    };
+    println!("{}", case.id.as_str());
+    Ok(())
+}
+
 impl AutomationContext<'_, '_> {
     pub(crate) fn run(self, command: Command) -> Result<bool> {
         match command {
@@ -152,25 +185,12 @@ impl AutomationContext<'_, '_> {
             engine,
             store,
             guard,
+            selected_model,
             ..
         } = self;
         match command {
             Command::Case { command } => match command {
-                CaseCommand::New {
-                    title,
-                    scope,
-                    severity,
-                    capture,
-                } => {
-                    let severity = Severity::parse(&severity)
-                        .map_err(|_| anyhow!("severity must be low, medium, high or critical"))?;
-                    let case = if capture {
-                        engine.create_capture_case(&title, severity, &scope)?
-                    } else {
-                        engine.create_case_with_severity(&title, severity, &scope)?
-                    };
-                    println!("{}", case.id.as_str());
-                }
+                CaseCommand::New(options) => create_case(engine, selected_model, options)?,
                 CaseCommand::RotateWitnessKey => {
                     return Err(anyhow!(
                         "case head witness rotation requires a separate maintenance session"

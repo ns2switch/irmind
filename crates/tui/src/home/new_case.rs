@@ -1,10 +1,14 @@
 use super::{CaseCreationMode, HomeState, KeyCode, Mode, state::HomeAction};
 use irmind_app::{Engine, FixedAppError};
 
+pub(super) const BUDGET_FIELD: usize = 9;
+
 const SEVERITIES: [&str; 4] = ["low", "medium", "high", "critical"];
 
 pub(super) fn update(state: &mut HomeState, key: KeyCode) -> HomeAction {
     match key {
+        KeyCode::Esc if state.form_field == BUDGET_FIELD => state.form_field = 0,
+        KeyCode::F(5) if !state.case_creation_mode.is_remote() => state.form_field = BUDGET_FIELD,
         KeyCode::Esc if state.case_creation_mode.is_remote() => {
             state.case_creation_mode = CaseCreationMode::Local;
             state.form_field = 2;
@@ -36,6 +40,7 @@ pub(super) fn update(state: &mut HomeState, key: KeyCode) -> HomeAction {
         KeyCode::Backspace if editable(state) => {
             state.form[state.form_field].pop();
         }
+        KeyCode::Char(ch) if state.form_field == BUDGET_FIELD && !ch.is_ascii_digit() => {}
         KeyCode::Char(ch) if editable(state) && state.form[state.form_field].len() < 200 => {
             state.form[state.form_field].push(ch);
         }
@@ -49,7 +54,9 @@ pub(super) fn update(state: &mut HomeState, key: KeyCode) -> HomeAction {
 }
 
 fn editable(state: &HomeState) -> bool {
-    state.form_field == 0 || state.case_creation_mode.is_remote() && state.form_field >= 2
+    state.form_field == 0
+        || state.form_field == BUDGET_FIELD
+        || state.case_creation_mode.is_remote() && state.form_field >= 2
 }
 
 fn move_focus(state: &mut HomeState, forward: bool) {
@@ -73,7 +80,7 @@ fn move_focus(state: &mut HomeState, forward: bool) {
 
 #[derive(Default)]
 pub(super) struct FormCheck {
-    pub issues: [Option<&'static str>; 9],
+    pub issues: [Option<&'static str>; 10],
     pub scope_issue: Option<&'static str>,
 }
 
@@ -92,8 +99,20 @@ pub(super) fn check(state: &HomeState, engine: &Engine<'_>) -> FormCheck {
     if state.form[0].trim().is_empty() {
         result.issues[0] = Some("A title is required.");
     }
+    if !state.form[BUDGET_FIELD].is_empty()
+        && state.form[BUDGET_FIELD]
+            .parse::<u64>()
+            .ok()
+            .is_none_or(|tokens| engine.case_budget_guidance(None, Some(tokens)).is_err())
+    {
+        result.issues[BUDGET_FIELD] = Some(
+            "Enter a positive token allocation within the organization ceiling, or leave it blank for the default.",
+        );
+    }
     let remote = state.case_creation_mode.is_remote()
-        || state.form[2..].iter().any(|value| !value.is_empty());
+        || state.form[2..BUDGET_FIELD]
+            .iter()
+            .any(|value| !value.is_empty());
     if !remote {
         return result;
     }
@@ -123,6 +142,20 @@ pub(super) fn check(state: &HomeState, engine: &Engine<'_>) -> FormCheck {
         );
     }
     result
+}
+
+pub(super) fn budget_guidance(
+    state: &HomeState,
+    engine: &Engine<'_>,
+    model: Option<&dyn irmind_app::LlmPort>,
+) -> String {
+    if state.mode != Mode::New {
+        return String::new();
+    }
+    let tokens = state.form[BUDGET_FIELD].parse().ok();
+    engine
+        .case_budget_guidance(model, tokens)
+        .unwrap_or_default()
 }
 
 fn valid_utc(value: &str) -> bool {

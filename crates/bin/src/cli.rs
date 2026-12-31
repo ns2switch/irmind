@@ -291,16 +291,7 @@ pub(super) enum McpCommand {
 
 #[derive(Subcommand, Clone)]
 pub(super) enum CaseCommand {
-    New {
-        title: String,
-        #[arg(long)]
-        scope: String,
-        #[arg(long, default_value = "medium")]
-        severity: String,
-        /// Create a case for packet captures with authenticated network totals.
-        #[arg(long)]
-        capture: bool,
-    },
+    New(NewCaseOptions),
     List,
     /// Rotate or resume rotating the installation's witness key. Close other sessions first.
     RotateWitnessKey,
@@ -317,6 +308,24 @@ pub(super) enum CaseCommand {
         #[arg(long)]
         source_root: PathBuf,
     },
+}
+
+#[derive(clap::Args, Clone)]
+pub(super) struct NewCaseOptions {
+    title: String,
+    #[arg(long)]
+    scope: String,
+    #[arg(long, default_value = "medium")]
+    severity: String,
+    /// Create a case for packet captures with authenticated network totals.
+    #[arg(long)]
+    capture: bool,
+    /// Choose the model-token allocation in the signed case root.
+    #[arg(long)]
+    model_tokens: Option<u64>,
+    /// Show the proposed allocation and question estimate without creating the case.
+    #[arg(long)]
+    show_budget: bool,
 }
 
 fn parse_id(value: &str) -> Result<CaseId> {

@@ -303,7 +303,7 @@ impl<'a> Engine<'a> {
         severity: Severity,
         scope: &str,
     ) -> Result<Case, AppError> {
-        self.create_case_with_version(title, severity, scope, CASE_CREATION_VERSION)
+        self.create_case_with_version(title, severity, scope, CASE_CREATION_VERSION, None)
     }
 
     /// Create a case whose signed root authorizes offline packet summaries.
@@ -318,7 +318,25 @@ impl<'a> Engine<'a> {
             severity,
             scope,
             crate::case_format::CAPTURE_CASE_VERSION,
+            None,
         )
+    }
+
+    /// Allocate the chosen model tokens in the signed root before acquisition.
+    pub fn create_case_with_model_budget(
+        &self,
+        title: &str,
+        severity: Severity,
+        scope: &str,
+        capture: bool,
+        model_tokens: u64,
+    ) -> Result<Case, AppError> {
+        let version = if capture {
+            crate::case_format::CAPTURE_CASE_VERSION
+        } else {
+            CASE_CREATION_VERSION
+        };
+        self.create_case_with_version(title, severity, scope, version, Some(model_tokens))
     }
 
     /// Advice for a planned PCAP import.
@@ -345,6 +363,7 @@ impl<'a> Engine<'a> {
         severity: Severity,
         scope: &str,
         version: u8,
+        model_tokens: Option<u64>,
     ) -> Result<Case, AppError> {
         self.require_attended_analyst("create case")?;
         if title.trim().is_empty()
@@ -366,6 +385,7 @@ impl<'a> Engine<'a> {
             ));
         }
         self.validate_policy_ceiling(&parsed_scope)?;
+        let budget = self.case_creation_budget(model_tokens)?;
         let id = CaseId::parse(&uuid::Uuid::new_v4().to_string())
             .map_err(|_| AppError::InvalidCaseId)?;
         let _case_lock = self.repo.lock_case(&id)?;
@@ -385,7 +405,7 @@ impl<'a> Engine<'a> {
                 title: title.to_owned(),
                 severity: Some(severity.as_str().to_owned()),
                 scope: scope.to_owned(),
-                budget: self.new_case_budget_limits(),
+                budget,
                 source_queries: crate::source_queries::SourceQueryAllocationV1::default(),
             })
             .map_err(|error| AppError::Storage(error.to_string()))?,

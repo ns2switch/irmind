@@ -6,6 +6,20 @@ Un caso contiene su cadena firmada, referencias a evidencia, grafo Parquet,
 snapshots de skills y ramas de subagentes. Los originales externos al directorio
 de datos permanecen en sus ubicaciones registradas. Sellar hace inmutable el caso.
 
+## Presupuesto del modelo al crear el caso
+
+En el formulario de caso nuevo, pulsa **F5** para revisar o cambiar la
+asignación de tokens. El valor predeterminado es de dos millones y está
+sujeto a la política de la organización. La estimación indica cuántas
+preguntas puede cubrir ese presupuesto si las peticiones consumen el
+máximo admitido. El consumo real depende de la evidencia y de las
+consultas posteriores. IRMind avisa antes de que se agote la asignación.
+
+En la línea de órdenes, usa `irmind case new "Investigación" --scope local --show-budget`
+para ver la asignación. Puedes añadir `--model-tokens` para comparar otro
+valor. Quita `--show-budget` para crear el caso. La asignación se registra
+en la cabecera firmada existente.
+
 ## Casos de captura
 
 Usa un caso de captura para conservar los totales de red calculados sobre toda la captura al importar. Créalo con `irmind case new --capture "Captura de red" --scope "local only"` o activa los totales con F4 en el formulario de caso nuevo. Importa PCAP o PCAPNG con `irmind ingest <id-del-caso> captura.pcap`. El mismo caso puede contener evidencia de Windows, Linux y CloudTrail.

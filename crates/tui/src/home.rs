@@ -158,7 +158,7 @@ pub(crate) struct HomeState {
     budget_editor: crate::budgets::BudgetEditor,
     ui_selection: UiSelection,
     theme_choice: String,
-    form: [String; 9],
+    form: [String; 10],
     form_field: usize,
     case_creation_mode: CaseCreationMode,
     verify_form: [String; 2],
@@ -245,6 +245,7 @@ impl HomeState {
                 String::new(),
                 String::new(),
                 String::new(),
+                String::new(),
             ],
             form_field: 0,
             case_creation_mode: CaseCreationMode::Local,
@@ -315,7 +316,18 @@ impl HomeState {
     }
 
     fn scope(&self) -> String {
-        let [_, _, sources, accounts, projects, hosts, objects, from, to] = &self.form;
+        let [
+            _,
+            _,
+            sources,
+            accounts,
+            projects,
+            hosts,
+            objects,
+            from,
+            to,
+            _,
+        ] = &self.form;
         if [sources, accounts, projects, hosts, objects, from, to]
             .iter()
             .all(|part| part.is_empty())

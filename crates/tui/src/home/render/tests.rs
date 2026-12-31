@@ -39,6 +39,7 @@ fn snapshot_screen_with_check(
                 has_model: false,
                 form: &state.form,
                 form_check: check,
+                budget_guidance: "",
                 module_detail: &module_detail,
             };
             if state.mode == Mode::List {
@@ -425,6 +426,7 @@ fn connector_confirmation_keeps_options_visible_with_long_ca_details_at_eighty_c
         has_model: false,
         form: &state.form,
         form_check: &check,
+        budget_guidance: "",
         module_detail: &details,
     };
     terminal

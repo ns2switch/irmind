@@ -86,19 +86,41 @@ fn draw_local(
         area,
         16,
         if state.case_creation_mode == super::super::CaseCreationMode::LocalCapture {
-            "Enter creates a packet capture case · F4 returns to standard."
+            "Enter creates a capture case · F4 standard · F5 token budget."
         } else {
-            "Enter creates a local case · F4 enables capture totals."
+            "Enter creates a local case · F4 capture · F5 token budget."
         },
         theme.muted(),
     );
-    if !visual.notice.is_empty() {
-        draw_line(
-            frame,
-            area,
-            18,
-            visual.notice,
-            Style::default().fg(theme.error),
+    let selected = &visual.form[super::super::new_case::BUDGET_FIELD];
+    if state.form_field == super::super::new_case::BUDGET_FIELD || !selected.is_empty() {
+        let label = if selected.is_empty() {
+            "Model tokens: default".to_owned()
+        } else {
+            format!("Model tokens: {selected}")
+        };
+        draw_line(frame, area, 15, &label, theme.accent());
+    }
+    let notice = if visual.notice.is_empty() {
+        visual.budget_guidance
+    } else {
+        visual.notice
+    };
+    if !notice.is_empty() {
+        frame.render_widget(
+            Paragraph::new(notice)
+                .wrap(ratatui::widgets::Wrap { trim: true })
+                .style(if visual.notice.is_empty() {
+                    theme.muted()
+                } else {
+                    Style::default().fg(theme.error)
+                }),
+            Rect::new(
+                area.x,
+                area.y.saturating_add(17),
+                area.width,
+                area.height.saturating_sub(17),
+            ),
         );
     }
 }

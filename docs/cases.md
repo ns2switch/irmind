@@ -4,6 +4,19 @@ A case contains its signed journal, evidence references, Parquet graph, skill
 snapshots and subagent branches. Originals outside IRMind's data directory remain
 at their recorded locations. Sealing makes a case immutable.
 
+## Model-token allocation at creation
+
+In the new-case form, use **F5** to review or change the token allocation.
+The default is two million tokens, subject to organization policy.
+The estimate shows what the selected allocation could cover if requests
+used their full admitted allowances. Actual usage depends on evidence and
+follow-up requests. IRMind warns in the case before the allocation is used up.
+
+On the command line, run `irmind case new "Investigation" --scope local --show-budget`
+to preview the allocation, optionally with `--model-tokens` to compare a
+different value. Remove `--show-budget` to create the case. The selected
+amount is recorded in the existing signed case root.
+
 ## Capture cases
 
 Use a capture case to keep network totals calculated from the whole capture at import. Create one with `irmind case new --capture "Network capture" --scope "local only"`, or enable capture totals with F4 in the new-case form. Import PCAP or PCAPNG with `irmind ingest <case-id> capture.pcap`. The same case can hold Windows, Linux and CloudTrail evidence.

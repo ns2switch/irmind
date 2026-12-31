@@ -25,6 +25,63 @@ impl Engine<'_> {
             .unwrap_or_default()
             .intersection(CaseBudgetLimits::from_policy(&self.policy))
     }
+    pub(crate) fn case_creation_budget(
+        &self,
+        tokens: Option<u64>,
+    ) -> Result<CaseBudgetLimits, AppError> {
+        let mut budget = self.new_case_budget_limits();
+        if let Some(tokens) = tokens {
+            budget.model_tokens = tokens;
+            budget.validate()?;
+            if !budget.within(CaseBudgetLimits::from_policy(&self.policy)) {
+                return Err(AppError::Policy(
+                    "The case token allocation exceeds the organization ceiling.".into(),
+                ));
+            }
+        }
+        Ok(budget)
+    }
+
+    /// Show a conservative planning figure using the admitted maximum per
+    /// request and the existing per-turn round cap. It is not a usage forecast.
+    pub fn case_budget_guidance(
+        &self,
+        model: Option<&dyn crate::LlmPort>,
+        tokens: Option<u64>,
+    ) -> Result<String, AppError> {
+        let default = self.new_case_budget_limits().model_tokens;
+        let selected = self.case_creation_budget(tokens)?.model_tokens;
+        let base = format!(
+            "Default {default} tokens. Selected {selected} tokens. Organization ceiling {} tokens.",
+            self.policy.max_model_tokens_per_case
+        );
+        let Some(model) = model else {
+            return Ok(format!(
+                "{base} Select a model to estimate question capacity."
+            ));
+        };
+        let maximum_output = crate::ModelRequestBounds::output_limit(
+            model.output_profile(),
+            &crate::CompletionRequest {
+                messages: Vec::new(),
+                tools: Vec::new(),
+            },
+            true,
+        )?;
+        let maximum_request =
+            model.context_profile().input_token_limit() + u64::from(maximum_output.get());
+        let per_turn = maximum_request.saturating_mul(self.policy.max_model_rounds_per_turn as u64);
+        let questions = selected.checked_div(per_turn).unwrap_or_default();
+        let capacity = if questions == 0 {
+            "The allocation may not cover one question at maximum request sizes.".to_owned()
+        } else {
+            format!("At maximum request sizes, this covers {questions} complete questions.")
+        };
+        Ok(format!(
+            "{base} {capacity} Actual usage depends on evidence and follow-up requests."
+        ))
+    }
+
     pub fn case_budget(&self, id: &CaseId) -> Result<CaseBudgetStatus, AppError> {
         let _lock = self.repo.lock_case(id)?;
         Ok(self

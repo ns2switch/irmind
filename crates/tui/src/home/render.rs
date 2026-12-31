@@ -18,6 +18,7 @@ struct HomeVisual<'a> {
     has_model: bool,
     form: &'a [String],
     form_check: &'a super::new_case::FormCheck,
+    budget_guidance: &'a str,
     module_detail: &'a [String],
 }
 
@@ -58,6 +59,7 @@ where
         .map(|value| safe(value))
         .collect::<Result<Vec<_>>>()?;
     let form_check = super::new_case::check(state, engine);
+    let budget_guidance = super::new_case::budget_guidance(state, engine, model);
     let module_detail = if state.mode == Mode::Modules {
         items::module_detail(state, modules, &|value| Ok(case::escape_display(value)))?
     } else {
@@ -72,6 +74,7 @@ where
         has_model: model.is_some(),
         form: &safe_form,
         form_check: &form_check,
+        budget_guidance: &budget_guidance,
         module_detail: &module_detail,
     };
     let mut list_state = home_list_state(state);
