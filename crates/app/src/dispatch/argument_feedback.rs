@@ -224,7 +224,7 @@ fn network_errors(args: &Arguments) -> Vec<&'static str> {
         )
         .is_err()
     }) {
-        errors.push("internal_ranges must be a comma-separated list of IPv4 or IPv6 CIDRs, up to 1024 bytes.");
+        errors.push("internal_ranges must list up to 32 canonical IPv4 or IPv6 CIDRs with zero host bits, separated by commas in one string of at most 1024 bytes.");
     }
     errors
 }

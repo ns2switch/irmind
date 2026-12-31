@@ -1,3 +1,6 @@
+mod ranges;
+pub use ranges::{Cidr, parse_ranges};
+
 use crate::{BTreeMap, DomainError, GraphQueryFilter};
 
 pub const VIEWS: &[&str] = &[
@@ -50,6 +53,7 @@ impl NetworkSummaryQuery {
                 || !ranges
                     .bytes()
                     .all(|byte| byte.is_ascii_hexdigit() || b":.,/ ".contains(&byte))
+                || parse_ranges(Some(ranges)).is_none()
         }) {
             return Err(invalid());
         }
@@ -59,5 +63,30 @@ impl NetworkSummaryQuery {
             internal_ranges: ranges.map(str::to_owned),
             limit,
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn network_filters_reject_invalid_or_noncanonical_cidrs_before_dispatch() {
+        for ranges in ["10.0.0.1/8", "2001:db8::1/32", "10.0.0.0/33", "10.0.0.0/8,"] {
+            assert!(
+                NetworkSummaryQuery::parse(&BTreeMap::from([(
+                    "internal_ranges".into(),
+                    ranges.into()
+                ),]))
+                .is_err()
+            );
+        }
+        assert!(
+            NetworkSummaryQuery::parse(&BTreeMap::from([(
+                "internal_ranges".into(),
+                "10.0.0.0/8,2001:db8::/32".into()
+            ),]))
+            .is_ok()
+        );
     }
 }
