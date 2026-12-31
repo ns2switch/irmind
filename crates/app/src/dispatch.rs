@@ -461,7 +461,11 @@ impl Engine<'_> {
                 return Ok((
                     Decision::Deny(reason),
                     false,
-                    argument_feedback::for_proposal(&proposal, Some(reason)),
+                    if origin == crate::AuditOrigin::Model {
+                        argument_feedback::for_proposal(&proposal, Some(reason))
+                    } else {
+                        None
+                    },
                 ));
             }
             let policy = local.policy_for_case_unlocked(id)?;
@@ -489,8 +493,9 @@ impl Engine<'_> {
                     None,
                 ));
             }
-            let for_feedback =
-                argument_feedback::supports(&proposal.tool).then(|| proposal.clone());
+            let for_feedback = (origin == crate::AuditOrigin::Model
+                && argument_feedback::supports(&proposal.tool))
+            .then(|| proposal.clone());
             let decision = local.decide_admitted_proposal(
                 &current,
                 proposal,
