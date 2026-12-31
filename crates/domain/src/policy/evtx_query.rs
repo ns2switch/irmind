@@ -18,6 +18,21 @@ const ARGUMENTS: &[&str] = &[
     "limit",
 ];
 
+const SYSTEM_PROJECTIONS: &[&str] = &[
+    "System.EventID",
+    "System.Channel",
+    "System.Provider",
+    "System.EventRecordID",
+    "System.Computer",
+    "System.Level",
+    "System.Task",
+    "System.Opcode",
+    "System.Keywords",
+    "System.Security",
+    "System.TimeCreated",
+    "System.UserID",
+];
+
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct EvtxQuery {
     pub time: GraphQueryFilter,
@@ -171,14 +186,33 @@ pub fn evtx_argument_errors(args: &BTreeMap<String, String>) -> Vec<&'static str
             errors.push(message);
         }
     }
-    if let Err(problem) = projection(args.get("fields")) {
+    explain_projection_errors(args.get("fields"), &mut errors);
+    errors
+}
+
+fn explain_projection_errors(value: Option<&String>, errors: &mut Vec<&'static str>) {
+    if let Err(problem) = projection(value) {
         errors.push(match problem {
             ProjectionError::Size => "fields must be one comma-separated string of at most eight paths and 512 bytes. Example: System.EventID,EventData.TaskName.",
             ProjectionError::Duplicate => "fields repeats a projection path. List each path once, for example System.EventID,EventData.TaskName.",
             ProjectionError::Path => "fields contains an unsupported projection path. Use a literal System.<name> or EventData.<name> path, for example System.EventID or EventData.TaskName.",
         });
+        if matches!(problem, ProjectionError::Path)
+            && let Some(value) = value
+        {
+            for field in value.split(',').map(str::trim) {
+                if let Some(canonical) = SYSTEM_PROJECTIONS
+                    .iter()
+                    .copied()
+                    .find(|candidate| *candidate != field && candidate.eq_ignore_ascii_case(field))
+                {
+                    if !errors.contains(&canonical) {
+                        errors.push(canonical);
+                    }
+                }
+            }
+        }
     }
-    errors
 }
 
 fn validate_bound(
@@ -214,25 +248,7 @@ fn projection(value: Option<&String>) -> Result<Vec<EvtxProjectionField>, Projec
     for field in value.split(',') {
         let (section, name) = field.trim().split_once('.').ok_or(ProjectionError::Path)?;
         let section = match section {
-            "System"
-                if matches!(
-                    name,
-                    "EventID"
-                        | "Channel"
-                        | "Provider"
-                        | "EventRecordID"
-                        | "Computer"
-                        | "Level"
-                        | "Task"
-                        | "Opcode"
-                        | "Keywords"
-                        | "Security"
-                        | "TimeCreated"
-                        | "UserID"
-                ) =>
-            {
-                "System"
-            }
+            "System" if SYSTEM_PROJECTIONS.contains(&field.trim()) => "System",
             "EventData"
                 if !name.is_empty()
                     && name.len() <= 64
@@ -351,6 +367,16 @@ mod tests {
             query.event_data.unwrap().matcher,
             EvtxMatch::Contains("\\demonstration".into())
         );
+    }
+
+    #[test]
+    fn projection_suggests_only_the_unambiguous_canonical_system_name() {
+        let mut args = query_args();
+        args.insert("fields".into(), "system.eventid,EventData.*".into());
+        let errors = evtx_argument_errors(&args);
+        assert!(errors.contains(&"System.EventID"));
+        assert!(!errors.iter().any(|message| message.contains("EventData.*")));
+        assert!(EvtxQuery::parse(&args).is_err());
     }
 
     #[test]
