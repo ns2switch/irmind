@@ -31,8 +31,8 @@ const ALIASES: [(&str, Dimension); 10] = [
 
 pub(crate) const DESCRIPTION: &str = concat!(
     "Query signed local CloudTrail coverage. Count includes zero when coverage is complete; rank defaults to event.action and orders groups by events or distinct values; denials returns a trend; activity gives first and last observations. ",
-    "Use filters and missing fields with count or rank only. Each exact filter pairs filter_field with filter_value (same suffix). Use missing_field alone for an absent field. ",
-    "For activity use pivot and value alone to select an IP, ARN or access-key pseudonym. For rank, distinct_by must differ from each group_by. Omit distinct_by to rank by event count. With distinct_by set, tuple count is distinct values and confirmed_events counts events. The group count describes how many groups matched. Use case access-key pseudonyms. Dates and hours are UTC. Copy the returned citations. Examples:\n",
+    "Use exact filters with count, rank, or transfer. Each exact filter pairs filter_field with filter_value (same suffix). For count or rank, use missing_field alone for an absent field. Copy the follow_up field and value from the matching identity row. For a named AWS identity with a protected account, copy its resource selector with aws.cloudtrail.user_identity.arn. For example, name:user/Name or name:assumed-role/Role/Session. Group by ARN to distinguish accounts. ",
+    "For activity use pivot and value alone to select an IP, ARN or access-key pseudonym. For rank, distinct_by must differ from each group_by. Omit distinct_by to rank by event count. With distinct_by set, tuple count is distinct values and confirmed_events counts events. The group count describes how many groups matched. Use case access-key pseudonyms. Dates and hours are UTC. Copy the returned citations. Transfer sums reported incoming and outgoing bytes, with separate missing and unavailable counts. Set operation=transfer, optional transfer_group (all, identity, access_key, address, bucket, object), object_prefix, grain, and exact filter pairs. A partial sum or high volume does not establish a leak. Examples:\n",
     r#"{"operation":"count","filter_field":"event.action","filter_value":"DescribeRegions","missing_field":"error.code"}"#,
     "\n",
     r#"{"operation":"rank","group_by":"user.id","distinct_by":"source.address"}"#,
@@ -63,7 +63,9 @@ pub(crate) fn parameters() -> Value {
         ("operation".into(), json!({"type":"string","enum":OPERATIONS})),
         ("pivot".into(), json!({"type":"string","enum":PIVOTS.map(Dimension::name)})),
         ("value".into(), json!({"type":"string","maxLength":512})),
-        ("grain".into(), json!({"type":"string","enum":["hour","day"],"default":"day"})),
+        ("grain".into(), json!({"type":"string","enum":["hour","day"],"description":"Defaults to day for denials. Transfer groups by the whole interval if omitted."})),
+        ("transfer_group".into(), json!({"type":"string","enum":["all","identity","access_key","address","bucket","object"]})),
+        ("object_prefix".into(), json!({"type":"string","maxLength":512,"description":"Transfer only. Require a case-sensitive prefix of the guarded S3 object key."})),
         ("codes".into(), json!({"type":"string","description":"Optional comma-separated subset: AccessDenied, AccessDeniedException, UnauthorizedOperation, Client.UnauthorizedOperation. Omit for all four."})),
         ("from".into(), json!({"type":"string","description":"Inclusive RFC 3339 UTC start. Supply both bounds or neither."})),
         ("to".into(), json!({"type":"string","description":"Exclusive RFC 3339 UTC end."})),
@@ -90,7 +92,7 @@ fn dimension(field: &str) -> Option<Dimension> {
         })
 }
 
-fn value(dimension: Dimension, raw: &str) -> Result<String, &'static str> {
+pub(super) fn value(dimension: Dimension, raw: &str) -> Result<String, &'static str> {
     let value = if dimension == Dimension::SourceIp {
         raw.parse::<std::net::IpAddr>()
             .map_or_else(|_| raw.to_owned(), |ip| ip.to_string())
@@ -103,11 +105,9 @@ fn value(dimension: Dimension, raw: &str) -> Result<String, &'static str> {
     })
     .valid_public_selector()
     {
-        return Err(if dimension == Dimension::AccessKey {
-            "The value for aws.cloudtrail.user_identity.access_key_id must be a case access-key pseudonym copied verbatim. Omit the filter if none is available."
-        } else {
-            FILTER_ERROR
-        });
+        return Err(crate::cloudtrail_aggregate::selector::help_for_aggregate(
+            dimension, raw,
+        ));
     }
     Ok(value)
 }
@@ -117,7 +117,7 @@ pub(super) fn parse(
 ) -> Result<(Option<Interval>, InvestigationQuery, usize), &'static str> {
     let get = |key: &str| args.get(key).map(String::as_str);
     let operation = get("operation").filter(|op| OPERATIONS.contains(op)).ok_or(
-        r#"operation is required and must be count, rank, denials, or activity. Example {"operation":"count","filter_field":"event.action","filter_value":"DescribeRegions"}."#,
+        r#"operation is required and must be count, rank, denials, activity, or transfer. Example {"operation":"count","filter_field":"event.action","filter_value":"DescribeRegions"}."#,
     )?;
     validate_arguments(args, operation)?;
     let interval = parse_interval(get("from"), get("to"))?;
@@ -136,7 +136,7 @@ pub(super) fn parse(
     Ok((interval, query, limit))
 }
 
-fn validate_arguments(
+pub(super) fn validate_arguments(
     args: &BTreeMap<String, String>,
     operation: &str,
 ) -> Result<(), &'static str> {
@@ -147,7 +147,7 @@ fn validate_arguments(
                 .any(|(field, value)| key == field || key == value)
         {
             return Err(
-                "filter_field and filter_value belong to count or rank. For activity, remove them and supply only pivot and value as selectors. For denials use grain and codes.",
+                "filter_field and filter_value belong to count, rank, or transfer. For activity, remove them and supply only pivot and value as selectors. For denials use grain and codes.",
             );
         }
         if key == "activity" {
@@ -165,7 +165,10 @@ fn validate_arguments(
     Ok(())
 }
 
-fn parse_interval(from: Option<&str>, to: Option<&str>) -> Result<Option<Interval>, &'static str> {
+pub(super) fn parse_interval(
+    from: Option<&str>,
+    to: Option<&str>,
+) -> Result<Option<Interval>, &'static str> {
     let interval_error = r#"from and to must both be valid RFC 3339 UTC timestamps in increasing order. Example {"operation":"count","from":"2025-03-01T00:00:00Z","to":"2025-03-02T00:00:00Z"}."#;
     Ok(match (from, to) {
         (None, None) => None,
@@ -187,9 +190,12 @@ fn activity_query<'a>(
         .and_then(dimension)
         .filter(|d| PIVOTS.contains(d))
         .ok_or(ACTIVITY_EXAMPLE)?;
-    let value =
-        value(pivot, get("value").ok_or(ACTIVITY_EXAMPLE)?).map_err(|_| ACTIVITY_EXAMPLE)?;
-    Ok(InvestigationQuery::Activity { pivot, value })
+    let value = value(pivot, get("value").ok_or(ACTIVITY_EXAMPLE)?)?;
+    let query = InvestigationQuery::Activity { pivot, value };
+    query
+        .valid_public_selector()
+        .then_some(query)
+        .ok_or(ACTIVITY_EXAMPLE)
 }
 
 fn denial_query<'a>(
@@ -216,7 +222,7 @@ fn denial_query<'a>(
     Ok(InvestigationQuery::DenialTrend { grain, codes })
 }
 
-fn filtered_query<'a>(
+pub(super) fn filtered_query<'a>(
     operation: &str,
     get: impl Fn(&str) -> Option<&'a str>,
 ) -> Result<InvestigationQuery, &'static str> {

@@ -99,8 +99,10 @@ const CLOUDTRAIL_ADDITIONAL: &[&str] = &[
     "requestParameters.userName",
     "requestParameters.policyArn",
 ];
-const TYPED_CLOUDTRAIL_ADDITIONAL: &[&str] =
-    &["readOnly", "additionalEventData.bytesTransferredOut"];
+const CLOUDTRAIL_TRANSFER_FIELDS: &[&str] = &[
+    "additionalEventData.bytesTransferredOut",
+    "additionalEventData.bytesTransferredIn",
+];
 
 pub(super) fn lookup_for_row<'a>(
     parser: &str,
@@ -111,7 +113,8 @@ pub(super) fn lookup_for_row<'a>(
         && schema != crate::GuardRecordSchema::CloudTrail
         && name.strip_prefix("source.").is_some_and(|field| {
             CLOUDTRAIL_ADDITIONAL.contains(&field)
-                || TYPED_CLOUDTRAIL_ADDITIONAL.contains(&field)
+                || field == "readOnly"
+                || CLOUDTRAIL_TRANSFER_FIELDS.contains(&field)
                 || crate::case_aws_key::AWS_ACCESS_KEY_FIELDS.contains(&field)
         })
     {
@@ -174,6 +177,29 @@ const GCP_FLOW: &[(&str, Kind)] = &[
     ("jsonPayload.end_time", Kind::Time),
     ("jsonPayload.reporter", Kind::Text),
 ];
+const PACKET_FIELDS: &[(&str, Kind)] = &[
+    ("packet_index", Kind::Unsigned),
+    ("decoded_offset", Kind::Text),
+    ("captured_length", Kind::Unsigned),
+    ("original_length", Kind::Unsigned),
+    ("transport_data_bytes", Kind::Unsigned),
+    ("source_ip", Kind::Ip),
+    ("destination_ip", Kind::Ip),
+    ("source_port", Kind::Unsigned),
+    ("destination_port", Kind::Unsigned),
+    ("transport", Kind::Text),
+    ("network_protocol", Kind::Text),
+    ("tcp_flags", Kind::Unsigned),
+    ("snapshot_truncated", Kind::Boolean),
+    ("dns.name", Kind::Text),
+    ("dns.response", Kind::Boolean),
+    ("http.method", Kind::Text),
+    ("http.host", Kind::Text),
+    ("http.uri", Kind::Text),
+    ("tls.sni", Kind::Text),
+    ("tls.offered_version", Kind::Text),
+    ("notice", Kind::Text),
+];
 const PARSERS: &[&str] = &[
     "parser-evtx",
     "parser-linux",
@@ -183,6 +209,7 @@ const PARSERS: &[&str] = &[
     "parser-vpc-flow",
     "parser-azure-flow",
     "parser-gcp-flow",
+    "parser-pcap",
 ];
 
 pub(super) fn family(request: &str, parser: &str) -> bool {
@@ -252,7 +279,7 @@ pub(super) fn lookup<'a>(parser: &str, name: &'a str) -> Option<Descriptor<'a>> 
         "parser-linux" if field == "request.method" || LINUX.contains(&field) => Kind::Text,
         "parser-syslog" if field.starts_with("syslog.") && LINUX.contains(&field) => Kind::Text,
         "parser-json" if field == "readOnly" => Kind::Boolean,
-        "parser-json" if field == "additionalEventData.bytesTransferredOut" => Kind::Unsigned,
+        "parser-json" if CLOUDTRAIL_TRANSFER_FIELDS.contains(&field) => Kind::Unsigned,
         "parser-json"
             if CLOUDTRAIL.contains(&field)
                 || CLOUDTRAIL_ADDITIONAL.contains(&field)
@@ -270,6 +297,7 @@ pub(super) fn lookup<'a>(parser: &str, name: &'a str) -> Option<Descriptor<'a>> 
         "parser-vpc-flow" if AWS_FLOW.contains(&field) => Kind::Text,
         "parser-azure-flow" if AZURE_FLOW.contains(&field) => Kind::Text,
         "parser-gcp-flow" => GCP_FLOW.iter().find(|(path, _)| *path == field)?.1,
+        "parser-pcap" => PACKET_FIELDS.iter().find(|(path, _)| *path == field)?.1,
         _ => return None,
     };
     Some(Descriptor {
@@ -370,7 +398,7 @@ pub(crate) fn cloudtrail_excerpt(screened: &str, limit: usize) -> Option<String>
         .copied()
         .chain(CLOUDTRAIL_ADDITIONAL.iter().copied())
         .chain(crate::case_aws_key::AWS_ACCESS_KEY_FIELDS.iter().copied())
-        .chain(TYPED_CLOUDTRAIL_ADDITIONAL.iter().copied())
+        .chain(["readOnly", "additionalEventData.bytesTransferredOut"])
     {
         let value = field
             .split('.')
@@ -396,7 +424,7 @@ pub(crate) fn cloudtrail_excerpt(screened: &str, limit: usize) -> Option<String>
             json!(
                 CLOUDTRAIL.len()
                     + CLOUDTRAIL_ADDITIONAL.len()
-                    + TYPED_CLOUDTRAIL_ADDITIONAL.len()
+                    + 2
                     + crate::case_aws_key::AWS_ACCESS_KEY_FIELDS.len()
             ),
         );

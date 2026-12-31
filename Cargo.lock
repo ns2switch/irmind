@@ -2249,7 +2249,7 @@ checksum = "791930b43c0d5973160d90a8f3894509f2b273430f5c5c73b668636d0287c5c0"
 
 [[package]]
 name = "irmind"
-version = "0.8.15"
+version = "0.8.16"
 dependencies = [
  "anyhow",
  "arrow-array",
@@ -2299,6 +2299,7 @@ dependencies = [
  "irmind-mod-mapping-macos",
  "irmind-mod-mapping-network",
  "irmind-mod-mapping-ocsf",
+ "irmind-mod-mapping-pcap",
  "irmind-mod-mapping-route53",
  "irmind-mod-mapping-s3-access",
  "irmind-mod-mapping-syslog",
@@ -2330,6 +2331,7 @@ dependencies = [
  "irmind-mod-parser-macos",
  "irmind-mod-parser-ocsf",
  "irmind-mod-parser-okta",
+ "irmind-mod-parser-pcap",
  "irmind-mod-parser-plaso",
  "irmind-mod-parser-route53",
  "irmind-mod-parser-s3-access",
@@ -2466,11 +2468,13 @@ dependencies = [
  "irmind-mod-mapping-cloudtrail",
  "irmind-mod-mapping-journald-compat",
  "irmind-mod-mapping-json-compat",
+ "irmind-mod-mapping-pcap",
  "irmind-mod-parser-azure-flow",
  "irmind-mod-parser-fdr",
  "irmind-mod-parser-gcp-flow",
  "irmind-mod-parser-json",
  "irmind-mod-parser-linux",
+ "irmind-mod-parser-pcap",
  "irmind-mod-parser-vpc-flow",
  "irmind-security",
  "irmind-sigma",
@@ -2997,6 +3001,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "irmind-mod-mapping-pcap"
+version = "0.1.0"
+dependencies = [
+ "irmind-mapping-contracts",
+ "irmind-mapping-tables",
+]
+
+[[package]]
 name = "irmind-mod-mapping-route53"
 version = "0.1.0"
 dependencies = [
@@ -3322,6 +3334,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "irmind-mod-parser-pcap"
+version = "0.1.0"
+dependencies = [
+ "flate2",
+ "irmind-app",
+ "irmind-domain",
+]
+
+[[package]]
 name = "irmind-mod-parser-plaso"
 version = "0.1.0"
 dependencies = [
@@ -3638,7 +3659,7 @@ dependencies = [
 
 [[package]]
 name = "irmind-tui"
-version = "0.8.15"
+version = "0.8.16"
 dependencies = [
  "anyhow",
  "crossterm",

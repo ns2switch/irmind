@@ -156,6 +156,7 @@ mod entity;
 mod events;
 mod extrema;
 mod neighbors;
+pub(super) mod network;
 mod path;
 mod retained;
 mod scoped;

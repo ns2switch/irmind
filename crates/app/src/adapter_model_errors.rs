@@ -78,6 +78,12 @@ pub enum AdapterModelError {
     ProviderOutputAfterFinish,
     #[error("model: provider output after message_stop")]
     ProviderOutputAfterMessageStop,
+    #[error("model: provider connection interrupted")]
+    ProviderConnectionInterrupted,
+    #[error("model: provider rate limited the request")]
+    ProviderRateLimited,
+    #[error("model: provider server rejected the request")]
+    ProviderServerError,
     #[error("model: provider request failed")]
     ProviderRequestFailed,
     #[error("model: provider response failed")]

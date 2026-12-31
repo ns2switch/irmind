@@ -443,6 +443,7 @@ impl<'env, 'ports> CaseRuntime<'_, 'env, 'ports> {
             self.state.pending_ingest = Some(super::state::PendingIngest {
                 path,
                 copy_original: options.copy_original,
+                capture_acknowledged: false,
                 forced_parser: options.parser,
                 analyst_choices: std::collections::BTreeMap::new(),
                 time_contexts: std::collections::BTreeMap::new(),
@@ -497,6 +498,13 @@ impl<'env, 'ports> CaseRuntime<'_, 'env, 'ports> {
                         members: pending.folder_members.as_ref(),
                         skipped: &pending.folder_skips,
                     },
+                    |notice| {
+                        if pending.capture_acknowledged {
+                            Ok(())
+                        } else {
+                            Err(irmind_app::AppError::CaptureImportConfirmation(notice))
+                        }
+                    },
                     |committed| {
                         if committed.files == 1
                             || committed.files.is_multiple_of(64)
@@ -529,6 +537,7 @@ impl<'env, 'ports> CaseRuntime<'_, 'env, 'ports> {
                         cluster_contexts: &pending.cluster_contexts,
                         default_cluster_context: pending.default_cluster_context.as_ref(),
                         cancel: &cancel,
+                        confirm_capture: !pending.capture_acknowledged,
                     },
                     |done, count, source| {
                         let _ = progress.send(format!("Processed {done}/{count}: {source}"));

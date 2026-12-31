@@ -417,6 +417,44 @@ impl EvidenceGraph for LocalStore {
         Ok(Some(irmind_app::CitationEvidence::Evtx(fields)))
     }
 
+    fn network_summary(
+        &self,
+        id: &CaseId,
+        query: &irmind_domain::network_summary::NetworkSummaryQuery,
+        guard: &dyn irmind_app::ContentGuard,
+        cancel: &CancellationToken,
+    ) -> Result<String, AppError> {
+        if !matches!(
+            CaseScope::parse(&self.get_case(id)?.scope),
+            Ok(CaseScope::LocalOnly)
+        ) {
+            return Err(AppError::Policy(
+                "Network summary requires local case scope".into(),
+            ));
+        }
+        let catalog = self.query_catalog(id)?;
+        let sources = catalog
+            .source_decoders
+            .iter()
+            .filter_map(|(hash, decoder)| {
+                decoder
+                    .as_ref()
+                    .filter(|(parser, version)| {
+                        parser == "parser-pcap" && version == "pcap-source-v1"
+                    })
+                    .map(|_| hash.as_str().to_owned())
+            })
+            .collect::<std::collections::BTreeSet<_>>();
+        if sources.is_empty() {
+            return Err(AppError::Policy(
+                "The case has no authenticated packet capture".into(),
+            ));
+        }
+        self.parquet
+            .queries_for_sources(&catalog.source_names, &sources)
+            .network_summary(id, &catalog.artifacts, query, guard, cancel)
+    }
+
     fn query_indexed_events(
         &self,
         id: &CaseId,

@@ -34,6 +34,7 @@ pub(crate) fn public_tool_error(error: AppError) -> AppError {
         }
         AppError::ParserSelection { .. }
         | AppError::ParserTimeContextRequired { .. }
+        | AppError::CaptureImportConfirmation(_)
         | AppError::ParserClusterContextRequired { .. } => {
             FixedAppError::AdapterPolicy(AdapterPolicyError::ToolSourceNeedsAnalystConfirmation)
                 .into()
@@ -48,6 +49,7 @@ pub(crate) fn public_tool_error(error: AppError) -> AppError {
         | AppError::Cancelled
         | AppError::RemoteTool
         | AppError::ProviderRejectedWithUsage { .. }
+        | AppError::ProviderRetryable { .. }
         | AppError::SourceQuery(_)
         | AppError::Mcp(_)
         | AppError::Hook(_)

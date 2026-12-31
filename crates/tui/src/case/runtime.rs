@@ -297,6 +297,10 @@ impl<'scope> CaseRuntime<'scope, '_, '_> {
     fn finish_task_error(&mut self, label: &str, error: &irmind_app::AppError) -> bool {
         if label == "Ingest" {
             let message = match error {
+                irmind_app::AppError::CaptureImportConfirmation(notice) => {
+                    self.state.capture_import_notice = Some(notice);
+                    Some("Choose whether to import the capture without saved totals.")
+                }
                 irmind_app::AppError::ParserClusterContextRequired {
                     source_name,
                     requirement,

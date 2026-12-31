@@ -6,6 +6,12 @@ Un caso contiene su cadena firmada, referencias a evidencia, grafo Parquet,
 snapshots de skills y ramas de subagentes. Los originales externos al directorio
 de datos permanecen en sus ubicaciones registradas. Sellar hace inmutable el caso.
 
+## Casos de captura
+
+Usa un caso de captura para conservar los totales de red calculados sobre toda la captura al importar. Créalo con `irmind case new --capture "Captura de red" --scope "local only"` o activa los totales con F4 en el formulario de caso nuevo. Importa PCAP o PCAPNG con `irmind ingest <id-del-caso> captura.pcap`. El mismo caso puede contener evidencia de Windows, Linux y CloudTrail.
+
+Los casos de captura se crean solo con ámbito local y usan el formato de caso 13. IRMind v0.8.15 no puede verificarlos ni verificar sus exportaciones. Un caso estándar puede importar una captura con un aviso y una lectura acotada de paquetes, que puede dar resúmenes de red parciales. Un caso existente no se puede convertir. Para obtener los totales, crea un caso de captura local e importa allí los originales.
+
 ## Reapertura de casos grandes y consolidación del índice
 
 Al abrir un caso se autentica su historial de custodia. El panel lateral carga

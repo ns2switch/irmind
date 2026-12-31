@@ -107,12 +107,13 @@ impl SettingsSection {
 }
 
 #[derive(Clone, Copy, Eq, PartialEq)]
-enum RemoteScopeStep {
+enum CaseCreationMode {
     Local,
+    LocalCapture,
     Remote,
 }
 
-impl RemoteScopeStep {
+impl CaseCreationMode {
     fn is_remote(self) -> bool {
         self == Self::Remote
     }
@@ -159,7 +160,7 @@ pub(crate) struct HomeState {
     theme_choice: String,
     form: [String; 9],
     form_field: usize,
-    remote_scope_step: RemoteScopeStep,
+    case_creation_mode: CaseCreationMode,
     verify_form: [String; 2],
     verify_field: usize,
     notice: String,
@@ -246,7 +247,7 @@ impl HomeState {
                 String::new(),
             ],
             form_field: 0,
-            remote_scope_step: RemoteScopeStep::Local,
+            case_creation_mode: CaseCreationMode::Local,
             verify_form: Default::default(),
             verify_field: 0,
             notice: String::new(),

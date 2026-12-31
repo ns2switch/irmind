@@ -18,6 +18,7 @@ pub(super) enum Focus {
 pub(super) struct PendingIngest {
     pub path: std::path::PathBuf,
     pub copy_original: bool,
+    pub capture_acknowledged: bool,
     pub forced_parser: Option<String>,
     pub analyst_choices: BTreeMap<String, String>,
     pub time_contexts: BTreeMap<String, irmind_app::ParserTimeContext>,
@@ -174,6 +175,7 @@ pub(super) struct CaseState {
     pub palette: Option<String>,
     pub picker: Option<PathPicker>,
     pub pending_ingest: Option<PendingIngest>,
+    pub capture_import_notice: Option<&'static str>,
     pub folder_queue: std::collections::VecDeque<crate::workflow::folder::PendingFile>,
     pub folder_current: Option<crate::workflow::folder::PendingFile>,
     pub folder_totals: crate::FolderPass,
@@ -436,6 +438,7 @@ mod tests {
             palette: None,
             picker: None,
             pending_ingest: None,
+            capture_import_notice: None,
             folder_queue: std::collections::VecDeque::new(),
             folder_current: None,
             folder_totals: crate::FolderPass::default(),

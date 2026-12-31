@@ -22,6 +22,8 @@ pub enum AppError {
         "The case write may have committed. Keep its artifacts and reopen the case to check the local head witness."
     )]
     CaseHeadCommitPending,
+    #[error("{0}")]
+    CaptureImportConfirmation(&'static str),
     #[error("operation cancelled")]
     Cancelled,
     #[error("remote tool execution failed")]
@@ -38,6 +40,11 @@ pub enum AppError {
     ProviderRejectedWithUsage {
         reason: crate::AdapterModelError,
         usage: crate::ModelUsage,
+    },
+    #[error("{reason}")]
+    ProviderRetryable {
+        reason: crate::AdapterModelError,
+        retry_after: Option<std::time::Duration>,
     },
     #[error("policy denied: {0}")]
     Policy(String),

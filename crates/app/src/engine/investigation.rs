@@ -36,6 +36,7 @@ struct PreparedInvestigation {
     copied_sources: Vec<String>,
     has_indexed_evtx: bool,
     has_cloudtrail_aggregates: bool,
+    has_local_packets: bool,
     key_scope: InvestigationKeyScope,
 }
 
@@ -46,6 +47,8 @@ struct TurnContext {
     case_lock: std::sync::Mutex<Option<Box<dyn crate::CaseLock>>>,
     budget: crate::CaseBudgetLimits,
     messages: Vec<CompletionMessage>,
+    question_index: usize,
+    compacted_references: std::collections::BTreeSet<String>,
     catalog: Vec<crate::tool_catalog::ToolSpec>,
     cloudtrail_catalog: Option<Vec<crate::tool_catalog::ToolSpec>>,
     has_readable_sources: bool,
@@ -109,7 +112,7 @@ fn system_prompt(
         ""
     };
     let aggregate_guidance = if has_aggregate {
-        "\nFor AWS investigations read the most appropriate available AWS forensic method before querying. Use cloudtrail_aggregate for counts, ranks, denial trends, first/last activity and absence. For aggregate claims, cite the returned [cloudtrail-aggregate:full-content-sha256] in place of the indexed row citation above, including zero with complete acquired coverage. A zero is about the acquired records, not the AWS account. Use event_query for individual records and cite their [source-sha256#record-index]."
+        "\nFor AWS investigations read the most appropriate available AWS forensic method before querying. Use cloudtrail_aggregate for counts, ranks, denial trends, first/last activity and absence. To narrow a query by identity, copy its follow_up field and value. Treat masked values as unavailable filters; never use a resulting zero to claim absence. Support a count, rank, denial trend or absence with the returned [cloudtrail-aggregate:full-content-sha256]. A zero with complete acquired coverage applies to the acquired records. Support a specific event, identity, action, first or last observation with the corresponding row's [source-sha256#record-index]. Cite both when a sentence makes both claims. State each finding once and keep its supporting citations beside it. For transfer totals, state which events reported bytes and use the provided source citations to substantiate individual observations. Use event_query to check a cited or unresolved record."
     } else {
         ""
     };
@@ -268,9 +271,9 @@ impl Engine<'_> {
                 | AppError::Fixed(crate::FixedAppError::AdapterModel(
                     crate::AdapterModelError::UnknownProviderTool,
                 )) => "The provider requested an unknown tool. IRMind rejected that response.",
-                AppError::Model(_) | AppError::ProviderRejectedWithUsage { .. } => {
-                    "The model request or response failed."
-                }
+                AppError::Model(_)
+                | AppError::ProviderRejectedWithUsage { .. }
+                | AppError::ProviderRetryable { .. } => "The model request or response failed.",
                 AppError::InvalidChain(_)
                 | AppError::EvidenceMismatch(_)
                 | AppError::Signature(_) => "The engine could not verify case custody.",
@@ -325,7 +328,7 @@ impl Engine<'_> {
         self.initialize_turn_skills(&case, &mut turn, alert, cancel)
             .await?;
         if let Some(answer) = self
-            .compact_or_finish_budget(&case.id, model, &mut turn, cancel)
+            .compact_or_finish(&case.id, model, &mut turn, 0, cancel)
             .await?
         {
             return Ok(answer);
@@ -373,6 +376,7 @@ impl Engine<'_> {
             copied_sources,
             has_indexed_evtx,
             has_cloudtrail_aggregates,
+            has_local_packets,
             key_scope,
         } = prepared;
         let nonce = uuid::Uuid::new_v4();
@@ -382,7 +386,7 @@ impl Engine<'_> {
             "Scope: {}\nCase: {}\nTimeline:\n{}\nConfirmed findings:\n{}\n{original_access}",
             scope.text, title.text, timeline.text, findings
         );
-        let catalog = self.investigation_tool_catalog(
+        let mut catalog = self.investigation_tool_catalog(
             &screened.text,
             allow_delegation,
             has_readable_sources,
@@ -390,6 +394,9 @@ impl Engine<'_> {
             has_cloudtrail_aggregates.then(crate::tool_catalog::cloudtrail_aggregate),
             key_scope,
         );
+        if has_local_packets {
+            catalog.push(crate::tool_catalog::network_summary());
+        }
         let mut messages = vec![
             CompletionMessage::text(
                 MessageRole::System,
@@ -418,6 +425,8 @@ impl Engine<'_> {
             delegated_rounds: 0,
             case_lock: std::sync::Mutex::new(None),
             budget,
+            question_index: messages.len() - 1,
+            compacted_references: std::collections::BTreeSet::new(),
             messages,
             cloudtrail_catalog: (key_scope == InvestigationKeyScope::CloudTrail)
                 .then(|| catalog.clone()),
@@ -478,10 +487,7 @@ impl Engine<'_> {
         on_text: &(dyn Fn(ModelProgress) + Send + Sync),
     ) -> Result<Option<String>, AppError> {
         let id = &case.id;
-        if let Some(answer) = self
-            .compact_or_finish_budget(id, model, turn, cancel)
-            .await?
-        {
+        if let Some(answer) = self.compact_or_finish(id, model, turn, 0, cancel).await? {
             return Ok(Some(answer));
         }
         let round = self.shared_round_number(id, turn, round).await?;

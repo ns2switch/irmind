@@ -1,6 +1,6 @@
 [package]
 name = "irmind"
-version = "0.8.15"
+version = "0.8.16"
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
@@ -22,7 +22,7 @@ default = [
     "parser-fdr", "mapping-fdr",
     "parser-defender", "mapping-defender",
     "parser-email", "mapping-email",
-    "parser-vpc-flow", "parser-azure-flow", "parser-gcp-flow", "mapping-cloud-flow",
+    "parser-pcap", "parser-vpc-flow", "parser-azure-flow", "parser-gcp-flow", "mapping-cloud-flow",
     "parser-guardduty", "mapping-guardduty",
     "parser-m365", "parser-okta", "mapping-identity",
     "parser-gcp-audit", "mapping-gcp-audit",
@@ -115,6 +115,7 @@ storage-azure = ["dep:irmind-mod-storage-object", "irmind-mod-storage-object/azu
 parser-guardduty = ["dep:irmind-mod-parser-guardduty", "mapping-guardduty"]
 mapping-guardduty = ["dep:irmind-mod-mapping-guardduty"]
 
+parser-pcap = ["dep:irmind-mod-parser-pcap", "dep:irmind-mod-mapping-pcap"]
 parser-vpc-flow = ["dep:irmind-mod-parser-vpc-flow", "mapping-cloud-flow"]
 parser-azure-flow = ["dep:irmind-mod-parser-azure-flow", "mapping-cloud-flow"]
 parser-gcp-flow = ["dep:irmind-mod-parser-gcp-flow", "mapping-cloud-flow"]
@@ -152,6 +153,8 @@ irmind-mod-parser-defender = { path = "../modules/parser-defender", version = "0
 irmind-mod-mapping-defender = { path = "../modules/mapping-defender", version = "0.1.0", optional = true }
 irmind-mod-parser-email = { path = "../modules/parser-email", version = "0.1.0", optional = true }
 irmind-mod-mapping-email = { path = "../modules/mapping-email", version = "0.1.0", optional = true }
+irmind-mod-parser-pcap = { path = "../modules/parser-pcap", version = "0.1.0", optional = true, features = ["ingest"] }
+irmind-mod-mapping-pcap = { path = "../modules/mapping-pcap", version = "0.1.0", optional = true }
 irmind-mod-parser-vpc-flow = { path = "../modules/parser-vpc-flow", version = "0.1.0", optional = true }
 irmind-mod-parser-azure-flow = { path = "../modules/parser-azure-flow", version = "0.1.0", optional = true }
 irmind-mod-parser-gcp-flow = { path = "../modules/parser-gcp-flow", version = "0.1.0", optional = true }
@@ -189,7 +192,7 @@ irmind-http = { path = "../http", version = "0.1.0" }
 irmind-tui = { path = "../tui", version = "0.8.0" }
 irmind-domain = { path = "../domain", version = "0.1.0" }
 irmind-security = { path = "../security", version = "0.1.0" }
-irmind-infra = { path = "../infra", version = "0.1.0" }
+irmind-infra = { path = "../infra", version = "0.1.0", features = ["capture-totals"] }
 irmind-fs = { path = "../fs", version = "0.1.0" }
 irmind-mod-parser-linux = { path = "../modules/parser-linux", version = "0.1.0", optional = true }
 irmind-mod-parser-syslog = { path = "../modules/parser-syslog", version = "0.1.0", optional = true }

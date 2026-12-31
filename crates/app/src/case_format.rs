@@ -9,6 +9,12 @@ pub const CLOUDTRAIL_AGGREGATE_CASE_VERSION: u32 = 9;
 pub const COMMON_EVENT_V2_CASE_VERSION: u32 = 11;
 pub(crate) const CASE_VERSION: u8 = 12;
 pub const NATIVE_KEY_CASE_VERSION: u32 = CASE_VERSION as u32;
+pub(crate) const CAPTURE_CASE_VERSION: u8 = 13;
+pub const PACKET_TOTALS_CASE_VERSION: u32 = CAPTURE_CASE_VERSION as u32;
+
+pub const fn permits_packet_totals(version: u32) -> bool {
+    version == PACKET_TOTALS_CASE_VERSION
+}
 
 pub(crate) fn native_index_root(entries: &[SignedEntry]) -> bool {
     entries
@@ -17,20 +23,26 @@ pub(crate) fn native_index_root(entries: &[SignedEntry]) -> bool {
 }
 
 pub const fn permits_native_keys(version: u32) -> bool {
-    version == NATIVE_KEY_CASE_VERSION
+    matches!(
+        version,
+        NATIVE_KEY_CASE_VERSION | PACKET_TOTALS_CASE_VERSION
+    )
 }
 
 pub const fn permits_common_event_v2(version: u32) -> bool {
     matches!(
         version,
-        COMMON_EVENT_V2_CASE_VERSION | NATIVE_KEY_CASE_VERSION
+        COMMON_EVENT_V2_CASE_VERSION | NATIVE_KEY_CASE_VERSION | PACKET_TOTALS_CASE_VERSION
     )
 }
 
 pub const fn permits_cloudtrail_aggregate(version: u32) -> bool {
     matches!(
         version,
-        CLOUDTRAIL_AGGREGATE_CASE_VERSION | COMMON_EVENT_V2_CASE_VERSION | NATIVE_KEY_CASE_VERSION
+        CLOUDTRAIL_AGGREGATE_CASE_VERSION
+            | COMMON_EVENT_V2_CASE_VERSION
+            | NATIVE_KEY_CASE_VERSION
+            | PACKET_TOTALS_CASE_VERSION
     )
 }
 const LEGACY_CASE_VERSION: u32 = 8;
@@ -65,7 +77,7 @@ impl fmt::Display for CaseFormatError {
                     Some(6) => "IRMind v0.7.x",
                     Some(5) => "IRMind v0.6.x",
                     Some(4) => "IRMind v0.5.x",
-                    Some(version) if version > u32::from(CASE_VERSION) => {
+                    Some(version) if version > PACKET_TOTALS_CASE_VERSION => {
                         "the newer IRMind version"
                     }
                     _ => "the IRMind version",
@@ -142,6 +154,7 @@ pub fn case_root_version(first: &SignedEntry) -> Result<u32, AppError> {
             | CLOUDTRAIL_AGGREGATE_CASE_VERSION
             | COMMON_EVENT_V2_CASE_VERSION
             | NATIVE_KEY_CASE_VERSION
+            | PACKET_TOTALS_CASE_VERSION
     ) {
         return Err(unsupported(CaseFormatError::Case(Some(marker.version))));
     }

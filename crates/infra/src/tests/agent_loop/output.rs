@@ -646,6 +646,34 @@ fn native_length_stop_continues_once_as_one_signed_final_answer() {
 }
 
 #[test]
+fn a_second_length_stop_reports_unanswered_work_and_does_not_request_more() {
+    let (_root, store, engine, id) = engine_fixture();
+    let mut model = output_model("A retained beginning".into(), true, 10);
+    model.truncate_followups = true;
+    let reply = engine
+        .investigate(&id, "Explain the synthetic evidence.", &model)
+        .unwrap();
+    assert!(reply.starts_with("A retained beginning and the final part."));
+    assert!(reply.contains("remain unanswered"));
+    assert_eq!(*model.replies.lock().unwrap(), 2);
+    let entries = store.entries(&id).unwrap();
+    assert_eq!(
+        entries
+            .iter()
+            .filter(|entry| entry.kind == AuditEventKind::FinalAnswer)
+            .count(),
+        1
+    );
+    assert!(
+        !entries
+            .iter()
+            .any(|entry| entry.kind == AuditEventKind::ToolDispatch)
+    );
+    assert_eq!(engine.case_budget(&id).unwrap().usage.model_tokens, 60);
+    engine.verify(&id).unwrap();
+}
+
+#[test]
 fn escaped_text_that_exceeds_a_frame_is_explicitly_marked_and_still_exports() {
     let (root, store, engine, id) = engine_fixture();
     let model = output_model("\"".repeat(700_000), false, 128_000);
@@ -733,4 +761,316 @@ fn a_failed_automatic_continuation_retains_the_received_prefix_and_known_charge(
             .provider_usage_available
     );
     engine.verify(&id).unwrap();
+}
+
+struct InterruptOnce {
+    retry_after: std::time::Duration,
+    requests: Mutex<Vec<serde_json::Value>>,
+}
+
+#[async_trait]
+impl LlmPort for InterruptOnce {
+    fn case_request_bounds(
+        &self,
+        _: &CompletionRequest,
+    ) -> Result<Option<irmind_app::ModelRequestBounds>, AppError> {
+        Ok(Some(irmind_app::ModelRequestBounds {
+            input_tokens: 16_000,
+            output_tokens: std::num::NonZeroU32::new(4_000).unwrap(),
+        }))
+    }
+
+    async fn complete(
+        &self,
+        _: CompletionRequest,
+        _: &CancellationToken,
+    ) -> Result<ModelStream, AppError> {
+        panic!("request must pass through bounded admission")
+    }
+
+    async fn complete_case_request(
+        &self,
+        request: CompletionRequest,
+        _: Option<irmind_app::ModelRequestBounds>,
+        _: &CancellationToken,
+    ) -> Result<ModelStream, AppError> {
+        let mut requests = self.requests.lock().unwrap();
+        let messages = request
+            .messages
+            .iter()
+            .map(|message| {
+                assert!(message.tool_calls.is_empty());
+                (
+                    format!("{:?}", message.role),
+                    &message.content,
+                    &message.tool_call_id,
+                )
+            })
+            .collect::<Vec<_>>();
+        let tools = request
+            .tools
+            .iter()
+            .map(|tool| (tool.name, tool.description, &tool.parameters))
+            .collect::<Vec<_>>();
+        requests.push(serde_json::json!({"messages": messages, "tools": tools}));
+        if requests.len() == 1 {
+            return Err(AppError::ProviderRetryable {
+                reason: irmind_app::AdapterModelError::ProviderServerError,
+                retry_after: Some(self.retry_after),
+            });
+        }
+        Ok(irmind_app::single_completion_stream(
+            ModelResponse {
+                raw: "Synthetic answer.".into(),
+                text: "Synthetic answer.".into(),
+                calls: Vec::new(),
+                truncated: false,
+            },
+            Some(ModelUsage {
+                input_tokens: 20,
+                output_tokens: 2,
+                cache: None,
+            }),
+        ))
+    }
+}
+
+#[test]
+fn retry_preserves_request_and_accounts_for_the_interrupted_reservation() {
+    let (_root, store, engine, id) = engine_fixture();
+    let model = InterruptOnce {
+        retry_after: std::time::Duration::ZERO,
+        requests: Mutex::new(Vec::new()),
+    };
+    let result = engine
+        .investigate(&id, "Read the synthetic case.", &model)
+        .unwrap();
+    assert_eq!(result, "Synthetic answer.");
+    let requests = model.requests.lock().unwrap();
+    assert_eq!(requests.len(), 2);
+    assert_eq!(requests[0], requests[1]);
+    let entries = store.entries(&id).unwrap();
+    assert_eq!(
+        entries
+            .iter()
+            .filter(|entry| entry.kind == AuditEventKind::ModelRequest)
+            .count(),
+        2
+    );
+    assert_eq!(
+        entries
+            .iter()
+            .filter(|entry| entry.kind == AuditEventKind::ModelError)
+            .count(),
+        1
+    );
+    assert_eq!(
+        engine
+            .case_budget(&id)
+            .unwrap()
+            .usage
+            .unconfirmed_model_requests,
+        1
+    );
+}
+
+#[test]
+fn retry_obeys_the_remaining_case_budget() {
+    let (_root, store, engine, id) = engine_fixture();
+    engine
+        .change_case_budget(
+            &id,
+            irmind_app::CaseBudgetLimits {
+                model_tokens: 30_000,
+                tool_calls: 1000,
+                cloud_bytes: 536_870_912_000,
+            },
+            false,
+        )
+        .unwrap();
+    let model = InterruptOnce {
+        retry_after: std::time::Duration::ZERO,
+        requests: Mutex::new(Vec::new()),
+    };
+    engine
+        .investigate(&id, "Read the synthetic case.", &model)
+        .unwrap();
+    assert_eq!(model.requests.lock().unwrap().len(), 1);
+    let entries = store.entries(&id).unwrap();
+    assert_eq!(
+        entries
+            .iter()
+            .filter(|entry| entry.kind == AuditEventKind::ModelRequest)
+            .count(),
+        1
+    );
+    assert_eq!(
+        engine
+            .case_budget(&id)
+            .unwrap()
+            .usage
+            .unconfirmed_model_requests,
+        1
+    );
+}
+
+#[test]
+fn retry_does_not_send_before_a_long_provider_wait() {
+    let (_root, store, engine, id) = engine_fixture();
+    let model = InterruptOnce {
+        retry_after: std::time::Duration::from_secs(30),
+        requests: Mutex::new(Vec::new()),
+    };
+    assert!(matches!(
+        engine.investigate(&id, "Read the synthetic case.", &model),
+        Err(AppError::ProviderRetryable { .. })
+    ));
+    assert_eq!(model.requests.lock().unwrap().len(), 1);
+    let entries = store.entries(&id).unwrap();
+    assert_eq!(
+        entries
+            .iter()
+            .filter(|entry| entry.kind == AuditEventKind::ModelRequest)
+            .count(),
+        1
+    );
+}
+
+#[derive(Clone, Copy)]
+enum SummaryReply {
+    Valid,
+    Cut,
+    Empty,
+    ToolCall,
+}
+
+struct LargeResultBatch {
+    summary: SummaryReply,
+    calls: Vec<irmind_app::ModelToolCall>,
+    initial: Mutex<bool>,
+}
+
+#[async_trait]
+impl LlmPort for LargeResultBatch {
+    async fn complete(
+        &self,
+        request: CompletionRequest,
+        _: &CancellationToken,
+    ) -> Result<ModelStream, AppError> {
+        request.validate()?;
+        let mut initial = self.initial.lock().unwrap();
+        let summarizing = request.tools.is_empty();
+        let (text, calls, truncated) = if std::mem::take(&mut *initial) {
+            (String::new(), self.calls.clone(), false)
+        } else if summarizing {
+            match self.summary {
+                SummaryReply::Valid => ("Résumé intermédiaire. ".repeat(390), Vec::new(), false),
+                SummaryReply::Cut => ("Incomplete summary".into(), Vec::new(), true),
+                SummaryReply::Empty => (String::new(), Vec::new(), false),
+                SummaryReply::ToolCall => (String::new(), self.calls[..1].to_vec(), false),
+            }
+        } else {
+            assert!(request.messages.iter().any(|message| {
+                message.content == "Review the four synthetic observations, please."
+            }));
+            let reference = format!("[{}#0]", "a".repeat(64));
+            assert!(
+                request
+                    .messages
+                    .iter()
+                    .any(|message| message.content.contains(&reference))
+            );
+            ("The synthetic review finished.".into(), Vec::new(), false)
+        };
+        Ok(irmind_app::single_completion_stream(
+            ModelResponse {
+                raw: text.clone(),
+                text,
+                calls,
+                truncated,
+            },
+            None,
+        ))
+    }
+}
+
+#[test]
+fn four_large_tool_results_leave_room_after_context_compaction() {
+    assert!(large_batch_answer(SummaryReply::Valid).contains("The synthetic review finished."));
+}
+
+#[test]
+fn four_large_tool_results_are_preserved_when_compaction_cannot_finish() {
+    for reply in [
+        SummaryReply::Cut,
+        SummaryReply::Empty,
+        SummaryReply::ToolCall,
+    ] {
+        let result = large_batch_answer(reply);
+        assert!(result.contains("The response is incomplete."));
+        assert!(result.contains("4 completed tool results"));
+        assert!(result.contains("Use /continue to resume."));
+    }
+}
+
+fn large_batch_answer(summary: SummaryReply) -> String {
+    let (root, store, engine, case) = engine_fixture();
+    engine
+        .investigate(
+            &case,
+            "Prepare the review.",
+            &output_model("Historical synthetic notes. ".repeat(560), false, 20),
+        )
+        .unwrap();
+    let parser = json_source_parser();
+    let ingest = irmind_app::LargeCaseUseCases {
+        engine: &engine,
+        store: store.as_ref(),
+        parser: &parser,
+    };
+    let calls = (0..4)
+        .map(|number| {
+            let name = format!("sample-{number}.ndjson");
+            let payload = serde_json::json!({
+                "eventTime":"2026-03-01T10:00:00Z",
+                "eventName":"TestObservation",
+                "message":"Observed synthetic input. ".repeat(370),
+                "reference":format!("[{}#0]", "a".repeat(64)),
+                "number":number
+            });
+            fs::write(root.path().join(&name), format!("{payload}\n")).unwrap();
+            let hash = ingest
+                .ingest_local(&case, root.path(), &name, true, &CancellationToken::new())
+                .unwrap();
+            ProposedCall {
+                tool: Tool::EvidenceRead,
+                args: BTreeMap::from([
+                    ("hash".into(), hash.as_str().into()),
+                    ("limit".into(), "20".into()),
+                ]),
+            }
+        })
+        .collect();
+    let model = LargeResultBatch {
+        summary,
+        calls: model_calls(calls),
+        initial: Mutex::new(true),
+    };
+    let result = engine
+        .investigate(
+            &case,
+            "Review the four synthetic observations, please.",
+            &model,
+        )
+        .unwrap();
+    assert_eq!(
+        store
+            .entries(&case)
+            .unwrap()
+            .iter()
+            .filter(|entry| entry.kind == AuditEventKind::ToolResult)
+            .count(),
+        4
+    );
+    result
 }

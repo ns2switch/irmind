@@ -14,6 +14,7 @@
     feature = "mapping-identity",
     feature = "mapping-guardduty",
     feature = "mapping-cloud-flow",
+    feature = "parser-pcap",
     feature = "mapping-s3-access",
     feature = "mapping-elb",
     feature = "mapping-iis-w3c",
@@ -63,6 +64,7 @@ use super::{
     feature = "parser-m365",
     feature = "parser-okta",
     feature = "parser-guardduty",
+    feature = "parser-pcap",
     feature = "parser-vpc-flow",
     feature = "parser-s3-access",
     feature = "parser-elb",
@@ -97,12 +99,16 @@ use irmind_mod_parser_ecs::EcsParser;
 use irmind_mod_parser_eztools::EztoolsParser;
 #[cfg(feature = "parser-hayabusa")]
 use irmind_mod_parser_hayabusa::HayabusaParser;
+#[cfg(feature = "parser-linux")]
+use irmind_mod_parser_linux::LinuxParser;
 #[cfg(feature = "parser-ocsf")]
 use irmind_mod_parser_ocsf::OcsfParser;
 #[cfg(feature = "parser-plaso")]
 use irmind_mod_parser_plaso::PlasoParser;
 #[cfg(feature = "parser-suricata")]
 use irmind_mod_parser_suricata::SuricataParser;
+#[cfg(feature = "parser-syslog")]
+use irmind_mod_parser_syslog::SyslogParser;
 #[cfg(feature = "parser-velociraptor")]
 use irmind_mod_parser_velociraptor::VelociraptorParser;
 #[cfg(feature = "parser-zeek")]
@@ -233,6 +239,7 @@ fn register_enabled_parsers(
         feature = "parser-m365",
         feature = "parser-okta",
         feature = "parser-guardduty",
+        feature = "parser-pcap",
         feature = "parser-vpc-flow",
         feature = "parser-s3-access",
         feature = "parser-elb",
@@ -284,6 +291,7 @@ fn register_enabled_parsers(
     feature = "parser-m365",
     feature = "parser-okta",
     feature = "parser-guardduty",
+    feature = "parser-pcap",
     feature = "parser-vpc-flow",
     feature = "parser-s3-access",
     feature = "parser-elb",
@@ -331,6 +339,7 @@ fn register_parsers(
         feature = "mapping-identity",
         feature = "mapping-guardduty",
         feature = "mapping-cloud-flow",
+        feature = "parser-pcap",
         feature = "mapping-s3-access",
         feature = "mapping-elb",
         feature = "mapping-iis-w3c",
@@ -350,6 +359,7 @@ fn register_parsers(
         feature = "parser-m365",
         feature = "parser-okta",
         feature = "parser-guardduty",
+        feature = "parser-pcap",
         feature = "parser-vpc-flow",
         feature = "parser-fdr",
         feature = "parser-defender",
@@ -383,15 +393,9 @@ fn register_parsers(
     registry.register(Box::new(EztoolsParser), &ModuleConfig::new())?;
 
     #[cfg(feature = "parser-linux")]
-    registry.register(
-        Box::new(irmind_mod_parser_linux::LinuxParser),
-        &ModuleConfig::new(),
-    )?;
+    registry.register(Box::new(LinuxParser), &ModuleConfig::new())?;
     #[cfg(feature = "parser-syslog")]
-    registry.register(
-        Box::new(irmind_mod_parser_syslog::SyslogParser),
-        &ModuleConfig::new(),
-    )?;
+    registry.register(Box::new(SyslogParser), &ModuleConfig::new())?;
 
     #[cfg(feature = "parser-evtx")]
     register_evtx_parser(registry, issues, data_root)?;
@@ -840,6 +844,7 @@ fn register_chronicle(
     feature = "parser-m365",
     feature = "parser-okta",
     feature = "parser-guardduty",
+    feature = "parser-pcap",
     feature = "parser-vpc-flow",
     feature = "parser-fdr",
     feature = "parser-defender",
@@ -851,6 +856,11 @@ fn register_chronicle(
     feature = "parser-falco"
 ))]
 fn register_contextual_parsers(registry: &mut ModuleRegistry) -> Result<()> {
+    #[cfg(feature = "parser-pcap")]
+    registry.register(
+        Box::new(irmind_mod_parser_pcap::PcapParser),
+        &irmind_app::modules::ModuleConfig::new(),
+    )?;
     #[cfg(feature = "parser-fdr")]
     registry.register(
         Box::new(irmind_mod_parser_fdr::FdrParser),

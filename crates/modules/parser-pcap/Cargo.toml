@@ -1,0 +1,17 @@
+[package]
+name = "irmind-mod-parser-pcap"
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[features]
+ingest = ["dep:flate2", "dep:irmind-app", "dep:irmind-domain"]
+
+[dependencies]
+flate2 = { version = "=1.1.10", default-features = false, features = ["miniz_oxide"], optional = true }
+irmind-app = { path = "../../app", version = "0.1.0", optional = true }
+irmind-domain = { path = "../../domain", version = "0.1.0", optional = true }
+
+[lints]
+workspace = true

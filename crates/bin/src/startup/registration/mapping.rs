@@ -29,6 +29,11 @@ const NETWORK_PARSERS: &[&str] = &[
 
 pub(super) fn register(registry: &mut ModuleRegistry) -> Result<()> {
     register_export_mappings(registry)?;
+    #[cfg(feature = "parser-pcap")]
+    registry.register(
+        Box::new(irmind_mod_mapping_pcap::PcapMapping::new()?),
+        &ModuleConfig::new(),
+    )?;
     #[cfg(feature = "mapping-json-compat")]
     registry.register(Box::new(json_compatibility()?), &ModuleConfig::new())?;
     #[cfg(feature = "mapping-journald-compat")]
@@ -413,11 +418,15 @@ mod tests {
         registry
             .add_source_decoder(Arc::new(irmind_mod_parser_entra::EntraSourceDecoder))
             .unwrap();
-        register_identity_decoders(&mut registry);
+        register_additional_decoders(&mut registry);
         register(&mut registry).unwrap();
         check_catalog(&registry);
     }
-    fn register_identity_decoders(registry: &mut ModuleRegistry) {
+    fn register_additional_decoders(registry: &mut ModuleRegistry) {
+        #[cfg(feature = "parser-pcap")]
+        registry
+            .add_source_decoder(Arc::new(irmind_mod_parser_pcap::PcapSourceDecoder))
+            .unwrap();
         #[cfg(feature = "parser-s3-access")]
         registry
             .add_source_decoder(Arc::new(irmind_mod_parser_s3_access::S3AccessSourceDecoder))
@@ -468,6 +477,11 @@ mod tests {
         registry
             .add_source_decoder(Arc::new(irmind_mod_parser_email::EmailSourceDecoder))
             .unwrap();
+        register_cloud_decoders(registry);
+    }
+
+    fn register_cloud_decoders(registry: &mut ModuleRegistry) {
+        let _ = &registry;
         #[cfg(all(feature = "mapping-cloud-flow", feature = "parser-vpc-flow"))]
         registry
             .add_source_decoder(Arc::new(irmind_mod_parser_vpc_flow::VpcFlowSourceDecoder))
@@ -502,12 +516,17 @@ mod tests {
         assert!(catalog.supports_decoder("parser-json", "json-source-v1"));
         assert!(catalog.supports_decoder("parser-linux", "linux-source-v1"));
         assert_eq!(
+            catalog.supports_decoder("parser-pcap", "pcap-source-v1"),
+            cfg!(feature = "parser-pcap")
+        );
+        assert_eq!(
             catalog.supports_decoder("parser-macos", "macos-source-v1"),
             cfg!(feature = "parser-macos")
         );
         assert_eq!(
             catalog.snapshots().unwrap().len(),
-            2 + usize::from(cfg!(feature = "mapping-s3-access"))
+            2 + usize::from(cfg!(feature = "parser-pcap"))
+                + usize::from(cfg!(feature = "mapping-s3-access"))
                 + usize::from(cfg!(feature = "mapping-elb"))
                 + usize::from(cfg!(feature = "mapping-iis-w3c"))
                 + usize::from(cfg!(feature = "mapping-windows-dns"))

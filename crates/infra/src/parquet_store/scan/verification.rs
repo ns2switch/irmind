@@ -13,7 +13,7 @@ impl ParquetStore {
         self.verify_scan_input(case_dir, artifact, spec.cancel, Some(spec.deadline))
     }
 
-    pub(super) fn verify_scan_input(
+    pub(in crate::parquet_store) fn verify_scan_input(
         &self,
         case_dir: &Path,
         artifact: &ParquetArtifact,

@@ -4,6 +4,54 @@ This file records user-visible changes. IRMind remains a pre-release for evaluat
 
 ## Unreleased
 
+## 0.8.16
+
+### English
+
+- Summarize CloudTrail transfer bytes reported by AWS, grouped by identity,
+  access-key pseudonym, source address, bucket, object, or time. Distinguish
+  recorded values, missing values, and values unavailable to the query.
+- Use `event_query` to read cited records and inspect transfer fields.
+- Show individual record citations beside aggregate rows, including first
+  and last observations when they fit. Report omitted rows and help narrow
+  follow-up queries. Identity rows include filters suitable for a follow-up.
+- Reproduce the original CloudTrail writer layout when verifying a case from
+  its original files with the recorded decoder. Earlier verification could
+  reject intact large cases. Update and verify again from the originals.
+- Retry eligible transient model provider failures within the existing case
+  budget. Keep each attempt in the audit trail.
+- Condense long conversations that exceed the context limit. Keep the
+  analyst’s question and complete citations that fit, explain how to recover
+  omitted citations, and warn when the answer is incomplete.
+- Import PCAP and PCAPNG captures offline. Review filtered network metadata,
+  directional wire and data volumes, and possible retransmissions with
+  citations to captured packets. Compute authenticated capture totals during
+  import, with explicit coverage and grouping limits. Capture cases use
+  case format 13 and the unchanged V12 export container.
+
+### Español
+
+- Resume los bytes de transferencia registrados por AWS en CloudTrail. Agrupa
+  por identidad, seudónimo de clave de acceso, dirección de origen, bucket,
+  objeto o tiempo. Distingue entre valores registrados, ausentes y no disponibles.
+- Usa `event_query` para leer los registros citados y consultar los campos de transferencia.
+- Muestra las citas de registro junto a cada fila, con la primera y la última
+  observación cuando caben. Indica qué filas se han omitido y cómo acotar la consulta.
+  Las filas de identidad incluyen filtros válidos para seguir consultando.
+- Reproduce la escritura original de CloudTrail al verificar un caso a partir
+  de sus originales con el decodificador registrado. La verificación anterior
+  podía rechazar casos grandes e intactos. Actualiza y verifica con los originales.
+- Reintenta los fallos transitorios del proveedor que admite el presupuesto
+  del caso. Cada intento queda en la auditoría.
+- Resume conversaciones largas que superan el límite de contexto. Conserva
+  la pregunta y las citas completas que caben, explica cómo recuperar las
+  que se omiten y avisa si la respuesta queda incompleta.
+- Importa capturas PCAP y PCAPNG sin conexión. Consulta los metadatos de red
+  filtrados, los bytes en red y de datos por sentido y las posibles
+  retransmisiones, con citas a los paquetes capturados. Los totales autenticados
+  se calculan al importar y muestran su cobertura y los límites del desglose.
+  Los casos de captura usan el formato 13 y conservan el contenedor V12.
+
 ## 0.8.15
 
 ### English

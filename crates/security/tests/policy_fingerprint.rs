@@ -62,6 +62,18 @@ fn fingerprint_changes_with_screening_bytes_and_versions_only() {
     let parser = target.join("crates/modules/parser-evtx/src/lib.rs");
     fs::create_dir_all(parser.parent().unwrap()).unwrap();
     fs::write(parser, "// Unrelated parser change\n").unwrap();
+    let new_parser = target.join("crates/modules/parser-packet-example/src/lib.rs");
+    fs::create_dir_all(new_parser.parent().unwrap()).unwrap();
+    fs::write(
+        new_parser,
+        "// New source that is independent of existing key policy\n",
+    )
+    .unwrap();
+    let unrelated_package = format!(
+        "{original_lock}\n[[package]]\nname = \"irmind-mod-parser-packet-example\"\nversion = \"0.1.0\"\n"
+    );
+    fs::write(&lock, unrelated_package).unwrap();
+    assert_eq!(fingerprint::policy_sources(&target).unwrap(), initial);
     let lf_lock = original_lock.replace("\r\n", "\n");
     for (lock_contents, newline) in [
         (lf_lock.clone(), "\n"),

@@ -515,3 +515,6 @@ fn resign_native_artifact(
         })
         .collect()
 }
+
+#[cfg(feature = "capture-totals")]
+mod packet_totals;

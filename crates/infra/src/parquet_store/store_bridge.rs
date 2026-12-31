@@ -9,7 +9,7 @@ impl crate::LocalStore {
         request: &irmind_app::MappedIngestRequest<'_>,
     ) -> Result<std::borrow::Cow<'_, super::ParquetStore>, AppError> {
         use irmind_app::case_format::{
-            case_root_version, permits_common_event_v2, permits_native_keys,
+            case_root_version, permits_common_event_v2, permits_native_keys, permits_packet_totals,
         };
         use std::{borrow::Cow, sync::Arc};
 
@@ -28,6 +28,7 @@ impl crate::LocalStore {
         }
         let mut store = self.parquet.clone();
         store.native_index = native_index;
+        store.packet_totals = permits_packet_totals(version);
         if windows_v2 {
             store.mapping_catalog = Some(Arc::new(catalog.for_common_event_v2_case()));
         }

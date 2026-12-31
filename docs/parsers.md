@@ -35,6 +35,7 @@ The parser chooser shows the formats covered by each candidate. If the sample ha
 | AWS VPC Flow Logs | Headered/custom and standard v2 text, gzip, CloudWatch messages | Native column header: 98; headerless v2: 70 and analyst confirmation | Network endpoints/roles, explicit disposition, bytes/packets, account/region and explicit instance host | experimental |
 | Azure flow logs | VNet and NSG JSON containers | Provider category and native flow structure: 98 | Original tuple, precise native epoch, endpoints, explicit disposition, counters, subscription and rule | experimental |
 | GCP VPC Flow Logs | Cloud Logging JSON/NDJSON and entries envelopes | VPC flow logName, connection fields and timestamp: 98 | Endpoint roles, project, observer VM, bytes/packets; missing disposition remains unknown | experimental |
+| Offline packet captures (`parser-pcap`) | PCAP and PCAPNG, plain or gzip | Bounded capture header sample | Filtered connection metadata and network totals in capture cases | experimental |
 | Windows EVTX | Binary EVTX: Security, System, PowerShell, Sysmon | EVTX file magic; 95 | UTC time at 100 ns precision, host, user, process, IP/port and real record offsets | available; experimental |
 | Linux | auth.log/secure, auditd, journald JSON, HTTP common/combined | Authentication tags, audit headers, journal fields or HTTP header; 95 | UTC time, host, user, process, command, IP/port, action/result; bounded audit correlation | experimental |
 | Syslog | RFC 5424, RFC 3164 and `RSYSLOG_FileFormat`, plain or gzip | Timestamp and validated header, with PRI for the RFC formats | UTC time, host, application, PID, facility and severity when present, message and raw data | experimental |
@@ -49,6 +50,12 @@ The parser chooser shows the formats covered by each candidate. If the sample ha
 | Kubernetes audit | Native `audit.k8s.io/v1` Event JSON/NDJSON | Explicit API version and kind; 98 | Original fields and nanosecond timestamps; signed cluster context. Semantic classification is provided separately by mapping modules. | experimental |
 | Falco | JSON/NDJSON detections | Rule, priority, timestamp and output-fields object; 98 | Original rule/output fields and precise time; Kubernetes records require confirmed cluster context. Source detections are not analyst confirmations. | experimental |
 | Declarative | CSV, JSON, NDJSON or bounded regex | Exact header, required JSON pointers or sample regex; at most 70% | Explicit mapping described below | experimental |
+
+## Capture cases
+
+Use a capture case to keep network totals calculated from the whole capture at import. Create one with `irmind case new --capture "Network capture" --scope "local only"`, or enable capture totals with F4 in the new-case form. Import PCAP or PCAPNG with `irmind ingest <case-id> capture.pcap`. The same case can hold Windows, Linux and CloudTrail evidence.
+
+Capture cases are created with local-only scope and use case format 13. IRMind v0.8.15 cannot verify them or their exports. A standard case can import a capture with a warning and bounded packet scans, which may return partial network summaries. An existing case cannot be converted. To get capture totals, create a local capture case and import the originals there.
 
 ## CloudTrail deliveries
 

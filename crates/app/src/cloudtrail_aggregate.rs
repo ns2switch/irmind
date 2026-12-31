@@ -17,6 +17,7 @@ mod commitment;
 pub use commitment::{COMBINATION_SPECIFICATION, CombinationDescriptor};
 mod query;
 mod receipt;
+pub(crate) mod selector;
 pub use receipt::{
     CloudTrailIngestCleanup, current_descriptors, is_evidence_checkpoint, registered_descriptors,
 };
@@ -576,10 +577,10 @@ struct Group {
 
 #[derive(Clone, Debug, Eq, Ord, PartialEq, PartialOrd, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-struct Witness {
-    seconds_utc: i64,
-    subsecond_nanos: u32,
-    coordinate: AggregateCoordinate,
+pub(crate) struct Witness {
+    pub(crate) seconds_utc: i64,
+    pub(crate) subsecond_nanos: u32,
+    pub(crate) coordinate: AggregateCoordinate,
 }
 
 #[derive(Clone, Serialize, Deserialize)]

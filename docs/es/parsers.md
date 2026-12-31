@@ -43,6 +43,7 @@ El selector muestra los formatos que cubre cada candidato. Si la muestra lleva u
 | ECS | NDJSON | Versión de ECS e instante/campos característicos | Evento, host, usuario, origen, destino, proceso, archivo, URL | experimental |
 | OCSF | JSON/NDJSON o Parquet local | Clase, categoría y metadatos; Parquet requiere confirmación | Autenticación, API, red, procesos, archivos y hallazgos | experimental |
 | Herramientas DFIR | Velociraptor, Hayabusa, Chainsaw, plaso, EZTools | Marcadores o cabecera CSV exacta | Instante, host, usuario, proceso, acción y entidades disponibles | experimental |
+| Capturas de red sin conexión (`parser-pcap`) | PCAP y PCAPNG, en fichero o gzip | Muestra acotada de la cabecera | Metadatos de conexión filtrados y totales de red en casos de captura | experimental |
 | Windows EVTX | EVTX binario: Security, System, PowerShell y Sysmon | Firma binaria del fichero EVTX; 95 | UTC con precisión de 100 ns, host, usuario, proceso, IP/puerto y offsets reales | disponible; experimental |
 | Linux | auth.log/secure, auditd, journald JSON y HTTP common/combined | Etiquetas de autenticación, cabecera audit, campos de journald o cabecera HTTP completa | Tiempo, host, usuario, proceso, comando, IP/puertos, acción y resultado; grupos audit parciales | experimental |
 | Syslog | RFC 5424, RFC 3164 y `RSYSLOG_FileFormat`, texto o gzip acotado | Instante y cabecera validada, con PRI para los formatos RFC | Host, aplicación, PID, facility y severity cuando constan, mensaje e instante completo | experimental |
@@ -51,6 +52,12 @@ El selector muestra los formatos que cubre cada candidato. Si la muestra lleva u
 | Auditoría Kubernetes | Event nativo `audit.k8s.io/v1`, JSON/NDJSON | Versión de API y tipo explícitos; 98 | Campos originales, nanosegundos y contexto firmado de clúster. La clasificación semántica corresponde a módulos de mapeo separados. | experimental |
 | Falco | Detecciones JSON/NDJSON | Regla, prioridad, instante y objeto output-fields; 98 | Regla y campos originales, tiempo preciso; los registros Kubernetes requieren contexto de clúster confirmado. Una detección de origen no es una confirmación del analista. | experimental |
 | Declarativo | CSV, JSON, NDJSON o regex acotada | Cabecera exacta, campos JSON o regex; máximo 70 % | Mapeo explícito descrito abajo | experimental |
+
+## Casos de captura
+
+Usa un caso de captura para conservar los totales de red calculados sobre toda la captura al importar. Créalo con `irmind case new --capture "Captura de red" --scope "local only"` o activa los totales con F4 en el formulario de caso nuevo. Importa PCAP o PCAPNG con `irmind ingest <id-del-caso> captura.pcap`. El mismo caso puede contener evidencia de Windows, Linux y CloudTrail.
+
+Los casos de captura se crean solo con ámbito local y usan el formato de caso 13. IRMind v0.8.15 no puede verificarlos ni verificar sus exportaciones. Un caso estándar puede importar una captura con un aviso y una lectura acotada de paquetes, que puede dar resúmenes de red parciales. Un caso existente no se puede convertir. Para obtener los totales, crea un caso de captura local e importa allí los originales.
 
 ## Entregas de CloudTrail
 

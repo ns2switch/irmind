@@ -220,7 +220,7 @@ fn approved_event_query_vectors() {
 fn cloudtrail_investigation_paths_keep_types_and_stay_scoped_to_json() {
     let source = json!({"source": {
         "readOnly": true,
-        "additionalEventData": {"bytesTransferredOut": 4096},
+        "additionalEventData": {"bytesTransferredOut": 4096, "bytesTransferredIn": 16384},
         "userIdentity": {"sessionContext": {"sessionIssuer": {"type": "Role"}}},
         "requestParameters": {"bucketName": "synthetic-bucket", "key": "object"},
         "responseElements": {"accessKey": {"accessKeyId": "synthetic-id"}}
@@ -230,6 +230,10 @@ fn cloudtrail_investigation_paths_keep_types_and_stay_scoped_to_json() {
         (
             "source.additionalEventData.bytesTransferredOut",
             json!(4096),
+        ),
+        (
+            "source.additionalEventData.bytesTransferredIn",
+            json!(16384),
         ),
         (
             "source.userIdentity.sessionContext.sessionIssuer.type",
@@ -372,5 +376,74 @@ fn model_header_counts_native_checks_as_inspected_without_exposing_the_index() {
     assert_eq!(
         text,
         "Event query [2025-01-01T10:00:00Z, 2025-01-01T11:00:00Z): complete 1 sources, 1 files and 8 rows inspected; 0 hits returned.\n"
+    );
+}
+
+#[test]
+fn cloudtrail_iam_selector_uses_only_the_visible_resource_name() -> Result<(), AppError> {
+    let args = |value| {
+        [
+            ("parser".into(), "parser-json".into()),
+            ("from".into(), "2026-01-02T03:04:00Z".into()),
+            ("to".into(), "2026-01-02T03:05:00Z".into()),
+            (
+                "predicates".into(),
+                json!([{
+                    "field":"source.userIdentity.arn","op":"eq","value":value,
+                }])
+                .to_string(),
+            ),
+        ]
+        .into()
+    };
+    let raw =
+        json!({"source":{"userIdentity":{"arn":"arn:aws:iam::123456789012:user/team/Reader"}}});
+    let visible =
+        json!({"source":{"userIdentity":{"arn":"arn:aws:iam::<PHONE_aabbccdd>:user/team/Reader"}}});
+    let hidden = json!({"source":{"userIdentity":{"arn":"arn:aws:iam::<PHONE_aabbccdd>:user/[REDACTED_r1]"}}});
+    assert_eq!(
+        EventQuery::parse_with_argument_feedback(&args(
+            "arn:aws:iam::<PHONE_aabbccdd>:user/team/Reader"
+        ))
+        .err(),
+        Some(crate::cloudtrail_aggregate::selector::MASKED_HELP),
+    );
+    let query = EventQuery::parse(&args("name:user/Reader"))?;
+    let schema = crate::GuardRecordSchema::CloudTrail;
+    assert_eq!(
+        query.matches_fields("parser-json", &raw, &visible, schema),
+        EventMatch::Match
+    );
+    assert_eq!(
+        query.matches_fields("parser-json", &raw, &hidden, schema),
+        EventMatch::Unavailable
+    );
+    let query = EventQuery::parse(&args("name:role/Reader"))?;
+    assert_eq!(
+        query.matches_fields("parser-json", &raw, &visible, schema),
+        EventMatch::Different
+    );
+    Ok(())
+}
+
+#[test]
+fn visible_root_resource_does_not_make_named_identity_queries_partial() {
+    let predicate = Predicate::Eq {
+        field: selector::ARN.to_owned(),
+        value: serde_json::json!("name:assumed-role/Observer/Read"),
+    };
+    let root = serde_json::json!("arn:aws:iam::123456789012:root");
+    let protected_account = serde_json::json!("arn:aws:iam::<PHONE_aabbccdd>:root");
+    assert_eq!(
+        predicate.matches_iam_name(
+            Some(&root),
+            Some(&protected_account),
+            crate::GuardRecordSchema::CloudTrail,
+        ),
+        Some(EventMatch::Different)
+    );
+    assert_eq!(
+        predicate.matches_iam_name(Some(&root), None, crate::GuardRecordSchema::CloudTrail),
+        Some(EventMatch::Unavailable)
     );
 }

@@ -15,6 +15,8 @@ struct Admission {
     reservation: ModelReservation,
 }
 const BOUND_VIOLATION: &str = "provider exceeded the reserved case request bounds";
+const TOKEN_BUDGET_STOP: &str =
+    "The case token budget is exhausted. Review /budget before another request.";
 
 impl Engine<'_> {
     pub(super) async fn record_model_reply(&self, id: &CaseId, text: &str) -> Result<(), AppError> {
@@ -40,19 +42,18 @@ impl Engine<'_> {
         let on_text = |text: &str| on_progress(crate::ModelProgress::TextDelta(text.to_owned()));
         model.output_profile().parameter_value()?;
         let (mut first, usage) = self
-            .model_request_once(id, model, request.clone(), label, cancel, &on_text)
+            .request_with_retry(id, model, &request, label, cancel, on_progress)
             .await?;
+        if first.truncated && !first.calls.is_empty() {
+            first.calls.clear();
+            first.text.push_str("\n\n[The model's tool request was cut off and was not executed. The investigation is incomplete.]");
+            return Ok((first, usage));
+        }
         if !first.truncated || first.text.len() > 1_000_000 || first.text.ends_with(SECURITY_NOTICE)
         {
             return Ok((first, usage));
         }
-        let nonce = request
-            .messages
-            .get(1)
-            .and_then(|m| m.content.strip_prefix("<UNTRUSTED_"))
-            .and_then(|s| s.split_once('>'))
-            .and_then(|(nonce, _)| uuid::Uuid::parse_str(nonce).ok())
-            .map(|nonce| nonce.to_string());
+        let nonce = request_nonce(&request);
         let bounded = model.case_request_bounds(&request)?.is_some();
         let (used, limit) = match self.continuation_budget(id, usage, bounded, nonce).await? {
             ContinuationAdmission::Start { used, limit } => (used, limit),
@@ -98,15 +99,90 @@ impl Engine<'_> {
                 "provider returned tools during a tool-free continuation".into(),
             ));
         }
-        first.text.push_str(&second.text);
+        join_continuation(&mut first.text, &second.text);
         first.text.push_str("\n\n[");
         first.text.push_str(PROVIDER_NOTICE);
         first.text.push_str(" Continued automatically once.]");
+        if second.truncated {
+            first.text.push_str("\n\n[The continuation was also cut off. Sections and citations absent from the received text remain unanswered.]");
+        }
         first.raw = second.raw;
         first.calls.clear();
         first.truncated = second.truncated;
         // The first usage/reply is already committed; callers commit the second.
         Ok((first, second_usage))
+    }
+
+    pub(super) async fn request_with_retry(
+        &self,
+        id: &CaseId,
+        model: &dyn LlmPort,
+        request: &CompletionRequest,
+        label: &str,
+        cancel: &CancellationToken,
+        on_progress: &(dyn Fn(crate::ModelProgress) + Send + Sync),
+    ) -> Result<(ModelResponse, Option<ModelUsage>), AppError> {
+        let on_text = |text: &str| on_progress(crate::ModelProgress::TextDelta(text.to_owned()));
+        let failed = match self
+            .model_request_once(id, model, request.clone(), label, cancel, &on_text)
+            .await
+        {
+            Err(error @ AppError::ProviderRetryable { .. }) => error,
+            other => return other,
+        };
+        let AppError::ProviderRetryable { retry_after, .. } = failed else {
+            return Err(failed);
+        };
+        // Tool calls are handed to the engine only once a response completes.
+        // The failed request has already been audited and charged conservatively.
+        let Some(bounds) = model.case_request_bounds(request)? else {
+            return Err(failed);
+        };
+        let ContinuationAdmission::Start { used, limit } = self
+            .continuation_budget(id, None, true, request_nonce(request))
+            .await?
+        else {
+            return Err(failed);
+        };
+        bounds.require_available(used, limit)?;
+        let delay = retry_after.unwrap_or(std::time::Duration::from_secs(1));
+        if delay > std::time::Duration::from_secs(10) {
+            return Err(failed);
+        }
+        tokio::select! {
+            biased;
+            () = cancel.cancelled() => return Err(AppError::Cancelled),
+            () = tokio::time::sleep(delay) => {}
+        }
+        on_progress(crate::ModelProgress::Notice(format!(
+            "{PROVIDER_NOTICE} Retrying the interrupted request once…"
+        )));
+        self.model_request_once(
+            id,
+            model,
+            request.clone(),
+            &format!("{label};retry=1"),
+            cancel,
+            &on_text,
+        )
+        .await
+    }
+
+    pub(super) async fn compaction_stop_reason(
+        &self,
+        id: &CaseId,
+        nonce: &uuid::Uuid,
+    ) -> Result<Option<&'static str>, AppError> {
+        match self
+            .continuation_budget(id, None, true, Some(nonce.to_string()))
+            .await?
+        {
+            ContinuationAdmission::Start { .. } => Ok(None),
+            ContinuationAdmission::Stop(TOKEN_BUDGET_STOP) => Ok(Some(
+                "The remaining model budget cannot cover history compaction. Review /budget before resuming.",
+            )),
+            ContinuationAdmission::Stop(notice) => Ok(Some(notice)),
+        }
     }
 
     async fn continuation_budget(
@@ -152,9 +228,7 @@ impl Engine<'_> {
         }
         let total = accounted_tokens(used, usage)?;
         if total >= limit {
-            return Ok(ContinuationAdmission::Stop(
-                "The case token budget is exhausted. Review /budget before another request.",
-            ));
+            return Ok(ContinuationAdmission::Stop(TOKEN_BUDGET_STOP));
         }
         if rounds >= self.policy.max_model_rounds_per_turn {
             return Ok(ContinuationAdmission::Stop(
@@ -369,6 +443,16 @@ impl Engine<'_> {
     }
 }
 
+fn request_nonce(request: &CompletionRequest) -> Option<String> {
+    request
+        .messages
+        .get(1)
+        .and_then(|message| message.content.strip_prefix("<UNTRUSTED_"))
+        .and_then(|content| content.split_once('>'))
+        .and_then(|(nonce, _)| uuid::Uuid::parse_str(nonce).ok())
+        .map(|nonce| nonce.to_string())
+}
+
 enum ContinuationAdmission {
     Start { used: u64, limit: u64 },
     Stop(&'static str),
@@ -416,4 +500,62 @@ fn continuing_request(
     ));
     request.tools.clear();
     Ok(request)
+}
+
+/// Prefer an exact overlap over removing whole repeated-looking paragraphs.
+/// A complete citation in either part remains present in the joined answer.
+fn join_continuation(first: &mut String, next: &str) {
+    const MAX_OVERLAP: usize = 2_048;
+    let overlap = (16..=first.len().min(next.len()).min(MAX_OVERLAP))
+        .rev()
+        .find(|&length| {
+            let start = first.len() - length;
+            first.is_char_boundary(start)
+                && next.is_char_boundary(length)
+                && first.as_bytes()[start..] == next.as_bytes()[..length]
+        })
+        .or_else(|| {
+            let open = first.rsplit_once('[')?.1;
+            let citation_prefix = !open.is_empty()
+                && open.len() < 96
+                && (open
+                    .bytes()
+                    .all(|byte| byte.is_ascii_hexdigit() || byte == b'#')
+                    || "cloudtrail-aggregate:".starts_with(open)
+                    || open
+                        .strip_prefix("cloudtrail-aggregate:")
+                        .is_some_and(|hash| hash.bytes().all(|byte| byte.is_ascii_hexdigit())));
+            let starting_again = next
+                .strip_prefix('[')
+                .is_some_and(|start| start.starts_with(open));
+            (citation_prefix && starting_again).then_some(open.len() + 1)
+        })
+        .unwrap_or(0);
+    first.push_str(&next[overlap..]);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::join_continuation;
+
+    #[test]
+    fn joins_exact_overlap_with_citations_and_utf8() {
+        let citation = format!("[{}#123]", "ab".repeat(32));
+        let shared = format!("Observación confirmada {citation}");
+        let mut answer = format!("First. {shared}");
+        join_continuation(
+            &mut answer,
+            &format!("{shared}. A different result followed."),
+        );
+        assert_eq!(
+            answer,
+            format!("First. {shared}. A different result followed.")
+        );
+        let mut cut = format!("Result {}", &citation[..45]);
+        join_continuation(&mut cut, &format!("{citation}."));
+        assert_eq!(cut, format!("Result {citation}."));
+        let mut cut_early = format!("Result {}", &citation[..3]);
+        join_continuation(&mut cut_early, &format!("{citation}."));
+        assert_eq!(cut_early, format!("Result {citation}."));
+    }
 }

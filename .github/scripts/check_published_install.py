@@ -30,8 +30,8 @@ def main():
     with tempfile.TemporaryDirectory(prefix="irmind-install-check-", dir=Path.home()) as temporary:
         root = Path(temporary)
         clean = install(release, root / "clean")
-        if release == "v0.8.15":
-            install("v0.8.14", root / "upgrade")
+        if release == "v0.8.16":
+            install("v0.8.15", root / "upgrade")
             upgraded = install(release, root / "upgrade")
             for fresh, updated in zip(clean, upgraded, strict=True):
                 if not cmp(fresh, updated, shallow=False):

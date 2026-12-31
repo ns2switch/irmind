@@ -190,6 +190,7 @@ fn initial_state(
         palette: None,
         picker: None,
         pending_ingest: None,
+        capture_import_notice: None,
         folder_queue: std::collections::VecDeque::new(),
         folder_current: None,
         folder_totals: crate::FolderPass::default(),

@@ -13,7 +13,7 @@ impl ParquetStore {
         seed: &[ParquetArtifact],
         cancel: &CancellationToken,
     ) -> Result<Vec<ParquetArtifactV3>, AppError> {
-        if artifact.core().builder_version != irmind_domain::COMMON_EVENT_DIRECT_BUILDER {
+        if !irmind_domain::is_direct_builder(&artifact.core().builder_version) {
             return Err(AppError::Policy(
                 "this Parquet construction recipe is retired; reconstruct with the version that created the case".into(),
             ));

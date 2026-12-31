@@ -49,7 +49,7 @@ def main():
         script.write_text(source, encoding="utf-8")
         clean = root / "clean"
         upgrade = root / "upgrade"
-        run_installer(Path("install.ps1").resolve(), "v0.8.14", upgrade, os.environ)
+        run_installer(Path("install.ps1").resolve(), "v0.8.15", upgrade, os.environ)
         env = os.environ | {"IRMIND_REHEARSAL_ASSETS": str(assets)}
         for installed in (clean, upgrade):
             run_installer(script, f"v{version}", installed, env)

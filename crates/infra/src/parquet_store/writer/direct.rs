@@ -4,6 +4,7 @@ use super::{
     Path, RecordBatch, RecordRow, StagedArtifact, invalid_source, precise, table_batches,
 };
 use crate::parquet_store::partitioning::Allocator;
+use crate::parquet_store::query::network::totals::{GroupBudget, PacketTotals};
 use crate::parquet_store::scan::event_query::cloudtrail_hourly::{
     capture::{Capture, Scratch},
     filter::Filter,
@@ -96,6 +97,8 @@ pub(in crate::parquet_store) struct DirectWriting<'guard> {
     capture_failed: bool,
     capture_slots: u32,
     captured_files: BTreeMap<u32, (String, u64)>,
+    packet_guard: Option<&'guard dyn irmind_app::ContentGuard>,
+    packet_budget: Option<GroupBudget>,
     buffered: usize,
     inflight: usize,
     profile: Option<Arc<crate::parquet_store::ParquetProfile>>,
@@ -129,6 +132,8 @@ impl<'guard> DirectWriting<'guard> {
             capture_failed: false,
             capture_slots: 0,
             captured_files: BTreeMap::new(),
+            packet_budget: None,
+            packet_guard: None,
             buffered: 0,
             inflight: 0,
             profile,
@@ -163,6 +168,15 @@ impl<'guard> DirectWriting<'guard> {
         quota: Option<Arc<crate::parquet_store::mapped::CaptureQuota>>,
     ) -> Self {
         self.quota = quota;
+        self
+    }
+
+    pub(in crate::parquet_store) fn with_packet_totals(
+        mut self,
+        guard: Option<&'guard dyn irmind_app::ContentGuard>,
+    ) -> Self {
+        self.packet_guard = guard.filter(|_| self.parser.0 == "parser-pcap");
+        self.packet_budget = self.packet_guard.map(|_| GroupBudget::default());
         self
     }
 
@@ -340,6 +354,23 @@ impl<'guard> DirectWriting<'guard> {
             live.sources.extend(sources);
             live.touched = self.clock;
             live.sink.append(&slice)?;
+            if let Some((totals, budget)) = live
+                .sink
+                .packet_totals
+                .as_mut()
+                .zip(self.packet_budget.as_mut())
+            {
+                for row in records.get(row_start..end).ok_or_else(invalid_source)? {
+                    totals.observe(
+                        &row.text,
+                        &row.hash,
+                        row.index,
+                        row.time,
+                        self.packet_guard,
+                        budget,
+                    )?;
+                }
+            }
             if let Some(slot) = live.capture_slot
                 && self.aggregate_guard.is_some()
                 && !self.capture_failed
@@ -430,7 +461,7 @@ impl<'guard> DirectWriting<'guard> {
         // Recheck the private parent at file creation even when callers reuse
         // the case path across many buffered rows.
         irmind_fs::private_dir(dir).map_err(super::storage)?;
-        let sink = ArtifactSink::new(
+        let mut sink = ArtifactSink::new(
             dir,
             &self.hash,
             partition,
@@ -441,6 +472,10 @@ impl<'guard> DirectWriting<'guard> {
                 .as_ref()
                 .map(crate::parquet_store::mapped::CaptureQuota::lease),
         )?;
+        sink.packet_recipe = self.packet_budget.is_some();
+        if sink.packet_recipe && key.1 == ArtifactKind::Events {
+            sink.packet_totals = Some(PacketTotals::default());
+        }
         let cloudtrail = key.1 == ArtifactKind::Events
             && self.aggregate_guard.is_some()
             && !self.capture_failed

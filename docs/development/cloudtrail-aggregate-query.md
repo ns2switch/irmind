@@ -51,6 +51,17 @@ Narrowing row queries using the aggregate is tracked in [#543](https://github.co
 Use `common.source.ip` for a normalized IP when following a pivot back to
 `event_query`.
 
+Use `activity` for first and last observations of an ARN, a case access-key
+pseudonym, or an address. Compare exact counts or ranks over separate UTC
+intervals to check a change in behavior. For an issued session, inspect the
+issuing event's `source.responseElements.credentials.accessKeyId` and query
+subsequent use through `source.userIdentity.accessKeyId` with that pseudonym.
+The records must establish the relationship.
+
+Use a typed action, service or error filter in `event_query` to benefit from
+the native index. A string in a free-text search can occur anywhere in the
+record, so a different native key alone cannot rule out a text match.
+
 Count and absence queries return the confirmed minimum and the possible upper
 bound when coverage allows one. A zero is conclusive only when both bounds are
 zero. Rankings distinguish a confirmed first place from a rank that could
@@ -63,7 +74,7 @@ activity from outside that scope, including through a zero or distinct count.
 A query under an organization grant requires independently scoped inputs
 before aggregation and proof of which inputs it covered.
 
-Case format 9 builds the signed combination table after local ingestion.
+Local CloudTrail ingestion builds the signed combination table in cases that support it.
 Its descriptor commits to the authenticated inventories and coverage. The
 temporary reduction database is private to the case and is discarded after
 publishing the ordered, dictionary-compressed Parquet.
@@ -73,7 +84,7 @@ the answer. Buckets are UTC dates or RFC 3339 hours, and observation endpoints
 use RFC 3339. A distinct ranking states its dimension and provides each
 group's confirmed event count separately from its distinct value count.
 
-Each aggregate result returns `[cloudtrail-aggregate:<content_sha256>]`
+Each signed combination-table result returns `[cloudtrail-aggregate:<content_sha256>]`
 before any row citations, including results with zero matches. For each
 aggregate citation in an answer, IRMind checks that the digest is registered
 in the case's authenticated audit chain and that the model received it as a
@@ -86,3 +97,50 @@ verifiable only in the local case. The package still verifies row coordinates
 and signatures. Independent aggregate recalculation in V12 is tracked in
 [#539](https://github.com/ns2switch/irmind/issues/539). Scope-aware aggregation is
 tracked in [#541](https://github.com/ns2switch/irmind/issues/541).
+
+Each displayed row carries its first resolved source citation and, when
+different and within the response budget, its last. If the first coordinate
+is unavailable, the response gives a narrowly timed `event_query` to
+inspect matching records. The response counts omitted rows and describes how
+to narrow the query for more results. Cite the signed summary for totals,
+rankings and absences. Cite individual records when stating which identity
+performed a specific action or when a particular observation occurred.
+
+If the account portion of an IAM ARN is masked, a count or rank can filter
+`aws.cloudtrail.user_identity.arn` by `name:user/Name` or `name:role/Name`.
+This compares the exact IAM resource name, including case, and can match more
+than one account. Group by ARN to keep those identities separate. STS session
+labels are not IAM resource names. [AWS IAM identifiers](https://docs.aws.amazon.com/IAM/latest/UserGuide/reference_identifiers.html)
+
+## Reported transfer volume
+
+Use `operation=transfer` for `additionalEventData.bytesTransferredIn` and
+`additionalEventData.bytesTransferredOut`. Set `transfer_group` to `identity`,
+`access_key`, `address`, `bucket` or `object`, or leave it at `all`. Object
+groups include the bucket when it is available. The optional `object_prefix`
+matches the beginning of the guarded object key. Set `grain` to `day` or
+`hour` for UTC buckets. Exact filters can narrow the source-native action,
+service or error before the original records are read.
+
+AWS documents the counters from the reporting service's perspective. A
+downloaded object can contribute to the outbound counter and an upload to
+the inbound counter. The service can also report bytes for other API
+operations or for errors. The counters alone establish neither the size of
+an object nor data exfiltration. See [AWS Transfer Family download events](https://docs.aws.amazon.com/transfer/latest/userguide/cloudtrail-logging.html),
+[AWS S3 Tables event examples](https://docs.aws.amazon.com/AmazonS3/latest/userguide/s3-tables-log-files.html)
+and [AWS directory-bucket event examples](https://docs.aws.amazon.com/AmazonS3/latest/userguide/s3-express-log-files.html).
+
+The result lists the number of matching events with each counter, without
+it, and with an unavailable value. Only visible nonnegative integer values
+contribute to the sum. A recorded zero is valid. An absent value adds no
+number and can leave the result a partial sum. A scan limit or an acquisition
+gap also makes the result partial. Directional sums are decimals represented
+as strings to preserve integer precision. The result gives sample citations
+of the signed rows used in the reduction. Use `event_query` with
+`source.additionalEventData.bytesTransferredIn` and
+`source.additionalEventData.bytesTransferredOut` to inspect those fields.
+
+This operation reads the authenticated event rows. It writes no fields into
+the signed CloudTrail combination table or the export. Every candidate passes
+through the existing row ContentGuard before its counters and grouping fields
+can contribute to the response.

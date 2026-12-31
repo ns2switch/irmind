@@ -196,7 +196,7 @@ pub(super) fn verified_record_schema(
             return Ok(match manifest.parser_id.as_str() {
                 "parser-evtx" => Some(GuardRecordSchema::Evtx),
                 "parser-json" => Some(json_guard_schema(entries, &manifest.source.sha256)?),
-                "parser-entra" => Some(GuardRecordSchema::Generic),
+                "parser-entra" | "parser-pcap" => Some(GuardRecordSchema::Generic),
                 _ => None,
             });
         }

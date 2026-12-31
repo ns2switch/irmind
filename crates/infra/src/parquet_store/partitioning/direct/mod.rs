@@ -78,6 +78,7 @@ impl ParquetStore {
             .map(|capture| capture.pool().clone());
         let mut writing =
             DirectWriting::new(hash.clone(), identity, routes.clone(), self.profile.clone())
+                .with_packet_totals(request.native_guard.filter(|_| self.packet_totals))
                 .with_capture_quota(quota.clone())
                 .with_cloudtrail_guard(
                     request.cloudtrail_guard,
@@ -112,6 +113,7 @@ impl ParquetStore {
             if let Some((path, source_hash)) = disorder {
                 drop(writing);
                 writing = DirectWriting::new(hash, identity, routes, self.profile.clone())
+                    .with_packet_totals(request.native_guard.filter(|_| self.packet_totals))
                     .with_capture_quota(quota)
                     .with_cloudtrail_guard(
                         request.cloudtrail_guard,
@@ -176,6 +178,7 @@ impl ParquetStore {
             routes,
             self.profile.clone(),
         )
+        .with_packet_totals(request.native_guard.filter(|_| self.packet_totals))
         .with_capture_quota(Some(quota))
         .with_cloudtrail_guard(
             request.cloudtrail_guard,
@@ -281,7 +284,8 @@ impl ParquetStore {
                 slots,
                 slots.get() * (64 * 1024 * 1024),
             )
-            .with_decoded_byte_ceiling(input.decode_budget.decoded_byte_ceiling());
+            .with_decoded_byte_ceiling(input.decode_budget.decoded_byte_ceiling())
+            .with_packet_ceiling(input.decode_budget.packet_ceiling());
         }
         Ok(inputs)
     }

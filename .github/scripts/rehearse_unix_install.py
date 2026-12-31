@@ -71,7 +71,7 @@ def main():
         script.write_text(shell_fixture(original.read_text(encoding="utf-8")), encoding="utf-8")
         env = os.environ | {"IRMIND_REHEARSAL_ASSETS": str(assets)}
         install(script, version, root / "clean", env)
-        install(original, "v0.8.14", root / "upgrade", os.environ)
+        install(original, "v0.8.15", root / "upgrade", os.environ)
         install(script, version, root / "upgrade", env)
         for directory in ("clean", "upgrade"):
             for name, file in names.items():

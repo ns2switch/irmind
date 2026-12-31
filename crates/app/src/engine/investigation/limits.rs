@@ -1,7 +1,7 @@
-use super::TurnContext;
+use super::{TurnContext, compaction::context_bytes};
 use crate::{
     AppError, AuditEventKind, CancellationToken, CaseId, CompletionMessage, CompletionRequest,
-    Engine, LlmPort, MessageRole, ModelProgress,
+    Engine, LlmPort, MessageRole, ModelProgress, ModelResponse, ModelUsage,
 };
 
 #[derive(Clone, Copy)]
@@ -105,7 +105,25 @@ impl Engine<'_> {
                 .finish_answer(id, &format!("{summary}\n\n{notice} {hint}"), cancel)
                 .await;
         }
-        let request = limit_summary_request(turn, reason, hint);
+        let instruction = CompletionMessage::text(
+            MessageRole::System,
+            format!(
+                "The {reason} was reached. Summarize verified findings and pending work. Do not use tools. End with: {hint}"
+            ),
+        );
+        let reserve = context_bytes(std::slice::from_ref(&instruction));
+        if let Some(answer) = self
+            .compact_or_finish(id, model, turn, reserve, cancel)
+            .await?
+        {
+            return Ok(answer);
+        }
+        let mut messages = turn.messages.clone();
+        messages.push(instruction);
+        let request = CompletionRequest {
+            messages,
+            tools: Vec::new(),
+        };
         let sent_aggregates = turn.aggregates_in_request(&request);
         on_text(ModelProgress::RoundStarted {
             round: self.policy.max_model_rounds_per_turn,
@@ -131,6 +149,24 @@ impl Engine<'_> {
             other => other?,
         };
         turn.delivered_aggregates.extend(sent_aggregates);
+        self.finish_limited_reply(
+            id,
+            turn,
+            (answer, usage),
+            &format!("{notice} {hint}"),
+            cancel,
+        )
+        .await
+    }
+
+    async fn finish_limited_reply(
+        &self,
+        id: &CaseId,
+        turn: &TurnContext,
+        (answer, usage): (ModelResponse, Option<ModelUsage>),
+        notice: &str,
+        cancel: &CancellationToken,
+    ) -> Result<String, AppError> {
         if !answer.calls.is_empty() {
             return Err(AppError::Model(
                 "provider returned tools when none were offered".into(),
@@ -151,17 +187,7 @@ impl Engine<'_> {
         if answer.truncated {
             summary.push_str("\n[Model summary cut off by output limit]");
         }
-        self.finish_turn_answer(id, &format!("{summary}\n\n{notice} {hint}"), turn, cancel)
+        self.finish_turn_answer(id, &format!("{summary}\n\n{notice}"), turn, cancel)
             .await
-    }
-}
-
-fn limit_summary_request(turn: &TurnContext, reason: &str, hint: &str) -> CompletionRequest {
-    let mut messages = turn.messages.clone();
-    messages.push(CompletionMessage::text(MessageRole::System,
-        format!("The {reason} was reached. Summarize verified findings and pending work. Do not use tools. End with: {hint}")));
-    CompletionRequest {
-        messages,
-        tools: Vec::new(),
     }
 }

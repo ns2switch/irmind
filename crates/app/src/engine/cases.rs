@@ -303,6 +303,49 @@ impl<'a> Engine<'a> {
         severity: Severity,
         scope: &str,
     ) -> Result<Case, AppError> {
+        self.create_case_with_version(title, severity, scope, CASE_CREATION_VERSION)
+    }
+
+    /// Create a case whose signed root authorizes offline packet summaries.
+    pub fn create_capture_case(
+        &self,
+        title: &str,
+        severity: Severity,
+        scope: &str,
+    ) -> Result<Case, AppError> {
+        self.create_case_with_version(
+            title,
+            severity,
+            scope,
+            crate::case_format::CAPTURE_CASE_VERSION,
+        )
+    }
+
+    /// Advice for a planned PCAP import.
+    pub fn packet_import_notice(&self, id: &CaseId) -> Result<Option<&'static str>, AppError> {
+        let entries = self.audit_log.entries(id)?;
+        let root = entries.first().ok_or(AppError::InvalidChain(0))?;
+        let version = crate::case_format::case_root_version(root)?;
+        if crate::case_format::permits_packet_totals(version) {
+            return Ok(None);
+        }
+        let case = self.repo.get_case(id)?;
+        let scope = CaseScope::parse(&case.scope)
+            .map_err(|_| AppError::Fixed(crate::FixedAppError::PolicyInvalidStructuredScope))?;
+        Ok(Some(if scope == CaseScope::LocalOnly {
+            r#"This case does not save capture totals. Network summaries can be partial for large captures. This case cannot be converted. Create a capture case with `irmind case new --capture "Network capture" --scope "local only"` and import the capture there."#
+        } else {
+            r#"This case has remote scope and cannot save capture totals. Network summaries can be partial for large captures. This case cannot be converted. Create a separate local capture case with `irmind case new --capture "Network capture" --scope "local only"` and import the capture there."#
+        }))
+    }
+
+    fn create_case_with_version(
+        &self,
+        title: &str,
+        severity: Severity,
+        scope: &str,
+        version: u8,
+    ) -> Result<Case, AppError> {
         self.require_attended_analyst("create case")?;
         if title.trim().is_empty()
             || title.len() > 200
@@ -315,6 +358,13 @@ impl<'a> Engine<'a> {
         }
         let parsed_scope = CaseScope::parse(scope)
             .map_err(|_| AppError::Fixed(crate::FixedAppError::PolicyInvalidStructuredScope))?;
+        if version == crate::case_format::CAPTURE_CASE_VERSION
+            && parsed_scope != CaseScope::LocalOnly
+        {
+            return Err(AppError::Policy(
+                "Packet capture cases require local-only scope.".into(),
+            ));
+        }
         self.validate_policy_ceiling(&parsed_scope)?;
         let id = CaseId::parse(&uuid::Uuid::new_v4().to_string())
             .map_err(|_| AppError::InvalidCaseId)?;
@@ -331,7 +381,7 @@ impl<'a> Engine<'a> {
             crate::AuditOrigin::System,
             irmind_domain::AuditEventKind::CaseCreated,
             &serde_json::to_string(&CaseCreatedEvent {
-                version: CASE_CREATION_VERSION,
+                version,
                 title: title.to_owned(),
                 severity: Some(severity.as_str().to_owned()),
                 scope: scope.to_owned(),
