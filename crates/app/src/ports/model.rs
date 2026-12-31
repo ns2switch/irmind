@@ -1,6 +1,11 @@
+mod context;
 use crate::{
     AppError, CancellationToken, ContentGuard, Deserialize, ProposedCall, Screened, Serialize,
     SignedEntry, Stream, StreamExt, async_trait, tool_catalog,
+};
+pub use context::{
+    LEGACY_CONTEXT_BYTES, MAX_REQUEST_BYTES, MAX_REQUEST_INPUT_TOKENS, ModelContextProfile,
+    ProviderContextWindow,
 };
 mod cache;
 pub(crate) mod output;
@@ -367,6 +372,10 @@ impl CompletionRequest {
 pub trait LlmPort: Send + Sync {
     fn descriptor(&self) -> String {
         "unspecified".into()
+    }
+
+    fn context_profile(&self) -> ModelContextProfile {
+        ModelContextProfile::default()
     }
 
     fn output_profile(&self) -> ModelOutputProfile {

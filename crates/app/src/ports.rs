@@ -18,11 +18,12 @@ pub use local::{
     Repository, Signer, SourceParallelism, StreamingEventParser, VerifiedIndexedCase, Verifier,
 };
 pub use model::{
-    CacheUsage, CacheWriteLifetime, CompletionMessage, CompletionRequest, LlmPort, MessageRole,
+    CacheUsage, CacheWriteLifetime, CompletionMessage, CompletionRequest, LEGACY_CONTEXT_BYTES,
+    LlmPort, MAX_REQUEST_BYTES, MAX_REQUEST_INPUT_TOKENS, MessageRole, ModelContextProfile,
     ModelEvent, ModelOutputProfile, ModelPricing, ModelProgress, ModelRequestBounds, ModelResponse,
-    ModelStream, ModelToolCall, ModelUsage, OutputParameterRequirement, TurnToolOutcome,
-    UsageEvent, collect_model_stream, collect_model_stream_with_progress, screen_model_preview,
-    single_completion_stream, summarize_usage,
+    ModelStream, ModelToolCall, ModelUsage, OutputParameterRequirement, ProviderContextWindow,
+    TurnToolOutcome, UsageEvent, collect_model_stream, collect_model_stream_with_progress,
+    screen_model_preview, single_completion_stream, summarize_usage,
 };
 pub use object_source::{ObjectEntry, ObjectSource, ObjectSourceOutput, ObjectStream};
 pub use remote::{CloudAuditPort, EdrPort, InternalIntelPort, SiemPort, ThreatIntelPort};

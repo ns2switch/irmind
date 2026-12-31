@@ -554,30 +554,28 @@ impl Engine<'_> {
                 crate::FixedAppError::AdapterModel(crate::AdapterModelError::UnknownProviderTool)
                 | crate::FixedAppError::AdapterPolicy(crate::AdapterPolicyError::UnknownProviderTool),
             )) => {
-                let summary = self.completed_work_summary(id).await?;
                 return self
-                    .finish_answer(
-                        id,
-                        &format!("{summary}\n\n{UNKNOWN_TOOL_WITHOUT_USAGE}"),
-                        cancel,
-                    )
+                    .finish_unknown_tool_without_usage(id, cancel)
                     .await
                     .map(Some);
             }
             other => other?,
         };
-        let used_tokens = self.used_model_tokens(id).await?;
         turn.delivered_aggregates.extend(sent_aggregates);
-        let (answer, quota_exhausted) = self
-            .record_round_response(id, (answer, usage), used_tokens, turn.budget.model_tokens)
-            .await?;
-        self.handle_round_response(
-            case,
-            model,
-            turn,
-            (answer, quota_exhausted),
+        self.handle_round_response(case, model, turn, (answer, usage), cancel, on_text)
+            .await
+    }
+
+    async fn finish_unknown_tool_without_usage(
+        &self,
+        id: &CaseId,
+        cancel: &CancellationToken,
+    ) -> Result<String, AppError> {
+        let summary = self.completed_work_summary(id).await?;
+        self.finish_answer(
+            id,
+            &format!("{summary}\n\n{UNKNOWN_TOOL_WITHOUT_USAGE}"),
             cancel,
-            on_text,
         )
         .await
     }
@@ -631,12 +629,15 @@ impl Engine<'_> {
         case: &Case,
         model: &dyn LlmPort,
         turn: &mut TurnContext,
-        response: (ModelResponse, bool),
+        response: (ModelResponse, Option<crate::ModelUsage>),
         cancel: &CancellationToken,
         on_text: &(dyn Fn(ModelProgress) + Send + Sync),
     ) -> Result<Option<String>, AppError> {
         let id = &case.id;
-        let (mut answer, quota_exhausted) = response;
+        let used = self.used_model_tokens(id).await?;
+        let (mut answer, quota_exhausted) = self
+            .record_round_response(id, response, used, turn.budget.model_tokens)
+            .await?;
         if turn.key_scope == InvestigationKeyScope::CloudTrail {
             for call in &mut answer.calls {
                 call.redact_cloudtrail_key_arguments(self.guard.as_ref())?;

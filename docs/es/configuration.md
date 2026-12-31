@@ -12,6 +12,24 @@ y la investigación no puede cargar métodos con `skill_read` ni mediante un
 atajo. La opción también se aplica a los métodos de las tareas delegadas.
 Los recibos firmados existentes siguen siendo verificables.
 
+## Contexto del modelo
+
+El espacio predeterminado para el historial es de 48.000 bytes. Conserva el
+comportamiento de compactación existente y también se aplica a modelos
+locales o puntos de conexión desconocidos. Puedes elegir otro valor con
+el parámetro no secreto del módulo `IRMIND_MODEL_CONTEXT_BYTES`.
+
+Con límites mayores, IRMind empieza a resumir al 75 % del espacio efectivo
+y procura reducirlo al 45 %. Del contexto del proveedor se reservan la
+salida máxima, las definiciones de herramientas y la estructura de la
+petición. Los techos son 128.000 tokens de entrada y 512.000 bytes
+serializados. IRMind usa una cota de un token por byte serializado más
+la estructura del mensaje. Los hashes también se cuentan con esa cota.
+Si cambia el modelo, la siguiente petición usa sus límites. Para un
+límite ampliado, la auditoría registra el valor usado en los registros
+firmados de petición existentes. Las fuentes y la fecha de consulta
+figuran en la [documentación en inglés](../configuration.md#model-context).
+
 ## Salida del modelo
 
 Las peticiones del caso reservan entrada y salida antes de enviar una llamada

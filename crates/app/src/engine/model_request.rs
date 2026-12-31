@@ -392,7 +392,8 @@ impl Engine<'_> {
             return Err(AppError::Cancelled);
         }
         let bounds = model.case_request_bounds(&request)?;
-        let accounting = self.admit_model_request(id, bounds, label).await?;
+        let label = admitted_context_label(label, model.context_profile(), bounds)?;
+        let accounting = self.admit_model_request(id, bounds, &label).await?;
         crate::diagnostics::model_input_size(&request);
         let started = std::time::Instant::now();
         let result = tokio::select! {
@@ -468,6 +469,23 @@ impl Engine<'_> {
     }
 }
 
+fn admitted_context_label(
+    label: &str,
+    context: crate::ModelContextProfile,
+    bounds: Option<crate::ModelRequestBounds>,
+) -> Result<String, AppError> {
+    let input_ceiling = context.input_token_limit();
+    if bounds.is_some_and(|bounds| bounds.input_tokens > input_ceiling) {
+        return Err(AppError::Model(
+            "The request exceeds the model's admitted input window.".into(),
+        ));
+    }
+    Ok(format!(
+        "{label};context_bytes={};input_ceiling={input_ceiling}",
+        context.history_bytes,
+    ))
+}
+
 fn request_nonce(request: &CompletionRequest) -> Option<String> {
     request
         .messages
@@ -492,6 +510,9 @@ fn continuation_fits(
     let Some(bounds) = model.case_request_bounds(request)? else {
         return Ok(true);
     };
+    if bounds.input_tokens > model.context_profile().input_token_limit() {
+        return Ok(false);
+    }
     let accounted = accounted_tokens(used, usage)?;
     match bounds.require_available(accounted, limit) {
         Err(AppError::Fixed(FixedAppError::PolicyModelRequestExceedsBudget)) => Ok(false),

@@ -29,6 +29,11 @@ pub static MANIFEST: ModuleManifest = ModuleManifest {
     tools: &[],
     config: &[
         ConfigField {
+            name: "IRMIND_MODEL_CONTEXT_BYTES",
+            required: false,
+            secret: false,
+        },
+        ConfigField {
             name: "IRMIND_MODEL_MAX_OUTPUT_TOKENS",
             required: false,
             secret: false,
@@ -269,10 +274,13 @@ impl OpenAiCompatible {
                 .map(|key| key.expose_secret().to_owned()),
         );
         let mut client = Self::new(base_url, model, key)?;
-        client.0 = client.0.with_output_configuration(
-            config.value("IRMIND_MODEL_MAX_OUTPUT_TOKENS"),
-            config.value("IRMIND_MODEL_OUTPUT_REQUIRED"),
-        )?;
+        client.0 = client
+            .0
+            .with_output_configuration(
+                config.value("IRMIND_MODEL_MAX_OUTPUT_TOKENS"),
+                config.value("IRMIND_MODEL_OUTPUT_REQUIRED"),
+            )?
+            .with_context_configuration(config.value("IRMIND_MODEL_CONTEXT_BYTES"))?;
         Ok(client)
     }
 
@@ -301,6 +309,10 @@ impl Module for OpenAiCompatible {
 
 #[irmind_app::async_trait]
 impl LlmPort for OpenAiCompatible {
+    fn context_profile(&self) -> irmind_app::ModelContextProfile {
+        self.0.context_profile()
+    }
+
     fn output_profile(&self) -> irmind_app::ModelOutputProfile {
         self.0.output_profile()
     }

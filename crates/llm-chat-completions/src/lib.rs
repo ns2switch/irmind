@@ -27,6 +27,7 @@ pub struct ChatCompletionsClient {
     profile: ChatProfile,
     output: irmind_app::ModelOutputProfile,
     output_configured: bool,
+    context: irmind_app::ModelContextProfile,
 }
 
 impl ChatCompletionsClient {
@@ -105,6 +106,10 @@ impl ChatCompletionsClient {
             profile,
             output: output_profile(profile, endpoint.host_str(), model),
             output_configured: false,
+            context: irmind_app::ModelContextProfile {
+                provider: provider_context(profile, endpoint.host_str(), model),
+                ..Default::default()
+            },
         })
     }
 
@@ -118,6 +123,11 @@ impl ChatCompletionsClient {
         Ok(self)
     }
 
+    pub fn with_context_configuration(mut self, bytes: Option<&str>) -> Result<Self, AppError> {
+        self.context = self.context.configured(bytes)?;
+        Ok(self)
+    }
+
     #[must_use]
     pub fn descriptor_for(&self, module_id: &str) -> String {
         format!(
@@ -128,35 +138,102 @@ impl ChatCompletionsClient {
     }
 }
 
+fn provider_context(
+    profile: ChatProfile,
+    host: Option<&str>,
+    model: &str,
+) -> Option<irmind_app::ProviderContextWindow> {
+    let spec = match (profile, host) {
+        (ChatProfile::DeepSeek, Some("api.deepseek.com"))
+            if matches!(
+                model,
+                "deepseek-flash"
+                    | "deepseek-v4-pro"
+                    | "deepseek-v4-flash"
+                    | "deepseek-v4-flash-vision-exp"
+            ) =>
+        {
+            (
+                1_000_000,
+                393_216,
+                "https://api-docs.deepseek.com/quick_start/pricing/",
+            )
+        }
+        (ChatProfile::OpenAi, Some("api.openai.com")) => openai_context(model)?,
+        _ => return None,
+    };
+    Some(irmind_app::ProviderContextWindow {
+        tokens: spec.0,
+        maximum_output_tokens: spec.1,
+        documentation: spec.2,
+        reviewed_on: "2026-12-31",
+    })
+}
+
+fn openai_context(model: &str) -> Option<(u64, u64, &'static str)> {
+    Some(match model {
+        "gpt-4.1" | "gpt-4.1-2025-04-14" | "gpt-4.1-mini" | "gpt-4.1-mini-2025-04-14" => (
+            1_047_576,
+            32_768,
+            "https://developers.openai.com/api/docs/models/gpt-4.1",
+        ),
+        "gpt-5" | "gpt-5-2025-08-07" => (
+            400_000,
+            128_000,
+            "https://developers.openai.com/api/docs/models/gpt-5",
+        ),
+        "gpt-5.2" => (
+            400_000,
+            128_000,
+            "https://developers.openai.com/api/docs/models/gpt-5.2",
+        ),
+        "gpt-5.4" => (
+            1_050_000,
+            128_000,
+            "https://developers.openai.com/api/docs/models/gpt-5.4",
+        ),
+        "gpt-6-luna" => (
+            1_050_000,
+            128_000,
+            "https://developers.openai.com/api/docs/models/gpt-6-luna",
+        ),
+        "gpt-4o" => (
+            128_000,
+            16_384,
+            "https://developers.openai.com/api/docs/models/gpt-4o",
+        ),
+        "gpt-5.5" => (
+            1_050_000,
+            128_000,
+            "https://developers.openai.com/api/docs/models/gpt-5.5",
+        ),
+        "gpt-6-astra" => (
+            1_050_000,
+            128_000,
+            "https://developers.openai.com/api/docs/models/gpt-6-astra",
+        ),
+        "gpt-6.1-sol" => (
+            1_050_000,
+            128_000,
+            "https://developers.openai.com/api/docs/models/gpt-6.1-sol",
+        ),
+        "gpt-6.1-terra" => (
+            1_050_000,
+            128_000,
+            "https://developers.openai.com/api/docs/models/gpt-6.1-terra",
+        ),
+        _ => return None,
+    })
+}
+
 fn output_profile(
     profile: ChatProfile,
     host: Option<&str>,
     model: &str,
 ) -> irmind_app::ModelOutputProfile {
     // Exact identities only. Specifications: docs/configuration.md#model-output.
-    let maximum = match (profile, host, model) {
-        (
-            ChatProfile::OpenAi,
-            Some("api.openai.com"),
-            "gpt-4.1" | "gpt-4.1-2025-04-14" | "gpt-4.1-mini" | "gpt-4.1-mini-2025-04-14",
-        ) => Some(32_768),
-        (ChatProfile::OpenAi, Some("api.openai.com"), "gpt-4o") => Some(16_384),
-        (
-            ChatProfile::OpenAi,
-            Some("api.openai.com"),
-            "gpt-5" | "gpt-5-2025-08-07" | "gpt-5.2" | "gpt-5.4" | "gpt-5.5" | "gpt-6-astra"
-            | "gpt-6.1-sol" | "gpt-6.1-terra" | "gpt-6-luna",
-        ) => Some(128_000),
-        (
-            ChatProfile::DeepSeek,
-            Some("api.deepseek.com"),
-            "deepseek-flash"
-            | "deepseek-v4-pro"
-            | "deepseek-v4-flash"
-            | "deepseek-v4-flash-vision-exp",
-        ) => Some(393_216),
-        _ => None,
-    };
+    let maximum = provider_context(profile, host, model)
+        .and_then(|window| u32::try_from(window.maximum_output_tokens).ok());
     irmind_app::ModelOutputProfile {
         maximum_output_tokens: maximum.and_then(std::num::NonZeroU32::new),
         parameter_requirement: irmind_app::OutputParameterRequirement::Optional,
@@ -272,6 +349,10 @@ fn encode_message(message: &CompletionMessage) -> serde_json::Value {
 
 #[async_trait]
 impl LlmPort for ChatCompletionsClient {
+    fn context_profile(&self) -> irmind_app::ModelContextProfile {
+        self.context
+    }
+
     fn output_profile(&self) -> irmind_app::ModelOutputProfile {
         self.output
     }

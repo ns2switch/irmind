@@ -218,6 +218,6 @@ usage on real models only through an explicit analyst-run evaluation.
 
 The first increment implements provider cache accounting and stable trusted-prefix
 cache markers as specified in [the accounting contract](context-cache-accounting-contract.md).
-Immutable capsules and nonce changes, result summaries and pagination, per-model
-context/compaction profiles, and an auxiliary model remain deferred until after
-the public launch. Per-turn nonces and untrusted-content isolation remain unchanged.
+Immutable capsules and nonce changes, result summaries and pagination, and an auxiliary model are separate from the per-model context profile. The
+context profile uses the existing model request label to record the expanded
+allowance and the effective token ceiling. Per-turn nonces and untrusted-content isolation remain unchanged.

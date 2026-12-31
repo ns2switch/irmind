@@ -44,7 +44,7 @@ fn tool_batch(messages: &mut Vec<CompletionMessage>, lengths: &[usize]) {
 
 fn replace_with_max_summary(messages: &mut Vec<CompletionMessage>, question_index: &mut usize) {
     let nonce = uuid::Uuid::nil();
-    let start = retained_start(messages, *question_index, &nonce, 0).unwrap();
+    let start = retained_start(messages, *question_index, &nonce, 0, CONTEXT_BYTES).unwrap();
     let condensed = untrusted_user_message(
         &format!("{SUMMARY_PREFIX}{}", "é".repeat(SUMMARY_BYTES / 2)),
         &nonce,
@@ -102,7 +102,7 @@ fn huge_response_and_consecutive_compactions() {
         3
     );
     let messages = headers(41_000);
-    assert!(retained_start(&messages, 2, &uuid::Uuid::nil(), 0).is_none());
+    assert!(retained_start(&messages, 2, &uuid::Uuid::nil(), 0, CONTEXT_BYTES).is_none());
 }
 
 #[test]

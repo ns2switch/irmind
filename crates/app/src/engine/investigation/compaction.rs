@@ -9,7 +9,7 @@ use crate::{
     isolate_untrusted, ports::model::output::SECURITY_NOTICE,
 };
 
-const CONTEXT_BYTES: usize = 48_000;
+const CONTEXT_BYTES: usize = crate::LEGACY_CONTEXT_BYTES;
 const SUMMARY_BYTES: usize = 8_000;
 const CHUNK_BYTES: usize = 24_000;
 const SUMMARY_PREFIX: &str = "Prior conversation summary: ";
@@ -41,6 +41,7 @@ fn retained_start(
     question_index: usize,
     nonce: &uuid::Uuid,
     reserve: usize,
+    target: usize,
 ) -> Option<usize> {
     let question_bytes = message_bytes(&messages[question_index]);
     let fixed = context_bytes(&messages[..2])
@@ -48,7 +49,7 @@ fn retained_start(
         + message_bytes(&untrusted_user_message(SUMMARY_PREFIX, nonce))
         + SUMMARY_BYTES
         + reserve;
-    let available = CONTEXT_BYTES.checked_sub(fixed)?;
+    let available = target.checked_sub(fixed)?;
     let start = messages.len().saturating_sub(8).max(2);
     (start..=messages.len()).find(|&index| {
         // A suffix beginning with a tool result would orphan that result.
@@ -94,6 +95,62 @@ fn summary_history(turn: &mut TurnContext, keep_from: usize) -> String {
     history
 }
 
+#[derive(Clone, Copy)]
+struct HistoryBudget {
+    trigger: usize,
+    target: usize,
+    wire_trigger: u64,
+}
+
+impl HistoryBudget {
+    fn for_turn(model: &dyn LlmPort, turn: &TurnContext) -> Result<Self, AppError> {
+        let context = model.context_profile();
+        if context.history_bytes == CONTEXT_BYTES {
+            return Ok(Self {
+                trigger: CONTEXT_BYTES,
+                target: CONTEXT_BYTES,
+                wire_trigger: context.input_token_limit(),
+            });
+        }
+        let empty = CompletionRequest {
+            messages: Vec::new(),
+            tools: turn.catalog.clone(),
+        };
+        let overhead = model
+            .case_request_bounds(&empty)?
+            .map_or(0, |bounds| bounds.input_tokens);
+        let wire_trigger = context.input_token_limit() * 75 / 100;
+        let wire_target = context.input_token_limit() * 45 / 100;
+        let usable = |allowance: u64| {
+            usize::try_from(allowance.saturating_sub(overhead)).unwrap_or(usize::MAX)
+        };
+        Ok(Self {
+            trigger: (context.history_bytes * 75 / 100).min(usable(wire_trigger)),
+            target: (context.history_bytes * 45 / 100).min(usable(wire_target)),
+            wire_trigger,
+        })
+    }
+
+    fn should_compact(
+        self,
+        model: &dyn LlmPort,
+        turn: &TurnContext,
+        reserve: usize,
+    ) -> Result<bool, AppError> {
+        if context_bytes(&turn.messages).saturating_add(reserve) > self.trigger {
+            return Ok(true);
+        }
+        if model.context_profile().history_bytes == CONTEXT_BYTES {
+            return Ok(false);
+        }
+        Ok(model
+            .case_request_bounds(&turn.request())?
+            .is_some_and(|bounds| {
+                bounds.input_tokens.saturating_add(reserve as u64) > self.wire_trigger
+            }))
+    }
+}
+
 impl Engine<'_> {
     pub(super) async fn compact_or_finish(
         &self,
@@ -103,17 +160,22 @@ impl Engine<'_> {
         reserve: usize,
         cancel: &CancellationToken,
     ) -> Result<Option<String>, AppError> {
-        if context_bytes(&turn.messages).saturating_add(reserve) <= CONTEXT_BYTES {
+        let budget = HistoryBudget::for_turn(model, turn)?;
+        if !budget.should_compact(model, turn, reserve)? {
             return Ok(None);
         }
         if cancel.is_cancelled() {
             return Err(AppError::Cancelled);
         }
         let (notice, summary) = match self
-            .compact_history(id, model, turn, reserve, cancel)
+            .compact_history(id, model, turn, reserve, budget.target, cancel)
             .await?
         {
-            Compaction::Ready => return Ok(None),
+            Compaction::Ready if !budget.should_compact(model, turn, reserve)? => return Ok(None),
+            Compaction::Ready => (
+                "The remaining context cannot fit this model request.",
+                String::new(),
+            ),
             Compaction::Incomplete { reason, summary } => (reason, summary),
         };
         let mut references = turn.compacted_references.clone();
@@ -138,11 +200,16 @@ impl Engine<'_> {
         model: &dyn LlmPort,
         turn: &mut TurnContext,
         reserve: usize,
+        target: usize,
         cancel: &CancellationToken,
     ) -> Result<Compaction, AppError> {
-        let Some(keep_from) =
-            retained_start(&turn.messages, turn.question_index, &turn.nonce, reserve)
-        else {
+        let Some(keep_from) = retained_start(
+            &turn.messages,
+            turn.question_index,
+            &turn.nonce,
+            reserve,
+            target,
+        ) else {
             return Ok(Compaction::Incomplete {
                 reason: "The case instructions and current question leave too little room to condense the context.",
                 summary: String::new(),
@@ -197,7 +264,20 @@ impl Engine<'_> {
                 Err(error) => return Err(error),
             }
         }
-        let summary = citations::render(&summary, &turn.compacted_references, SUMMARY_BYTES);
+        self.install_history_summary(id, turn, keep_from, &summary)
+            .await?;
+        debug_assert!(context_bytes(&turn.messages) + reserve <= target);
+        Ok(Compaction::Ready)
+    }
+
+    async fn install_history_summary(
+        &self,
+        id: &CaseId,
+        turn: &mut TurnContext,
+        keep_from: usize,
+        summary: &str,
+    ) -> Result<(), AppError> {
+        let summary = citations::render(summary, &turn.compacted_references, SUMMARY_BYTES);
         let condensed = untrusted_user_message(&format!("{SUMMARY_PREFIX}{summary}"), &turn.nonce);
         self.audit_local(
             id,
@@ -213,8 +293,7 @@ impl Engine<'_> {
             keep_from,
             condensed,
         );
-        debug_assert!(context_bytes(&turn.messages) + reserve <= CONTEXT_BYTES);
-        Ok(Compaction::Ready)
+        Ok(())
     }
 
     async fn summarize_chunk(

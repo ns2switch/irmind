@@ -20,6 +20,11 @@ pub static MANIFEST: ModuleManifest = ModuleManifest {
     tools: &[],
     config: &[
         ConfigField {
+            name: "IRMIND_MODEL_CONTEXT_BYTES",
+            required: false,
+            secret: false,
+        },
+        ConfigField {
             name: "IRMIND_MODEL_MAX_OUTPUT_TOKENS",
             required: false,
             secret: false,
@@ -54,6 +59,7 @@ pub struct Anthropic {
     model: String,
     output: irmind_app::ModelOutputProfile,
     output_configured: bool,
+    context: irmind_app::ModelContextProfile,
 }
 
 fn trusted_system(messages: &[CompletionMessage]) -> Result<String, AppError> {
@@ -105,6 +111,9 @@ impl Anthropic {
         client.output = client
             .output
             .configured(maximum, config.value("IRMIND_MODEL_OUTPUT_REQUIRED"))?;
+        client.context = client
+            .context
+            .configured(config.value("IRMIND_MODEL_CONTEXT_BYTES"))?;
         Ok(client)
     }
 
@@ -157,6 +166,10 @@ impl Anthropic {
             model: model.to_owned(),
             output: native_output_profile(endpoint.host_str(), model),
             output_configured: false,
+            context: irmind_app::ModelContextProfile {
+                provider: provider_context(endpoint.host_str(), model),
+                ..Default::default()
+            },
         })
     }
 
@@ -249,18 +262,31 @@ impl Anthropic {
     }
 }
 
+fn provider_context(host: Option<&str>, model: &str) -> Option<irmind_app::ProviderContextWindow> {
+    let (tokens, maximum_output_tokens) = match (host, model) {
+        (
+            Some("api.anthropic.com"),
+            "claude-fable-5-2" | "claude-opus-5-5" | "claude-sonnet-5-5" | "claude-haiku-5-5"
+            | "claude-opus-4-6" | "claude-sonnet-4-6",
+        ) => (1_000_000, 128_000),
+        (
+            Some("api.anthropic.com"),
+            "claude-opus-4-5" | "claude-sonnet-4-5" | "claude-haiku-4-5",
+        ) => (200_000, 64_000),
+        _ => return None,
+    };
+    Some(irmind_app::ProviderContextWindow {
+        tokens,
+        maximum_output_tokens,
+        documentation: "https://platform.claude.com/docs/en/models/overview",
+        reviewed_on: "2026-12-31",
+    })
+}
+
 fn native_output_profile(host: Option<&str>, model: &str) -> irmind_app::ModelOutputProfile {
     // Exact IDs from https://platform.claude.com/docs/en/models/overview.
-    let maximum = if host == Some("api.anthropic.com") {
-        match model {
-            "claude-fable-5-2" | "claude-opus-5-5" | "claude-sonnet-5-5" | "claude-haiku-5-5"
-            | "claude-opus-4-6" | "claude-sonnet-4-6" => Some(128_000),
-            "claude-opus-4-5" | "claude-sonnet-4-5" | "claude-haiku-4-5" => Some(64_000),
-            _ => None,
-        }
-    } else {
-        None
-    };
+    let maximum = provider_context(host, model)
+        .and_then(|window| u32::try_from(window.maximum_output_tokens).ok());
     irmind_app::ModelOutputProfile {
         maximum_output_tokens: maximum.and_then(std::num::NonZeroU32::new),
         parameter_requirement: irmind_app::OutputParameterRequirement::Required,
@@ -282,6 +308,10 @@ impl Module for Anthropic {
 
 #[async_trait]
 impl LlmPort for Anthropic {
+    fn context_profile(&self) -> irmind_app::ModelContextProfile {
+        self.context
+    }
+
     fn output_profile(&self) -> irmind_app::ModelOutputProfile {
         self.output
     }

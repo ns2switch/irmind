@@ -10,6 +10,35 @@ and the investigation cannot load methods with `skill_read` or a method
 shortcut. The option also applies to methods used by delegated tasks.
 Existing signed method receipts remain verifiable.
 
+## Model context
+
+The default conversation history allowance is 48,000 bytes. It retains the
+existing compaction behavior and also applies to local models and unknown
+endpoints. Set the non-secret module value `IRMIND_MODEL_CONTEXT_BYTES` to
+choose a different allowance. For an evaluation, use the same binary and set
+this value to 48,000, 96,000 or 192,000 bytes in the selected model's
+configuration.
+
+For larger allowances, IRMind starts condensing history at 75% of the
+effective allowance and aims for 45%. Available space depends on the
+provider's context window after reserving its maximum output, tool definitions
+and request framing. A declared allowance never overrides the limits of
+128,000 input tokens and 512,000 serialized bytes. IRMind uses an upper
+bound of one token per serialized byte plus framing, which remains
+conservative for hashes. A configured allowance can therefore be larger than
+the space IRMind can safely use. When a different model is selected, the next
+request uses its limits. An expanded allowance is recorded in existing signed
+model request records.
+
+Published values were checked on 2026-12-31 for the exact documented provider
+endpoints. A compatible endpoint can configure its own allowance.
+
+- DeepSeek Flash and V4 Pro. [DeepSeek model specifications](https://api-docs.deepseek.com/quick_start/pricing/)
+- OpenAI GPT-4.1 and GPT-4.1 mini. [GPT-4.1 specifications](https://developers.openai.com/api/docs/models/gpt-4.1) [GPT-4.1 mini specifications](https://developers.openai.com/api/docs/models/gpt-4.1-mini)
+- OpenAI GPT-5, GPT-5.2, GPT-5.4 and GPT-6 Luna. [GPT-5 specifications](https://developers.openai.com/api/docs/models/gpt-5) [GPT-5.2 specifications](https://developers.openai.com/api/docs/models/gpt-5.2) [GPT-5.4 specifications](https://developers.openai.com/api/docs/models/gpt-5.4) [GPT-6 Luna specifications](https://developers.openai.com/api/docs/models/gpt-6-luna)
+- OpenAI GPT-4o, GPT-5.5 and GPT-6 Astra, Sol and Terra. [GPT-4o specifications](https://developers.openai.com/api/docs/models/gpt-4o) [GPT-5.5 specifications](https://developers.openai.com/api/docs/models/gpt-5.5) [GPT-6 Astra specifications](https://developers.openai.com/api/docs/models/gpt-6-astra) [GPT-6.1 Sol specifications](https://developers.openai.com/api/docs/models/gpt-6.1-sol) [GPT-6.1 Terra specifications](https://developers.openai.com/api/docs/models/gpt-6.1-terra)
+- Anthropic Claude endpoints with a built-in model profile. [Anthropic model specifications](https://platform.claude.com/docs/en/models/overview)
+
 ## Model output
 
 Case requests reserve input and output tokens before the main model, subagents,
