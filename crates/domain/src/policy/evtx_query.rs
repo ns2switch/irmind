@@ -205,10 +205,9 @@ fn explain_projection_errors(value: Option<&String>, errors: &mut Vec<&'static s
                     .iter()
                     .copied()
                     .find(|candidate| *candidate != field && candidate.eq_ignore_ascii_case(field))
+                    && !errors.contains(&canonical)
                 {
-                    if !errors.contains(&canonical) {
-                        errors.push(canonical);
-                    }
+                    errors.push(canonical);
                 }
             }
         }
