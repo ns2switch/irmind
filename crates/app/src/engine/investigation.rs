@@ -47,7 +47,7 @@ struct TurnContext {
     budget: crate::CaseBudgetLimits,
     messages: Vec<CompletionMessage>,
     question_index: usize,
-    compacted_references: std::collections::BTreeSet<String>,
+    compaction: compaction::CompactionHistory,
     catalog: Vec<crate::tool_catalog::ToolSpec>,
     cloudtrail_catalog: Option<Vec<crate::tool_catalog::ToolSpec>>,
     has_readable_sources: bool,
@@ -111,7 +111,7 @@ fn system_prompt(
         ""
     };
     let aggregate_guidance = if has_aggregate {
-        "\nFor AWS investigations read the most appropriate available AWS forensic method before querying. Use cloudtrail_aggregate for counts, ranks, denial trends, first/last activity and absence. To narrow a query by identity, copy its follow_up field and value. Treat masked values as unavailable filters; never use a resulting zero to claim absence. Support a count, rank, denial trend or absence with the returned [cloudtrail-aggregate:full-content-sha256]. A zero with complete acquired coverage applies to the acquired records. Support a specific event, identity, action, first or last observation with the corresponding row's [source-sha256#record-index]. Cite both when a sentence makes both claims. State each finding once and keep its supporting citations beside it. For transfer totals, state which events reported bytes and use the provided source citations to substantiate individual observations. Use event_query to check a cited or unresolved record."
+        "\nFor AWS investigations read the most appropriate available AWS forensic method before querying. Use cloudtrail_aggregate for counts, ranks, denial trends, first/last activity and absence. To narrow a query by identity, copy its follow_up field and value. A visible ARN name with only its account masked is a name search across accounts. Keep the results separate by account. Other masked values cannot establish absence. Support a count, rank, denial trend or absence with the returned [cloudtrail-aggregate:full-content-sha256]. A zero with complete acquired coverage applies to the acquired records. Support a specific event, identity, action, first or last observation with the corresponding row's [source-sha256#record-index]. Cite both when a sentence makes both claims. State each finding once and keep its supporting citations beside it. For transfer totals, state which events reported bytes and use the provided source citations to substantiate individual observations. Use event_query to check a cited or unresolved record."
     } else {
         ""
     };
@@ -433,7 +433,7 @@ impl Engine<'_> {
             case_lock: std::sync::Mutex::new(None),
             budget,
             question_index: messages.len() - 1,
-            compacted_references: std::collections::BTreeSet::new(),
+            compaction: compaction::CompactionHistory::default(),
             messages,
             cloudtrail_catalog: (key_scope == InvestigationKeyScope::CloudTrail)
                 .then(|| catalog.clone()),

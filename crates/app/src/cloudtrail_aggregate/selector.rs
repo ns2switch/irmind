@@ -4,33 +4,50 @@ use super::Dimension;
 pub(crate) const ARN: &str = "source.userIdentity.arn";
 pub(crate) const MASKED_HELP: &str = "A masked value is not a filter and cannot establish absence. Copy the follow-up field and value from a CloudTrail row. For a named AWS identity, copy its exact name selector from the row. Use an AWSKEY_V1 case pseudonym only with the access-key field.";
 
+fn marker_tag(tag: &str) -> bool {
+    tag.starts_with("REDACTED_r")
+        || tag.starts_with("PHONE_")
+        || tag.starts_with("SECRET_")
+        || tag.starts_with("EMAIL_")
+        || tag.starts_with("URL_")
+        || tag.starts_with("BLOB_")
+        || tag.starts_with("AWS_ACCESS_KEY_")
+        || tag.starts_with("AWSKEY_V1_")
+        || matches!(
+            tag,
+            "REDACTED"
+                | "MASKED"
+                | "ENCODED_BLOB"
+                | "HIDDEN_CONTENT_REMOVED"
+                | "EVIDENCE_FIELD_UNAVAILABLE"
+                | "STRUCTURED_RECORD_FORMAT_UNAVAILABLE"
+                | "STRUCTURED_RECORD_LIMIT"
+                | "UNTRUSTED_FIELD_REMOVED"
+                | "UNTRUSTED_INSTRUCTION_REMOVED"
+        )
+}
+
 pub(crate) fn display_marker(value: &str) -> bool {
     value
         .split(['[', '<'])
         .skip(1)
         .filter_map(|s| s.split_once([']', '>']).map(|(tag, _)| tag))
-        .any(|tag| {
-            tag.starts_with("REDACTED_r")
-                || tag.starts_with("PHONE_")
-                || tag.starts_with("SECRET_")
-                || tag.starts_with("EMAIL_")
-                || tag.starts_with("URL_")
-                || tag.starts_with("BLOB_")
-                || tag.starts_with("AWS_ACCESS_KEY_")
-                || tag.starts_with("AWSKEY_V1_")
-                || matches!(
-                    tag,
-                    "REDACTED"
-                        | "MASKED"
-                        | "ENCODED_BLOB"
-                        | "HIDDEN_CONTENT_REMOVED"
-                        | "EVIDENCE_FIELD_UNAVAILABLE"
-                        | "STRUCTURED_RECORD_FORMAT_UNAVAILABLE"
-                        | "STRUCTURED_RECORD_LIMIT"
-                        | "UNTRUSTED_FIELD_REMOVED"
-                        | "UNTRUSTED_INSTRUCTION_REMOVED"
-                )
-        })
+        .any(marker_tag)
+}
+
+const ACCOUNT_MARKER_PAIRS: [(char, char); 5] =
+    [('<', '>'), ('[', ']'), ('‹', '›'), ('«', '»'), ('⟨', '⟩')];
+
+/// Recognize a copied ARN whose display punctuation has been normalized by
+/// a client. Only the ARN selector accepts the typographic marker spellings.
+pub(crate) fn arn_display_marker(value: &str) -> bool {
+    ACCOUNT_MARKER_PAIRS.iter().any(|&(open, close)| {
+        value
+            .split(open)
+            .skip(1)
+            .filter_map(|s| s.split_once(close))
+            .any(|(tag, _)| marker_tag(tag))
+    })
 }
 
 pub(crate) fn iam_selector(value: &str) -> Option<(&str, &str)> {
@@ -52,9 +69,20 @@ pub(crate) fn iam_selector(value: &str) -> Option<(&str, &str)> {
     valid.then_some((kind, name))
 }
 
-fn arn_parts(arn: &str) -> Option<(&str, &str, &str)> {
+fn arn_parts(arn: &str) -> Option<(&str, &str, &str, &str)> {
     let mut parts = arn.splitn(6, ':');
-    if parts.next()? != "arn" || !parts.next()?.starts_with("aws") {
+    if parts.next()? != "arn" {
+        return None;
+    }
+    let partition = parts.next()?;
+    if partition != "aws"
+        && !partition.strip_prefix("aws-").is_some_and(|suffix| {
+            !suffix.is_empty()
+                && suffix
+                    .bytes()
+                    .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
+        })
+    {
         return None;
     }
     let service = parts.next()?;
@@ -63,20 +91,29 @@ fn arn_parts(arn: &str) -> Option<(&str, &str, &str)> {
     }
     let account = parts.next()?;
     let resource = parts.next()?;
+    if resource
+        .bytes()
+        .any(|b| !b.is_ascii_graphic() || b"*?[]<>:".contains(&b))
+    {
+        return None;
+    }
     if service == "iam" && resource == "root" {
-        return Some((account, resource, ""));
+        return Some((partition, account, resource, ""));
     }
     let (kind, path) = resource.split_once('/')?;
+    if path.split('/').any(str::is_empty) {
+        return None;
+    }
     let name = match (service, kind) {
         ("iam", "user" | "role") => path.rsplit('/').next()?,
         ("sts", "assumed-role" | "federated-user") => path,
         _ => return None,
     };
-    Some((account, kind, name))
+    Some((partition, account, kind, name))
 }
 
 pub(crate) fn iam_name(value: &str) -> Option<String> {
-    let (_, kind, name) = arn_parts(value)?;
+    let (_, _, kind, name) = arn_parts(value)?;
     let selector = format!("name:{kind}/{name}");
     iam_selector(&selector)?;
     Some(selector)
@@ -84,18 +121,43 @@ pub(crate) fn iam_name(value: &str) -> Option<String> {
 
 pub(crate) fn iam_matches(arn: &str, expected: &str) -> bool {
     arn_parts(arn)
-        .and_then(|(account, kind, name)| {
+        .and_then(|(_, account, kind, name)| {
             (account.len() == 12 && account.bytes().all(|b| b.is_ascii_digit()))
                 .then_some((kind, name))
         })
         .is_some_and(|identity| iam_selector(expected) == Some(identity))
 }
 
+/// Treat a copied, protected account as a name search across the acquired
+/// accounts. The marker is never a selector or an account identifier.
+pub(crate) fn masked_arn_name(value: &str) -> Option<String> {
+    let (_, account, _, _) = arn_parts(value)?;
+    let tag = ACCOUNT_MARKER_PAIRS
+        .iter()
+        .find_map(|&(open, close)| account.strip_prefix(open)?.strip_suffix(close))?;
+    if value.len() > 512
+        || !marker_tag(tag)
+        || tag.is_empty()
+        || !tag.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
+    {
+        return None;
+    }
+    iam_name(value)
+}
+
+pub(crate) fn arn_account(value: &str) -> Option<(&str, &str)> {
+    let (partition, account, _, _) = arn_parts(value)?;
+    (account.len() == 12 && account.bytes().all(|b| b.is_ascii_digit()))
+        .then_some((partition, account))
+}
+
+pub(crate) const ARN_MASKED_HELP: &str = "The protected ARN is not a usable resource name. Read its exact source hash and record index with raw_records (view=indexed), or copy the name selector from a CloudTrail row if one is shown. A protected value cannot establish absence.";
+
 pub(crate) fn same_visible_iam_name(raw: &str, visible: &str) -> bool {
-    let Some((_, raw_kind, raw_name)) = arn_parts(raw) else {
+    let Some((_, _, raw_kind, raw_name)) = arn_parts(raw) else {
         return false;
     };
-    let Some((_, visible_kind, visible_name)) = arn_parts(visible) else {
+    let Some((_, _, visible_kind, visible_name)) = arn_parts(visible) else {
         return false;
     };
     raw_kind == visible_kind && raw_name == visible_name
@@ -106,6 +168,7 @@ pub(super) fn allowed(dimension: Dimension, value: &str) -> bool {
         return value.is_empty() || crate::case_aws_key::is_aws_key_alias(value);
     }
     if display_marker(value)
+        || dimension == Dimension::PrincipalArn && arn_display_marker(value)
         || value.len() > 512
         || value.chars().any(char::is_control)
         || value.as_bytes().windows(20).any(|part| {
@@ -128,8 +191,12 @@ pub(super) fn allowed(dimension: Dimension, value: &str) -> bool {
 }
 
 pub(crate) fn help_for_aggregate(dimension: Dimension, value: &str) -> &'static str {
-    if display_marker(value) {
-        return MASKED_HELP;
+    if display_marker(value) || dimension == Dimension::PrincipalArn && arn_display_marker(value) {
+        return if dimension == Dimension::PrincipalArn {
+            ARN_MASKED_HELP
+        } else {
+            MASKED_HELP
+        };
     }
     match dimension {
         Dimension::PrincipalArn => {
@@ -248,6 +315,39 @@ mod tests {
         assert!(follow_up(Dimension::PrincipalArn, "arn:aws:iam::123456789012:root").is_none());
         assert!(display_marker("[UNTRUSTED_FIELD_REMOVED]"));
     }
+    #[test]
+    fn copied_names_only_discard_a_complete_account_marker() {
+        for (arn, expected) in [
+            (
+                "arn:aws:iam::<PHONE_aabbccdd>:user/team/Reader",
+                "name:user/Reader",
+            ),
+            (
+                "arn:aws:iam::‹PHONE_aabbccdd›:user/team/Reader",
+                "name:user/Reader",
+            ),
+            (
+                "arn:aws:sts::<PHONE_aabbccdd>:federated-user/Reader",
+                "name:federated-user/Reader",
+            ),
+            (
+                "arn:aws:sts::<PHONE_aabbccdd>:assumed-role/Observer/Read",
+                "name:assumed-role/Observer/Read",
+            ),
+        ] {
+            assert_eq!(masked_arn_name(arn).as_deref(), Some(expected));
+        }
+        for arn in [
+            "arn:aws:iam::<PHONE_aabbccdd>:root",
+            "arn:aws:iam::<PHONE_aabbccdd>:user/[REDACTED_r1]/Reader",
+            "arn:aws:sts::<PHONE_aabbccdd>:assumed-role/Observer/[REDACTED_r1]",
+            "arn:aws:sts::12<PHONE_aabbccdd>:federated-user/Reader",
+            "arn:aws:iam::<PHONE_aabbccdd>:user/Reader*",
+        ] {
+            assert!(masked_arn_name(arn).is_none());
+        }
+    }
+
     #[test]
     fn protected_identity_falls_back_to_a_specific_evidence_record() {
         let hash = "ab".repeat(32);

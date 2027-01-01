@@ -65,7 +65,7 @@ fn invalid_structured_proposal(proposal: &ProposedCall) -> Option<&'static str> 
         Tool::EventQuery => crate::event_query::EventQuery::parse_with_argument_feedback(&proposal.args)
             .err()
             .map(|reason| {
-                if reason == selector::MASKED_HELP
+                if [selector::MASKED_HELP, selector::ARN_MASKED_HELP].contains(&reason)
                     || proposal.args.get("parser").is_some_and(|parser| parser=="parser-json")
                 {
                     reason

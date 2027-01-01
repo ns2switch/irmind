@@ -20,6 +20,11 @@ puntos de conexión desconocidos. Con un proveedor y un modelo de ventana
 documentada, puedes elegir otro valor con el parámetro no secreto del módulo
 `IRMIND_MODEL_CONTEXT_BYTES`.
 
+Ampliar el contexto puede ayudar en investigaciones largas con muchas
+preguntas en el mismo caso. Conservar más historial envía más tokens de
+entrada al modelo. Esto consume antes los tokens asignados al caso, por lo
+que quizá tengas que aumentar su asignación.
+
 Con límites mayores, IRMind empieza a resumir al 75 % del espacio efectivo
 y procura reducirlo al 45 %. Del contexto del proveedor se reservan la
 salida máxima, las definiciones de herramientas y la estructura de la

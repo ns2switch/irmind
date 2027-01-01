@@ -45,6 +45,19 @@ fn aggregate_ranges(text: &str) -> impl Iterator<Item = (Range<usize>, &str)> {
         })
 }
 
+pub(super) fn in_order(text: &str) -> Vec<String> {
+    let mut references = record_ranges(text)
+        .map(|(range, citation)| (range.start, format!("[{citation}]")))
+        .chain(aggregate_ranges(text).map(|(range, citation)| (range.start, citation.to_owned())))
+        .collect::<Vec<_>>();
+    references.sort_unstable_by_key(|(start, _)| *start);
+    let mut seen = BTreeSet::new();
+    references
+        .into_iter()
+        .filter_map(|(_, citation)| seen.insert(citation.clone()).then_some(citation))
+        .collect()
+}
+
 pub(super) fn collect(text: &str, references: &mut BTreeSet<String>) {
     references.extend(record_ranges(text).map(|(_, citation)| format!("[{citation}]")));
     references.extend(aggregate_ranges(text).map(|(_, citation)| citation.to_owned()));
@@ -77,14 +90,26 @@ fn omission(count: usize) -> String {
     format!("\n{count} complete reference(s) omitted for space. {RETRIEVE}")
 }
 
-pub(super) fn render(summary: &str, references: &BTreeSet<String>, max: usize) -> String {
+pub(super) fn render(
+    summary: &str,
+    references: &BTreeSet<String>,
+    recent: &[String],
+    max: usize,
+) -> String {
     if references.is_empty() {
         return excerpt(summary, max);
     }
-    let prose = summary.len().min(max / 4).min(1_000);
+    let facts = in_order(summary);
+    let mut seen = BTreeSet::new();
+    let prioritized = facts
+        .iter()
+        .chain(recent)
+        .chain(references)
+        .filter(|citation| references.contains(*citation) && seen.insert(citation.as_str()));
+    let prose = summary.len().min(max / 2).min(super::SUMMARY_TEXT_BYTES);
     let mut footer = String::new();
     let mut shown = 0;
-    for reference in references {
+    for reference in prioritized {
         let added = (if shown == 0 { REFERENCES.len() } else { 0 }) + 1 + reference.len();
         let remaining = references.len() - shown - 1;
         let notice = if remaining == 0 {
@@ -128,4 +153,29 @@ pub(super) fn excerpt(text: &str, max: usize) -> String {
         return prefix(text, max).to_owned();
     };
     format!("{}{EXCERPT}", prefix(text, available))
+}
+
+pub(super) fn complete_items(text: &str, limit: usize) -> &str {
+    let prefix = prefix(text, limit);
+    let ends_on_line =
+        prefix.len() == text.len() || text.as_bytes().get(prefix.len()) == Some(&b'\n');
+    let Some((complete, last)) = prefix.rsplit_once('\n') else {
+        return if ends_on_line && complete_line(prefix) {
+            prefix.trim_end()
+        } else {
+            ""
+        };
+    };
+    if ends_on_line && complete_line(last) {
+        prefix.trim_end()
+    } else {
+        complete.trim_end()
+    }
+}
+
+fn complete_line(line: &str) -> bool {
+    line.trim_end().ends_with(['.', '!', '?'])
+        || in_order(line)
+            .last()
+            .is_some_and(|cite| line.trim_end().ends_with(cite))
 }

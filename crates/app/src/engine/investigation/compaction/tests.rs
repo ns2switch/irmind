@@ -141,12 +141,12 @@ fn citations_stay_whole_and_omissions_are_counted() {
     let mut refs = std::collections::BTreeSet::new();
     citations::collect(&prose, &mut refs);
     assert_eq!(refs.len(), 2);
-    assert!(citations::render("", &refs, SUMMARY_BYTES).contains(&record));
-    assert!(citations::render("", &refs, SUMMARY_BYTES).contains(&aggregate));
+    assert!(citations::render("", &refs, &[], SUMMARY_BYTES).contains(&record));
+    assert!(citations::render("", &refs, &[], SUMMARY_BYTES).contains(&aggregate));
     for ordinal in 0..300 {
         citations::collect(&format!("[{}#{ordinal}]", "c".repeat(64)), &mut refs);
     }
-    let output = citations::render(&"é".repeat(SUMMARY_BYTES), &refs, SUMMARY_BYTES);
+    let output = citations::render(&"é".repeat(SUMMARY_BYTES), &refs, &[], SUMMARY_BYTES);
     let mut displayed = std::collections::BTreeSet::new();
     citations::collect(&output, &mut displayed);
     let omitted = refs.len() - displayed.len();
@@ -227,4 +227,23 @@ fn the_real_catalog_keeps_the_three_context_profiles_distinct() {
         }
         previous = budget.trigger;
     }
+}
+
+#[test]
+fn partial_summary_keeps_complete_items_and_prioritizes_their_citations() {
+    let cited = format!("[{}#17]", "f".repeat(64));
+    let recent = format!("[{}#18]", "e".repeat(64));
+    let model = format!("Observed a synthetic event {cited}.\nAn unfinished claim");
+    let summary = bounded_partial(&model).unwrap();
+    assert!(summary.starts_with(PARTIAL_SUMMARY));
+    assert!(summary.contains(&cited));
+    assert!(!summary.contains("unfinished"));
+    let mut refs = std::collections::BTreeSet::from([cited.clone(), recent.clone()]);
+    for i in 0..200 {
+        refs.insert(format!("[{}#{i}]", "a".repeat(64)));
+    }
+    let rendered = citations::render(&summary, &refs, std::slice::from_ref(&recent), 512);
+    assert!(rendered.contains(&cited));
+    assert!(rendered.contains(&recent));
+    assert!(rendered.len() <= 512);
 }

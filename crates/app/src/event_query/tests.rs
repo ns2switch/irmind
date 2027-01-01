@@ -401,14 +401,15 @@ fn cloudtrail_iam_selector_uses_only_the_visible_resource_name() -> Result<(), A
     let visible =
         json!({"source":{"userIdentity":{"arn":"arn:aws:iam::<PHONE_aabbccdd>:user/team/Reader"}}});
     let hidden = json!({"source":{"userIdentity":{"arn":"arn:aws:iam::<PHONE_aabbccdd>:user/[REDACTED_r1]"}}});
+    let query = EventQuery::parse(&args("arn:aws:iam::<PHONE_aabbccdd>:user/team/Reader"))?;
+    assert_eq!(query.named_arn_selector(), Some("name:user/Reader"));
     assert_eq!(
         EventQuery::parse_with_argument_feedback(&args(
-            "arn:aws:iam::<PHONE_aabbccdd>:user/team/Reader"
+            "arn:aws:iam::<PHONE_aabbccdd>:user/[REDACTED_r1]"
         ))
         .err(),
-        Some(crate::cloudtrail_aggregate::selector::MASKED_HELP),
+        Some(selector::ARN_MASKED_HELP),
     );
-    let query = EventQuery::parse(&args("name:user/Reader"))?;
     let schema = crate::GuardRecordSchema::CloudTrail;
     assert_eq!(
         query.matches_fields("parser-json", &raw, &visible, schema),

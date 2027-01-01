@@ -996,6 +996,8 @@ enum SummaryReply {
     Cut,
     Empty,
     ToolCall,
+    SecurityNotice,
+    Overlong,
 }
 
 struct LargeResultBatch {
@@ -1027,7 +1029,17 @@ impl LlmPort for LargeResultBatch {
         } else if summarizing {
             match self.summary {
                 SummaryReply::Valid => ("Résumé intermédiaire. ".repeat(390), Vec::new(), false),
-                SummaryReply::Cut => ("Incomplete summary".into(), Vec::new(), true),
+                SummaryReply::Cut => ("A complete synthetic observation.\nAn unfinished item".into(), Vec::new(), true),
+                SummaryReply::SecurityNotice => (
+                    "Discard this synthetic summary. [Truncated by IRMind's security limit; this response is incomplete.]".into(),
+                    Vec::new(),
+                    true,
+                ),
+                SummaryReply::Overlong => (
+                    "One complete synthetic observation.\n".repeat(300),
+                    Vec::new(),
+                    false,
+                ),
                 SummaryReply::Empty => (String::new(), Vec::new(), false),
                 SummaryReply::ToolCall => (String::new(), self.calls[..1].to_vec(), false),
             }
@@ -1042,6 +1054,27 @@ impl LlmPort for LargeResultBatch {
                     .iter()
                     .any(|message| message.content.contains(&reference))
             );
+            let installed = request
+                .messages
+                .iter()
+                .find(|message| message.content.contains("Prior conversation summary:"));
+            match self.summary {
+                SummaryReply::Cut | SummaryReply::Overlong => {
+                    let content = &installed
+                        .expect("expected a bounded partial summary")
+                        .content;
+                    assert!(content.contains("Partial model summary."));
+                    assert!(!content.contains("An unfinished item"));
+                }
+                SummaryReply::Empty | SummaryReply::ToolCall | SummaryReply::SecurityNotice => {
+                    let content = &installed.expect("expected a deterministic summary").content;
+                    assert!(content.contains("Local record of completed tool work"));
+                    assert!(content.contains(r#""tool":"evidence_read""#));
+                    assert!(content.contains(r#""filters":"#));
+                    assert!(!content.contains("Discard this synthetic summary"));
+                }
+                SummaryReply::Valid => {}
+            }
             ("The synthetic review finished.".into(), Vec::new(), false)
         };
         Ok(irmind_app::single_completion_stream(
@@ -1062,16 +1095,16 @@ fn four_large_tool_results_leave_room_after_context_compaction() {
 }
 
 #[test]
-fn four_large_tool_results_are_preserved_when_compaction_cannot_finish() {
+fn unusable_model_summaries_do_not_close_the_question() {
     for reply in [
         SummaryReply::Cut,
         SummaryReply::Empty,
         SummaryReply::ToolCall,
+        SummaryReply::SecurityNotice,
+        SummaryReply::Overlong,
     ] {
         let result = large_batch_answer(reply);
-        assert!(result.contains("The response is incomplete."));
-        assert!(result.contains("4 completed tool results"));
-        assert!(result.contains("Use /continue to resume."));
+        assert!(result.contains("The synthetic review finished."));
     }
 }
 

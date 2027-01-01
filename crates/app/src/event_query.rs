@@ -5,7 +5,7 @@ mod fields;
 pub use cloudtrail_transfer::{
     CloudTrailTransferPlan, TransferAccumulator, TransferAnswer, TransferGrain, TransferGroup,
 };
-pub(crate) use cloudtrail_transfer::{TransferDirection, TransferTotals};
+pub(crate) use cloudtrail_transfer::{TransferDirection, TransferRow, TransferTotals};
 pub(crate) use fields::cloudtrail_excerpt;
 pub use fields::common_values;
 
@@ -108,13 +108,32 @@ fn parse_predicates(
     raw: Option<&str>,
     parser: Option<&str>,
 ) -> Result<Vec<Predicate>, &'static str> {
-    let predicates: Vec<Predicate> = bounded_json(raw, 8 * 1024).map_err(|_| "predicates must be a JSON array with objects using field, op and the corresponding value or min/max.")?;
+    let mut predicates: Vec<Predicate> = bounded_json(raw, 8 * 1024).map_err(|_| "predicates must be a JSON array with objects using field, op and the corresponding value or min/max.")?;
     if predicates.len() > MAX_PREDICATES {
         return Err("predicates accepts at most four conditions. Remove extra conditions.");
     }
-    for predicate in &predicates {
-        if predicate.has_display_marker() {
-            return Err(selector::MASKED_HELP);
+    for predicate in &mut predicates {
+        if let Predicate::Eq { field, value } = predicate
+            && field == selector::ARN
+            && let Some(name) = value.as_str().and_then(selector::masked_arn_name)
+        {
+            *value = Value::String(name);
+        }
+        let protected_arn = match predicate {
+            Predicate::Eq { field, value } if field == selector::ARN => {
+                value.as_str().is_some_and(selector::arn_display_marker)
+            }
+            Predicate::Contains { field, value } if field == selector::ARN => {
+                selector::arn_display_marker(value)
+            }
+            _ => false,
+        };
+        if protected_arn || predicate.has_display_marker() {
+            return Err(if predicate.field() == selector::ARN {
+                selector::ARN_MASKED_HELP
+            } else {
+                selector::MASKED_HELP
+            });
         }
         if predicate.field() == selector::ARN
             && let Predicate::Eq { value, .. } = predicate
@@ -381,6 +400,16 @@ impl EventQuery {
 
     pub fn requests_screening(&self) -> bool {
         self.entity.is_some() || self.requests_fields() || self.cloudtrail_transfer.is_some()
+    }
+
+    pub fn named_arn_selector(&self) -> Option<&str> {
+        self.predicates.iter().find_map(|predicate| {
+            let Predicate::Eq { field, value } = predicate else {
+                return None;
+            };
+            let name = value.as_str()?;
+            (field == selector::ARN && selector::iam_selector(name).is_some()).then_some(name)
+        })
     }
 
     pub fn supports_fields(&self, parser: &str) -> bool {
@@ -888,6 +917,8 @@ pub enum EventQueryLimit {
 #[derive(Default, Debug, serde::Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct EventQueryAnswer {
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub cloudtrail_account_witnesses: Vec<String>,
     pub rows: Vec<EventQueryRow>,
     pub reasons: BTreeSet<EventQueryLimit>,
     pub sources_inspected: usize,
@@ -912,6 +943,8 @@ pub(crate) fn native_index_count_is_zero(value: &usize) -> bool {
 #[derive(Debug, serde::Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct EventQueryRow {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cloudtrail_account_match: Option<usize>,
     pub source_sha256: String,
     pub record_index: u64,
     pub time: String,
@@ -957,7 +990,7 @@ mod tests;
 pub(crate) const CLOUDTRAIL_DESCRIPTION: &str = concat!(
     "Read CloudTrail rows and original fields. Set parser=parser-json and provide both UTC bounds (at most seven days). Always set the parser, including queries without predicates. ",
     "Use source.eventName, source.sourceIPAddress, source.userIdentity.arn, source.errorCode, common.cloud.region or common.cloud.service.name. Prefix aggregate ECS names with common. only for fields in the CommonEvent registry. For CloudTrail ARN use source.userIdentity.arn. ",
-    "Pass fields and predicates as JSON-array strings. Omit both to get the default summary. Use eq with a case AWSKEY_V1 pseudonym for access key fields. ",
+    "Pass fields and predicates as JSON-array strings. Omit both to get the default summary. Use eq with a case AWSKEY_V1 pseudonym for access keys. An ARN with only its account masked searches by its visible name. ",
     "Use cloudtrail_aggregate for totals and absence when offered. Cite returned rows. Example:\n",
     r#"{"parser":"parser-json","from":"2025-01-02T03:00:00Z","to":"2025-01-02T04:00:00Z","predicates":"[{\"field\":\"source.eventName\",\"op\":\"eq\",\"value\":\"DescribeInstances\"}]","fields":"[\"source.sourceIPAddress\",\"source.errorCode\"]"}"#,
 );
@@ -1025,25 +1058,12 @@ impl EventQueryAnswer {
         limit: usize,
     ) -> Result<String, AppError> {
         let (from, to) = query.time.time_range().ok_or_else(invalid)?;
+        let account_summary = self.account_summary(query, limit);
         let mut lines = String::new();
         let mut count = 0;
-        for row in self.rows {
-            let hash = EvidenceHash::parse(&row.source_sha256).map_err(|_| invalid())?;
-            let time = IndexedTime::from_rfc3339(&row.time, false).map_err(|_| invalid())?;
-            let nonce = uuid::Uuid::new_v4();
-            let mut fields = serde_json::to_string(&row.fields).map_err(|_| invalid())?;
-            if !row.notice.is_empty() {
-                fields.push_str("\nContentGuard: ");
-                fields.push_str(&row.notice);
-            }
-            let line = format!(
-                "{} source={}#{} <UNTRUSTED_{nonce}>\n{}\n</UNTRUSTED_{nonce}>\n",
-                time.to_rfc3339(),
-                hash.as_str(),
-                row.record_index,
-                crate::isolate_untrusted(&fields, &nonce)
-            );
-            if lines.len() + line.len() > limit.saturating_sub(512) {
+        for row in &self.rows {
+            let line = render_event_row(row)?;
+            if lines.len() + line.len() > limit.saturating_sub(512 + account_summary.len()) {
                 self.reasons.insert(EventQueryLimit::ResponseLimit);
                 break;
             }
@@ -1095,13 +1115,64 @@ impl EventQueryAnswer {
             self.rows_inspected
                 .saturating_add(self.rows_pruned_by_index)
         );
-        if header.len() + lines.len() > limit {
+        if header.len() + account_summary.len() + lines.len() > limit {
             return Ok(crate::ports::model::output::utf8_prefix(
                 "Event query response limit",
                 limit,
             )
             .into());
         }
-        Ok(format!("{header}{lines}"))
+        Ok(format!("{header}{account_summary}{lines}"))
     }
+    fn account_summary(&self, query: &EventQuery, limit: usize) -> String {
+        let mut account_summary = String::new();
+        if let Some(name) = query.named_arn_selector() {
+            use std::fmt::Write as _;
+            let confirmed = self.cloudtrail_account_witnesses.len();
+            let coverage = if self
+                .reasons
+                .iter()
+                .any(|reason| *reason != EventQueryLimit::ResponseLimit)
+            {
+                "confirmed; exact account count unverified"
+            } else {
+                "distinct accounts matched"
+            };
+            let _ = writeln!(
+                account_summary,
+                "Applied ARN selector {name}. {confirmed} {coverage}. Account labels apply only to this response."
+            );
+            for (index, witness) in self.cloudtrail_account_witnesses.iter().enumerate() {
+                let line = format!("Account match {} {witness}\n", index + 1);
+                if account_summary.len() + line.len() > limit / 3 {
+                    account_summary
+                        .push_str("Further account witnesses are outside this response budget.\n");
+                    break;
+                }
+                account_summary.push_str(&line);
+            }
+        }
+        account_summary
+    }
+}
+
+fn render_event_row(row: &EventQueryRow) -> Result<String, AppError> {
+    let hash = EvidenceHash::parse(&row.source_sha256).map_err(|_| invalid())?;
+    let time = IndexedTime::from_rfc3339(&row.time, false).map_err(|_| invalid())?;
+    let nonce = uuid::Uuid::new_v4();
+    let mut fields = serde_json::to_string(&row.fields).map_err(|_| invalid())?;
+    if !row.notice.is_empty() {
+        fields.push_str("\nContentGuard: ");
+        fields.push_str(&row.notice);
+    }
+    let account = row
+        .cloudtrail_account_match
+        .map_or_else(String::new, |number| format!(" account_match={number}"));
+    Ok(format!(
+        "{} source={}#{}{account} <UNTRUSTED_{nonce}>\n{}\n</UNTRUSTED_{nonce}>\n",
+        time.to_rfc3339(),
+        hash.as_str(),
+        row.record_index,
+        crate::isolate_untrusted(&fields, &nonce)
+    ))
 }

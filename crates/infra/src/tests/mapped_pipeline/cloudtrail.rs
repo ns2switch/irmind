@@ -804,3 +804,142 @@ fn write_cloudtrail_rebuild_source(dir: &Path, part: u8, count: usize, compresse
     }
     name
 }
+
+#[test]
+#[allow(clippy::too_many_lines)]
+fn copied_cloudtrail_arn_is_a_named_query_with_separate_account_witnesses() {
+    use irmind_domain::Tool;
+    use serde_json::{Value, json};
+    use std::cell::Cell;
+
+    let root = tempfile::tempdir().unwrap();
+    let catalog = Arc::new(
+        MappingCatalog::freeze(
+            vec![Arc::new(JsonSourceDecoder)],
+            vec![Arc::new(
+                irmind_mod_mapping_cloudtrail::CloudTrailMapping::new().unwrap(),
+            )],
+        )
+        .unwrap(),
+    );
+    let (store, engine, catalog) = fixture_catalog(root.path(), catalog);
+    let case = engine
+        .create_case("Synthetic account separation", "local only")
+        .unwrap();
+    let parser = catalog
+        .decoder_selection("parser-json", "json-source-v1")
+        .unwrap();
+    let large = LargeCaseUseCases {
+        engine: &engine,
+        store: store.as_ref(),
+        parser: &parser,
+    };
+    let cancel = CancellationToken::new();
+    let next = Cell::new(0);
+    ingest(&large, &case.id, root.path(), &cancel, |record| {
+        let index = next.replace(next.get() + 1);
+        let account = if index < 2 {
+            "123456789012"
+        } else {
+            "123456789013"
+        };
+        record["userIdentity"]["arn"] =
+            json!(format!("arn:aws:iam::{account}:user/synthetic/Reviewer"));
+        record["sourceIPAddress"] = json!(format!("192.0.2.{}", 10 + index));
+        record["eventName"] = json!(if index == 1 {
+            "GetObject"
+        } else {
+            "ListBuckets"
+        });
+        record["errorCode"] = json!("AccessDenied");
+        record["additionalEventData"] = json!({"bytesTransferredOut":index + 2});
+    });
+    let from = "2026-11-01T00:00:00Z";
+    let to = "2026-11-01T01:00:00Z";
+    engine
+        .materialize_cloudtrail_aggregate(
+            &case.id,
+            irmind_app::cloudtrail_aggregate::Interval::from_utc(from, to).unwrap(),
+            &cancel,
+        )
+        .unwrap();
+    let arn = "arn:aws:iam::<PHONE_01234567>:user/synthetic/Reviewer";
+    let run = |tool, args| {
+        engine
+            .request_tool_as_analyst(
+                &case.id,
+                irmind_domain::ProposedCall { tool, args },
+                &cancel,
+            )
+            .unwrap()
+    };
+    for operation in ["count", "activity", "rank", "denials", "transfer"] {
+        let mut args: BTreeMap<String, String> =
+            [("operation", operation), ("from", from), ("to", to)]
+                .into_iter()
+                .map(|(key, value)| (key.into(), value.into()))
+                .collect();
+        if operation == "activity" {
+            args.insert("pivot".into(), "aws.cloudtrail.user_identity.arn".into());
+            args.insert("value".into(), arn.into());
+        } else {
+            args.insert(
+                "filter_field".into(),
+                "aws.cloudtrail.user_identity.arn".into(),
+            );
+            args.insert("filter_value".into(), arn.into());
+        }
+        let output = run(Tool::CloudTrailAggregate, args);
+        assert!(
+            !output.contains("123456789012") && !output.contains("123456789013"),
+            "{output}"
+        );
+        let json: Value = serde_json::from_str(output.split_once('\n').unwrap().1).unwrap();
+        let matches = &json["named_identity"];
+        assert_eq!(
+            matches["applied_selector"], "name:user/Reviewer",
+            "{operation}: {json}"
+        );
+        assert_eq!(matches["distinct_accounts"], 2, "{operation}: {json}");
+        let accounts = matches["rows"].as_array().unwrap();
+        assert_eq!(accounts.len(), 2);
+        for account in accounts {
+            assert!(account["first_citation"].as_str().unwrap().starts_with('['));
+        }
+        if operation == "activity" {
+            assert_eq!(accounts[0]["confirmed_events"], 2);
+            assert_eq!(accounts[1]["confirmed_events"], 1);
+            assert!(accounts[0]["first_confirmed"].is_string());
+            assert!(accounts[1]["last_confirmed"].is_string());
+            assert_eq!(json["tuple_rows"].as_array().unwrap().len(), 3);
+            assert!(json["tuple_rows"][0]["account_match"].is_number());
+        } else if operation == "transfer" {
+            assert!(json["transfer"].is_null());
+        } else {
+            assert!(json["matches_in_acquired_sources"].is_null());
+        }
+    }
+    let body = run(
+        Tool::EventQuery,
+        BTreeMap::from([
+            ("from".into(), from.into()),
+            ("to".into(), to.into()),
+            ("parser".into(), "parser-json".into()),
+            (
+                "predicates".into(),
+                json!([{"field":"source.userIdentity.arn","op":"eq","value":arn}]).to_string(),
+            ),
+        ]),
+    );
+    assert!(
+        body.contains("Applied ARN selector name:user/Reviewer"),
+        "{body}"
+    );
+    assert!(body.contains("2 distinct accounts matched"), "{body}");
+    assert!(
+        body.contains("account_match=1") && body.contains("account_match=2"),
+        "{body}"
+    );
+    assert!(body.contains("3 hits returned"), "{body}");
+    assert!(!body.contains("123456789012") && !body.contains("123456789013"));
+}

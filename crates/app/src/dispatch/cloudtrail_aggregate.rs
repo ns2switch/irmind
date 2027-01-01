@@ -56,7 +56,7 @@ pub(super) fn argument_errors(args: &crate::BTreeMap<String, String>) -> Vec<&'s
             "Remove arguments that do not belong to this operation. Consult the schema and the operation description.",
         ),
         (
-            matches!(operation, Some("count" | "rank" | "transfer"))
+            matches!(operation, Some("count" | "rank" | "transfer" | "denials"))
                 && FILTERS
                     .iter()
                     .any(|(field, value)| get(field).is_some() != get(value).is_some()),
@@ -149,9 +149,12 @@ impl Engine<'_> {
 }
 
 use crate::cloudtrail_aggregate::{AggregateRow, DenialGrain, TupleRow, selector};
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 #[derive(Serialize)]
 struct PresentedRow<'a> {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    action_filter: Option<&'a str>,
+    distinct_identities: Option<usize>,
     #[serde(skip_serializing_if = "Option::is_none")]
     bucket: Option<String>,
     dimension: Dimension,
@@ -168,6 +171,13 @@ struct PresentedRow<'a> {
 
 #[derive(Serialize)]
 struct PresentedTuple<'a> {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    action_filter: Option<&'a str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    bucket: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    account_match: Option<usize>,
+    distinct_identities: Option<usize>,
     values: &'a crate::BTreeMap<Dimension, Option<String>>,
     count: u64,
     maximum_possible: Option<u64>,
@@ -298,7 +308,11 @@ fn describe_query(query: &InvestigationQuery, interval: Option<Interval>) -> Str
             [(*pivot, value.clone())].into(),
             BTreeSet::default(),
         ),
-        DenialTrend { grain, codes } => (
+        DenialTrend {
+            grain,
+            codes,
+            filters,
+        } => (
             format!(
                 "denials by {} ({})",
                 match grain {
@@ -307,7 +321,7 @@ fn describe_query(query: &InvestigationQuery, interval: Option<Interval>) -> Str
                 },
                 codes.iter().cloned().collect::<Vec<_>>().join(", ")
             ),
-            BTreeMap::default(),
+            filters.clone(),
             BTreeSet::default(),
         ),
         _ => return String::new(),
@@ -341,6 +355,15 @@ fn describe_query(query: &InvestigationQuery, interval: Option<Interval>) -> Str
 }
 
 #[derive(Serialize)]
+struct NamedAccounts<'a> {
+    applied_selector: &'a str,
+    distinct_accounts: Option<usize>,
+    confirmed_accounts: usize,
+    omitted_accounts: usize,
+    rows: Vec<serde_json::Value>,
+}
+
+#[derive(Serialize)]
 struct Presentation<'a> {
     specification: &'a str,
     citations: Vec<String>,
@@ -348,6 +371,9 @@ struct Presentation<'a> {
     acquired_coverage: &'static str,
     selected_denial_codes: Option<&'a BTreeSet<String>>,
     account_coverage: &'static str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    named_identity: Option<NamedAccounts<'a>>,
+    row_scope: &'static str,
     interval: serde_json::Value,
     observed: serde_json::Value,
     outside_observed: serde_json::Value,
@@ -377,6 +403,8 @@ struct Presentation<'a> {
     #[serde(skip_serializing_if = "Option::is_none")]
     tuple_distinct_by: Option<Dimension>,
     tuple_rows: Vec<PresentedTuple<'a>>,
+    #[serde(skip)]
+    action_filter: Option<&'a str>,
 }
 
 const MORE_ROWS: &str = "Narrow the time window or add exact filters to inspect omitted rows.";
@@ -559,32 +587,43 @@ fn add_identity_citations(
 }
 
 fn render(
-    answer: AggregateAnswer<'_>,
+    mut answer: AggregateAnswer<'_>,
     max_bytes: usize,
     query: &InvestigationQuery,
     requested: Option<Interval>,
 ) -> Result<Vec<u8>, AppError> {
-    let absence_statement = describe_absence(&answer, query);
-    let coverage = match answer.status {
-        CoverageStatus::CompleteAcquiredSources => "complete_acquired_sources",
-        CoverageStatus::Partial => "partial",
+    let named_identity = named_accounts(&answer, query);
+    let split_accounts =
+        named_identity.is_some() && !matches!(answer.named_account_count, Some(0 | 1));
+    if split_accounts {
+        answer.matches_in_acquired_sources = None;
+        answer.count_bounds = None;
+        answer.matching_witness = None;
+        answer.rows.clear();
+        answer.leading_rank_certain = None;
+    }
+    let summary = if let Some(identity) = &named_identity {
+        let accounts = identity.distinct_accounts.map_or_else(
+            || {
+                format!(
+                    "{} accounts confirmed; exact account count unverified",
+                    identity.confirmed_accounts
+                )
+            },
+            |count| format!("{count} distinct accounts matched"),
+        );
+        format!(
+            "Applied name selector {}. {accounts}. Use the cited per-account results; account_match labels apply only to this response.",
+            identity.applied_selector
+        )
+    } else {
+        summarize_answer(&answer, query, distinct_dimension(query))
     };
-    let instant = |value: (i64, u32)| timestamp(value.0, value.1);
-    let tuple_distinct_by = match query {
-        InvestigationQuery::DistinctTuple {
-            rank_by_distinct, ..
-        } => *rank_by_distinct,
-        _ => None,
-    };
-    let summary = summarize_answer(&answer, query, tuple_distinct_by);
-    let observed = answer.descriptor.observed;
-    let outside = observed.outside(answer.coverage.requested);
-    let (grain, selected_denial_codes) = match query {
-        InvestigationQuery::DenialTrend { grain, codes } => (*grain, Some(codes)),
-        _ => (DenialGrain::Hour, None),
+    let grain = match query {
+        InvestigationQuery::DenialTrend { grain, .. } => *grain,
+        _ => DenialGrain::Hour,
     };
     let mut summary = format!("{} {summary}", describe_query(query, requested));
-    let omitted_for_selection = omitted_rows(&answer, query);
     let matching_records = matching_records(&answer, query);
     add_identity_citations(
         &mut summary,
@@ -592,13 +631,94 @@ fn render(
         &answer.descriptor.content_sha256,
         matching_records.as_ref(),
     );
-    let presentation = Presentation {
+    let presentation =
+        build_presentation(&answer, query, requested, named_identity, matching_records);
+    render_within_budget(
+        presentation,
+        max_bytes,
+        &summary,
+        grain,
+        answer.rows.iter().collect(),
+        answer.tuple_rows.iter().collect(),
+    )
+}
+
+fn distinct_dimension(query: &InvestigationQuery) -> Option<Dimension> {
+    match query {
+        InvestigationQuery::DistinctTuple {
+            rank_by_distinct, ..
+        } => *rank_by_distinct,
+        _ => None,
+    }
+}
+
+fn action_filter(query: &InvestigationQuery) -> Option<&str> {
+    query_filters(query)
+        .find_map(|(dimension, value)| (dimension == Dimension::EventName).then_some(value))
+}
+
+fn named_accounts<'a>(
+    answer: &AggregateAnswer<'_>,
+    query: &'a InvestigationQuery,
+) -> Option<NamedAccounts<'a>> {
+    let name = query.named_identity()?;
+    let rows = answer
+        .named_accounts
+        .iter()
+        .enumerate()
+        .map(|(index, row)| {
+            let mut item = serde_json::json!({
+                "account_match":index+1,
+                "confirmed_events":row.matched_events,
+                "first_confirmed":timestamp(row.first.seconds_utc, row.first.subsecond_nanos),
+                "last_confirmed":timestamp(row.last.seconds_utc, row.last.subsecond_nanos),
+                "first_citation":record_citation(&row.first.coordinate),
+                "last_citation":record_citation(&row.last.coordinate),
+            });
+            if let Some(action) = action_filter(query) {
+                item["action_filter"] = serde_json::json!(action);
+            }
+            item
+        })
+        .collect();
+    Some(NamedAccounts {
+        applied_selector: name,
+        distinct_accounts: answer.named_account_count,
+        confirmed_accounts: answer.named_account_rows,
+        omitted_accounts: answer.named_accounts_omitted,
+        rows,
+    })
+}
+
+fn build_presentation<'a>(
+    answer: &AggregateAnswer<'a>,
+    query: &'a InvestigationQuery,
+    requested: Option<Interval>,
+    named_identity: Option<NamedAccounts<'a>>,
+    matching_records: Option<RowEvidence>,
+) -> Presentation<'a> {
+    let coverage = match answer.status {
+        CoverageStatus::CompleteAcquiredSources => "complete_acquired_sources",
+        CoverageStatus::Partial => "partial",
+    };
+    let selected_denial_codes = match query {
+        InvestigationQuery::DenialTrend { codes, .. } => Some(codes),
+        _ => None,
+    };
+    let instant = |value: (i64, u32)| timestamp(value.0, value.1);
+    let observed = answer.descriptor.observed;
+    let outside = observed.outside(answer.coverage.requested);
+    let absence_statement = describe_absence(answer, query);
+    let omitted_for_selection = omitted_rows(answer, query) + answer.addresses_omitted;
+    Presentation {
         citations: Vec::new(),
         specification: &answer.descriptor.specification,
         content_sha256: &answer.descriptor.content_sha256,
         acquired_coverage: coverage,
         selected_denial_codes,
         account_coverage: "unattested",
+        named_identity,
+        row_scope: "Counts and times use the filters, interval and row dimensions. Observed is acquisition-wide. Null identity counts are unverified.",
         interval: requested.map_or_else(
             || serde_json::json!("all acquired events"),
             |i| {
@@ -611,7 +731,7 @@ fn render(
         outside_observed: serde_json::json!({"before_first": outside.before_first.and_then(instant), "after_last": outside.after_last.and_then(instant)}),
         rejected_records: answer.rejected_records,
         unavailable_files: answer.coverage.unavailable_files,
-        uninterpretable: answer.uninterpretable,
+        uninterpretable: answer.uninterpretable.clone(),
         matches_in_acquired_sources: answer.matches_in_acquired_sources,
         count_bounds: present_bounds(answer.count_bounds.as_ref()),
         group_count_bounds: present_bounds(answer.distinct_bounds.as_ref()),
@@ -630,19 +750,12 @@ fn render(
         omitted_rows: answer.omitted_rows || omitted_for_selection != 0,
         rows_omitted_from_display: omitted_for_selection,
         more_rows: (omitted_for_selection != 0).then_some(MORE_ROWS),
-        omitted_by_dimension: answer.omitted_by_dimension,
+        omitted_by_dimension: answer.omitted_by_dimension.clone(),
         rows: Vec::new(),
-        tuple_distinct_by,
+        tuple_distinct_by: distinct_dimension(query),
+        action_filter: action_filter(query),
         tuple_rows: Vec::new(),
-    };
-    render_within_budget(
-        presentation,
-        max_bytes,
-        &summary,
-        grain,
-        answer.rows.iter().collect(),
-        answer.tuple_rows.iter().collect(),
-    )
+    }
 }
 
 fn query_filters(query: &InvestigationQuery) -> impl Iterator<Item = (Dimension, &str)> {
@@ -655,7 +768,8 @@ fn query_filters(query: &InvestigationQuery) -> impl Iterator<Item = (Dimension,
         } => (Some((*dimension, value.as_str())), None),
         InvestigationQuery::CountWhere { filters, .. }
         | InvestigationQuery::AbsenceWhere { filters, .. }
-        | InvestigationQuery::DistinctTuple { filters, .. } => (None, Some(filters)),
+        | InvestigationQuery::DistinctTuple { filters, .. }
+        | InvestigationQuery::DenialTrend { filters, .. } => (None, Some(filters)),
         _ => (None, None),
     };
     one.into_iter().chain(
@@ -707,6 +821,16 @@ impl<'a> Presentation<'a> {
         self.rows = rows
             .iter()
             .map(|row| PresentedRow {
+                distinct_identities: ((row.dimension == Dimension::PrincipalArn
+                    && selector::arn_account(&row.value).is_some())
+                    || row.pivot.as_ref().is_some_and(|(dimension, value)| {
+                        *dimension == Dimension::PrincipalArn
+                            && selector::arn_account(value).is_some()
+                    }))
+                .then_some(1),
+                action_filter: self
+                    .action_filter
+                    .filter(|_| row.dimension != Dimension::EventName),
                 bucket: row.hour_utc.and_then(|hour| bucket(hour, grain)),
                 dimension: row.dimension,
                 value: &row.value,
@@ -736,6 +860,12 @@ impl<'a> Presentation<'a> {
         self.tuple_rows = tuples
             .iter()
             .map(|row| PresentedTuple {
+                action_filter: self
+                    .action_filter
+                    .filter(|_| !row.values.contains_key(&Dimension::EventName)),
+                bucket: row.hour.and_then(|hour| bucket(hour, grain)),
+                account_match: row.account_match,
+                distinct_identities: row.distinct_identities,
                 values: &row.values,
                 count: row.count,
                 maximum_possible: row.maximum_possible,
@@ -848,6 +978,13 @@ fn render_within_budget<'a>(
         presentation.more_rows = Some(MORE_ROWS);
         if tuple_rows.len() > 1 || (tuple_rows.len() == 1 && rows.is_empty()) {
             tuple_rows.pop();
+            continue;
+        }
+        if rows.is_empty()
+            && let Some(identity) = presentation.named_identity.as_mut()
+            && identity.rows.pop().is_some()
+        {
+            identity.omitted_accounts += 1;
             continue;
         }
         let row = rows.pop().ok_or_else(invalid)?;
@@ -995,9 +1132,11 @@ mod tests {
         };
         assert_eq!(
             argument_error(&arguments("arn:aws:iam::<PHONE_aabbccdd>:role/Reader")),
-            Some(selector::MASKED_HELP),
+            None,
         );
-        let (_, query, _) = arguments::parse(&arguments("name:role/Reader")).unwrap();
+        let (_, query, _) =
+            arguments::parse(&arguments("arn:aws:iam::<PHONE_aabbccdd>:role/Reader")).unwrap();
+        assert_eq!(query.named_identity(), Some("name:role/Reader"));
         let hash = "ab".repeat(32);
         let citation = format!("[{hash}#17]");
         let witness = RowEvidence {

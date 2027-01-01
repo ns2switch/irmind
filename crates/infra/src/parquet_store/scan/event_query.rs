@@ -52,7 +52,7 @@ const COLUMNS: &[&str] = &[
 
 type Key = (IndexedInstant, EvidenceHash, u64);
 type Fields = serde_json::Map<String, Value>;
-type ScreenedProjection = (Fields, String, Vec<String>, Fields);
+type ScreenedProjection = (Fields, String, Vec<String>, Fields, Option<usize>);
 
 struct Candidate<'a> {
     event: CommonEventV1,
@@ -79,6 +79,7 @@ struct Scan<'a> {
     guard_identity: Option<String>,
     answer: EventQueryAnswer,
     transfer: Option<irmind_app::event_query::TransferAccumulator>,
+    named_accounts: BTreeMap<(String, String), usize>,
 }
 
 impl ParquetStore {
@@ -146,10 +147,12 @@ impl ParquetStore {
                 .then(|| context.guard.native_index_identity())
                 .flatten(),
             answer: EventQueryAnswer::default(),
-            transfer: query
-                .cloudtrail_transfer
-                .is_some()
-                .then(irmind_app::event_query::TransferAccumulator::default),
+            transfer: query.cloudtrail_transfer.is_some().then(|| {
+                irmind_app::event_query::TransferAccumulator::with_named_identity(
+                    query.named_arn_selector().is_some(),
+                )
+            }),
+            named_accounts: BTreeMap::new(),
             context,
         };
         scan.check_catalog_coverage();
@@ -803,7 +806,7 @@ impl<'case> Scan<'case> {
             self.limit(EventQueryLimit::IndexIncomplete);
             return Ok(());
         }
-        let Some((fields, notice, detections, hints)) =
+        let Some((fields, notice, detections, hints, account_match)) =
             self.project(&event, raw, parser, schema)?
         else {
             return Ok(());
@@ -811,6 +814,7 @@ impl<'case> Scan<'case> {
         self.add(
             (time.instant(), hash.clone(), index),
             EventQueryRow {
+                cloudtrail_account_match: account_match,
                 source_sha256: hash.as_str().into(),
                 record_index: index,
                 time: time.to_rfc3339(),
@@ -840,6 +844,7 @@ impl<'case> Scan<'case> {
                 String::new(),
                 Vec::new(),
                 Fields::new(),
+                None,
             ))
         };
         if !presentation_required && !ssh_context {
@@ -876,27 +881,17 @@ impl<'case> Scan<'case> {
             self.limit(EventQueryLimit::FieldUnavailable);
             return Ok(None);
         };
-        match self.query.matches_entity(event, &visible) {
-            EventMatch::Match => {}
-            EventMatch::Different => return Ok(None),
-            EventMatch::Unavailable => {
-                self.limit(EventQueryLimit::FieldUnavailable);
-                return Ok(None);
-            }
-        }
-        match self.query.matches_fields(parser, &raw, &visible, schema) {
-            EventMatch::Match => {}
-            EventMatch::Different if has_source || !self.query.requests_source_fields() => {
-                return Ok(None);
-            }
-            EventMatch::Unavailable | EventMatch::Different => {
-                self.limit(EventQueryLimit::FieldUnavailable);
-                return Ok(None);
-            }
+        if !self.matches_projection(event, parser, schema, (&raw, &visible), has_source) {
+            return Ok(None);
         }
         if self.observe_transfer(event, &raw, &visible, has_source)? {
             return Ok(None);
         }
+        let account_match = if self.query.named_arn_selector().is_some() {
+            self.observe_named_account(event, &raw)
+        } else {
+            None
+        };
         let fields = self.project_fields(event, parser, &visible, has_source, schema);
         let hints = if ssh_context {
             ssh_hints(&visible, event)
@@ -908,7 +903,60 @@ impl<'case> Scan<'case> {
             notice.to_owned(),
             screened.detections,
             hints,
+            account_match,
         )))
+    }
+
+    fn matches_projection(
+        &mut self,
+        event: &CommonEventV1,
+        parser: &str,
+        schema: GuardRecordSchema,
+        (raw, visible): (&Value, &Value),
+        has_source: bool,
+    ) -> bool {
+        match self.query.matches_entity(event, visible) {
+            EventMatch::Match => {}
+            EventMatch::Different => return false,
+            EventMatch::Unavailable => {
+                self.limit(EventQueryLimit::FieldUnavailable);
+                return false;
+            }
+        }
+        match self.query.matches_fields(parser, raw, visible, schema) {
+            EventMatch::Match => {}
+            EventMatch::Different if has_source || !self.query.requests_source_fields() => {
+                return false;
+            }
+            EventMatch::Unavailable | EventMatch::Different => {
+                self.limit(EventQueryLimit::FieldUnavailable);
+                return false;
+            }
+        }
+        true
+    }
+
+    fn observe_named_account(&mut self, event: &CommonEventV1, raw: &Value) -> Option<usize> {
+        let arn = raw.pointer("/source/userIdentity/arn")?.as_str()?;
+        let (partition, account) = irmind_app::cloudtrail_aggregate::arn_account(arn)?;
+        let key = (partition.to_owned(), account.to_owned());
+        if let Some(number) = self.named_accounts.get(&key) {
+            return Some(*number);
+        }
+        // Account witnesses share the response's bounded distinct tracking.
+        if self.named_accounts.len() >= 128 {
+            self.limit(EventQueryLimit::FieldUnavailable);
+            return None;
+        }
+        let number = self.named_accounts.len() + 1;
+        self.named_accounts.insert(key, number);
+        let origin = event.origin();
+        self.answer.cloudtrail_account_witnesses.push(format!(
+            "[{}#{}]",
+            origin.source().as_str(),
+            origin.record()
+        ));
+        Some(number)
     }
 
     fn observe_transfer(

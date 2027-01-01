@@ -33,6 +33,8 @@ pub enum InvestigationQuery {
     DenialTrend {
         grain: DenialGrain,
         codes: BTreeSet<String>,
+        #[serde(default)]
+        filters: BTreeMap<Dimension, String>,
     },
     Absence {
         dimension: Dimension,
@@ -108,24 +110,21 @@ impl InvestigationQuery {
             Self::Absence { dimension, value } | Self::Count { dimension, value } => {
                 (dimension, value)
             }
-            Self::DenialTrend { codes, .. } => {
+            Self::DenialTrend { codes, filters, .. } => {
                 return !codes.is_empty()
+                    && filters
+                        .iter()
+                        .all(|(dimension, value)| super::selector::allowed(*dimension, value))
                     && codes
                         .iter()
                         .all(|code| DENIAL_CODES.contains(&code.as_str()));
             }
             Self::AccessDenied {} | Self::Top { .. } | Self::Distinct { .. } => return true,
         };
-        if *dimension == Dimension::PrincipalArn
-            && value.starts_with("name:")
-            && matches!(self, Self::Activity { .. })
-        {
-            return false;
-        }
         super::selector::allowed(*dimension, value)
     }
 
-    pub(super) const fn uses_combination_reducer(&self) -> bool {
+    pub(super) fn uses_combination_reducer(&self) -> bool {
         matches!(
             self,
             Self::Count { .. }
@@ -133,13 +132,46 @@ impl InvestigationQuery {
                 | Self::CountWhere { .. }
                 | Self::AbsenceWhere { .. }
                 | Self::DistinctTuple { .. }
-        )
+        ) || matches!(self, Self::Activity { .. }) && self.named_identity().is_some()
+            || matches!(self, Self::DenialTrend { filters, .. } if !filters.is_empty())
+    }
+
+    pub(crate) fn named_identity(&self) -> Option<&str> {
+        let value = match self {
+            Self::Count {
+                dimension: Dimension::PrincipalArn,
+                value,
+            }
+            | Self::Absence {
+                dimension: Dimension::PrincipalArn,
+                value,
+            }
+            | Self::Activity {
+                pivot: Dimension::PrincipalArn,
+                value,
+            } => value,
+            Self::CountWhere { filters, .. }
+            | Self::AbsenceWhere { filters, .. }
+            | Self::DistinctTuple { filters, .. }
+            | Self::DenialTrend { filters, .. } => filters.get(&Dimension::PrincipalArn)?,
+            _ => return None,
+        };
+        super::selector::iam_selector(value)?;
+        Some(value)
     }
 
     pub fn dimensions(&self) -> BTreeSet<Dimension> {
         match self {
+            Self::Activity { .. } if self.named_identity().is_some() => {
+                [Dimension::PrincipalArn, Dimension::SourceIp].into()
+            }
             Self::Activity { .. } => super::ALL_DIMENSIONS.into(),
             Self::AccessDenied {} => [Dimension::PrincipalArn, Dimension::ErrorCode].into(),
+            Self::DenialTrend { filters, .. } if !filters.is_empty() => filters
+                .keys()
+                .copied()
+                .chain([Dimension::ErrorCode, Dimension::PrincipalArn])
+                .collect(),
             Self::DenialTrend { .. } => [Dimension::ErrorCode].into(),
             Self::Absence { dimension, .. }
             | Self::Count { dimension, .. }
@@ -156,6 +188,7 @@ impl InvestigationQuery {
                 .chain(filters.keys())
                 .chain(missing)
                 .chain(rank_by_distinct)
+                .chain([&Dimension::PrincipalArn])
                 .copied()
                 .collect(),
             Self::CountWhere { filters, missing } | Self::AbsenceWhere { filters, missing } => {
@@ -172,7 +205,8 @@ impl InvestigationQuery {
             }
             Self::CountWhere { filters, .. }
             | Self::AbsenceWhere { filters, .. }
-            | Self::DistinctTuple { filters, .. } => filters.contains_key(&Dimension::AccessKey),
+            | Self::DistinctTuple { filters, .. }
+            | Self::DenialTrend { filters, .. } => filters.contains_key(&Dimension::AccessKey),
             _ => false,
         }
     }
@@ -223,10 +257,14 @@ impl InvestigationQuery {
                 || !absent.contains(&Dimension::ErrorCode),
                 |value| DENIAL_CODES.contains(&value.as_str()),
             ),
-            Self::DenialTrend { codes, .. } => fields.get(&Dimension::ErrorCode).map_or_else(
-                || !absent.contains(&Dimension::ErrorCode),
-                |value| codes.contains(value),
-            ),
+            Self::DenialTrend { codes, filters, .. } => {
+                fields.get(&Dimension::ErrorCode).map_or_else(
+                    || !absent.contains(&Dimension::ErrorCode),
+                    |value| codes.contains(value),
+                ) && filters
+                    .iter()
+                    .all(|(field, value)| could_equal(*field, value))
+            }
         }
     }
 
@@ -290,10 +328,20 @@ pub(super) struct CombinedCount {
     known_alias: bool,
     possible: u64,
     unresolved_witnesses: Vec<AggregateCoordinate>,
-    distinct: BTreeMap<Vec<Option<String>>, TupleStatistics>,
+    distinct: BTreeMap<TupleKey, TupleStatistics>,
+    accounts: BTreeMap<(String, String), Statistics>,
+}
+
+#[derive(Eq, PartialEq, Ord, PartialOrd)]
+struct TupleKey {
+    hour: Option<i64>,
+    values: Vec<Option<String>>,
+    account: Option<(String, String)>,
 }
 
 struct TupleStatistics {
+    identities: BTreeSet<String>,
+    identity_unknown: bool,
     events: Statistics,
     unique_values: BTreeSet<String>,
 }
@@ -309,6 +357,41 @@ impl TupleStatistics {
 }
 
 impl CombinedCount {
+    fn record_account(
+        &mut self,
+        account: (String, String),
+        stats: &Statistics,
+        available: &mut usize,
+    ) -> Result<(), AggregateError> {
+        use std::collections::btree_map::Entry;
+        match self.accounts.entry(account) {
+            Entry::Occupied(mut entry) => {
+                let current = entry.get_mut();
+                current.count = current
+                    .count
+                    .checked_add(stats.count)
+                    .ok_or(AggregateError::Limit)?;
+                current.first = current.first.clone().min(stats.first.clone());
+                current.last = current.last.clone().max(stats.last.clone());
+            }
+            Entry::Vacant(entry) => {
+                *available = available
+                    .checked_sub(256 + entry.key().0.len() + entry.key().1.len())
+                    .ok_or(AggregateError::Limit)?;
+                entry.insert(stats.clone());
+            }
+        }
+        Ok(())
+    }
+
+    fn account_ordinals(&self) -> BTreeMap<&(String, String), usize> {
+        self.accounts
+            .keys()
+            .enumerate()
+            .map(|(index, key)| (key, index + 1))
+            .collect()
+    }
+
     fn bounds(&self, complete: bool, distinct: bool) -> Result<CountBounds, AggregateError> {
         let count = if distinct {
             u64::try_from(self.distinct.len()).map_err(|_| AggregateError::Limit)?
@@ -354,6 +437,7 @@ impl CombinedCount {
             && sorted
                 .first()
                 .is_some_and(|(_, stats)| stats.rank(by_values) > competing);
+        let accounts = self.account_ordinals();
         let rows = sorted
             .into_iter()
             .take(limit)
@@ -362,7 +446,7 @@ impl CombinedCount {
                     values: dimensions
                         .iter()
                         .copied()
-                        .zip(key.iter().cloned())
+                        .zip(key.values.iter().cloned())
                         .collect(),
                     count: stats.rank(by_values),
                     maximum_possible: if complete {
@@ -376,6 +460,15 @@ impl CombinedCount {
                         None
                     },
                     event_count: stats.events.count,
+                    hour: key.hour,
+                    account_match: key
+                        .account
+                        .as_ref()
+                        .and_then(|key| accounts.get(key).copied()),
+                    distinct_identities: (complete
+                        && self.possible == 0
+                        && !stats.identity_unknown)
+                        .then_some(stats.identities.len()),
                     first_time: (
                         stats.events.first.seconds_utc,
                         stats.events.first.subsecond_nanos,
@@ -428,9 +521,10 @@ impl CombinedCount {
 
     fn insert_tuple(
         &mut self,
-        tuple: Vec<Option<String>>,
+        tuple: TupleKey,
         stats: &Statistics,
         distinct_value: Option<&String>,
+        identity: Option<&str>,
         available: &mut usize,
     ) -> Result<(), AggregateError> {
         use std::collections::btree_map::Entry;
@@ -450,16 +544,34 @@ impl CombinedCount {
                 let charge = 256
                     + entry
                         .key()
+                        .values
                         .iter()
                         .map(|value| 48 + value.as_ref().map_or(0, String::len))
-                        .sum::<usize>();
+                        .sum::<usize>()
+                    + entry
+                        .key()
+                        .account
+                        .as_ref()
+                        .map_or(0, |(p, a)| p.len() + a.len());
                 *available = available.checked_sub(charge).ok_or(AggregateError::Limit)?;
                 entry.insert(TupleStatistics {
                     events: stats.clone(),
+                    identities: BTreeSet::new(),
+                    identity_unknown: false,
                     unique_values: BTreeSet::new(),
                 })
             }
         };
+        match identity.filter(|arn| super::selector::arn_account(arn).is_some()) {
+            Some(arn) if !entry.identities.contains(arn) => {
+                *available = available
+                    .checked_sub(64 + arn.len())
+                    .ok_or(AggregateError::Limit)?;
+                entry.identities.insert(arn.to_owned());
+            }
+            None => entry.identity_unknown = true,
+            _ => {}
+        }
         if let Some(value) = distinct_value
             && !entry.unique_values.contains(value)
         {
@@ -485,14 +597,17 @@ impl CombinedCount {
     ) -> Result<(), AggregateError> {
         let (single, filters, missing) = match query {
             InvestigationQuery::Count { dimension, value }
-            | InvestigationQuery::Absence { dimension, value } => {
-                (Some((*dimension, value)), None, None)
-            }
+            | InvestigationQuery::Absence { dimension, value }
+            | InvestigationQuery::Activity {
+                pivot: dimension,
+                value,
+            } => (Some((*dimension, value)), None, None),
             InvestigationQuery::CountWhere { filters, missing }
             | InvestigationQuery::AbsenceWhere { filters, missing }
             | InvestigationQuery::DistinctTuple {
                 filters, missing, ..
             } => (None, Some(filters), Some(missing)),
+            InvestigationQuery::DenialTrend { filters, .. } => (None, Some(filters), None),
             _ => return Err(AggregateError::Input),
         };
         let filters = single
@@ -507,6 +622,16 @@ impl CombinedCount {
             return Ok(());
         }
         let mut unknown = BTreeSet::new();
+        if let InvestigationQuery::DenialTrend { codes, .. } = query {
+            match group.fields.get(&Dimension::ErrorCode) {
+                Some(code) if codes.contains(code) => {}
+                Some(_) => return Ok(()),
+                None if group.absent.contains(&Dimension::ErrorCode) => return Ok(()),
+                None => {
+                    unknown.insert(Dimension::ErrorCode);
+                }
+            }
+        }
         for (dimension, expected) in filters {
             match group.fields.get(&dimension) {
                 Some(actual) if matches_dimension(dimension, actual, expected) => {}
@@ -525,6 +650,17 @@ impl CombinedCount {
                 unknown.insert(*dimension);
             }
         }
+        let identity = group
+            .fields
+            .get(&Dimension::PrincipalArn)
+            .map(String::as_str);
+        let account = if query.named_identity().is_some() {
+            identity
+                .and_then(super::selector::arn_account)
+                .map(|(p, a)| (p.to_owned(), a.to_owned()))
+        } else {
+            None
+        };
         let mut distinct_value = None;
         let distinct = match query {
             InvestigationQuery::DistinctTuple {
@@ -559,6 +695,14 @@ impl CombinedCount {
                     .collect();
                 Some(tuple)
             }
+            InvestigationQuery::DenialTrend { .. } => {
+                Some(vec![group.fields.get(&Dimension::ErrorCode).cloned()])
+            }
+            InvestigationQuery::Activity { .. } => {
+                let address = group.fields.get(&Dimension::SourceIp).cloned();
+                // An unavailable or absent address still belongs to the account total.
+                Some(vec![address])
+            }
             _ => None,
         };
         let cut = first < (interval.start, 0) || last >= (interval.end, 0);
@@ -568,8 +712,21 @@ impl CombinedCount {
         if cut {
             self.unresolved.insert(group.hour);
         } else if unknown.is_empty() {
-            if let Some(tuple) = distinct {
-                self.insert_tuple(tuple, stats, distinct_value, available)?;
+            if let Some(account) = account.clone() {
+                self.record_account(account, stats, available)?;
+            }
+            if let Some(values) = distinct {
+                self.insert_tuple(
+                    TupleKey {
+                        hour: ranking_bucket(query, group.hour),
+                        values,
+                        account,
+                    },
+                    stats,
+                    distinct_value,
+                    identity,
+                    available,
+                )?;
             }
             self.matches = self
                 .matches
@@ -623,6 +780,12 @@ pub struct TupleRow {
     #[serde(skip)]
     pub(crate) event_count: u64,
     #[serde(skip)]
+    pub(crate) hour: Option<i64>,
+    #[serde(skip)]
+    pub(crate) account_match: Option<usize>,
+    #[serde(skip)]
+    pub(crate) distinct_identities: Option<usize>,
+    #[serde(skip)]
     pub(crate) first_time: (i64, u32),
     #[serde(skip)]
     pub(crate) last_time: (i64, u32),
@@ -636,6 +799,12 @@ pub struct CountBounds {
     pub maximum_possible: Option<u64>,
     pub possibly_matching_unresolved_records: u64,
     pub unresolved_witnesses: Vec<AggregateCoordinate>,
+}
+
+pub(crate) struct AccountRow {
+    pub(crate) matched_events: u64,
+    pub(crate) first: Witness,
+    pub(crate) last: Witness,
 }
 
 pub struct AggregateAnswer<'a> {
@@ -658,6 +827,11 @@ pub struct AggregateAnswer<'a> {
     /// Observed input extends into the requested interval beyond the derivative.
     pub outside_materialized_interval: bool,
     pub(crate) matching_witness: Option<(Witness, Witness)>,
+    pub(crate) named_account_count: Option<usize>,
+    pub(crate) named_account_rows: usize,
+    pub(crate) addresses_omitted: usize,
+    pub(crate) named_accounts: Vec<AccountRow>,
+    pub(crate) named_accounts_omitted: usize,
     pub(crate) activity_first: Option<(i64, u32)>,
     pub(crate) activity_last: Option<(i64, u32)>,
     pub rows: Vec<AggregateRow>,
@@ -728,15 +902,18 @@ impl HourlyAggregate {
             && uninterpretable.is_empty()
             && unresolved_hours.is_empty()
             && !outside_materialized_interval;
-        let matches_in_acquired_sources = (matches!(
-            query,
-            InvestigationQuery::Absence { .. }
-                | InvestigationQuery::Count { .. }
-                | InvestigationQuery::CountWhere { .. }
-                | InvestigationQuery::AbsenceWhere { .. }
-                | InvestigationQuery::DenialTrend { .. }
-        ) && exact)
-            .then_some(matched_records);
+        let matches_in_acquired_sources =
+            (matches!(
+                query,
+                InvestigationQuery::Absence { .. }
+                    | InvestigationQuery::Count { .. }
+                    | InvestigationQuery::CountWhere { .. }
+                    | InvestigationQuery::AbsenceWhere { .. }
+                    | InvestigationQuery::DenialTrend { .. }
+            ) || matches!(query, InvestigationQuery::Activity { .. }) && self.combined.is_some())
+            .then_some(matched_records)
+            .filter(|_| exact);
+
         let distinct_in_acquired_sources =
             (matches!(query, InvestigationQuery::Distinct { .. }) && exact).then_some(rows.len());
         if matches!(query, InvestigationQuery::Distinct { .. }) {
@@ -786,6 +963,56 @@ impl HourlyAggregate {
             leading_rank_certain = Some(certain);
             tuple_rows = ranked;
         }
+        if matches!(query, InvestigationQuery::Activity { .. })
+            && let Some(combined) = self.combined.as_ref()
+        {
+            tuple_rows = combined
+                .ranked_tuples(
+                    &[Dimension::SourceIp].into(),
+                    visible_rows,
+                    coverage_complete,
+                    false,
+                )?
+                .0;
+        }
+        if matches!(query, InvestigationQuery::DenialTrend { .. })
+            && let Some(combined) = self.combined.as_ref()
+        {
+            tuple_rows = combined
+                .ranked_tuples(
+                    &[Dimension::ErrorCode].into(),
+                    visible_rows,
+                    coverage_complete,
+                    false,
+                )?
+                .0;
+        }
+        let addresses_omitted = if matches!(
+            query,
+            InvestigationQuery::Activity { .. } | InvestigationQuery::DenialTrend { .. }
+        ) {
+            self.combined
+                .as_ref()
+                .map_or(0, |c| c.distinct.len().saturating_sub(tuple_rows.len()))
+        } else {
+            0
+        };
+        let mut named_accounts = Vec::new();
+        let mut named_accounts_omitted = 0;
+        let mut named_account_count = None;
+        if query.named_identity().is_some()
+            && let Some(combined) = self.combined.as_ref()
+        {
+            named_account_count = exact.then_some(combined.accounts.len());
+            named_accounts_omitted = combined.accounts.len().saturating_sub(visible_rows);
+            for stats in combined.accounts.values().take(visible_rows) {
+                named_accounts.push(AccountRow {
+                    matched_events: stats.count,
+                    first: stats.first.clone(),
+                    last: stats.last.clone(),
+                });
+            }
+        }
         let (activity_first, activity_last) =
             if matches!(query, InvestigationQuery::Activity { .. }) {
                 (
@@ -817,6 +1044,7 @@ impl HourlyAggregate {
             &mut tuple_rows,
             count_bounds.iter_mut().chain(distinct_bounds.iter_mut()),
             &mut matching_witness,
+            &mut named_accounts,
         )?;
         Ok(AggregateAnswer {
             query: query.clone(),
@@ -827,6 +1055,11 @@ impl HourlyAggregate {
             rows,
             tuple_rows,
             matching_witness,
+            named_account_count,
+            named_account_rows: named_accounts.len() + named_accounts_omitted,
+            addresses_omitted,
+            named_accounts,
+            named_accounts_omitted,
             activity_first,
             activity_last,
             rejected_records,
@@ -853,6 +1086,7 @@ impl HourlyAggregate {
         tuples: &mut [TupleRow],
         bounds: impl Iterator<Item = &'a mut CountBounds>,
         matching_witness: &mut Option<(Witness, Witness)>,
+        accounts: &mut [AccountRow],
     ) -> Result<(), AggregateError> {
         if self.descriptor.combination.is_some() {
             let files: Vec<_> = self
@@ -879,6 +1113,10 @@ impl HourlyAggregate {
             if let Some((first, last)) = matching_witness {
                 first.coordinate.resolve(&files, &originals)?;
                 last.coordinate.resolve(&files, &originals)?;
+            }
+            for account in accounts {
+                account.first.coordinate.resolve(&files, &originals)?;
+                account.last.coordinate.resolve(&files, &originals)?;
             }
             for bounds in bounds {
                 for witness in &mut bounds.unresolved_witnesses {

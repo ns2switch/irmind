@@ -18,6 +18,10 @@ pub use commitment::{COMBINATION_SPECIFICATION, CombinationDescriptor};
 mod query;
 mod receipt;
 pub(crate) mod selector;
+/// Read an authenticated ARN's partition and account for a local reduction.
+pub fn arn_account(value: &str) -> Option<(&str, &str)> {
+    selector::arn_account(value)
+}
 pub use receipt::{
     CloudTrailIngestCleanup, current_descriptors, is_evidence_checkpoint, registered_descriptors,
 };

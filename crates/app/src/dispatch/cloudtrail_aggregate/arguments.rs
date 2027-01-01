@@ -31,8 +31,8 @@ const ALIASES: [(&str, Dimension); 10] = [
 
 pub(crate) const DESCRIPTION: &str = concat!(
     "Query signed local CloudTrail coverage. Count includes zero when coverage is complete; rank defaults to event.action and orders groups by events or distinct values; denials returns a trend; activity gives first and last observations. ",
-    "Use exact filters with count, rank, or transfer. Each exact filter pairs filter_field with filter_value (same suffix). For count or rank, use missing_field alone for an absent field. Copy the follow_up field and value from the matching identity row. For a named AWS identity with a protected account, copy its resource selector with aws.cloudtrail.user_identity.arn. For example, name:user/Name or name:assumed-role/Role/Session. Group by ARN to distinguish accounts. ",
-    "For activity use pivot and value alone to select an IP, ARN or access-key pseudonym. For rank, distinct_by must differ from each group_by. Omit distinct_by to rank by event count. With distinct_by set, tuple count is distinct values and confirmed_events counts events. The group count describes how many groups matched. Use case access-key pseudonyms. Dates and hours are UTC. Copy the returned citations. Transfer sums reported incoming and outgoing bytes, with separate missing and unavailable counts. Set operation=transfer, optional transfer_group (all, identity, access_key, address, bucket, object), object_prefix, grain, and exact filter pairs. A partial sum or high volume does not establish a leak. Examples:\n",
+    "Use exact filters with count, rank, denials, or transfer. Each exact filter pairs filter_field with filter_value (same suffix). For count or rank, use missing_field alone for an absent field. Copy the follow_up field and value from the matching identity row. Use a name: selector or an ARN with only its account masked. Separate matching accounts by their record citations. ",
+    "For activity use pivot and value to select an IP, ARN or access-key pseudonym. A name pivot returns per-account totals, endpoints and counts by address. For rank, distinct_by must differ from each group_by. Omit distinct_by to rank by event count. With distinct_by set, tuple count is distinct values and confirmed_events counts events. The group count describes how many groups matched. Use case access-key pseudonyms. Dates and hours are UTC. Copy the returned citations. Transfer sums reported incoming and outgoing bytes, with separate missing and unavailable counts. Set operation=transfer, optional transfer_group (all, identity, access_key, address, bucket, object), object_prefix, grain, and exact filter pairs. A partial sum or high volume does not establish a leak. Examples:\n",
     r#"{"operation":"count","filter_field":"event.action","filter_value":"DescribeRegions","missing_field":"error.code"}"#,
     "\n",
     r#"{"operation":"rank","group_by":"user.id","distinct_by":"source.address"}"#,
@@ -96,6 +96,9 @@ pub(super) fn value(dimension: Dimension, raw: &str) -> Result<String, &'static 
     let value = if dimension == Dimension::SourceIp {
         raw.parse::<std::net::IpAddr>()
             .map_or_else(|_| raw.to_owned(), |ip| ip.to_string())
+    } else if dimension == Dimension::PrincipalArn {
+        crate::cloudtrail_aggregate::selector::masked_arn_name(raw)
+            .unwrap_or_else(|| raw.to_owned())
     } else {
         raw.to_owned()
     };
@@ -219,13 +222,16 @@ fn denial_query<'a>(
             })
             .collect::<Result<_, _>>()?,
     };
-    Ok(InvestigationQuery::DenialTrend { grain, codes })
+    Ok(InvestigationQuery::DenialTrend {
+        grain,
+        codes,
+        filters: exact_filters(get)?,
+    })
 }
 
-pub(super) fn filtered_query<'a>(
-    operation: &str,
+fn exact_filters<'a>(
     get: impl Fn(&str) -> Option<&'a str>,
-) -> Result<InvestigationQuery, &'static str> {
+) -> Result<BTreeMap<Dimension, String>, &'static str> {
     let mut filters = BTreeMap::new();
     for (field, filter_value) in FILTERS {
         match (get(field), get(filter_value)) {
@@ -239,6 +245,14 @@ pub(super) fn filtered_query<'a>(
             _ => return Err(FILTER_ERROR),
         }
     }
+    Ok(filters)
+}
+
+pub(super) fn filtered_query<'a>(
+    operation: &str,
+    get: impl Fn(&str) -> Option<&'a str>,
+) -> Result<InvestigationQuery, &'static str> {
+    let filters = exact_filters(&get)?;
     let missing = MISSING
         .into_iter()
         .filter_map(&get)

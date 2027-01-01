@@ -237,6 +237,7 @@ impl Engine<'_> {
 }
 
 fn add_feedback(turn: &mut TurnContext, call: &ModelToolCall, feedback: &ToolFeedback) {
+    turn.compaction.work.record(call, feedback);
     if call.proposal().tool == Tool::CloudTrailAggregate
         && matches!(feedback.outcome, TurnToolOutcome::Completed(Some(_)))
         && let Some((_, body)) = feedback.text.split_once('\n')

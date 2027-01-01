@@ -613,4 +613,26 @@ mod tests {
             .is_none()
         );
     }
+
+    #[test]
+    fn aggregate_digest_with_added_ordinals_is_visibly_unsupported() {
+        let digest = "a".repeat(64);
+        let valid = aggregate_citation(&digest);
+        let malformed = format!("[cloudtrail-aggregate:{digest} #12 / #39]");
+        let answer = format!("The first result is {malformed}. The second is {valid}.");
+        let reviewed = review_answer(&answer, |_, _| unreachable!());
+        let reviewed = review_aggregate_citations(
+            reviewed,
+            &answer,
+            &std::collections::BTreeSet::from([digest]),
+        );
+        assert!(reviewed.contains("Model answer (unverified text)"));
+        assert!(reviewed.contains("Line 1: unsupported aggregate citation."));
+        assert_eq!(
+            reviewed
+                .matches("registered and shown in this turn")
+                .count(),
+            1
+        );
+    }
 }

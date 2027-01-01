@@ -15,21 +15,16 @@ pub fn accepts_field(operation: &str, key: &str) -> bool {
     if matches!(key, "operation" | "from" | "to" | "limit") {
         return true;
     }
-    let filter = FILTERS
+    let pair = FILTERS
         .iter()
-        .any(|(field, value)| key == *field || key == *value)
-        || MISSING.contains(&key);
+        .any(|(field, value)| key == *field || key == *value);
+    let filter = pair || MISSING.contains(&key);
     match operation {
         "count" => filter,
         "rank" => filter || GROUPS.contains(&key) || key == "distinct_by",
-        "denials" => matches!(key, "grain" | "codes"),
+        "denials" => pair || matches!(key, "grain" | "codes"),
         "activity" => matches!(key, "pivot" | "value"),
-        "transfer" => {
-            FILTERS
-                .iter()
-                .any(|(field, value)| key == *field || key == *value)
-                || matches!(key, "transfer_group" | "object_prefix" | "grain")
-        }
+        "transfer" => pair || matches!(key, "transfer_group" | "object_prefix" | "grain"),
         _ => false,
     }
 }

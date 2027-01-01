@@ -20,6 +20,10 @@ the same binary to compare allowances and set
 this value to 48,000, 96,000 or 192,000 bytes in the selected model's
 configuration.
 
+A larger allowance can help in long investigations with many questions in
+the same case. Keeping more history sends more input tokens to the model.
+This uses the case's token allocation faster, so you may need to increase it.
+
 For larger allowances, IRMind starts condensing history at 75% of the
 effective allowance and aims for 45%. Available space depends on the
 provider's context window after reserving its maximum output, tool definitions

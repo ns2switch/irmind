@@ -233,6 +233,8 @@ impl TransferTotals {
 
 #[derive(Debug, Serialize, serde::Deserialize)]
 pub struct TransferRow {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub account_match: Option<usize>,
     pub object_bucket: Option<String>,
     pub group: Option<String>,
     pub bucket: Option<String>,
@@ -241,6 +243,10 @@ pub struct TransferRow {
 
 #[derive(Debug, Serialize, serde::Deserialize)]
 pub struct TransferAnswer {
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub named_accounts: Vec<TransferTotals>,
+    #[serde(default, skip_serializing_if = "super::native_index_count_is_zero")]
+    pub named_account_count: usize,
     pub totals: TransferTotals,
     pub rows: Vec<TransferRow>,
     pub groups: usize,
@@ -249,6 +255,7 @@ pub struct TransferAnswer {
 
 #[derive(Eq, PartialEq, Ord, PartialOrd)]
 struct GroupKey {
+    account: Option<(String, String)>,
     value: Option<String>,
     bucket_time: Option<String>,
     object_bucket: Option<String>,
@@ -280,6 +287,7 @@ impl GroupKey {
             None
         };
         Ok(Self {
+            account: None,
             value,
             bucket_time: plan.grain.and_then(|grain| grain.bucket(time)),
             object_bucket,
@@ -289,6 +297,8 @@ impl GroupKey {
 
 #[derive(Default)]
 pub struct TransferAccumulator {
+    separate_accounts: bool,
+    accounts: BTreeMap<(String, String), TransferTotals>,
     totals: TransferTotals,
     groups: BTreeMap<GroupKey, TransferTotals>,
     group_bytes: usize,
@@ -296,6 +306,44 @@ pub struct TransferAccumulator {
 }
 
 impl TransferAccumulator {
+    pub fn with_named_identity(separate_accounts: bool) -> Self {
+        Self {
+            separate_accounts,
+            ..Self::default()
+        }
+    }
+
+    fn observe_named(
+        &mut self,
+        event: &CommonEventV1,
+        time: IndexedTime,
+        raw: &Value,
+        visible: &Value,
+    ) -> Result<Option<(String, String)>, AppError> {
+        let Some((partition, account)) = raw
+            .pointer("/source/userIdentity/arn")
+            .and_then(Value::as_str)
+            .and_then(crate::cloudtrail_aggregate::selector::arn_account)
+        else {
+            return Ok(None);
+        };
+        let key = (partition.to_owned(), account.to_owned());
+        if !self.accounts.contains_key(&key) {
+            let bytes = 768 + partition.len() + account.len();
+            if self.group_bytes + bytes > MAX_GROUP_BYTES {
+                return Ok(None);
+            }
+            self.group_bytes += bytes;
+        }
+        self.accounts.entry(key.clone()).or_default().observe(
+            raw,
+            visible,
+            event.origin(),
+            time.instant(),
+        )?;
+        Ok(Some(key))
+    }
+
     /// Returns false when a guarded or unreadable grouping/filter field prevented
     /// classification. Such a field never reveals whether a hidden value matched.
     pub fn observe(
@@ -322,15 +370,36 @@ impl TransferAccumulator {
         }
         self.totals
             .observe(raw, visible, event.origin(), time.instant())?;
-        let Ok(key) = GroupKey::from_plan(plan, time, raw, visible) else {
+        let account = if self.separate_accounts {
+            let Some(account) = self.observe_named(event, time, raw, visible)? else {
+                self.grouping_partial = true;
+                return Ok(false);
+            };
+            Some(account)
+        } else {
+            None
+        };
+        let mut group_plan;
+        // The authorized name and account are already known here. Do not compare
+        // or use the visible account marker as an identity when grouping.
+        let effective = if self.separate_accounts && matches!(plan.group, TransferGroup::Identity) {
+            group_plan = plan.clone();
+            group_plan.group = TransferGroup::All;
+            &group_plan
+        } else {
+            plan
+        };
+        let Ok(mut key) = GroupKey::from_plan(effective, time, raw, visible) else {
             self.grouping_partial = true;
             return Ok(false);
         };
+        key.account = account;
         let entry_bytes = 768
             + [&key.value, &key.bucket_time, &key.object_bucket]
                 .into_iter()
                 .map(|value| value.as_ref().map_or(0, String::len))
-                .sum::<usize>();
+                .sum::<usize>()
+            + key.account.as_ref().map_or(0, |(p, a)| p.len() + a.len());
         if let Some(totals) = self.groups.get_mut(&key) {
             totals.observe(raw, visible, event.origin(), time.instant())?;
         } else if self.group_bytes + entry_bytes <= MAX_GROUP_BYTES {
@@ -346,10 +415,20 @@ impl TransferAccumulator {
 
     pub fn finish(self, limit: usize) -> TransferAnswer {
         let groups = self.groups.len();
+        let accounts: BTreeMap<_, _> = self
+            .accounts
+            .keys()
+            .enumerate()
+            .map(|(index, key)| (key, index + 1))
+            .collect();
         let mut rows: Vec<_> = self
             .groups
             .into_iter()
             .map(|(key, totals)| TransferRow {
+                account_match: key
+                    .account
+                    .as_ref()
+                    .and_then(|key| accounts.get(key).copied()),
                 object_bucket: key.object_bucket,
                 group: key.value,
                 bucket: key.bucket_time,
@@ -364,9 +443,12 @@ impl TransferAccumulator {
                 .then_with(|| a.group.cmp(&b.group))
                 .then_with(|| a.object_bucket.cmp(&b.object_bucket))
                 .then_with(|| a.bucket.cmp(&b.bucket))
+                .then_with(|| a.account_match.cmp(&b.account_match))
         });
         rows.truncate(limit);
         TransferAnswer {
+            named_account_count: self.accounts.len(),
+            named_accounts: self.accounts.into_values().take(limit).collect(),
             totals: self.totals,
             rows,
             groups,

@@ -198,32 +198,18 @@ fn presentation(
         reasons.push(json!("grouping_incomplete"));
     }
     let partial = !reasons.is_empty();
+    let named_selector = selectors.iter().find_map(|value| {
+        let name = value.get("value")?.as_str()?;
+        (value.get("field")?.as_str() == Some(selector::ARN)
+            && selector::iam_selector(name).is_some())
+        .then_some(name)
+    });
+    let split = named_selector.is_some() && (transfer.named_account_count > 1 || partial);
     let first = observed.first.and_then(|(s, ns)| timestamp(s, ns));
     let last = observed.last.and_then(|(s, ns)| timestamp(s, ns));
     let outside = observed.outside(interval);
-    let rows = transfer
-        .rows
-        .iter()
-        .map(|row| {
-            let dimension = match group {
-                TransferGroup::Identity => Some(Dimension::PrincipalArn),
-                TransferGroup::AccessKey => Some(Dimension::AccessKey),
-                _ => None,
-            };
-            let follow_up = dimension.zip(row.group.as_deref())
-                .and_then(|(dimension, value)| selector::follow_up_or_witness(dimension, value, row.totals.first_citation().as_deref()));
-            let mut item = json!({
-                "group":row.group, "object_bucket":row.object_bucket, "bucket_utc":row.bucket,
-                "transfer":figures(&row.totals, partial), "citations":sample_citations(&row.totals),
-                "first_citation":row.totals.first_citation(), "last_citation":row.totals.last_citation()
-            });
-            if let Some(follow_up) = follow_up {
-                item["follow_up"] = follow_up;
-            }
-            item
-        })
-        .collect::<Vec<_>>();
-    Ok(json!({
+    let rows = transfer_rows(&transfer.rows, group, partial, action_filter(selectors));
+    let mut output = json!({
         "operation":"transfer",
         // Read-time reduction has no registered aggregate artifact or aggregate citation.
         "content_sha256":null,
@@ -244,10 +230,76 @@ fn presentation(
         "reasons":reasons,
         "rejected_records":rejected,
         "unavailable_files":descriptor.coverage.unavailable_files,
-        "transfer":figures(&transfer.totals, partial),
+        "transfer":if split {Value::Null} else {figures(&transfer.totals, partial)},
         "groups":transfer.groups,
         "rows":rows,
-    }))
+    });
+    if let Some(name) = named_selector {
+        output["named_identity"] = named_accounts(name, &transfer, partial);
+    }
+    Ok(output)
+}
+
+fn named_accounts(
+    name: &str,
+    transfer: &crate::event_query::TransferAnswer,
+    partial: bool,
+) -> Value {
+    json!({
+            "applied_selector": name,
+            "distinct_accounts": (!partial).then_some(transfer.named_account_count),
+            "confirmed_accounts": transfer.named_account_count,
+            "omitted_accounts": transfer.named_account_count.saturating_sub(transfer.named_accounts.len()),
+            "rows": transfer.named_accounts.iter().enumerate().map(|(index, totals)| json!({
+                "account_match":index+1, "transfer":figures(totals,partial),
+                "first_citation":totals.first_citation(), "last_citation":totals.last_citation(),
+            })).collect::<Vec<_>>(),
+    })
+}
+
+fn action_filter(selectors: &[Value]) -> Option<&str> {
+    selectors.iter().find_map(|value| {
+        if value.get("field")?.as_str()? == "source.eventName" {
+            value.get("value")?.as_str()
+        } else {
+            None
+        }
+    })
+}
+
+fn transfer_rows(
+    rows: &[crate::event_query::TransferRow],
+    group: TransferGroup,
+    partial: bool,
+    action: Option<&str>,
+) -> Vec<Value> {
+    rows.iter()
+        .map(|row| {
+            let dimension = match group {
+                TransferGroup::Identity => Some(Dimension::PrincipalArn),
+                TransferGroup::AccessKey => Some(Dimension::AccessKey),
+                _ => None,
+            };
+            let follow_up = dimension.zip(row.group.as_deref())
+                .and_then(|(dimension, value)| selector::follow_up_or_witness(dimension, value, row.totals.first_citation().as_deref()));
+            let mut item = json!({
+                "group":row.group, "object_bucket":row.object_bucket, "bucket_utc":row.bucket,
+                "distinct_identities":row.account_match.map(|_| 1),
+                "transfer":figures(&row.totals, partial), "citations":sample_citations(&row.totals),
+                "first_citation":row.totals.first_citation(), "last_citation":row.totals.last_citation()
+            });
+            if let Some(action) = action {
+                item["action_filter"] = json!(action);
+            }
+            if let Some(account) = row.account_match {
+                item["account_match"] = json!(account);
+            }
+            if let Some(follow_up) = follow_up {
+                item["follow_up"] = follow_up;
+            }
+            item
+        })
+        .collect::<Vec<_>>()
 }
 
 fn figures(totals: &TransferTotals, partial: bool) -> Value {
@@ -313,6 +365,18 @@ fn encode(output: &mut Value, budget: usize) -> Result<Vec<u8>, AppError> {
             return Ok(answer);
         }
         if row_last.pop().is_none() {
+            let removed_account = output
+                .get_mut("named_identity")
+                .and_then(|identity| identity.get_mut("rows"))
+                .and_then(Value::as_array_mut)
+                .and_then(Vec::pop);
+            if removed_account.is_some() {
+                let omitted = output["named_identity"]["omitted_accounts"]
+                    .as_u64()
+                    .ok_or_else(invalid)?;
+                output["named_identity"]["omitted_accounts"] = json!(omitted + 1);
+                continue;
+            }
             return Err(AppError::Policy(
                 "CloudTrail transfer coverage and citations exceed the tool result budget".into(),
             ));
