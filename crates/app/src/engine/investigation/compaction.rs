@@ -8,7 +8,7 @@ mod tests;
 use super::{TurnContext, untrusted_user_message};
 use crate::{
     AdapterModelError, AppError, AuditEventKind, AuditOrigin, CancellationToken, CaseId,
-    CompletionMessage, CompletionRequest, Engine, FixedAppError, LlmPort, MessageRole,
+    CompletionMessage, CompletionRequest, Engine, FixedAppError, LlmPort, MessageRole, SignedEntry,
     isolate_untrusted, ports::model::output::SECURITY_NOTICE,
 };
 
@@ -352,7 +352,7 @@ impl Engine<'_> {
                     id,
                     AuditOrigin::System,
                     AuditEventKind::ModelError,
-                    &format!("Excluded context references:\n{omitted}"),
+                    &format!("{}{omitted}", SignedEntry::COMPACTION_REFERENCES_OMITTED),
                     None,
                 )
                 .await?;
@@ -366,7 +366,7 @@ impl Engine<'_> {
                 id,
                 AuditOrigin::System,
                 AuditEventKind::ModelError,
-                &format!("Excluded context references:\n{omitted}"),
+                &format!("{}{omitted}", SignedEntry::COMPACTION_REFERENCES_OMITTED),
                 None,
             )
             .await?;
@@ -399,7 +399,10 @@ impl Engine<'_> {
             id,
             AuditOrigin::System,
             AuditEventKind::ModelError,
-            &format!("Context compaction recovered: {reason}; used {recovery}."),
+            &format!(
+                "{}{reason}; used {recovery}.",
+                SignedEntry::COMPACTION_RECOVERY
+            ),
             None,
         )
         .await

@@ -509,11 +509,7 @@ fn rejected_response_settles_documented_usage_without_executing_a_tool_or_blocki
         }
     ));
     let entries = store.entries(&id).unwrap();
-    assert!(
-        entries
-            .iter()
-            .any(|entry| entry.kind == AuditEventKind::ModelError)
-    );
+    assert!(entries.iter().any(irmind_app::SignedEntry::is_model_error));
     assert!(!entries.iter().any(|entry| matches!(
         entry.kind,
         AuditEventKind::ModelReply | AuditEventKind::ToolResult
@@ -553,7 +549,7 @@ fn unknown_provider_tool_returns_a_fixed_notice_after_settlement() {
     assert_eq!(
         entries
             .iter()
-            .filter(|entry| entry.kind == AuditEventKind::ModelError)
+            .filter(|entry| entry.is_model_error())
             .count(),
         1,
     );
@@ -578,11 +574,7 @@ fn unknown_provider_tool_without_usage_closes_the_turn_without_new_egress() {
     assert!(answer.contains("did not report final usage"));
     assert_eq!(*model.model.replies.lock().unwrap(), 1);
     let entries = store.entries(&id).unwrap();
-    assert!(
-        entries
-            .iter()
-            .any(|entry| entry.kind == AuditEventKind::ModelError)
-    );
+    assert!(entries.iter().any(irmind_app::SignedEntry::is_model_error));
     assert!(
         !entries
             .iter()
@@ -960,7 +952,7 @@ fn retry_preserves_request_and_accounts_for_the_interrupted_reservation() {
     assert_eq!(
         entries
             .iter()
-            .filter(|entry| entry.kind == AuditEventKind::ModelError)
+            .filter(|entry| entry.is_model_error())
             .count(),
         1
     );

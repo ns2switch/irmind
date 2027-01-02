@@ -213,7 +213,9 @@ fn projection(
         AuditEventKind::Prompt => ("turn_state", json!({"state":"started"})),
         AuditEventKind::ModelRequest => ("turn_state", json!({"state":"model_requested"})),
         AuditEventKind::Cancelled => ("turn_state", json!({"state":"cancelled"})),
-        AuditEventKind::ModelError => ("turn_state", json!({"state":"model_error"})),
+        AuditEventKind::ModelError if entry.is_model_error() => {
+            ("turn_state", json!({"state":"model_error"}))
+        }
         AuditEventKind::SubagentCheckpointV1 => {
             ("turn_state", json!({"state":"subagent_checkpoint"}))
         }

@@ -183,6 +183,20 @@ pub fn seal_challenge(
 }
 
 impl SignedEntry {
+    // Stable payload identifiers for nonterminal notices in the existing audit kind.
+    pub(crate) const COMPACTION_RECOVERY: &str = "Context compaction recovered: ";
+    pub(crate) const COMPACTION_REFERENCES_OMITTED: &str = "Excluded context references:\n";
+
+    /// Whether this entry counts as a model error in client and evaluation projections.
+    pub fn is_model_error(&self) -> bool {
+        self.kind == AuditEventKind::ModelError
+            && !(self.origin == crate::AuditOrigin::System.as_str()
+                && (self.payload.starts_with(Self::COMPACTION_RECOVERY)
+                    || self
+                        .payload
+                        .starts_with(Self::COMPACTION_REFERENCES_OMITTED)))
+    }
+
     pub fn canonical(&self) -> Vec<u8> {
         let mut bytes = b"irmind-audit-v2\0".to_vec();
         bytes.extend_from_slice(&self.seq.to_be_bytes());

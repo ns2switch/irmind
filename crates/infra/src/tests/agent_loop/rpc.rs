@@ -125,6 +125,91 @@ fn connection() -> (Client, Input, Output) {
 }
 
 #[test]
+fn engine_rpc_projects_true_model_errors_and_skips_signed_compaction_notices() {
+    let (_root, store, engine, case) = engine_fixture();
+    let engine = engine.with_case_lifecycle(store);
+    let mut entry = engine
+        .audit_log
+        .last_entry(&case)
+        .expect("audit")
+        .expect("case");
+    let cursor = entry.seq;
+    for (origin, payload, is_error) in [
+        (
+            "system",
+            "Context compaction recovered: empty summary; used local tool record.",
+            false,
+        ),
+        (
+            "system",
+            "Excluded context references:\n[synthetic reference]",
+            false,
+        ),
+        ("system", "model: synthetic provider error", true),
+        (
+            "model",
+            "Context compaction recovered: an untrusted imitation",
+            true,
+        ),
+    ] {
+        entry.prev = entry.hash;
+        entry.seq += 1;
+        entry.kind = AuditEventKind::ModelError;
+        entry.origin = origin.into();
+        entry.payload = payload.into();
+        entry.hash = irmind_app::sha256(&entry.canonical());
+        entry.sig = engine.signer.sign(&entry.hash).expect("signature");
+        engine
+            .audit_log
+            .append(&entry)
+            .expect("append signed test entry");
+        assert_eq!(entry.is_model_error(), is_error);
+    }
+    engine.verify(&case).expect("verify signed case");
+
+    let (mut client, input, output) = connection();
+    thread::scope(|scope| {
+        let admitted = case.clone();
+        let server = scope.spawn(|| {
+            irmind_app::engine_rpc::serve(
+                &engine,
+                admitted,
+                None,
+                &CancellationToken::new(),
+                input,
+                output,
+            )
+        });
+        client.open(&case);
+        let subscription = client.request("subscribe", json!({"after":0, "case_id":case.as_str()}));
+        let mut errors = Vec::new();
+        loop {
+            let frame = client.read();
+            if frame["id"] == subscription {
+                assert_eq!(frame["result"]["cursor"], 0);
+                continue;
+            }
+            let seq = frame["seq"].as_u64().expect("signed sequence");
+            if seq <= cursor {
+                continue;
+            }
+            assert_eq!(frame["kind"], "turn_state");
+            assert_eq!(frame["payload"]["state"], "model_error");
+            errors.push(seq);
+            if seq == cursor + 4 {
+                break;
+            }
+        }
+        let _keep_output = client.close_requests();
+        server
+            .join()
+            .expect("server thread")
+            .expect("clean shutdown");
+        assert_eq!(errors, [cursor + 3, cursor + 4]);
+    });
+}
+
+#[test]
 fn engine_rpc_streams_signed_turns_and_keeps_approvals_in_irmind() {
     let (_root, store, engine, id) = engine_fixture();
     let engine = engine.with_case_lifecycle(store.clone());
