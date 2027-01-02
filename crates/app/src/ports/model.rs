@@ -414,6 +414,16 @@ pub trait LlmPort: Send + Sync {
         self.complete(request, cancel).await
     }
 
+    /// Send a conversation summary using the same profile used to reserve it.
+    async fn complete_case_summary(
+        &self,
+        request: CompletionRequest,
+        bounds: Option<ModelRequestBounds>,
+        cancel: &CancellationToken,
+    ) -> Result<ModelStream, AppError> {
+        self.complete_case_request(request, bounds, cancel).await
+    }
+
     async fn complete(
         &self,
         request: CompletionRequest,

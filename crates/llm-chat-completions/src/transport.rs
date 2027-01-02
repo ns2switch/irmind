@@ -230,6 +230,31 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_full_cited_summary_reaches_the_end_of_the_stream() {
+        use serde_json::json;
+        let mut summary = (0..50)
+            .map(|index| format!("Fact [{index:064x}#1]"))
+            .collect::<Vec<_>>()
+            .join("\n");
+        summary.push_str(&" ".repeat(4_000 - summary.len()));
+        let body = format!(
+            "data: {}\n\ndata: {}\n\ndata: {}\n\ndata: [DONE]\n\n",
+            json!({"choices":[{"index":0,"delta":{"content":summary}}]}),
+            json!({"choices":[{"index":0,"delta":{},"finish_reason":"stop"}]}),
+            json!({"choices":[],"usage":{"prompt_tokens":12,"completion_tokens":900,"total_tokens":912}})
+        );
+        let wire = format!(
+            "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nContent-Length: {}\r\n\r\n{body}",
+            body.len()
+        );
+        let (reply, usage) = local_reply(&wire).await.unwrap();
+        assert_eq!(reply.text, summary);
+        assert_eq!(reply.text.len(), 4_000);
+        assert!(!reply.truncated);
+        assert_eq!(usage.unwrap().output_tokens, 900);
+    }
+
+    #[tokio::test]
     async fn stream_limit_can_be_hit_with_very_little_visible_text() {
         let visible =
             r#"data: {"choices":[{"index":0,"delta":{"content":"Short synthetic preview."}}]}"#;

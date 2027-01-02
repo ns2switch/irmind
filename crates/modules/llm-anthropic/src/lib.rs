@@ -344,16 +344,6 @@ impl LlmPort for Anthropic {
         ModelRequestBounds::for_json(&body, request, limit).map(Some)
     }
 
-    fn case_summary_bounds(
-        &self,
-        request: &CompletionRequest,
-    ) -> Result<Option<ModelRequestBounds>, AppError> {
-        let limit =
-            ModelRequestBounds::summary_output_limit(self.output, request, self.output_configured)?;
-        let body = self.body_with_limit(request, Some(limit.get()))?;
-        ModelRequestBounds::for_json(&body, request, limit).map(Some)
-    }
-
     async fn complete_case_request(
         &self,
         request: CompletionRequest,
@@ -509,16 +499,8 @@ mod tests {
             .unwrap();
         assert_eq!(body["max_tokens"], 7_424);
         let summary = client.case_summary_bounds(&request).unwrap().unwrap();
-        assert_eq!(summary.output_tokens.get(), 2_048);
-        assert!(summary.input_tokens <= bound.input_tokens);
-        let summary_body = client
-            .body_with_limit(&request, Some(summary.output_tokens.get()))
-            .unwrap();
-        assert_eq!(summary_body["max_tokens"], 2_048);
-        assert_eq!(
-            ModelRequestBounds::for_json(&summary_body, &request, summary.output_tokens).unwrap(),
-            summary
-        );
+        assert_eq!(summary, bound);
+        assert!(body.get("thinking").is_none());
         assert_eq!(
             bound.input_tokens,
             u64::try_from(serde_json::to_vec(&body).unwrap().len()).unwrap() + 512 + 64

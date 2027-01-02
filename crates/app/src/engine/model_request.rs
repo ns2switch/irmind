@@ -484,6 +484,7 @@ impl Engine<'_> {
         if cancel.is_cancelled() {
             return Err(AppError::Cancelled);
         }
+        let summary = label.starts_with(COMPACTION_REQUEST);
         let bounds = request_bounds(model, &request, label)?;
         let context = model.context_profile();
         let ratio = self.case_input_token_estimate(id, context).await?;
@@ -494,10 +495,7 @@ impl Engine<'_> {
         let result = tokio::select! {
             biased;
             () = cancel.cancelled() => Err(AppError::Cancelled),
-            answer = async {
-                let events = model.complete_case_request(request, bounds, cancel).await?;
-                collect_model_stream_with_progress(events, cancel, on_text).await
-            } => answer,
+            answer = collect_case_response(model, request, bounds, summary, cancel, on_text) => answer,
         };
         crate::diagnostics::model_finished(result.is_ok(), started.elapsed());
         self.audit_truncated_output(id, &result).await?;
@@ -557,6 +555,22 @@ impl Engine<'_> {
             }
         }
     }
+}
+
+async fn collect_case_response(
+    model: &dyn LlmPort,
+    request: CompletionRequest,
+    bounds: Option<crate::ModelRequestBounds>,
+    summary: bool,
+    cancel: &CancellationToken,
+    on_text: &(dyn Fn(&str) + Send + Sync),
+) -> Result<(ModelResponse, Option<ModelUsage>), AppError> {
+    let events = if summary {
+        model.complete_case_summary(request, bounds, cancel).await?
+    } else {
+        model.complete_case_request(request, bounds, cancel).await?
+    };
+    collect_model_stream_with_progress(events, cancel, on_text).await
 }
 
 fn request_bounds(

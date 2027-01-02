@@ -250,6 +250,30 @@ impl ChatCompletionsClient {
         )
     }
 
+    fn case_summary_body(
+        &self,
+        request: &CompletionRequest,
+    ) -> Result<(serde_json::Value, ModelRequestBounds), AppError> {
+        request.validate()?;
+        // Only the native endpoint documents the DeepSeek thinking toggle.
+        let disable_thinking = matches!(self.profile, ChatProfile::DeepSeek)
+            && self.endpoint.host_str() == Some("api.deepseek.com")
+            && self.endpoint.port_or_known_default() == Some(443);
+        let normal =
+            ModelRequestBounds::output_limit(self.output, request, self.output_configured)?;
+        let limit = if disable_thinking {
+            normal.min(const { std::num::NonZeroU32::new(4_096).expect("positive summary limit") })
+        } else {
+            normal
+        };
+        let mut body = self.request_body_with_limit(request, Some(limit.get()));
+        if disable_thinking {
+            body["thinking"] = json!({"type":"disabled"});
+        }
+        let bounds = ModelRequestBounds::for_json(&body, request, limit)?;
+        Ok((body, bounds))
+    }
+
     fn request_body_with_limit(
         &self,
         request: &CompletionRequest,
@@ -388,11 +412,27 @@ impl LlmPort for ChatCompletionsClient {
         &self,
         request: &CompletionRequest,
     ) -> Result<Option<ModelRequestBounds>, AppError> {
-        request.validate()?;
-        let limit =
-            ModelRequestBounds::summary_output_limit(self.output, request, self.output_configured)?;
-        let body = self.request_body_with_limit(request, Some(limit.get()));
-        ModelRequestBounds::for_json(&body, request, limit).map(Some)
+        let (_, bounds) = self.case_summary_body(request)?;
+        Ok(Some(bounds))
+    }
+
+    async fn complete_case_summary(
+        &self,
+        request: CompletionRequest,
+        bounds: Option<ModelRequestBounds>,
+        cancel: &CancellationToken,
+    ) -> Result<ModelStream, AppError> {
+        if cancel.is_cancelled() {
+            return Err(AppError::Cancelled);
+        }
+        let (body, actual) = self.case_summary_body(&request)?;
+        if bounds != Some(actual) {
+            return Err(AppError::Model(
+                "summary reservation does not match the provider request".into(),
+            ));
+        }
+        actual.require_available(0, actual.total()?)?;
+        self.send(body, cancel).await
     }
 
     async fn complete_case_request(
@@ -501,16 +541,6 @@ mod tests {
         let bound = client.case_request_bounds(&request).unwrap().unwrap();
         let body = client.request_body_with_limit(&request, Some(bound.output_tokens.get()));
         assert_eq!(body["max_tokens"], 7_424);
-        let summary = client.case_summary_bounds(&request).unwrap().unwrap();
-        assert_eq!(summary.output_tokens.get(), 2_048);
-        assert!(summary.input_tokens <= bound.input_tokens);
-        let summary_body =
-            client.request_body_with_limit(&request, Some(summary.output_tokens.get()));
-        assert_eq!(summary_body["max_tokens"], 2_048);
-        assert_eq!(
-            ModelRequestBounds::for_json(&summary_body, &request, summary.output_tokens).unwrap(),
-            summary
-        );
         assert_eq!(
             bound.input_tokens,
             u64::try_from(serde_json::to_vec(&body).unwrap().len()).unwrap() + 512 + 64
@@ -522,6 +552,59 @@ mod tests {
             client.request_body_with_limit(&request, Some(tool_bound.output_tokens.get()));
         assert_eq!(tool_bound.output_tokens.get(), 1_280);
         assert_eq!(tool_body["max_tokens"], tool_bound.output_tokens.get());
+    }
+
+    #[test]
+    fn native_deepseek_summary_body_matches_the_reservation() {
+        let request = CompletionRequest {
+            messages: vec![CompletionMessage::text(
+                MessageRole::User,
+                "Synthetic summary".into(),
+            )],
+            tools: Vec::new(),
+        };
+        for (profile, endpoint, disable_thinking) in [
+            (ChatProfile::DeepSeek, "https://api.deepseek.com", true),
+            (
+                ChatProfile::DeepSeek,
+                "https://api.deepseek.com:8443",
+                false,
+            ),
+            (ChatProfile::DeepSeek, "https://compatible.example", false),
+            (ChatProfile::OpenAi, "https://api.openai.com", false),
+            (
+                ChatProfile::OpenRouter,
+                "https://openrouter.ai/api/v1",
+                false,
+            ),
+        ] {
+            let client = ChatCompletionsClient::new_with_profile(
+                endpoint,
+                "deepseek-flash",
+                Some("synthetic-key".into()),
+                profile,
+            )
+            .unwrap();
+            let normal = client.case_request_bounds(&request).unwrap().unwrap();
+            let (body, bounds) = client.case_summary_body(&request).unwrap();
+            let expected = if disable_thinking {
+                let mut expected = client.request_body_with_limit(&request, Some(4_096));
+                expected["thinking"] = json!({"type":"disabled"});
+                assert_eq!(bounds.output_tokens.get(), 4_096);
+                assert!(client.request_body(&request).get("thinking").is_none());
+                expected
+            } else {
+                assert_eq!(bounds, normal);
+                assert!(body.get("thinking").is_none());
+                client.request_body_with_limit(&request, Some(normal.output_tokens.get()))
+            };
+            assert_eq!(body, expected);
+            assert_eq!(client.case_summary_bounds(&request).unwrap(), Some(bounds));
+            assert_eq!(
+                ModelRequestBounds::for_json(&body, &request, bounds.output_tokens).unwrap(),
+                bounds
+            );
+        }
     }
 
     #[test]

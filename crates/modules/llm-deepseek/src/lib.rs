@@ -111,6 +111,14 @@ impl LlmPort for DeepSeek {
     ) -> Result<Option<irmind_app::ModelRequestBounds>, AppError> {
         self.0.case_summary_bounds(request)
     }
+    async fn complete_case_summary(
+        &self,
+        request: CompletionRequest,
+        bounds: Option<irmind_app::ModelRequestBounds>,
+        cancel: &irmind_app::CancellationToken,
+    ) -> Result<ModelStream, AppError> {
+        self.0.complete_case_summary(request, bounds, cancel).await
+    }
     async fn complete_case_request(
         &self,
         request: CompletionRequest,
