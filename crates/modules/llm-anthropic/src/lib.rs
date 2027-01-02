@@ -1,8 +1,8 @@
 #![forbid(unsafe_code)]
 
 use irmind_app::{
-    AppError, CancellationToken, CompletionMessage, CompletionRequest, LlmPort, MessageRole,
-    ModelEvent, ModelRequestBounds, ModelStream, async_trait,
+    AppError, CancellationToken, CompletionMessage, CompletionRequest, FixedAppError, LlmPort,
+    MessageRole, ModelEvent, ModelRequestBounds, ModelStream, async_trait,
     modules::{ConfigField, Module, ModuleConfig, ModuleManifest, ModulePort, ModuleRegistry},
 };
 use secrecy::{ExposeSecret, SecretString};
@@ -344,6 +344,16 @@ impl LlmPort for Anthropic {
         ModelRequestBounds::for_json(&body, request, limit).map(Some)
     }
 
+    fn case_summary_bounds(
+        &self,
+        request: &CompletionRequest,
+    ) -> Result<Option<ModelRequestBounds>, AppError> {
+        let limit =
+            ModelRequestBounds::summary_output_limit(self.output, request, self.output_configured)?;
+        let body = self.body_with_limit(request, Some(limit.get()))?;
+        ModelRequestBounds::for_json(&body, request, limit).map(Some)
+    }
+
     async fn complete_case_request(
         &self,
         request: CompletionRequest,
@@ -381,11 +391,14 @@ impl Anthropic {
                 .json(&body)
                 .send() => result.map_err(|_| AppError::Fixed(irmind_app::FixedAppError::AdapterModel(irmind_app::AdapterModelError::AnthropicRequestFailed)))?,
         };
-        if !response.status().is_success() {
-            return Err(AppError::Model(format!(
-                "provider status {}",
-                response.status()
-            )));
+        let status = response.status();
+        if !status.is_success() {
+            if let Some(reason) =
+                irmind_app::AdapterModelError::provider_account_status(status.as_u16())
+            {
+                return Err(FixedAppError::AdapterModel(reason).into());
+            }
+            return Err(AppError::Model(format!("provider status {status}")));
         }
         let cancel = cancel.clone();
         let five_minute_writes = five_minute_cache_declared(&body);
@@ -420,6 +433,66 @@ impl Anthropic {
 mod tests {
     use super::*;
 
+    #[tokio::test]
+    async fn provider_account_failures_are_actionable_and_do_not_use_the_body() {
+        use irmind_app::AdapterModelError;
+        use std::io::{BufRead as _, Read as _, Write as _};
+        use std::time::Duration;
+
+        for (status, reason) in [
+            (401, AdapterModelError::ProviderKeyRejected),
+            (402, AdapterModelError::ProviderPaymentRequired),
+            (403, AdapterModelError::ProviderAccessDenied),
+        ] {
+            let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+            let addr = listener.local_addr().unwrap();
+            let body = "SYNTHETIC-ECHOED-SECRET";
+            let worker = std::thread::spawn(move || {
+                let (mut stream, _) = listener.accept().unwrap();
+                stream
+                    .set_read_timeout(Some(Duration::from_secs(5)))
+                    .unwrap();
+                let mut reader = std::io::BufReader::new(&stream);
+                let mut length = 0;
+                loop {
+                    let mut line = String::new();
+                    assert_ne!(reader.read_line(&mut line).unwrap(), 0);
+                    if line == "\r\n" {
+                        break;
+                    }
+                    if let Some(value) = line.to_ascii_lowercase().strip_prefix("content-length: ")
+                    {
+                        length = value.trim().parse::<usize>().unwrap();
+                    }
+                }
+                reader.read_exact(&mut vec![0; length]).unwrap();
+                write!(stream, "HTTP/1.1 {status} Failure\r\nRetry-After: 1\r\nContent-Length: {}\r\n\r\n{body}", body.len()).unwrap();
+            });
+            let mut adapter = Anthropic::new("claude-sonnet-4-6", "synthetic-key".into()).unwrap();
+            adapter.endpoint = format!("http://{addr}/").parse().unwrap();
+            let result = adapter
+                .complete(
+                    CompletionRequest {
+                        messages: vec![CompletionMessage::text(
+                            MessageRole::User,
+                            "Synthetic request".into(),
+                        )],
+                        tools: Vec::new(),
+                    },
+                    &CancellationToken::new(),
+                )
+                .await;
+            worker.join().unwrap();
+            let error = result.err().unwrap();
+            assert!(
+                matches!(error, AppError::Fixed(FixedAppError::AdapterModel(actual)) if actual == reason)
+            );
+            assert!(error.to_string().contains("ask again in this case"));
+            assert!(!error.to_string().contains(body));
+            assert!(!error.to_string().contains("synthetic-key"));
+        }
+    }
+
     #[test]
     fn case_bounds_use_the_actual_native_max_tokens_field() {
         let client = Anthropic::new("claude-sonnet-4-6", "synthetic".into()).unwrap();
@@ -435,6 +508,17 @@ mod tests {
             .body_with_limit(&request, Some(bound.output_tokens.get()))
             .unwrap();
         assert_eq!(body["max_tokens"], 7_424);
+        let summary = client.case_summary_bounds(&request).unwrap().unwrap();
+        assert_eq!(summary.output_tokens.get(), 2_048);
+        assert!(summary.input_tokens <= bound.input_tokens);
+        let summary_body = client
+            .body_with_limit(&request, Some(summary.output_tokens.get()))
+            .unwrap();
+        assert_eq!(summary_body["max_tokens"], 2_048);
+        assert_eq!(
+            ModelRequestBounds::for_json(&summary_body, &request, summary.output_tokens).unwrap(),
+            summary
+        );
         assert_eq!(
             bound.input_tokens,
             u64::try_from(serde_json::to_vec(&body).unwrap().len()).unwrap() + 512 + 64

@@ -15,6 +15,7 @@ struct Admission {
     seq: u64,
     reservation: ModelReservation,
 }
+pub(super) const COMPACTION_REQUEST: &str = "conversation compaction";
 const BOUND_VIOLATION: &str = "provider exceeded the reserved case request bounds";
 const TOKEN_BUDGET_STOP: &str =
     "The case token budget is exhausted. Review /budget before another request.";
@@ -172,7 +173,7 @@ impl Engine<'_> {
         };
         // Tool calls are handed to the engine only once a response completes.
         // The failed request has already been audited and charged conservatively.
-        let Some(bounds) = model.case_request_bounds(request)? else {
+        let Some(bounds) = request_bounds(model, request, label)? else {
             return Err(failed);
         };
         let ContinuationAdmission::Start { used, limit } = self
@@ -181,7 +182,7 @@ impl Engine<'_> {
         else {
             return Err(failed);
         };
-        if (!request.tools.is_empty() || label.starts_with("conversation compaction"))
+        if (!request.tools.is_empty() || label.starts_with(COMPACTION_REQUEST))
             && self
                 .recorded_investigation_rounds(id, nonce)
                 .await?
@@ -483,7 +484,7 @@ impl Engine<'_> {
         if cancel.is_cancelled() {
             return Err(AppError::Cancelled);
         }
-        let bounds = model.case_request_bounds(&request)?;
+        let bounds = request_bounds(model, &request, label)?;
         let context = model.context_profile();
         let ratio = self.case_input_token_estimate(id, context).await?;
         let label = admitted_context_label(label, context, bounds, ratio, &request)?;
@@ -555,6 +556,18 @@ impl Engine<'_> {
                 Err(error)
             }
         }
+    }
+}
+
+fn request_bounds(
+    model: &dyn LlmPort,
+    request: &CompletionRequest,
+    label: &str,
+) -> Result<Option<crate::ModelRequestBounds>, AppError> {
+    if label.starts_with(COMPACTION_REQUEST) {
+        model.case_summary_bounds(request)
+    } else {
+        model.case_request_bounds(request)
     }
 }
 

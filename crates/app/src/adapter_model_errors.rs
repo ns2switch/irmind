@@ -80,6 +80,18 @@ pub enum AdapterModelError {
     ProviderOutputAfterMessageStop,
     #[error("model: provider connection interrupted")]
     ProviderConnectionInterrupted,
+    #[error(
+        "model: the provider did not accept the API key (HTTP 401). Check or replace it in the keystore, then ask again in this case."
+    )]
+    ProviderKeyRejected,
+    #[error(
+        "model: the provider requires payment (HTTP 402). Check the account balance and add credit if needed, then ask again in this case."
+    )]
+    ProviderPaymentRequired,
+    #[error(
+        "model: the provider denied access (HTTP 403). Check whether the account and API key can use this model, then ask again in this case."
+    )]
+    ProviderAccessDenied,
     #[error("model: provider rate limited the request")]
     ProviderRateLimited,
     #[error("model: provider server rejected the request")]
@@ -116,4 +128,15 @@ pub enum AdapterModelError {
     UnsupportedProviderEvent,
     #[error("model: unsupported provider tool type")]
     UnsupportedProviderToolType,
+}
+
+impl AdapterModelError {
+    pub fn provider_account_status(status: u16) -> Option<Self> {
+        match status {
+            401 => Some(Self::ProviderKeyRejected),
+            402 => Some(Self::ProviderPaymentRequired),
+            403 => Some(Self::ProviderAccessDenied),
+            _ => None,
+        }
+    }
 }

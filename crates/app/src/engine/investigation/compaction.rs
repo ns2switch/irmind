@@ -23,7 +23,17 @@ const SUMMARY_PREFIX: &str = "Prior conversation summary: ";
 pub(super) struct CompactionHistory {
     references: std::collections::BTreeSet<String>,
     recent: Vec<String>,
+    last_usable: String,
     pub(super) work: ToolWork,
+}
+
+impl CompactionHistory {
+    pub(super) fn new(last_usable: String) -> Self {
+        Self {
+            last_usable,
+            ..Self::default()
+        }
+    }
 }
 
 fn message_bytes(message: &CompletionMessage) -> usize {
@@ -273,10 +283,13 @@ impl Engine<'_> {
                 .summarize_chunk(id, model, &summary, chunk, &turn.nonce, cancel)
                 .await
             {
-                Ok(SummaryReply::Use(next)) => summary = next,
+                Ok(SummaryReply::Use(next)) => {
+                    turn.compaction.last_usable.clone_from(&next);
+                    summary = next;
+                }
                 Ok(SummaryReply::Local(reason)) => {
                     let recovered = turn.compaction.work.summary();
-                    summary = self
+                    let screened = self
                         .screen_and_audit_local(
                             id,
                             &recovered,
@@ -285,6 +298,7 @@ impl Engine<'_> {
                         )
                         .await?
                         .text;
+                    summary = merge_local_summary(&turn.compaction.last_usable, &screened);
                     self.audit_compaction_recovery(id, reason, "local tool record")
                         .await?;
                     break;
@@ -420,7 +434,10 @@ impl Engine<'_> {
                 id,
                 model,
                 &request,
-                ("conversation compaction", Some(nonce.to_string())),
+                (
+                    super::super::model_request::COMPACTION_REQUEST,
+                    Some(nonce.to_string()),
+                ),
                 cancel,
                 &|_| {},
             )
@@ -533,4 +550,19 @@ enum SummaryReply {
 fn bounded_partial(text: &str) -> Option<String> {
     let complete = citations::complete_items(text, SUMMARY_TEXT_BYTES - PARTIAL_SUMMARY.len());
     (!complete.is_empty()).then(|| format!("{PARTIAL_SUMMARY}{complete}"))
+}
+
+fn merge_local_summary(prior: &str, local: &str) -> String {
+    const PRIOR: &str = "Last usable conversation summary:\n";
+    const SEPARATOR: &str = "\n\n";
+    if prior.is_empty() {
+        return citations::excerpt(local, SUMMARY_TEXT_BYTES);
+    }
+    let available = SUMMARY_TEXT_BYTES - PRIOR.len() - SEPARATOR.len();
+    let half = available / 2;
+    let prior_budget = half.max(available.saturating_sub(local.len()));
+    let local_budget = half.max(available.saturating_sub(prior.len()));
+    let prior = citations::excerpt(prior, prior_budget);
+    let local = citations::excerpt(local, local_budget);
+    format!("{PRIOR}{prior}{SEPARATOR}{local}")
 }

@@ -392,6 +392,14 @@ pub trait LlmPort: Send + Sync {
         Ok(None)
     }
 
+    /// Compute the native wire reservation for a compact conversation summary.
+    fn case_summary_bounds(
+        &self,
+        request: &CompletionRequest,
+    ) -> Result<Option<ModelRequestBounds>, AppError> {
+        self.case_request_bounds(request)
+    }
+
     async fn complete_case_request(
         &self,
         request: CompletionRequest,

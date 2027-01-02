@@ -361,6 +361,7 @@ fn usage_missing_from_two_responses_charges_each_reservation_and_keeps_case_usab
 
 struct LostOutput {
     after_delta: bool,
+    account_status: Option<irmind_app::AdapterModelError>,
 }
 
 #[async_trait]
@@ -401,6 +402,8 @@ impl LlmPort for LostOutput {
                 ),
             ];
             Ok(Box::pin(futures_util::stream::iter(events)))
+        } else if let Some(reason) = self.account_status {
+            Err(FixedAppError::AdapterModel(reason).into())
         } else {
             // A timeout before headers is reported as a fixed transport error.
             Err(FixedAppError::AdapterModel(AdapterModelError::AnthropicRequestFailed).into())
@@ -415,7 +418,10 @@ fn transport_failures_settle_the_signed_bound_and_allow_followup() {
         let request = engine.investigate(
             &id,
             "Send a synthetic request.",
-            &LostOutput { after_delta },
+            &LostOutput {
+                after_delta,
+                account_status: None,
+            },
         );
         assert!(request.is_err());
         let usage = engine.case_budget(&id).unwrap().usage;
@@ -441,6 +447,46 @@ fn transport_failures_settle_the_signed_bound_and_allow_followup() {
         assert!(response.contains("A bounded follow-up completed."));
         assert_eq!(engine.case_budget(&id).unwrap().usage.model_tokens, 20_070);
         engine.verify(&id).unwrap();
+    }
+}
+
+#[test]
+fn provider_account_failure_keeps_the_question_and_allows_manual_retry() {
+    for reason in [
+        irmind_app::AdapterModelError::ProviderKeyRejected,
+        irmind_app::AdapterModelError::ProviderPaymentRequired,
+        irmind_app::AdapterModelError::ProviderAccessDenied,
+    ] {
+        let (_root, store, engine, case) = engine_fixture();
+        let question = "Repeat this synthetic request after correcting access.";
+        let failure = LostOutput {
+            after_delta: false,
+            account_status: Some(reason),
+        };
+        let error = engine.investigate(&case, question, &failure).unwrap_err();
+        assert!(error.to_string().contains("ask again in this case"));
+        let entries = store.entries(&case).unwrap();
+        assert_eq!(
+            entries
+                .iter()
+                .filter(|entry| entry.kind == AuditEventKind::ModelRequest)
+                .count(),
+            1
+        );
+        assert!(
+            entries
+                .iter()
+                .any(|entry| entry.kind == AuditEventKind::Prompt && entry.payload == question)
+        );
+        let answer = engine
+            .investigate(
+                &case,
+                question,
+                &output_model("The manual retry worked.".into(), false, 50),
+            )
+            .unwrap();
+        assert!(answer.contains("The manual retry worked."));
+        engine.verify(&case).unwrap();
     }
 }
 
@@ -993,6 +1039,7 @@ fn retry_does_not_send_before_a_long_provider_wait() {
 #[derive(Clone, Copy)]
 enum SummaryReply {
     Valid,
+    EarlierFact,
     Cut,
     Empty,
     ToolCall,
@@ -1005,6 +1052,8 @@ struct LargeResultBatch {
     calls: Vec<irmind_app::ModelToolCall>,
     initial: Mutex<bool>,
     history_bytes: usize,
+    question: &'static str,
+    check_previous_summary: bool,
 }
 
 #[async_trait]
@@ -1028,6 +1077,10 @@ impl LlmPort for LargeResultBatch {
             (String::new(), self.calls.clone(), false)
         } else if summarizing {
             match self.summary {
+                SummaryReply::EarlierFact => (
+                    format!("Earlier synthetic finding was verified. [{}#5]", "b".repeat(64)),
+                    Vec::new(), false
+                ),
                 SummaryReply::Valid => ("Résumé intermédiaire. ".repeat(390), Vec::new(), false),
                 SummaryReply::Cut => ("A complete synthetic observation.\nAn unfinished item".into(), Vec::new(), true),
                 SummaryReply::SecurityNotice => (
@@ -1044,9 +1097,12 @@ impl LlmPort for LargeResultBatch {
                 SummaryReply::ToolCall => (String::new(), self.calls[..1].to_vec(), false),
             }
         } else {
-            assert!(request.messages.iter().any(|message| {
-                message.content == "Review the four synthetic observations, please."
-            }));
+            assert!(
+                request
+                    .messages
+                    .iter()
+                    .any(|message| { message.content == self.question })
+            );
             let reference = format!("[{}#0]", "a".repeat(64));
             assert!(
                 request
@@ -1072,8 +1128,16 @@ impl LlmPort for LargeResultBatch {
                     assert!(content.contains(r#""tool":"evidence_read""#));
                     assert!(content.contains(r#""filters":"#));
                     assert!(!content.contains("Discard this synthetic summary"));
+                    if self.check_previous_summary {
+                        let fact = content
+                            .find("Earlier synthetic finding was verified.")
+                            .unwrap();
+                        let local = content.find("Local record of completed tool work").unwrap();
+                        assert!(fact < local);
+                        assert!(content.contains(&format!("[{}#5]", "b".repeat(64))));
+                    }
                 }
-                SummaryReply::Valid => {}
+                SummaryReply::Valid | SummaryReply::EarlierFact => {}
             }
             ("The synthetic review finished.".into(), Vec::new(), false)
         };
@@ -1111,23 +1175,41 @@ fn unusable_model_summaries_do_not_close_the_question() {
 #[test]
 fn context_profiles_use_the_same_engine_and_keep_the_question_and_citations() {
     for size in [48_000, 96_000, 192_000] {
-        let (answer, summaries) = large_batch_review(SummaryReply::Valid, size);
+        let (answer, summaries) = large_batch_review(SummaryReply::Valid, size, false);
         assert!(answer.contains("The synthetic review finished."));
         assert_eq!(summaries > 0, size == 48_000);
     }
 }
 
 fn large_batch_answer(summary: SummaryReply) -> String {
-    large_batch_review(summary, 48_000).0
+    large_batch_review(summary, 48_000, false).0
 }
 
-fn large_batch_review(summary: SummaryReply, history_bytes: usize) -> (String, usize) {
+#[test]
+fn failed_second_question_compaction_keeps_the_earlier_summary_and_citation() {
+    let (answer, _) = large_batch_review(SummaryReply::EarlierFact, 48_000, true);
+    assert!(answer.contains("The synthetic review finished."));
+}
+
+fn large_batch_review(
+    summary: SummaryReply,
+    history_bytes: usize,
+    second_question: bool,
+) -> (String, usize) {
     let (root, store, engine, case) = engine_fixture();
     engine
         .investigate(
             &case,
             "Prepare the review.",
-            &output_model("Historical synthetic notes. ".repeat(560), false, 20),
+            &output_model(
+                format!(
+                    "{}\n[{}#5]",
+                    "Historical synthetic notes. ".repeat(560),
+                    "b".repeat(64)
+                ),
+                false,
+                20,
+            ),
         )
         .unwrap();
     let parser = json_source_parser();
@@ -1164,21 +1246,27 @@ fn large_batch_review(summary: SummaryReply, history_bytes: usize) -> (String, u
         calls: model_calls(calls),
         initial: Mutex::new(true),
         history_bytes,
+        question: "Review the four synthetic observations, please.",
+        check_previous_summary: false,
     };
-    let result = engine
-        .investigate(
-            &case,
-            "Review the four synthetic observations, please.",
-            &model,
-        )
-        .unwrap();
+    let mut result = engine.investigate(&case, model.question, &model).unwrap();
+    if second_question {
+        let next = LargeResultBatch {
+            summary: SummaryReply::Empty,
+            question: "Verify the remaining synthetic observations.",
+            initial: Mutex::new(true),
+            check_previous_summary: true,
+            ..model
+        };
+        result = engine.investigate(&case, next.question, &next).unwrap();
+    }
     let entries = store.entries(&case).unwrap();
     assert_eq!(
         entries
             .iter()
             .filter(|entry| entry.kind == AuditEventKind::ToolResult)
             .count(),
-        4
+        if second_question { 8 } else { 4 }
     );
     let summaries = entries
         .iter()

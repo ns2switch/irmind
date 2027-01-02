@@ -68,6 +68,24 @@ fn replace_with_max_summary(messages: &mut Vec<CompletionMessage>, question_inde
 }
 
 #[test]
+fn fallback_keeps_both_parts_without_cutting_their_references() {
+    let old_citation = format!("[{}#5]", "b".repeat(64));
+    let current_citation = format!("[{}#8]", "c".repeat(64));
+    let prior = format!("Earlier fact. {old_citation}\n{}", "é".repeat(3_000));
+    let local = format!(
+        "Local record of completed tool work. {current_citation}\n{}",
+        "ñ".repeat(3_000)
+    );
+    let joined = merge_local_summary(&prior, &local);
+    assert!(joined.len() <= SUMMARY_TEXT_BYTES);
+    assert!(joined.contains("Last usable conversation summary"));
+    assert!(joined.contains(&old_citation));
+    assert!(joined.contains("Local record of completed tool work"));
+    assert!(joined.contains(&current_citation));
+    assert!(joined.find(&old_citation).unwrap() < joined.find(&current_citation).unwrap());
+}
+
+#[test]
 fn exact_context_boundaries() {
     for size in [47_999, 48_000, 48_001] {
         let mut messages = headers(9_000);

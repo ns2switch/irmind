@@ -54,6 +54,9 @@ pub(super) fn response_failure(error: &reqwest::Error) -> AppError {
 
 pub(super) fn status_failure(response: &reqwest::Response) -> AppError {
     let status = response.status();
+    if let Some(reason) = AdapterModelError::provider_account_status(status.as_u16()) {
+        return FixedAppError::AdapterModel(reason).into();
+    }
     let reason = match status.as_u16() {
         429 => AdapterModelError::ProviderRateLimited,
         500..=599 => AdapterModelError::ProviderServerError,
@@ -101,11 +104,12 @@ mod tests {
     use super::*;
 
     async fn local_reply(
-        wire: &'static str,
+        wire: &str,
     ) -> Result<(irmind_app::ModelResponse, Option<irmind_app::ModelUsage>), AppError> {
         use std::io::{BufRead as _, Read as _, Write as _};
         let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
         let addr = listener.local_addr().unwrap();
+        let wire = wire.to_owned();
         let worker = std::thread::spawn(move || {
             let (mut stream, _) = listener.accept().unwrap();
             stream
@@ -124,7 +128,12 @@ mod tests {
                 }
             }
             reader.read_exact(&mut vec![0; length]).unwrap();
-            stream.write_all(wire.as_bytes()).unwrap();
+            if let Err(error) = stream.write_all(wire.as_bytes()) {
+                assert!(matches!(
+                    error.kind(),
+                    ErrorKind::BrokenPipe | ErrorKind::ConnectionReset
+                ));
+            }
         });
         let result = local_request(&format!("http://{addr}/v1/")).await;
         worker.join().unwrap();
@@ -192,9 +201,63 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn provider_account_failures_are_actionable_and_do_not_use_the_body() {
+        for (status, reason, hint) in [
+            (401, AdapterModelError::ProviderKeyRejected, "keystore"),
+            (
+                402,
+                AdapterModelError::ProviderPaymentRequired,
+                "account balance",
+            ),
+            (
+                403,
+                AdapterModelError::ProviderAccessDenied,
+                "can use this model",
+            ),
+        ] {
+            let body = "SYNTHETIC-ECHOED-SECRET";
+            let wire = format!(
+                "HTTP/1.1 {status} Failure\r\nRetry-After: 1\r\nContent-Length: {}\r\n\r\n{body}",
+                body.len()
+            );
+            let error = local_reply(&wire).await.unwrap_err();
+            assert!(
+                matches!(error, AppError::Fixed(FixedAppError::AdapterModel(actual)) if actual == reason)
+            );
+            assert!(error.to_string().contains(hint));
+            assert!(!error.to_string().contains(body));
+        }
+    }
+
+    #[tokio::test]
+    async fn stream_limit_can_be_hit_with_very_little_visible_text() {
+        let visible =
+            r#"data: {"choices":[{"index":0,"delta":{"content":"Short synthetic preview."}}]}"#;
+        let reasoning_frame = r#"data: {"choices":[{"index":0,"delta":{"reasoning_content":"synthetic private data"}}]}"#;
+        let stream = format!(
+            "{visible}\n\n{}",
+            format!("{reasoning_frame}\n\n").repeat(26_000)
+        );
+        let wire = format!(
+            "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nContent-Length: {}\r\n\r\n{stream}",
+            stream.len()
+        );
+        let (answer, usage) = local_reply(&wire).await.unwrap();
+        assert!(answer.text.starts_with("Short synthetic preview."));
+        assert!(answer.text.contains("IRMind's security limit"));
+        assert!(!answer.text.contains("synthetic private data"));
+        assert!(usage.is_none());
+    }
+
+    #[tokio::test]
     async fn auth_and_tls_failures_are_distinct_from_socket_refusal() {
         let auth = local_reply("HTTP/1.1 401 Unauthorized\r\nContent-Length: 0\r\n\r\n").await;
-        assert!(matches!(auth, Err(AppError::Model(_))));
+        assert!(matches!(
+            auth,
+            Err(AppError::Fixed(FixedAppError::AdapterModel(
+                AdapterModelError::ProviderKeyRejected
+            )))
+        ));
         let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
         let addr = listener.local_addr().unwrap();
         drop(listener);

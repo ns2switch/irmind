@@ -419,7 +419,7 @@ impl Engine<'_> {
             ),
             untrusted_user_message(&case_context, &nonce),
         ];
-        if let Some(summary) = prior_summary {
+        if let Some(summary) = &prior_summary {
             messages.push(untrusted_user_message(
                 &format!("Prior conversation summary: {summary}"),
                 &nonce,
@@ -433,7 +433,7 @@ impl Engine<'_> {
             case_lock: std::sync::Mutex::new(None),
             budget,
             question_index: messages.len() - 1,
-            compaction: compaction::CompactionHistory::default(),
+            compaction: compaction::CompactionHistory::new(prior_summary.unwrap_or_default()),
             messages,
             cloudtrail_catalog: (key_scope == InvestigationKeyScope::CloudTrail)
                 .then(|| catalog.clone()),

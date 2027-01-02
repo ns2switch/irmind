@@ -39,6 +39,18 @@ impl ModelRequestBounds {
         .ok_or_else(|| FixedAppError::PolicyModelTokenCountOverflow.into())
     }
 
+    /// Summaries only need short output. Limit reasoning and visible output
+    /// together to reduce the risk of exceeding the existing SSE byte limit.
+    pub fn summary_output_limit(
+        profile: ModelOutputProfile,
+        request: &CompletionRequest,
+        configured: bool,
+    ) -> Result<NonZeroU32, AppError> {
+        let normal = Self::output_limit(profile, request, configured)?;
+        let limit = normal.get().min(2_048);
+        NonZeroU32::new(limit).ok_or_else(|| FixedAppError::PolicyModelTokenCountOverflow.into())
+    }
+
     pub fn for_json(
         body: &serde_json::Value,
         request: &CompletionRequest,
